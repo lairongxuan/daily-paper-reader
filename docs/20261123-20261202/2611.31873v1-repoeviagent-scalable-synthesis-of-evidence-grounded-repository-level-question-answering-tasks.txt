@@ -1,0 +1,1215 @@
+RepoEviAgent: Scalable Synthesis of Evidence-Grounded
+Repository-Level Question Answering Tasks
+Aoqi Hu
+huaoqi800@gmail.com
+National University of Singapore
+Singapore, Singapore
+Yueao Xing
+sd513@bupt.edu.cn
+Beijing University of Posts and Telecommunications
+Beijing, China
+Abstract
+Real-world software engineering (SWE) tasks require agents to
+understand repository structures, cross-module dependencies, and
+runtime behaviors, posing significant challenges for constructing
+high-quality training and evaluation data. To address this, we pro-
+pose RepoEviAgent, a scalable SWE data construction framework
+that integrates quality-aware data curation and role-specialized
+multi-agent task synthesis. Starting from 8,477 open-source reposi-
+tories and approximately 2.48 million pull request records, we em-
+ploy semantic alignment, complexity constraints, and multidimen-
+sional quality assessment to identify valuable SWE data. We further
+develop a sandbox-based multi-agent framework that integrates
+automated environment construction, execution validation, repos-
+itory exploration, and evidence-grounded Q&A synthesis. Based
+on this framework, we construct RepoEviQA, a benchmark for
+Repository-Level Evidence-Grounded Question Answering, com-
+prising 334 tasks across five programming languages and diverse
+SWE categories, with rigorous rubric-based evaluation. We evaluate
+five frontier coding models on RepoEviQA, revealing substantial
+performance differences across task categories and programming
+languages.
+ACM Reference Format:
+Aoqi Hu and Yueao Xing. 2026. RepoEviAgent: Scalable Synthesis of Evidence-
+Grounded Repository-Level Question Answering Tasks. In . ACM, New York,
+NY, USA, 10 pages. https://doi.org/10.1145/nnnnnnn.nnnnnnn
+1
+Introduction
+Recent advances in Large Language Models (LLMs) have driven
+code agents beyond standalone code generation toward complex
+repository-level software engineering (SWE) tasks, including au-
+tonomous exploration, issue localization, and code maintenance
+[10, 19, 28]. Unlike isolated programming problems, real-world
+SWE tasks inherently involve multi-file project structures, cross-
+module dependencies, and runtime execution behaviors [3, 14, 27].
+Consequently, constructing large-scale, high-quality SWE datasets
+with executable environments has become essential for enabling
+LLMs to tackle complex repository-level challenges [11].
+Permission to make digital or hard copies of all or part of this work for personal or
+classroom use is granted without fee provided that copies are not made or distributed
+for profit or commercial advantage and that copies bear this notice and the full citation
+on the first page. Copyrights for components of this work owned by others than the
+author(s) must be honored. Abstracting with credit is permitted. To copy otherwise, or
+republish, to post on servers or to redistribute to lists, requires prior specific permission
+and/or a fee. Request permissions from permissions@acm.org.
+Conference’17, Washington, DC, USA
+© 2026 Copyright held by the owner/author(s). Publication rights licensed to ACM.
+ACM ISBN 978-x-xxxx-xxxx-x/YYYY/MM
+https://doi.org/10.1145/nnnnnnn.nnnnnnn
+RepoEviAgent (Ours)
+GitHub Repository Mining
+LLM-assisted
+PR Filtering
+Repository
+Quality Scoring
+Selected repositories
++ PRs
+ISOLATED SANDBOX
+Repository
+Environment Builder
+Executable
+environment
+Environment record
+Deterministic
+Validation
+Pass
+Q&A Agent
+Problem · Answer · Rubrics
+PR context
+Judge Agent
+Rubric-based scoring
+Verified Instances
+Parallel Isolated Sandboxes
+Across repositories
+Manual Data Synthesis
+Repository
+Environment Setup
+Instance Construct
+$
+Expert Judge
+Figure 1: Comparison between manual data synthesis and
+RepoEviAgent (Ours). Our framework enables scalable and
+reliable SWE data synthesis through automated environment
+construction and multi-agent collaboration.
+Despite substantial progress in SWE benchmark construction
+and training data synthesis [9, 10], existing approaches still face
+significant challenges in data curation and executable environment
+construction. On the one hand, many pull requests (PRs) in real-
+world repositories involve superficial changes, such as documenta-
+tion updates or mechanical refactoring, that do not reflect mean-
+ingful software behavior changes. Directly converting such records
+into training or evaluation tasks may introduce low-value sam-
+ples with insufficient verification evidence. Meanwhile, existing
+data synthesis methods primarily focus on code generation and
+issue resolution, lacking systematic mechanisms for synthesizing
+repository-level Q&A tasks. On the other hand, executable envi-
+ronments are essential for ensuring SWE data quality [8, 16], yet
+existing frameworks remain largely limited to the Python ecosystem
+[10, 16, 23, 26]. Scaling environment construction across program-
+ming languages remains challenging, while insufficient validation
+may introduce workspace contamination and false-positive test
+results, compromising data reliability [20].
+To overcome these challenges, we propose a scalable SWE data
+construction framework for real-world open-source software repos-
+itories, integrating quality-aware data curation and multi-agent
+arXiv:2611.31873v1  [cs.AI]  24 Nov 2026
+
+
+Conference’17, July 2017, Washington, DC, USA
+Aoqi Hu and Yueao Xing
+task synthesis into a unified pipeline, as shown in Figure 1. First,
+we collect 8,477 highly starred open-source repositories across
+multiple programming languages and approximately 2.48 million
+pull request (PR) records from GitHub. We identify candidate data
+with meaningful software engineering value through LLM-based
+Issue-PR semantic alignment, structured complexity constraints,
+and a two-stage multidimensional quality assessment mechanism.
+For repository-level QA tasks, we design a sandbox-based Role-
+Specialized Multi-Agent Framework, where specialized agents han-
+dle environment construction and evidence-grounded QA synthe-
+sis.
+Existing codebase Q&A benchmarks [12, 13] primarily focus on
+static code understanding and long-context semantic retrieval [21],
+without evaluating agents’ ability to verify reasoning conclusions
+through program execution and dynamic debugging in real ex-
+ecution environments [5]. Data synthesis frameworks for code
+generation and issue resolution [9, 23] rely on fail-to-pass tests,
+which cannot be directly transferred to open-ended, repository-
+level Q&A scenarios. To address these limitations, we construct
+RepoEviQA, comprising 334 tasks across five programming lan-
+guages and eight SWE task categories, with rigorous rubric-based
+evaluation to systematically assess code agents’ understanding,
+analysis, and complex reasoning capabilities.
+Our main contributions are summarized as follows:
+• Quality-Aware SWE Data Curation. We propose a quality-
+aware data curation method to identify valuable SWE data
+from large-scale development records in GitHub repositories,
+supporting automated SWE task construction.
+• Scalable Multi-Agent Data Synthesis. We design a role-
+specialized multi-agent data framework that integrates auto-
+mated environment construction, deterministic validation and
+Q&A task generation into a unified pipeline.
+• High-Quality SWE Benchmark. We construct a multilingual
+SWE benchmark from high-quality synthesized Codebase-QnA
+tasks, covering diverse task categories, and systematically evalu-
+ate advanced language models using a unified mini-SWE-Agent
+framework.
+2
+Related Work
+Automated Data Construction. SWE-bench [10] constructs real-
+world code repair tasks from GitHub issues and pull requests, while
+R2E [8] transforms repositories into interactive execution envi-
+ronments. SWE-Gym [16] introduces executable training tasks
+with test-based verification, and R2E-Gym [9] scales task synthe-
+sis through automated test generation and back-translation. SWE-
+smith [23] further scales code repair data generation through au-
+tomated environment construction and code perturbation. More
+recently, MEnvAgent [6] extends automated environment con-
+struction to multiple programming languages through multi-agent
+planning, execution, and verification. While these studies advance
+scalable SWE data construction, they primarily focus on code re-
+pair and executable environments rather than evidence-grounded
+repository-level Q&A synthesis.
+SWE Q&A Benchmark. Code question-answering benchmarks
+have evolved from local code understanding to complex repository-
+level reasoning. Early studies focused on code semantics and re-
+trieval, including CodeQA [12] and CoSQA [7], while RepoQA [13]
+extended evaluation to function retrieval in large codebases. Re-
+cent benchmarks further emphasize complex software engineering
+reasoning. SWE-QA [17] introduces repository-level tasks derived
+from real GitHub issues, covering cross-file reasoning and multi-
+hop dependency analysis, while SWE-QA-Pro [1] incorporates ex-
+ecutable environments and difficulty calibration to assess agents’
+autonomous exploration and repository-level reasoning capabili-
+ties. However, most existing benchmarks still lack reliable runtime
+execution feedback and strict evaluation rubrics, making it diffi-
+cult to systematically assess code agents’ complex exploration and
+reasoning capabilities in software environments.
+3
+Scalable SWE Data Construction
+As illustrated in Figure 2, we present our data synthesis frame-
+work. The proposed framework builds upon Github repositories,
+integrating multidimensional quality-aware data curation with a
+collaborative multi-agent architecture. It enables automated exe-
+cutable environment construction and the synthesis of SWE Q&A
+tasks grounded in runtime analysis. Compared with traditional
+approaches that rely on static rule-based filtering or direct model-
+based data generation, our framework offers greater flexibility and
+scalability. In the following sections, we first introduce the strate-
+gies for selecting high-quality repositories and candidate data (Sec-
+tion 3.2), then describe the multi-agent data synthesis framework
+(Section 3.3), and finally explain how high-quality tasks are selected
+from the synthesized data to construct the RepoEviQA.
+3.1
+Framework Overview
+Problem Formulation. The collection of repositories is formu-
+lated as R = {𝑟1,𝑟2, . . . ,𝑟𝑚}. Our goal is to develop an automated
+SWE data synthesis framework F that generates a high-quality
+SWE dataset D = F (R) with well-defined task descriptions and
+verifiable evaluation criteria. Each SWE data instance is defined as:
+𝑑𝑖= (𝐼𝑖, 𝑝𝑖, U𝑖),
+(1)
+where 𝐼𝑖denotes the Docker image used to instantiate the task
+execution environment, 𝑝𝑖represents the problem statement, and
+U𝑖denotes the evaluation rubrics.
+Framework Architecture. Our SWE data construction framework
+consists of two core modules: Data Curation and Agentic Data
+Synthesis. Data Curation collects and filters open-source repos-
+itories to identify candidate data with high software engineering
+value. Agentic Data Synthesis employs a collaborative multi-agent
+architecture, where an environment builder agent constructs exe-
+cutable environments, and a Q&A synthesis agent explores code
+repositories to generate high-quality question-answering tasks and
+rigorous evaluation rubrics. An automated verification mechanism
+further ensures the quality of synthesized data. Finally, the synthe-
+sized instances are solved by strong code models, and the resulting
+solution trajectories are used to construct supervised fine-tuning
+(SFT) data.
+
+
+RepoEviAgent: Scalable Synthesis of Evidence-Grounded Repository-Level Question Answering Tasks
+Conference’17, July 2017, Washington, DC, USA
+3.2
+Repository Sourcing and Quality-Aware
+Candidate Mining
+Repository Collection. To ensure the authenticity and diversity
+of synthesized data, we construct a collection of candidate repos-
+itories from GitHub, covering different programming languages
+and software projects. We first collect 8,477 candidate repositories
+with over 1,000 GitHub stars and approximately 2.48 million pull
+request (PR) records, extracting key metadata including PR titles,
+descriptions, associated issues, code changes, and commit SHAs.
+To ensure data validity and version consistency, we retain only
+successfully merged PRs with merge dates from January 1, 2020, to
+before January 1, 2026. We further use the base commit SHA to fix
+the code baseline, ensuring that each candidate task is associated
+with a specific repository version.
+Issue-PR Alignment and Structural Filtering. A substantial
+proportion of PRs lack clear connections to their original issue
+reports. To address this limitation, we first use an LLM to identify
+associated issues from PR titles and descriptions, retrieving the
+corresponding problem background, requirements, and contextual
+information to establish links between issues and code changes. We
+then introduce structural constraints, restricting functional code
+changes to 50–1,000 lines and no more than 50 files, while requiring
+a non-empty test patch to ensure appropriate task complexity and
+test evidence. Additionally, we use an LLM to assess whether the
+gold patch introduces meaningful changes in software behavior and
+whether the test patch effectively verifies these changes, retaining
+tasks with practical engineering value while filtering out low-value
+changes such as documentation updates, dependency upgrades,
+CI/CD configuration changes, and mechanical refactoring.
+Multi-Dimensional Quality Assessment. Building on structural
+filtering, we further design a two-stage LLM-based quality assess-
+ment mechanism to evaluate candidate tasks at a fine-grained level.
+First, we use DeepSeek V4 Flash to assess the behavioral relevance
+of code changes and their relationship to test verification, retain-
+ing candidate tasks with meaningful behavioral changes and valid
+test evidence. We then employ GLM 5.3 to quantitatively evaluate
+tasks across five dimensions: task value, behavior clarity, test signal,
+scope complexity, and interface clarity. Based on these multidimen-
+sional scores, we adopt a tiered quality filtering strategy that divides
+candidate tasks into a set meeting basic quality requirements and a
+high-quality set passing stricter quality criteria.
+3.3
+Multi-Agent Codebase-QnA Synthesis
+Codebase Q&A. This task aims to evaluate agents’ in-depth un-
+derstanding of codebases across multiple dimensions before mak-
+ing code modifications. To complete these tasks, agents must au-
+tonomously explore repositories and analyze cross-module depen-
+dencies and function call relationships. When necessary, agents
+must also configure execution environments and run programs
+to verify their reasoning, rather than relying solely on static code
+reading or keyword-based retrieval. Each task is evaluated using
+fine-grained rubrics and is considered successfully completed only
+if all must-have criteria are satisfied. The success condition is for-
+mally defined as:
+Success(𝑑𝑖, ˆ𝑎𝑖) =
+Ö
+𝑢𝑗∈Umust
+𝑖
+I
+
+𝐽( ˆ𝑎𝑖,𝑢𝑗) = 1
+
+.
+(2)
+where 𝐽( ˆ𝑎𝑖,𝑢𝑗) denotes the evaluator’s judgment of whether the
+generated answer ˆ𝑎𝑖satisfies the evaluation criterion 𝑢𝑗.
+To enable large-scale automated synthesis of Codebase Q&A
+tasks, we develop a sandbox-based Role-Specialized Multi-Agent
+Framework that coordinates environment construction, validity
+verification, task generation, and quality assessment through a
+collaborative pipeline. The framework assigns different stages to
+specialized agents with clearly defined responsibilities and provides
+an isolated execution environment for each synthesized instance,
+enabling parallel task synthesis across repositories and scalable
+expansion.
+3.3.1
+Role-Specialized Multi-Agent Framework. The framework as-
+signs an independent sandbox environment to each synthesized
+instance to ensure isolation during the synthesis process. It consists
+of two specialized agents, the environment builder agent and the
+QnA synthesis agent, which enable automated task synthesis across
+repositories through clearly defined responsibilities and structured
+information exchange.
+Environment Builder Agent. The Environment Builder Agent is
+responsible for establishing executable environments for real-world
+repositories. By analyzing project configurations and dependency
+requirements, it autonomously sets up the execution environment
+and validates its functionality through test operations. The agent
+also produces a structured environment record that captures repos-
+itory structure, available test commands, and environment configu-
+rations for subsequent task synthesis.
+QnA Synthesis Agent. The QnA Synthesis Agent leverages the
+established execution environment and structured repository in-
+formation to autonomously explore code, analyze cross-module
+dependencies, and perform runtime verification when necessary.
+It generates Q&A tasks grounded in actual code implementations
+and execution evidence. Each task includes a problem statement, a
+reference answer, and structured evaluation rubrics. An LLM-as-
+a-Judge evaluator automatically scores the reference answers to
+support subsequent high-quality data selection.
+3.3.2
+Environment Construction and Validation. To accommodate
+differences in programming languages, toolchains, and dependen-
+cies across repositories, we adopt an environment construction
+strategy based on language-level base images. We prepare base
+images with the required toolchains for Python, Go, TypeScript,
+C and C++, avoiding the need to maintain separate base images
+for individual repositories. Combining language-level base images
+with task-level isolation improves the scalability and consistency
+of environment construction across repositories. This process is
+formally defined as:
+𝑆𝑖= 𝛿 𝐵ℓ(𝑟𝑖), P𝑖,𝑟𝑖
+ ,
+(3)
+where 𝐵ℓ(𝑟𝑖) denotes the base image corresponding to the program-
+ming language of repository 𝑟𝑖, P𝑖represents the sequence of con-
+figuration commands generated by the environment builder agent,
+
+
+Conference’17, July 2017, Washington, DC, USA
+Aoqi Hu and Yueao Xing
+Stage 1
+Repository Collection
+8,477 repositories
+≈2.48M Pull Requests
+Merged PRs · 2020–2025
+Pinned Base Commit SHA
+LLM-assisted Issue–PR Alignment
+Issue context
+PR changes
+50–1,000 changed lines
+≤50 files
+Structural
+Gate
+Excluded
+Pass
+Two-Level Quality Assessment
+Behavioral Screening
+DeepSeek v4 flash
+Behavior change
+Test validity
+Multi-Dimensional Scoring
+GLM 5.3
+Task Value
+Scope Complexity
+…
+Interface Clarity
+Qualified Candidates
+For diverse SWE tasks
+High-Quality Subset
+Quality
+Tiering
+ISOLATED SANDBOX · ONE PER INSTANCE
+× N
+Repositories
++
+Language-level
+base images
+Environment Builder Agent
+CI-guided build & test
+Output artifacts
+env_facts.json
+build_report.json
+Dockerfile
+Deterministic
+validation
+Pass to continue
+Full / Partial / Failed
+Environment readiness
+Q&A Agent
+Code + execution evidence
+Output artifacts
+problem_statement.txt
+rubrics.json
+meta.json
+answer.txt
+Judge Agent
+Rubric-based scoring
+Output artifacts
+reward.txt
+evaluation_results.json
+Logs & debug info
+test.log
+verifier.exit
+Verified
+Instances
+Stage 2
+1000+ GitHub stars
+Figure 2: Overview of our automated SWE data synthesis pipeline. Stage 1 performs quality-aware repository sourcing and
+candidate mining to identify high-quality SWE data. Stage 2 employs our RepoEviAgent framework to synthesize and validate
+repository-level Q&A tasks in isolated executable environments.
+𝛿denotes the environment state transition function, and 𝑆𝑖repre-
+sents the resulting repository execution environment.
+In practice, the environment builder agent operates within a
+Docker container initialized with the cloned repository. It first ex-
+plores the repository structure and analyzes its configuration files.
+Guided by CI configurations and project dependency specifications,
+the agent autonomously configures the execution environment
+and validates its availability through test operations. Based on
+the verification results, we classify environments into three lev-
+els: Full, indicating successful execution of real repository tests;
+Partial, indicating successful basic builds or module imports; and
+Failed, indicating an unusable environment. This classification
+guides subsequent task generation strategies according to the avail-
+able execution capabilities. To reduce the computational overhead
+of repeating the entire setup process from base images, the agent
+records the commands used to install necessary dependencies, en-
+abling reproducible image construction.
+To ensure the reliability of automatically constructed environ-
+ments, we introduce an independent deterministic environment
+validation mechanism. The validation module checks repository
+integrity, consistency between the current commit and the target
+version, and whether the setup process has modified any version-
+controlled files. For environments classified as Full, the module
+re-executes the repository tests reported as successful by the agent
+to confirm their validity. Only instances that meet the predefined
+environment readiness requirements and pass all validation checks
+proceed to the subsequent QnA task synthesis stage, ensuring that
+task generation is grounded in verified repository environments.
+3.3.3
+Evidence-Grounded QnA Synthesis and Verification. After en-
+vironment construction and validation, the QnA Synthesis Agent
+adaptively generates diverse codebase Q&A tasks based on the
+repository’s execution capabilities and structured information. We
+introduce a diversity control strategy based on task category rota-
+tion to cover multiple dimensions of software engineering capabili-
+ties, preventing the generation of repetitive questions or excessive
+concentration on specific task categories.
+During task synthesis, the QnA Synthesis Agent explores the
+implementation logic and runtime behavior of target subsystems
+through autonomous code search, file inspection, call dependency
+analysis, and runtime execution when necessary. Unlike simple
+
+
+RepoEviAgent: Scalable Synthesis of Evidence-Grounded Repository-Level Question Answering Tasks
+Conference’17, July 2017, Washington, DC, USA
+API & Library Integration
+60
+System Architecture & Design
+78
+Codebase Familiarization
+57
+Concurrency & async patterns
+8
+Data model & state management
+12
+Error handling & resilience
+13
+Root Cause Diagnosis
+44
+Security
+62
+(a) Task Distribution by Category
+C
+20
+C++
+43
+Go
+70
+Python
+107
+TypeScript
+94
+(b) Task Distribution by Language
+Figure 3: Task Distribution in RepoEviQA. Distribution of benchmark instances a cross programming languages and software
+engineering task categories.
+factual questions generated directly from code text, the synthe-
+sized questions must be grounded in specific repository contexts
+and verifiable code evidence, emphasizing cross-module reason-
+ing and understanding of runtime behavior. For tasks requiring
+dynamic analysis, the agent should execute existing tests or write
+and run verification code to gather execution evidence supporting
+the questions and reference answers. Based on the collected code
+and runtime evidence, the agent generates a problem statement, a
+reference answer, and structured evaluation rubrics that specify the
+key facts, implementation details, and reasoning evidence required
+in a correct response.
+To further ensure synthesis quality, we introduce an automated
+LLM-as-a-Judge verification mechanism that evaluates reference an-
+swers against their corresponding structured rubrics. By combining
+evidence-grounded task generation with fine-grained automated
+evaluation, the framework provides traceable quality assessment
+results for subsequent high-quality Q&A data selection and bench-
+mark construction.
+3.4
+Trajectory Distillation and SFT Data
+Construction
+Trajectory Distillation. To construct high-quality training data,
+we perform agent trajectory distillation using instances that have
+passed verifier validation. We employ GLM-5.3, a high-performing
+model for coding tasks, as the expert model and Claude Opus 4.6
+as the verifier. For each instance, we perform four independent
+rollouts with a sampling temperature of 0.95 and a maximum of 250
+interaction turns. A trajectory is considered valid only if it satisfies
+all must-have rubrics. These validated trajectories are then used to
+construct SFT data for improving student model performance.
+SFT Data Construct. To accommodate different student model
+context windows, we construct SFT datasets with context lengths
+of 128K and 256K tokens. We determine trajectory lengths using the
+student model’s tokenizer and chat template. For the 256K version,
+trajectories exceeding the context limit are discarded, while the
+remaining trajectories are preserved without modification. For the
+128K version, we apply trajectory splitting and LLM-based summa-
+rization to compress overlength trajectories while preserving their
+training value.
+4
+Benchmark Construction
+To overcome the limitations of existing benchmarks and compre-
+hensively assess the deep codebase understanding capabilities of
+state-of-the-art SWE agents, we introduce RepoEviQA, a rigor-
+ously curated benchmark constructed through a systematic quality
+assurance pipeline to ensure high-quality tasks and broad represen-
+tativeness.
+4.1
+Quality-Based Benchmark Selection and
+Filtering
+To construct a high-quality and representative codebase Q&A bench-
+mark, we design a multi-stage data filtering and quality control
+pipeline. We first collect 8,477 candidate open-source repositories
+with over 1000 GitHub stars and apply multi-stage quality filtering
+to obtain a high-quality repository collection. Based on these repos-
+itories, RepoEviAgent generates 28,467 Codebase-QnA instances,
+which are then evaluated by a Verifier Agent to filter out tasks
+that fail automated quality checks. Finally, we select 334 qualified
+tasks based on programming language coverage and task category
+diversity to construct RepoEviQA. All selected tasks undergo man-
+ual review to ensure the accuracy of reference answers and the
+reliability of evaluation rubrics, enabling systematic assessment of
+code agents’ codebase understanding and reasoning capabilities
+across diverse software engineering scenarios.
+4.2
+Benchmark Composition
+Language Diversity. RepoEviQA comprises 334 high-quality
+Q&A tasks from 168 real-world open-source repositories, spanning
+
+
+Conference’17, July 2017, Washington, DC, USA
+Aoqi Hu and Yueao Xing
+Table 1: Category-wise and overall pass rates (%) of different models on RepoEviQA.
+Model
+API &
+Library
+Integration
+System
+Architecture
+& Design
+Codebase
+Familiari-
+zation
+Concurrency
+& async
+patterns
+Data model
+& state
+management
+Error handling
+& resilience
+Root Cause
+Diagnosis
+Security
+Overall
+mini-SWE-Agent
+GLM5-3
+80.0
+73.1
+75.4
+62.5
+75.0
+61.5
+81.8
+79.0
+76.3
+DeepSeek-V4.1-Flash
+70.0
+56.4
+71.9
+12.5
+50.0
+38.5
+75.0
+61.3
+62.9
+Gemini-3.8-Flash
+33.3
+16.7
+28.1
+0.0
+16.7
+23.1
+27.3
+27.4
+24.9
+GLM-5.3-Flash
+61.7
+52.6
+64.9
+0.0
+33.3
+30.8
+50.0
+48.4
+52.4
+GPT-5.5
+70.0
+46.2
+50.9
+0.0
+33.3
+7.7
+52.3
+59.7
+51.5
+five programming languages: Python, TypeScript, Go, C++, and
+C. These tasks cover diverse software engineering scenarios, rang-
+ing from application development to system-level programming.
+Python, TypeScript, and Go account for the majority of tasks, while
+C/C++ tasks further broaden the benchmark’s coverage of different
+programming language ecosystems and implementation paradigms.
+Task Category Coverage. RepoEviQA covers eight categories
+of software engineering Q&A tasks, reflecting real-world scenar-
+ios such as analyzing system architectures, diagnosing runtime is-
+sues, and investigating security issues. These tasks evaluate agents’
+codebase understanding and reasoning capabilities across multiple
+dimensions, including cross-module dependency analysis, runtime
+behavior analysis, and system design. The detailed distribution of
+task categories is shown in Figure 3.
+4.3
+Evaluation Metrics
+We adopt a strict evaluation mechanism based on fine-grained
+rubrics to assess the quality of agent-generated answers. The rubrics
+consist of two categories: positive high-level items, which specify
+the correct factual statements and key reasoning evidence that an
+answer must include, and negative high-level items, which iden-
+tify incorrect statements that should not appear in an answer. For
+each generated answer, the Verifier evaluates it against predefined
+rubrics, and a task is considered successfully completed only if all
+must-have rubrics are satisfied. To ensure consistency and fairness
+across different models, we use Claude Opus 4.6 as the unified
+verification model for all evaluations.
+5
+Experiment
+In this section, we systematically evaluate five representative LLMs
+on RepoEviQA to assess their codebase understanding and reason-
+ing capabilities. Using a unified agent scaffold, we compare models’
+overall task completion performance and analyze their task-level
+performance. We further examine performance differences across
+software engineering task categories and programming languages.
+5.1
+Experiment Setup
+Agent Scaffolding. We adopt mini-SWE-agent [22], a lightweight
+open-source SWE agent framework, as the unified execution scaf-
+fold for all experiments. Through its streamlined agent architecture
+and command-line tool interface, the framework enables models to
+autonomously explore code repositories, execute shell commands,
+and analyze program execution results in isolated environments.
+We select mini-SWE-agent for its lightweight design, which uses
+just the bash command as a tool for the agent, as a minimal harness
+to evaluate some models under a common scaffold. It reduces the
+influence of differences in agent frameworks on evaluation results,
+thereby ensuring experimental reproducibility and fairness.
+Model Details. To comprehensively evaluate the performance of
+different frontier coding models on real-world repository under-
+standing and complex reasoning tasks, we select five representative
+advanced models: GPT-5.5 [15], DeepSeek-V4.1-Flash [2], Gemini-
+3.8-Flash [4], GLM-5.3-Flash [24], and GLM-5.3 [25]. These models
+span different model families and capability profiles, enabling a
+systematic comparison of software engineering capabilities, includ-
+ing repository exploration, cross-module reasoning, and runtime
+analysis.
+Evaluation Metrics. We evaluate agent-generated responses using
+the rubric-based evaluation protocol defined in Section 4.3. Each
+task contains a set of mandatory evaluation criteria, and a response
+is considered successful only if it satisfies all must-have rubrics.
+We use pass rate as the primary evaluation metric, defined as the
+proportion of successfully completed tasks among all evaluated
+tasks.
+5.2
+Experiment Results
+Table 1 presents the overall evaluation results of five models on
+RepoEviQA. The pass rates range from 24.85% to 76.35%, with
+a gap of 51.50 percentage points between the highest and lowest
+scores. GLM-5.3 achieves the highest overall pass rate of 76.35%,
+successfully completing 255 out of 334 evaluation instances, fol-
+lowed by DeepSeek-V4.1-Flash with a pass rate of 62.87% and 210
+completed tasks. GLM-5.3-Flash and GPT-5.5 achieve pass rates of
+52.40% and 51.50%, respectively, while Gemini-3.8-Flash achieves
+24.85%. Evaluated on the same set of tasks under identical repository
+exploration and tool interaction conditions, these models exhibit
+substantial differences in task completion performance. This clear
+performance separation indicates that RepoEviQA can effectively
+characterize the performance distribution of current coding agents
+on repository-level understanding tasks.
+Table 2 presents the performance of reference models and our
+fine-tuned models on SWE-Atlas-QnA [18]. Panel A reports the
+results of reference models evaluated on the full set of 124 tasks,
+while Panel B presents our fine-tuning results on a subset of 60
+tasks. Fine-tuning on our synthesized data yields substantial im-
+provements across both models. Specifically, Qwen3.5-27B achieves
+
+
+RepoEviAgent: Scalable Synthesis of Evidence-Grounded Repository-Level Question Answering Tasks
+Conference’17, July 2017, Washington, DC, USA
+Table 2: Performance of reference models and our fine-tuned models on SWE-Atlas-QnA.
+Panel A. Reference Models (124 Tasks)
+Panel B. Our Fine-tuned Models (60 Tasks)
+Model
+Resolved Rate (%)
+Model
+Resolved Rate (%)
+Avg. Score
+Avg. Length (chars)
+Opus 4.7
+36.02
+Qwen3.5-27B (Base)
+18.3
+0.666
+7,693
+GPT-5.4
+36.30
+Qwen3.5-27B (SFT)
+53.3 (+35.0)
+0.928
+15,763
+GLM-5
+20.50
+Qwen3.6-35B-A3B (Base)
+20.0
+0.690
+8,955
+Kimi K2.5
+13.10
+Qwen3.6-35B-A3B (SFT)
+38.3 (+18.3)
+0.845
+18,457
+C
+C++
+Go
+Python
+TypeScript
+Language
+0
+20
+40
+60
+80
+100
+Pass Rate (%)
+60.0%
+86.0%
+70.0%
+70.1%
+87.2%
+60.0%
+58.1%
+54.3%
+65.4%
+69.1%
+10.0%
+18.6%
+22.9%
+32.7%
+23.4%
+35.0%
+27.9%
+47.1%
+56.1%
+67.0%
+50.0%
+41.9%
+51.4%
+52.3%
+55.3%
+GLM-5.3
+DeepSeek-V4.1-Flash
+Gemini 3.8 Flash
+GLM-5.3-Flash
+GPT-5.5
+Figure 4: Pass rates of five models across five programming languages in RepoEviQA.
+a resolved rate of 53.3%, improving by 35.0 percentage points over
+its base model, while Qwen3.6-35B-A3B improves from 20.0% to
+38.3%, a gain of 18.3 percentage points. Both models also exhibit
+improvements in average scores, indicating enhanced response qual-
+ity. These results demonstrate the effectiveness of our synthesized
+training data in improving repository-level question-answering
+capabilities across different model architectures.
+6
+Further Analysis
+6.1
+Performance Across Task Categories
+Repository-level code understanding involves multiple levels of
+software engineering capabilities, ranging from understanding local
+APIs and code behavior to cross-module architectural analysis, root
+cause diagnosis, and reasoning about complex execution logic. To
+further analyze differences in model capabilities across specific
+software engineering scenarios, we report the pass rates of five
+models across eight task categories in RepoEviQA, as shown in
+Figure 5.
+Overall Performance Across Categories. Model performance
+varies considerably across task categories. API & Library Integra-
+tion is among the categories with higher overall pass rates, achiev-
+ing an average pass rate of 63.0% across the five models. Codebase
+Familiarization, Root Cause Diagnosis, and Security achieve aver-
+age pass rates of 58.2%, 57.3%, and 55.2%, respectively. In contrast,
+the average pass rates for System Architecture & Design and Data
+Model & State Management decrease to 49.0% and 41.7%, respec-
+tively, while those for Error Handling & Resilience and Concurrency
+& Async Patterns further decline to 32.3% and 15.0%. These results
+indicate that different software engineering tasks pose varying lev-
+els of challenges to current coding agents, whose task completion
+capabilities are not consistent across different scenarios.
+Local Code Understanding vs. System-level Reasoning. In
+terms of local code understanding, several models perform rela-
+tively well on API & Library Integration and Codebase Familiariza-
+tion tasks. For example, GLM-5.3 and DeepSeek-V4.1-Flash achieve
+pass rates of 75.4% and 71.9% on Codebase Familiarization, respec-
+tively. On API & Library Integration, GLM-5.3 achieves 80.0%, while
+DeepSeek-V4.1-Flash and GPT-5.5 both reach 70.0%. However, when
+moving to System Architecture & Design tasks, the pass rates of all
+five models decrease by 6.9 to 23.8 percentage points. Specifically,
+GPT-5.5 drops from 70.0% to 46.2%, while DeepSeek-V4.1-Flash de-
+clines from 70.0% to 56.4%. Unlike API-related tasks that focus on
+analyzing specific code entities, system architecture tasks typically
+require integrating implementation details distributed across dif-
+ferent modules and establishing an understanding of component
+
+
+Conference’17, July 2017, Washington, DC, USA
+Aoqi Hu and Yueao Xing
+0%
+20%
+40%
+60%
+80%
+90%
+API & Library
+Integration
+System Architecture
+& Design
+Codebase
+Familiarization
+Concurrency
+& async patterns
+Data model &
+state management
+Error handling
+& resilience
+Root Cause
+Diagnosis
+Security
+GLM-5.3
+DeepSeek-V4.1-Flash
+Gemini 3.8 Flash
+GLM-5.3-Flash
+GPT-5.5
+Figure 5: Pass rates of five models across eight software engi-
+neering task categories in RepoEviQA.
+dependencies and overall system design. This consistent perfor-
+mance decline indicates that cross-module information integration
+and system-level reasoning remain important challenges for coding
+agents.
+Diagnostic Reasoning and Security Analysis. Root cause diag-
+nosis and security analysis further reveal differences in model capa-
+bilities for complex software engineering reasoning. In Root Cause
+Diagnosis, GLM-5.3 (81.8%) and DeepSeek-V4.1-Flash (75.0%) sub-
+stantially outperform GPT-5.5 (52.3%) and GLM-5.3-Flash (50.0%).
+A similar performance gap emerges in Security, where GLM-5.3
+leads with a pass rate of 79.0%, compared with 61.3% for DeepSeek-
+V4.1-Flash, 59.7% for GPT-5.5, and only 27.4% for Gemini-3.8-Flash.
+These tasks require models not only to identify relevant code be-
+havior but also to form evidence-based analytical conclusions by
+considering control flow, module interactions, and potential secu-
+rity risks. The substantial performance differences across models in
+these two categories indicate that identifying code-level facts does
+not necessarily imply the ability to perform further engineering
+reasoning and problem analysis.
+Complex Execution Semantics and Robustness. Models exhibit
+more pronounced capability limitations on tasks involving complex
+program behavior. In Data Model & State Management, GLM-5.3
+achieves a pass rate of 75.0%, while GPT-5.5 and GLM-5.3-Flash
+both achieve 33.3%. In Error Handling & Resilience, GLM-5.3 suc-
+cessfully completes eight tasks, whereas GPT-5.5 completes only
+one. In Concurrency & Async Patterns, GLM-5.3 successfully com-
+pletes five tasks, DeepSeek-V4.1-Flash completes only one, and the
+remaining three models fail to complete any tasks. These results
+suggest that tasks involving state transitions, exception handling,
+1200
+1400
+1600
+1800
+2000
+2200
+2400
+2600
+2800
+Answer Length (words)
+20
+30
+40
+50
+60
+70
+80
+Resolve Rate (%)
+GLM-5.3
+DeepSeek-V4.1-Flash
+Gemini 3.8 Flash
+GLM-5.3-Flash
+GPT-5.5
+Figure 6: Average final-answer length versus overall pass rate
+for five models on RepoEviQA. Each point represents one
+model.
+and asynchronous execution logic may pose substantial challenges
+to current models.
+Cross-model Capability Profiles. Category-level results reveal
+distinct software engineering capability profiles across models.
+GLM-5.3 achieves the highest pass rate in all eight categories, ex-
+ceeding 60% in each. Meanwhile, models with similar overall perfor-
+mance may exhibit different strengths. Despite comparable overall
+pass rates of 52.4% and 51.5%, GLM-5.3-Flash outperforms GPT-
+5.5 by 14.0 percentage points on Codebase Familiarization and 6.4
+points on System Architecture & Design. Conversely, GPT-5.5 leads
+by 8.3 and 11.3 percentage points on API & Library Integration and
+Security, respectively. These findings demonstrate that RepoEviQA
+can reveal differences in software engineering capabilities that are
+not captured by overall pass rates, providing a more fine-grained
+assessment of coding agents across diverse repository-level tasks.
+6.2
+Performance Across Programming
+Languages
+Real-world software repositories written in different programming
+languages exhibit distinct characteristics in API design, dependency
+management, and execution mechanisms. To examine repository-
+level understanding capabilities across heterogeneous software
+ecosystems, we further compare the performance of five models on
+tasks involving Python, TypeScript, Go, C++, and C. The distribu-
+tion of RepoEviQA tasks across these programming languages is
+shown in Figure 4.
+Overall Performance Across Languages. Model performance
+varies considerably across programming languages. The average
+pass rates of the five models reach 60.4% on TypeScript and 55.3%
+on Python, compared with 49.1%, 46.5%, and 43.0% on Go, C++, and
+C, respectively. GLM-5.3 performs particularly well on TypeScript
+and C++, achieving pass rates of 87.2% and 86.0%, approximately
+16–17 percentage points higher than its performance on Python
+and Go. GPT-5.5 exhibits a different performance profile, with pass
+
+
+RepoEviAgent: Scalable Synthesis of Evidence-Grounded Repository-Level Question Answering Tasks
+Conference’17, July 2017, Washington, DC, USA
+rates ranging from 50.0% to 55.3% across TypeScript, Python, Go,
+and C, but declining to 41.9% on C++. These results indicate that
+performance patterns vary across programming languages, reveal-
+ing language-specific characteristics in models’ repository-level
+understanding capabilities.
+Performance Differences Across Models. Performance across
+programming languages further reveals differences in model capa-
+bilities. DeepSeek-V4.1-Flash performs relatively well on TypeScript
+and Python, achieving pass rates of 69.1% and 65.4%, with its Type-
+Script performance exceeding that on Go by 14.8 percentage points.
+GLM-5.3-Flash also achieves a relatively high pass rate of 67.0% on
+TypeScript, trailing DeepSeek-V4.1-Flash by only 2.1 percentage
+points. However, the gap widens to 9.3 percentage points on Python.
+In contrast, Gemini-3.8-Flash records pass rates below 33% across
+all five languages. Its highest pass rate is 32.7% on Python, while
+performance on C and C++ drops to 10.0% and 18.6%. These findings
+suggest that models differ not only in their overall task completion
+capabilities but also in how their strengths and limitations vary
+across programming languages.
+Performance on System-level Languages. C and C++ tasks
+provide an additional evaluation dimension for system-level soft-
+ware engineering scenarios. Repositories written in these languages
+involve low-level interfaces, resource management, and language-
+specific implementation mechanisms, requiring models to under-
+stand code behavior in the context of concrete program structures.
+On C++ tasks, GLM-5.3 outperforms GPT-5.5 by 44.1 percentage
+points, whereas the gap narrows to 10.0 percentage points on C.
+Meanwhile, DeepSeek-V4.1-Flash achieves comparable pass rates
+on C and C++, at 60.0% and 58.1%. GLM-5.3-Flash records 35.0%
+on C and 27.9% on C++, trailing DeepSeek-V4.1-Flash by 30.2 per-
+centage points on the latter. These results demonstrate that even
+among tasks involving system-level programming languages, mod-
+els can exhibit distinct performance patterns, further highlighting
+the value of language-level evaluation for analyzing repository
+understanding capabilities.
+Overall, task categories and programming languages provide
+two complementary evaluation dimensions. Category-level results
+capture differences in model capabilities across specific software
+engineering tasks, while language-level results characterize how
+these capabilities manifest across different software ecosystems.
+Combining these two dimensions allows RepoEviQA to character-
+ize the repository-level understanding capabilities of coding agents
+from multiple perspectives, providing richer insights into model
+performance than a single overall pass rate.
+6.3
+Answer Length and Task Performance
+To further investigate the relationship between model response
+behavior and task completion, we calculate the average word count
+of each model’s final answers and compare it with the overall pass
+rate, as shown in Figure 6.
+The average answer lengths of the five models range from 1,260
+to 2,553 words, but answer length and task pass rate do not exhibit
+a consistent trend. GLM-5.3 achieves the highest pass rate of 76.35%
+with an average answer length of approximately 1,472 words, gen-
+erating about 920 fewer words than DeepSeek-V4.1-Flash while
+outperforming it by 13.48 percentage points. A similar difference is
+observed between GLM-5.3 and GLM-5.3-Flash: the latter produces
+answers approximately 1.73 times as long as those of the former, yet
+its pass rate is 23.95 percentage points lower. Meanwhile, GPT-5.5
+generates an average of approximately 1,775 words per answer,
+with a pass rate of 51.50%. Gemini-3.8-Flash produces the most
+concise answers, averaging only 1,260 words, but also records the
+lowest pass rate of 24.85%.
+Across the five models, task pass rates do not consistently in-
+crease with average answer length. This observation aligns with the
+evaluation approach adopted in RepoEviQA. For repository-level
+code Q&A, answer quality primarily depends on whether a model
+can accurately understand relevant implementations, identify the
+key facts required to address a question, and provide complete,
+code-grounded analytical conclusions. Rubric-based evaluation as-
+sesses factual correctness and reasoning completeness by checking
+each mandatory evaluation criterion. Answer length analysis com-
+plements this observation from the perspective of model output
+behavior, revealing differences in how coding agents organize their
+answers and perform on tasks.
+7
+Conclusion
+In this paper, we presented RepoEviAgent,a scalable framework
+for automated SWE data synthesis from real-world software repos-
+itories. Our framework addresses key challenges in SWE data con-
+struction through quality-aware data curation and a role-specialized
+multi-agent architecture. By integrating automated environment
+construction, execution validation, and evidence-grounded task syn-
+thesis, the framework enables the generation of high-quality SWE
+data across multiple programming languages. We further leveraged
+this framework to construct RepoEviQA, a repository-level Q&A
+benchmark comprising 334 tasks with rigorous rubric-based eval-
+uation. Experiments on five frontier coding models demonstrate
+the benchmark’s ability to reveal performance differences across
+diverse software engineering scenarios. Overall, our work provides
+a systematic approach to scalable and reliable SWE data synthesis,
+supporting future research on the training and evaluation of coding
+agents.
+References
+[1] Songcheng Cai, Zhiheng Lyu, Yuansheng Ni, Xiangchao Chen, Baichuan Zhou,
+Shenzhe Zhu, Yi Lu, Haozhe Wang, Chi Ruan, Benjamin Schneider, Weixu Zhang,
+Xiang Li, Andy Zheng, Yuyu Zhang, Ping Nie, and Wenhu Chen. 2026. SWE-QA-
+Pro: A Representative Benchmark and Scalable Training Recipe for Repository-
+Level Code Understanding. In Findings of the Association for Computational
+Linguistics: ACL 2026. Association for Computational Linguistics, 16958–16999.
+doi:10.18653/v1/2026.findings-acl.837
+[2] DeepSeek. 2026. Introducing DeepSeek-V4.1-Flash: Smarter, Faster, More Efficient.
+Official model announcement. https://www.deepseek.com/en/news/deepseek-
+v4-1-flash/
+[3] Yangruibo Ding, Zijian Wang, Wasi Uddin Ahmad, Hantian Ding, Ming Tan,
+Nihal Jain, Murali Krishna Ramanathan, Ramesh Nallapati, Parminder Bhatia,
+Dan Roth, and Bing Xiang. 2023. CrossCodeEval: A Diverse and Multilingual
+Benchmark for Cross-File Code Completion. In Advances in Neural Information
+Processing Systems, Vol. 36. doi:10.52202/075280-2023
+[4] Google DeepMind. 2026. Gemini 3.8 Flash: Model Card. Model card.
+https:
+//deepmind.google/models/model-cards/gemini-3-8-flash/
+[5] Alex Gu, Baptiste Roziere, Hugh James Leather, Armando Solar-Lezama, Gabriel
+Synnaeve, and Sida Wang. 2024. CRUXEval: A Benchmark for Code Reasoning,
+Understanding and Execution. In Proceedings of the 41st International Conference
+on Machine Learning (Proceedings of Machine Learning Research, Vol. 235). PMLR,
+16568–16621. https://proceedings.mlr.press/v235/gu24c.html
+[6] Chuanzhe Guo, Jingjing Wu, Sijun He, Yang Chen, Zhaoqi Kuang, Shilong Fan,
+Bingjin Chen, Siqi Bao, Jing Liu, Hua Wu, Qingfu Zhu, Wanxiang Che, and
+
+
+Conference’17, July 2017, Washington, DC, USA
+Aoqi Hu and Yueao Xing
+Haifeng Wang. 2026. MEnvAgent: Scalable Polyglot Environment Construction
+for Verifiable Software Engineering. In Proceedings of the 43rd International Con-
+ference on Machine Learning (Proceedings of Machine Learning Research, Vol. 306).
+PMLR, 38471–38495. https://proceedings.mlr.press/v306/guo26aa.html
+[7] Junjie Huang, Duyu Tang, Linjun Shou, Ming Gong, Ke Xu, Daxin Jiang, Ming
+Zhou, and Nan Duan. 2021. CoSQA: 20,000+ Web Queries for Code Search and
+Question Answering. In Proceedings of the 59th Annual Meeting of the Association
+for Computational Linguistics and the 11th International Joint Conference on Natu-
+ral Language Processing (Volume 1: Long Papers). Association for Computational
+Linguistics, 5690–5700. doi:10.18653/v1/2021.acl-long.442
+[8] Naman Jain, Manish Shetty, Tianjun Zhang, King Han, Koushik Sen, and Ion
+Stoica. 2024. R2E: Turning any GitHub Repository into a Programming Agent
+Environment. In Proceedings of the 41st International Conference on Machine
+Learning (Proceedings of Machine Learning Research, Vol. 235). PMLR, 21196–
+21224. https://proceedings.mlr.press/v235/jain24c.html
+[9] Naman Jain, Jaskirat Singh, Manish Shetty, Tianjun Zhang, Liang Zheng, Koushik
+Sen, and Ion Stoica. 2025.
+R2E-Gym: Procedural Environment Generation
+and Hybrid Verifiers for Scaling Open-Weights SWE Agents. In Conference on
+Language Modeling. https://proceedings.colm.cc/paper_files/paper/2025/hash/
+4310ae054ce265e56d8ea897971149b5-Abstract-Conference.html
+[10] Carlos E. Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir
+Press, and Karthik R. Narasimhan. 2024. SWE-bench: Can Language Models
+Resolve Real-World GitHub Issues?. In The Twelfth International Conference on
+Learning Representations. https://openreview.net/forum?id=VTF8yNQM66
+[11] Jia Li, Ge Li, Yunfei Zhao, Yongmin Li, Huanyu Liu, Hao Zhu, Lecheng Wang,
+Kaibo Liu, Zheng Fang, Lanshen Wang, Jiazheng Ding, Xuanming Zhang, Yuqi
+Zhu, Yihong Dong, Zhi Jin, Binhua Li, Fei Huang, Yongbin Li, Bin Gu, and
+Mengfei Yang. 2024. DevEval: A Manually-Annotated Code Generation Bench-
+mark Aligned with Real-World Code Repositories. In Findings of the Association
+for Computational Linguistics: ACL 2024. Association for Computational Linguis-
+tics, Bangkok, Thailand, 3603–3614. doi:10.18653/v1/2024.findings-acl.214
+[12] Chenxiao Liu and Xiaojun Wan. 2021. CodeQA: A Question Answering Dataset
+for Source Code Comprehension. In Findings of the Association for Computational
+Linguistics: EMNLP 2021. Association for Computational Linguistics, 2618–2632.
+doi:10.18653/v1/2021.findings-emnlp.223
+[13] Jiawei Liu, Jia Le Tian, Vijay Daita, Yuxiang Wei, Yifeng Ding, Yuhan Katherine
+Wang, Jun Yang, and Lingming Zhang. 2024. RepoQA: Evaluating Long Context
+Code Understanding. In First Workshop on Long-Context Foundation Models at
+ICML 2024. arXiv:2406.06025 https://openreview.net/forum?id=hK9YSrFuGf
+[14] Tianyang Liu, Canwen Xu, and Julian McAuley. 2024.
+RepoBench: Bench-
+marking Repository-Level Code Auto-Completion Systems. In The Twelfth
+International Conference on Learning Representations. https://proceedings.iclr.
+cc/paper_files/paper/2024/hash/d191ba4c8923ed8fd8935b7c98658b5f-Abstract-
+Conference.html
+[15] OpenAI. 2026. Introducing GPT-5.5. Official product announcement.
+https:
+//openai.com/index/introducing-gpt-5-5/
+[16] Jiayi Pan, Xingyao Wang, Graham Neubig, Navdeep Jaitly, Heng Ji, Alane Suhr,
+and Yizhe Zhang. 2025. Training Software Engineering Agents and Verifiers
+with SWE-Gym. In Proceedings of the 42nd International Conference on Machine
+Learning (Proceedings of Machine Learning Research, Vol. 267). PMLR, 47717–47737.
+https://proceedings.mlr.press/v267/pan25g.html
+[17] Weihan Peng, Yuling Shi, Yuhang Wang, Xinyun Zhang, Beijun Shen, and Xi-
+aodong Gu. 2026. SWE-QA: Can Language Models Answer Repository-Level
+Code Questions?. In Findings of the Association for Computational Linguistics:
+ACL 2026. Association for Computational Linguistics, 8230–8245. doi:10.18653/
+v1/2026.findings-acl.402
+[18] Mohit Raghavendra, Soham Dan, Miguel Romero Calvo, Yannis Yiming He,
+Johannes Baptist Mols, Gautam Anand, Cole McCollum, Edgar Arakelyan, Vijay
+Bharadwaj, Andrew Park, et al. 2026. SWE Atlas: Benchmarking Coding Agents
+Beyond Issue Resolution. arXiv preprint arXiv:2605.08366 (2026).
+[19] Xingyao Wang, Boxuan Li, Yufan Song, Frank F. Xu, Xiangru Tang, Mingchen
+Zhuge, Jiayi Pan, Yueqi Song, Bowen Li, Jaskirat Singh, Hoang Tran, Fuqiang
+Li, Ren Ma, Mingzhang Zheng, Bill Qian, Daniel Shao, Niklas Muennighoff,
+Yizhe Zhang, Binyuan Hui, Junyang Lin, Robert Brennan, Hao Peng, Heng Ji,
+and Graham Neubig. 2025. OpenHands: An Open Platform for AI Software
+Developers as Generalist Agents. In The Thirteenth International Conference on
+Learning Representations.
+https://proceedings.iclr.cc/paper_files/paper/2025/
+hash/a4b6ad6b48850c0c331d1259fc66a69c-Abstract-Conference.html
+[20] You Wang, Michael Pradel, and Zhongxin Liu. 2026. Are Solved Issues in SWE-
+bench Really Solved Correctly? An Empirical Study. In 2026 IEEE/ACM 48th
+International Conference on Software Engineering (ICSE ’26). ACM, 169–181. doi:10.
+1145/3744916.3764576
+[21] Di Wu, Wasi Uddin Ahmad, Dejiao Zhang, Murali Krishna Ramanathan, and
+Xiaofei Ma. 2024. Repoformer: Selective Retrieval for Repository-Level Code
+Completion. In Proceedings of the 41st International Conference on Machine Learn-
+ing (Proceedings of Machine Learning Research, Vol. 235). PMLR, 53270–53290.
+https://proceedings.mlr.press/v235/wu24a.html
+[22] John Yang, Carlos E. Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao,
+Karthik R. Narasimhan, and Ofir Press. 2024. SWE-agent: Agent-Computer
+Interfaces Enable Automated Software Engineering. In Advances in Neural Infor-
+mation Processing Systems, Vol. 37. doi:10.52202/079017-1601
+[23] John Yang, Kilian Lieret, Carlos E. Jimenez, Alexander Wettig, Kabir Khandpur,
+Yanzhe Zhang, Binyuan Hui, Ofir Press, Ludwig Schmidt, and Diyi Yang. 2025.
+SWE-smith: Scaling Data for Software Engineering Agents. In Advances in Neural
+Information Processing Systems, Vol. 38. Datasets and Benchmarks Track. doi:10.
+52202/085713-3239
+[24] Z.ai. 2026. GLM-5.3-Flash: Frontier Intelligence, Flash Cost. Official research
+announcement. https://z.ai/blog/glm-5.3-flash
+[25] Z.ai. 2026. GLM-5.3: Frontier Coding with Emergent Cyber Capabilities. Official
+research announcement. https://z.ai/blog/glm-5.3
+[26] Daoguang Zan, Zhirong Huang, Wei Liu, Hanwu Chen, Shulin Xin, Linhao
+Zhang, Qi Liu, Aoyan Li, Lu Chen, Xiaojian Zhong, Siyao Liu, Yongsheng Xiao,
+Liangqiang Chen, Yuyu Zhang, Jing Su, Tianyu Liu, Rui Long, Ming Ding, and
+Liang Xiang. 2025. Multi-SWE-bench: A Multilingual Benchmark for Issue
+Resolving. In Advances in Neural Information Processing Systems, Vol. 38. 70112–
+70144. doi:10.52202/085713-2111
+[27] Fengji Zhang, Bei Chen, Yue Zhang, Jacky Keung, Jin Liu, Daoguang Zan, Yi Mao,
+Jian-Guang Lou, and Weizhu Chen. 2023. RepoCoder: Repository-Level Code
+Completion Through Iterative Retrieval and Generation. In Proceedings of the 2023
+Conference on Empirical Methods in Natural Language Processing. Association for
+Computational Linguistics, Singapore, 2471–2484. doi:10.18653/v1/2023.emnlp-
+main.151
+[28] Yuntong Zhang, Haifeng Ruan, Zhiyu Fan, and Abhik Roychoudhury. 2024. Au-
+toCodeRover: Autonomous Program Improvement. In Proceedings of the 33rd
+ACM SIGSOFT International Symposium on Software Testing and Analysis. ACM,
+1592–1604. doi:10.1145/3650212.3680384
