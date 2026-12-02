@@ -1,0 +1,1917 @@
+Diversity over Scale: Recursive Self-Improvement
+with Ensembles of Small Open-Weight Models
+Navapat Nananukul 1 Mayank Kejriwal 1
+Information Sciences Institute, University of Southern California
+Abstract
+The advancement of large language models
+(LLMs) has significantly enhanced the capabil-
+ities of agents across various tasks. Recursive
+self-improvement (RSI) loops, in which a lan-
+guage model repeatedly rewrites a program and
+builds on its previous version, now perform well
+in machine-learning tasks, but they rely on fron-
+tier models and hundreds of calls per run. Small
+open-weight models are far cheaper, yet when
+used alone, their programs often crash and their
+improvements stall. We propose DiVE (diverse
+models evolve), an ensemble method for RSI that
+aims to improve creativity and diversity of gener-
+ated solutions. DiVE uses three components: a
+shared memory, a failure log, and best-idea-wins
+rounds. This allows models to write candidate so-
+lutions from the same context and retain the best
+idea at each iteration. On 22 MLE-bench Lite
+competitions, an ensemble of five 8–12B open-
+weight models has 25.4% less test error than its av-
+erage member and 16.7% less than Llama 3.3 70B,
+and comes within 7.1% of Qwen 3.5 122B-A10B
+at 75% of its cost. Diversity among small models
+can thus stand in for part of the scale that RSI
+relies on.
+1. Introduction
+An autoresearch loop is a sequence of experiments linked
+by parent–child relations: a model picks a program from
+an earlier iteration, proposes a change, and an evaluator
+scores the result (Romera-Paredes et al., 2024; Novikov
+et al., 2025; Sharma; Lange et al., 2026). When the model
+also rewrites the notes that steer its next proposals, the loop
+improves both what it produces and how it produces it. We
+call this recursive self-improvement (RSI), in the inference-
+time sense of recent self-improving agents (Zelikman et al.,
+2023; Fernando et al., 2023; Zhang et al., 2026): no weights
+change (Section 2). On MLE-bench (Chan et al., 2025),
+the best such agents now medal in up to 80% of the Lite
+$0.10
+$0.25
+$0.50
+$1
+Money spent so far per competition (log scale)
+0
+10
+20
+30
+40
+Improvement on the test set (%)
+Figure 1. DiVE matches the best small model at 63% of its cost
+and ends 25% above the average of five individual runs. Mean
+improvement over the shared start on the test set against money
+spent, over 22 MLE-bench Lite competitions; costs include the
+zero-shot rounds that chose the start.
+competitions, with frontier models run for 12–24 hours per
+attempt (Chan et al., 2025).
+Scale alone does not keep these runs moving. Every iteration
+starts from the current best program, so a single model tends
+to refine the idea it already has, and after the early gains
+the best score stops rising. In our runs, a single model goes
+at least 20 rounds without a new best for 80–99% of its
+rounds (Section 3.3), and each attempt in one direction adds
+context that pulls the next attempt the same way. Existing
+methods try to solve this by drawing more diversity from one
+model, through verbalized sampling (Zhang et al., 2025) or
+through resets that discard the conversation (Cai et al., 2026;
+Tan et al., 2026). All of them sample more widely from
+one model’s distribution, which post-training has already
+narrowed (Zhang et al., 2025; Jiang et al., 2025a).
+Several models are not new to this search, but existing sys-
+tems, including OpenEvolve, the standard open-source RSI
+loop (Figure 2a), use them to trade cost against quality: they
+choose one model per proposal before it writes (Novikov
+et al., 2025; Sharma; Assumpção et al., 2025; Lange et al.,
+2026). A weak model’s turn is thus spent whether or not its
+program runs. Whether several small models can stand in
+1
+arXiv:2611.28420v1  [cs.AI]  20 Nov 2026
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+for one large model has not been tested.
+In this work, we use several models for diversity. Mod-
+els from different providers (Alibaba, Mistral AI, IBM,
+Google, Meta), trained on different data, bring different
+priors, coding habits and failure modes. Alone, each is a
+poor researcher: only 8–70% of their programs run, and the
+best of them changes from competition to competition. We
+propose DiVE (diverse models evolve), which turns them
+into one researcher with three components (Figure 2b): a
+shared memory, the best program so far with its author’s
+notes, on which every model builds; a failure log, every
+model’s recent crashes with their errors, shown in every
+prompt; and best-idea-wins rounds, in which every model
+writes a candidate from the same context. Then an evaluator
+scores all candidates and selects the best program as the
+winner.
+Choosing after writing changes what a weak model costs. A
+model whose programs rarely run costs one cheap call per
+round instead of a share of the run, one model’s crash warns
+all of them, and the five calls of a round cost less than one
+call to a 122B model. Small open-weight models also matter
+beyond price: frozen weights keep runs reproducible after
+an API is retired, they can be self-hosted for private data,
+and they fit on one consumer GPU (Belcak et al., 2025).
+We ask whether such an ensemble matches a large model,
+and whether the gain is the ensemble’s or only its best
+member’s. Every competition gets eight runs that share the
+start program, prompt, memory, failure log, evaluator and
+budget: the ensemble, each of its five members alone, and
+the two larger models, Llama 3.3 70B and Qwen 3.5 122B-
+A10B.
+Contributions.
+• A new ensemble method for RSI. We propose DiVE,
+in which several models improve one program through a
+shared memory, a failure log and best-idea-wins rounds.
+• Empirical results show that an DiVE ensemble
+of small models can beat larger models at lower
+costs. Five 8–12B open-weight models in DiVE beat
+Llama 3.3 70B in 19 of 22 MLE-bench Lite competitions
+and come within 7.1% of Qwen 3.5 122B-A10B at 75%
+of its cost.
+• DiVE ensemble reduces the number of crashes of
+small models. DiVE removes 38.1% of the start’s test
+error, against 32.3% for the best member picked in hind-
+sight; every member contributes 12–31% of the improve-
+ment, and 59% of improvements build on another mem-
+ber’s program.
+2. Problem formulation
+Program search.
+The input is a task τ: a problem descrip-
+tion, its data and a score f. For a program p, f(p) runs p on
+a practice split of the data and returns its score, or −∞if p
+fails, that is, crashes or breaks a resource limit. A language
+model writes programs from a context: the task τ, a parent
+program, and the strategy notes written with that parent, at
+most 150 words on what to try, what to avoid and how to
+search. Each reply is a new program with rewritten notes.
+The model’s weights stay fixed, so the search runs over
+its context: starting from a program p1, each of T rounds
+scores the new program and keeps it, with its notes, as the
+next parent only if it beats the current one. Better programs
+and notes thus shape every later context, and the search
+improves how it searches along with what it finds; this is
+the RSI we study. After T rounds, the search returns its best
+program, which is graded once on a test set it never sees.
+The DiVE round.
+DiVE runs K language models
+M1, . . . , MK (K = 1 for a single model) that share two ob-
+jects. The shared memory pt, the best program before round
+t with its notes, is the parent of every candidate in round
+t. The failure log Ft holds the L newest failed candidates,
+each with its idea and error; F1 is empty. In round t, every
+model Mk writes a candidate ck
+t from one prompt holding
+the task, pt and Ft; the best-scoring candidate replaces pt if
+it scores higher:
+ck
+t ∼Mk(· | pt, Ft),
+sk
+t = f(ck
+t ),
+(1)
+k⋆
+t = arg maxk sk
+t ,
+(2)
+pt+1 =
+(
+ck⋆
+t
+t
+if sk⋆
+t
+t
+> f(pt),
+pt
+otherwise,
+(3)
+Ft+1 = the L newest of Ft ∪{ck
+t : sk
+t = −∞}.
+(4)
+3. Method: DiVE
+DiVE adds three components to the RSI loop (Figure 2b,
+Algorithm 1). Each answers one way small models fail:
+most of their programs crash (Section 3.1), a crash teaches
+only the model that wrote it (Section 3.2), and a single
+model stalls (Section 3.3). Section 3.4 explains how the
+three reinforce one another.
+3.1. Shared memory
+A shared memory is the main component of the RSI context
+in every round. Standard RSI methods usually keep only
+one model’s own, so each proposal extends that model’s
+previous ideas. When ensembling the generated candidates,
+we keep the best program by its score, together with the
+notes its author wrote to maximize the quality of that context
+given a set of LLMs. This program, pt, is the parent of every
+model in the next round, so one model’s idea is built on by
+2
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+(a) OpenEvolve, standard RSI loop
+Program database
+islands, MAP-Elites
+Draw a parent
+(1 in 5 at random)
+Prompt
+parent + top programs
+One model,
+drawn by weight
+Child
+Score it
+every scored child, good or broken, enters the database; next iteration
+shared by both loops
+(b) DiVE (ours): three components on top of the loop
+Our artifacts:
+memory
+notes
+failure log
+idea card
+2
+Failure log (Ft)
+last 5
+failures, with
+their errors
+1
+Shared memory
+best program (pt)
++ its notes
+its score f(pt)
+Prompt
+best program
++ notes
++ failures
+3
+Every model writes; the best idea wins
+K ideas a round: more to win with, more to learn from
++ idea card + notes
+Model 1 (M1)
+Candidate 1
+(c1
+t )
+Model 2 (M2)
+Candidate 2
+(c2
+t )
+Model 3 (M3)
+Candidate 3
+(c3
+t )
+Model 4 (M4)
+Candidate 4
+(c4
+t )
+Model 5 (M5)
+Candidate 5
+(c5
+t )
+Score each
+(sk
+t )
+on practice
+data
+× crashed
+0.429
+0.524
+no change
+0.542
+Best idea wins
+best score (k⋆
+t )
+Better than the
+best so far?
+(s
+k⋆
+t
+t
+> f(pt))
+No: keep the memory
+What worked: the winner’s program and notes become the memory (pt+1); next round
+What failed: each crashed candidate, from any model, goes into the failure log (Ft+1)
+Figure 2. A comparison of simplified OpenEvolve and DiVE. (a) OpenEvolve, the standard RSI loop, draws one model per iteration by a
+fixed weight and adds every scored child to a program database from which the next parent is drawn. (b) DiVE adds three components.
+(1) Shared memory, (2) Failure log, and (3) Best idea wins: all K models write a candidate from the same prompt, and the best-scoring
+one replaces the memory if it beats it. Components 1 and 2 are part of every run in our study, single-model or ensemble. Scores are from a
+real ML evaluator at each round.
+Algorithm 1 DiVE: one run of best-of-K rounds
+Require: models M1, . . . , MK; start program p1; score f;
+rounds T; log size L
+1: F1 ←∅{failure log}
+2: for t = 1, . . . , T do
+3:
+for all k = 1, . . . , K in parallel do
+4:
+ck
+t ∼Mk(· | pt, Ft); sk
+t ←f(ck
+t )
+5:
+end for
+6:
+k⋆
+t ←arg maxk sk
+t {the best idea wins}
+7:
+if sk⋆
+t
+t
+> f(pt) then
+8:
+pt+1 ←ck⋆
+t
+t
+{shared memory}
+9:
+else
+10:
+pt+1 ←pt
+11:
+end if
+12:
+Ft+1 ←L newest of Ft ∪{ck
+t : sk
+t = −∞}
+13: end for
+14: return pT +1 {graded once on the test set}
+all the others. A candidate enters the memory only if it beats
+pt (Equation (3)), so the memory never holds a broken or
+worse program. The notes travel with the program: every
+prompt ends with them and a request to rewrite them, and
+the winner’s rewritten notes replace the old ones.
+3.2. Failure log
+Small language models tend to write programs that crash,
+especially when they attempt complex machine-learning
+algorithms. We use these failures as a signal instead of
+discarding them. The failure log Ft holds the L newest
+failed candidates from any model (Equation (4)), each with
+its idea and the error and the program line where it crashed
+or was stopped (time, memory or invalid output), and every
+prompt includes it. One model’s crash thus warns every
+model in the next round, and the ensemble does not repeat
+the same mistake. To make each failure readable as an
+idea, every candidate must open with a short idea card that
+names its idea, says why it should work and lists its steps;
+a program without one is rejected before it runs. Failures
+never enter the shared memory; they only inform the next
+attempt.
+3.3. Best idea wins
+Models trained by different developers succeed and fail on
+different problems, and a single model tends to stall on its
+own idea. Best-idea-wins rounds turn this diversity into
+progress. Each round builds one context and sends it to all
+K models in parallel; every model writes a candidate, all K
+candidates are scored, and the best one wins (Equations (1)
+and (2)). The winner is chosen after writing, by its measured
+score, not by a weight fixed in advance, so the best idea of
+3
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+Table 1. Models. In ensemble: whether the model is one of the
+ensemble’s five members.
+Model
+Developer Params In ensemble
+Qwen 3.5 9B (Team, 2026)
+Alibaba
+9B
+Y
+Ministral 8B (2512) (Liu et al., 2026)
+Mistral AI 8B
+Y
+Granite 4.2 8B (IBM Research, 2026) IBM
+8B
+Y
+Gemma 3 12B (Team et al., 2025)
+Google
+12B
+Y
+Llama 3.1 8B (Grattafiori et al., 2024) Meta
+8B
+Y
+Llama 3.3 70B
+Meta
+70B
+N
+Qwen 3.5 122B-A10B
+Alibaba
+122B
+N
+the round wins whichever model had it, and a weak model
+costs one call per round rather than a share of the run. A
+round costs K calls and K evaluations and takes as long as
+the slowest model; with small models, each call stays cheap.
+3.4. How the components work together
+The three components complement one another. Best-idea-
+wins rounds give the memory K ideas to choose from and
+the failure log K chances to learn from; the shared mem-
+ory passes the winner’s program and notes to every model;
+and the failure log passes every model’s mistakes to all the
+others. The ensemble thus behaves as one researcher that
+remembers what worked, warns itself about what failed, and
+keeps whichever idea scores best.
+4. Experimental setup
+Our experiments answer four research questions. RQ1: does
+the ensemble improve a program over each of its members?
+RQ2: does the ensemble of five small models together
+match the performance of larger models, and how does that
+compare with scaling one model up (Sections 5.2 and 5.3)?
+RQ3: how much does the ensemble cost to reach a larger
+model’s result (Section 5.4)? RQ4: does the ensemble’s
+advantage carry over to kernel optimization, a task outside
+machine-learning engineering (Section 6)?
+Tasks.
+MLE-bench Lite (Chan et al., 2025) is MLE-
+bench’s split of 22 Kaggle machine-learning competitions:
+image classification, text classification, tabular prediction,
+audio classification, text normalization and image denois-
+ing. We run all of them with MLE-bench’s data preparation,
+grader and medal thresholds (Section B).
+Models and runs.
+Table 1 lists the five members and
+the two large siblings. Qwen 3.5 122B-A10B is a mixture
+of experts with about 10B active parameters, so we com-
+pare models by cost, not size. All models are open-weight
+and called through OpenRouter providers (Section E), with
+up to 8,192 output tokens. Each competition gets eight
+runs: the ensemble, each member alone, Llama 3.3 70B
+and Qwen 3.5 122B-A10B. Each run lasts 200 rounds of
+Equations (1) to (4), with K = 1 for a single model (200
+programs) and K = 5 for the ensemble (1,000 programs),
+seed 401, and the same prompt, shared memory, failure log,
+evaluator and start. Every run thus has components 1 and
+2, and the comparisons isolate the ensemble. All runs used
+one 8-core laptop with 16 GB and no GPU.
+Evaluator and start program.
+During the search, f is
+MLE-bench’s grader on the practice split, MLE-bench’s
+public training data split again with the competition’s own
+split code. The returned program is run on the full public
+data and graded once on MLE-bench’s test set. Before the
+runs, each model gets up to 30 calls to write a runnable
+program p1.
+Metrics.
+With error e = 1 −s for a higher-is-better score
+s and e = s otherwise, a run’s improvement over the start is
+(estart −efinal)/estart, which puts competitions with different
+metrics on one scale; the relative gain of run b over run a
+is (ea −eb)/ea. We also report MLE-bench medals, the
+share of the Kaggle leaderboard beaten, the share of a run’s
+programs that are valid (run without failing), and all-in API
+cost. Means and medians are over competitions; win counts
+get a two-sided sign test.
+5. Results on MLE-bench Lite
+5.1. The ensemble beats the average small models by
+25.4%
+Table 2 compares the ensemble with its five small models,
+each run alone from the same start program. The ensemble’s
+final program is 25.4% better than the average small model’s
+(median over competitions) and better in 20 of 21 compe-
+titions (p < 0.001). It improves on the start program by
+38.1%, against 12.2% for the average small model, and finds
+a new best program 14.1 times per competition, against 0.8
+to 5.4 times for the small models alone (Table 5). Against
+the best small model, Qwen 3.5 9B, the ensemble is still
+5.8% better and better in 13 of 20 competitions (p = 0.26).
+Against the best small model picked per competition after
+the runs, it is 6.1% better and better in 12 of 21 (p = 0.66).
+Neither difference is significant: the ensemble matches the
+best small model without knowing in advance which one it
+is.
+5.2. Five 8–12B models beat a 70B model by 16.7% and
+come within 7.1% of a 122B model
+The ensemble’s final program is 16.7% better than
+Llama 3.3 70B’s (median) and better in 19 of 21 competi-
+tions (p < 0.001). It is 7.1% worse than Qwen 3.5 122B-
+A10B’s and better in only 5 of 21 (p = 0.03).
+From
+the same start program, the ensemble improves by 38.1%,
+Llama 3.3 70B by 12.4% and Qwen 3.5 122B-A10B by
+4
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+Table 2. Results of each run, averaged over 22 MLE-bench Lite competitions. Improvement over the start: the share of the start
+program’s error that the final program removes, on the practice split and the test set. Test vs. own ZS: the same, measured from the
+model’s own zero-shot program. Medals and ≥Median: competitions with a medal, or with a medal or a place above the median team.
+Valid: share of the run’s programs that ran. All-in cost: API cost per competition.
+Improvement over the start (%)
+Test vs.
+Leaderboard (test)
+All-in cost
+Run
+Practice split
+Test set
+own ZS (%)
+Medals
+≥Median
+Teams beaten
+Valid
+per comp.
+Ensemble (5 small)
+41.7
+38.1
+–
+4
+9
+45
+38
+$1.42
+Qwen 3.5 9B
+28.5
+27.6
+35.5
+3
+5
+38
+27
+$0.41
+Ministral 8B
+13.9
+7.8
+21.6
+3
+4
+29
+8
+$0.39
+Granite 4.2 8B
+15.4
+13.7
+25.1
+3
+3
+31
+70
+$0.25
+Gemma 3 12B
+3.6
+3.5
+19.9
+2
+2
+26
+69
+$0.24
+Llama 3.1 8B
+10.5
+8.3
+27.1
+2
+2
+28
+39
+$0.39
+Llama 3.3 70B
+14.6
+12.4
+26.3
+2
+2
+30
+66
+$0.58
+Qwen 3.5 122B-A10B
+41.9
+41.4
+37.4
+6
+9
+49
+82
+$1.90
+0
+50
+100
+150
+200
+Round (ensemble: five programs per round)
+0
+10
+20
+30
+40
+Improvement over the start (%)
+Gemma 12B
+Llama 8B
+Ministral 8B
+Llama 70B
+Granite 8B
+Qwen 9B
+Ensemble
+Qwen 122B
+Practice split (seen by the search)
+0
+50
+100
+150
+200
+Round (ensemble: five programs per round)
+Gemma 12B
+Ministral 8B
+Llama 8B
+Llama 70B
+Granite 8B
+Qwen 9B
+Ensemble
+Qwen 122B
+MLE-bench test set
+Figure 3. Improvement over the start program, round by round, on the practice split (left) and the test set (right), averaged over 22
+competitions. Each curve follows the program its run would return at that round; an ensemble round writes five programs.
+Table 3. What each small model contributes inside the ensemble.
+New bests: % of the ensemble’s new best programs that it wrote.
+Gain: its share of the ensemble’s total improvement (%). Final:
+competitions where it wrote the ensemble’s final program. Alone:
+competitions where it was the best of small models.
+Share (%)
+Competitions
+Member
+New bests Gain Final
+Alone
+Granite 8B
+26
+31
+4
+3
+Ministral 8B
+8
+21
+1
+3
+Qwen 9B
+14
+21
+3
+12
+Gemma 12B
+26
+16
+5
+1
+Llama 8B
+25
+12
+9
+3
+41.4%.
+The ensemble finds a new best 14.1 times per
+competition, against 2.8 for Llama 3.3 70B and 9.0 for
+Qwen 3.5 122B-A10B (Table 5). It climbs more slowly than
+the 122B model in the first rounds but keeps improving for
+longer (Figure 3). Per program written, it finds new bests
+less often than Qwen 3.5 122B-A10B (1.4 against 4.5 per
+100 programs); its advantage comes from writing five cheap
+programs per round.
+5.3. A larger model lowers Qwen’s error by 8.9%
+Scaling up within a family helps Qwen but not Llama.
+Qwen 3.5 122B-A10B’s final program is 8.9% better than
+Qwen 3.5 9B’s (median) and better in 15 of 20 compe-
+titions (p = 0.04).
+Llama 3.3 70B’s is no better than
+Llama 3.1 8B’s (median 0.0%, better in 10 of 21, p = 1.00),
+although more of its programs run (66% against 39%). RSI
+helps models of both sizes: 117 of 170 runs improve on
+the start program, by 18.9% on average. Scale and RSI
+together take Qwen 3.5 9B’s own zero-shot program to
+Qwen 3.5 122B-A10B’s final program, a 48.2% improve-
+ment. The ensemble’s final program is 30.3% better than
+Llama 3.3 70B’s on average, six times the 70B model’s
+5.0% gain over Llama 3.1 8B.
+5.4. The ensemble matches the 70B model in 21 of 22
+competitions at 5.2× lower cost
+A full run costs $1.42 per competition for the ensemble,
+$0.58 for Llama 3.3 70B and $1.90 for Qwen 3.5 122B-
+A10B. The ensemble reaches Llama 3.3 70B’s final score in
+5
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+21 of 22 competitions, at a median of round 1, for a median
+$0.10 against $0.49 for the 70B model’s full run (5.2× less).
+In 9 of these competitions the start program already matches
+it. The ensemble reaches Qwen 3.5 122B-A10B’s final score
+in 5 competitions, at a median of round 18, for $0.18 against
+$1.76 (7.3× less). ?? places our runs next to MLE-bench
+leaderboard agents, which use frontier models and 12–24
+hours per competition.
+6. Results on a kernel-optimization task
+We ran the same setting for 200 rounds on Anthropic’s
+performance take-home (Anthropic, 2026), which asks for
+a faster kernel on a simulated VLIW machine, scored in
+cycles. All runs start from the take-home’s kernel (147,734
+cycles). We test two kinds of feedback: bare, which only
+says that a wrong kernel is wrong, and debug, which names
+the first failing check log (Table 10, Section D).
+The ensemble is the only run that improves the kernel
+under both kinds of feedback. It removes 11.1% of the
+cycles with bare feedback and 8.3% with debug feedback.
+None of the five small models improves the kernel alone,
+in either setting: their best kernel is 10 cycles faster than
+the start, under 0.01%. With debug feedback, the ensemble
+is the only one of the eight runs that improves the kernel
+at all; Llama 3.3 70B and Qwen 3.5 122B-A10B both end
+at the start. With bare feedback, Qwen 3.5 122B-A10B
+improves it more (30.5%), and Llama 3.3 70B again does
+not improve it, although every one of its programs builds a
+correct kernel.
+7. Related work
+Self-improvement.
+The idea goes back to Good (1966)
+and the Gödel machine (Schmidhuber, 2003); we study only
+its weak, inference-time sense, in which no weights change
+and the loop cannot rewrite its evaluator, search rule or tem-
+plates. Recent language-model systems improve scaffolds,
+prompts, agent designs or whole research projects (Zelik-
+man et al., 2023; Fernando et al., 2023; Hu et al., 2025;
+Zhang et al., 2026; Agrawal et al., 2026; Lu et al., 2024).
+Most report their strongest results with frontier models.
+They change what the model is asked to do; we change
+who proposes, and ask whether several small models can
+do the work of one large one. Our three components act on
+the loop around the models and leave the improved object
+unchanged, so they could be combined with any of these
+systems.
+Evolutionary code search with several models.
+Lan-
+guage models paired with an evaluator and a program
+archive now drive code search (Romera-Paredes et al., 2024;
+Novikov et al., 2025; Sharma; Lange et al., 2026; As-
+sumpção et al., 2025); those that mix models choose one per
+proposal before it writes. The choice follows a fixed weight
+or a bandit that learns from past rewards (Lange et al., 2026),
+and later parents are drawn from a shared archive. A weak
+model thus still uses calls, and one model’s idea reaches
+the others only when its program is later drawn as a parent.
+Closest to our motivation, Donaghy & Rastogi (2026) find
+that a mix of frontier models beats a single model at equal
+budget. In DiVE, the models meet every round: all write
+from the same parent, the score chooses among their pro-
+grams, and they share one memory and failure log, so one
+model’s idea becomes the next parent of all. We also use
+only small open-weight models and compare the ensemble
+with each member alone and with larger models of the same
+families. Simple baselines can rival code evolution (Gideoni
+et al., 2026), so every comparison here fixes the start pro-
+gram and budget. Published results also differ in model,
+budget and evaluator, so we run every comparison inside
+one loop rather than against reported numbers.
+Exploration in autoresearch.
+To escape stalls, one line of
+work samples more varied proposals from one model (Zhang
+et al., 2025); another resets the conversation and keeps only
+the workspace or the best candidate (Cai et al., 2026; Tan
+et al., 2026). Stalls come partly from context inertia: an
+agent keeps building on its own earlier attempts (?). Both
+remedies keep a single model, so the new proposals still
+come from one model’s training and habits. They diver-
+sify one model’s proposals; we diversify the models, in
+every round rather than after a stall. Our results bear on
+the claim that language models are strikingly alike (Jiang
+et al., 2025a): in ML engineering, the best of five small
+models changes from task to task. If the small models were
+interchangeable, an ensemble would only add samples; on
+the kernel task, the members alone write more programs
+than the ensemble and still gain nothing (Section 6).
+ML-engineering agents.
+On MLE-bench (Chan et al.,
+2025), AIDE, AIRA-Dojo, ML-Master, MLE-STAR and
+MLEvolve (Jiang et al., 2025b; Toledo et al., 2026; Liu
+et al., 2025; Nam et al., 2026; Du et al., 2026) report re-
+sults with frontier models and up to a day per competition.
+They differ in how they search, from tree search over draft
+solutions (Jiang et al., 2025b) to targeted refinement of sin-
+gle code blocks (Nam et al., 2026). We study the opposite
+end and report cost with every result. Our runs use one
+CPU laptop and $1.42 per competition for the ensemble
+(Section 5.4); ?? lists the leaderboard agents beside them.
+Ensembles and test-time compute.
+Ensembles combine
+models or samples for one query by fusion, debate or
+vote (Wang et al., 2025; Jiang et al., 2023; Du et al., 2023;
+Li et al., 2024; Wang et al., 2022). Mixture-of-Agents, the
+closest in form, passes every model’s answer to the next
+6
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+layer of models (Wang et al., 2025). Repeated sampling and
+compute-optimal scaling trade inference for quality (Brown
+et al., 2024; Snell et al., 2024): sampling pays off most when
+an automatic verifier can pick the right sample (Brown et al.,
+2024), and extra test-time compute can let a smaller model
+beat a larger one (Snell et al., 2024). Our evaluator plays
+the verifier, and we see the same effect across models rather
+than within one. Routing picks one model per query to save
+cost (Chen et al., 2023; Ong et al., 2025); we call every
+model in every round and keep the cost low by using small
+ones. We ensemble inside a long improvement loop with a
+shared memory, where one member’s program becomes ev-
+ery member’s next parent, and choose by a measured score
+rather than a vote, a fusion or a judge.
+References
+Agrawal, L. A., Tan, S., Soylu, D., Ziems, N., Khare, R.,
+Opsahl-Ong, K., Singhvi, A., Shandilya, H., Ryan, M. J.,
+Jiang, M., et al. Gepa: Reflective prompt evolution can
+outperform reinforcement learning. In International Con-
+ference on Learning Representations, volume 2026, pp.
+8479–8565, 2026.
+Anthropic.
+Original
+performance
+take-home.
+https://github.com/anthropics/
+original_performance_takehome,
+2026.
+Commit 5452f74b.
+Assumpção, H., Ferreira, D., Campos, L., and Murai,
+F.
+Codeevolve: an open source evolutionary coding
+agent for algorithmic discovery and optimization. arXiv
+preprint arXiv:2510.14150, 2025.
+Belcak, P., Heinrich, G., Diao, S., Fu, Y., Dong, X., Mu-
+ralidharan, S., Lin, Y. C., and Molchanov, P. Small lan-
+guage models are the future of agentic ai. arXiv preprint
+arXiv:2506.02153, 2025.
+Brown, B., Juravsky, J., Ehrlich, R., Clark, R., Le, Q. V.,
+Ré, C., and Mirhoseini, A. Large language monkeys:
+Scaling inference compute with repeated sampling. arXiv
+preprint arXiv:2407.21787, 2024.
+Cai, Z., Ziakas, C., Kontonis, V., Pearce, T., Sen, S., Krish-
+namurthy, A., Garg, S., and Papailiopoulos, D. Fork-and-
+flush: Escaping idea basins in autoresearch agents. arXiv
+preprint arXiv:2610.07447, 2026.
+Chan, J. S., Chowdhury, N., Jaffe, O., Aung, J., Sherburn,
+D., Mays, E., Starace, G., Liu, K., Maksin, L., Patward-
+han, T., et al. Mle-bench: Evaluating machine learning
+agents on machine learning engineering. In International
+Conference on Learning Representations, volume 2025,
+pp. 50466–50494, 2025.
+Chen, L., Zaharia, M., and Zou, J. Frugalgpt: How to use
+large language models while reducing cost and improving
+performance. arXiv preprint arXiv:2305.05176, 2023.
+Donaghy, J. and Rastogi, S. Dei: Diversity in evolutionary
+inference for quality-diversity search. arXiv preprint
+arXiv:2605.27130, 2026.
+Du, S., Yan, X., Shi, J., Cao, Z., Feng, S., Liang, Z., Sun,
+B., Guo, X., Peng, T., Zhou, Y., et al. Mlevolve: A
+self-evolving framework for automated machine learning
+algorithm discovery. arXiv preprint arXiv:2606.06473,
+2026.
+Du, Y., Li, S., Torralba, A., Tenenbaum, J. B., and Mor-
+datch, I.
+Improving factuality and reasoning in lan-
+guage models through multiagent debate. arXiv preprint
+arXiv:2305.14325, 2023.
+Fernando, C., Banarse, D., Michalewski, H., Osindero,
+S., and Rocktäschel, T. Promptbreeder: Self-referential
+self-improvement via prompt evolution. arXiv preprint
+arXiv:2309.16797, 2023.
+Gideoni, Y., Risi, S., and Gal, Y.
+Simple baselines
+are competitive with code evolution.
+arXiv preprint
+arXiv:2602.16805, 2026.
+Good, I. J. Speculations concerning the first ultraintelligent
+machine. In Advances in computers, volume 6, pp. 31–88.
+Elsevier, 1966.
+Grattafiori, A., Dubey, A., Jauhri, A., Pandey, A., Kadian,
+A., Al-Dahle, A., Letman, A., Mathur, A., Schelten, A.,
+Vaughan, A., et al. The llama 3 herd of models. arXiv
+preprint arXiv:2407.21783, 2024.
+Hu, S., Lu, C., and Clune, J. Automated design of agen-
+tic systems. In International Conference on Learning
+Representations, volume 2025, pp. 21344–21377, 2025.
+IBM
+Research.
+Granite
+4.2
+language
+mod-
+els.
+https://huggingface.co/blog/
+ibm-granite/granite-4-2, 2026.
+Accessed:
+2026-07-25.
+Jiang, D., Ren, X., and Lin, B. Y. Llm-blender: Ensembling
+large language models with pairwise ranking and genera-
+tive fusion. In Proceedings of the 61st Annual Meeting of
+the Association for Computational Linguistics (Volume 1:
+Long Papers), pp. 14165–14178, 2023.
+Jiang, L., Chai, Y., Li, M., Liu, M., Fok, R., Dziri, N.,
+Tsvetkov, Y., Sap, M., Albalak, A., and Choi, Y. Artificial
+hivemind: The open-ended homogeneity of language
+models (and beyond). arXiv preprint arXiv:2510.22954,
+2025a.
+7
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+Jiang, Z., Schmidt, D., Srikanth, D., Xu, D., Kaplan, I.,
+Jacenko, D., and Wu, Y. Aide: Ai-driven exploration
+in the space of code. arXiv preprint arXiv:2502.13138,
+2025b.
+Lange, R., Imajuku, Y., and Cetin, E. Shinkaevolve: To-
+wards open-ended and sample-efficient program evolu-
+tion. In International Conference on Learning Represen-
+tations, volume 2026, pp. 74026–74078, 2026.
+Li, J., Zhang, Q., Yu, Y., Fu, Q., and Ye, D. More agents is
+all you need. arXiv preprint arXiv:2402.05120, 2024.
+Liu, A. H., Khandelwal, K., Subramanian, S., Jouault, V.,
+Rastogi, A., Sadé, A., Jeffares, A., Jiang, A., Cahill,
+A., Gavaudan, A., et al. Ministral 3. arXiv preprint
+arXiv:2601.08584, 2026.
+Liu, Z., Cai, Y., Zhu, X., Zheng, Y., Chen, R., Wen, Y.,
+Wang, Y., Chen, S., et al. Ml-master: Towards ai-for-
+ai via integration of exploration and reasoning. arXiv
+preprint arXiv:2506.16499, 2025.
+Lu, C., Lu, C., Lange, R. T., Foerster, J., Clune, J., and Ha,
+D. The ai scientist: Towards fully automated open-ended
+scientific discovery. arXiv preprint arXiv:2408.06292,
+2024.
+Nam, J., Yoon, J., Chen, J., Shin, J., Arik, S., and Pfister, T.
+Mle-star: Machine learning engineering agent via search
+and targeted refinement. Advances in Neural Information
+Processing Systems, 38:116692–116712, 2026.
+Novikov, A., V˜u, N., Eisenberger, M., Dupont, E., Huang,
+P.-S., Wagner, A. Z., Shirobokov, S., Kozlovskii, B., Ruiz,
+F. J., Mehrabian, A., et al. Alphaevolve: A coding agent
+for scientific and algorithmic discovery. arXiv preprint
+arXiv:2506.13131, 2025.
+Ong, I., Almahairi, A., Wu, V., Chiang, W.-L., Wu, T.,
+Gonzalez, J. E., Kadous, M., and Stoica, I. Routellm:
+Learning to route llms from preference data. In Interna-
+tional Conference on Learning Representations, volume
+2025, pp. 34433–34448, 2025.
+Romera-Paredes, B., Barekatain, M., Novikov, A., Balog,
+M., Kumar, M. P., Dupont, E., Ruiz, F. J., Ellenberg, J. S.,
+Wang, P., Fawzi, O., et al. Mathematical discoveries from
+program search with large language models. Nature, 625
+(7995):468–475, 2024.
+Schmidhuber, J.
+Godel machines: Self-referential uni-
+versal problem solvers making provably optimal self-
+improvements. arXiv preprint cs.LO/0309048, 2003.
+Sharma,
+A.
+Openevolve:
+an open-source evolu-
+tionary coding agent, 2025.
+URL https://github.
+com/algorithmicsuperintelligence/openevolve, 2(7).
+Snell, C., Lee, J., Xu, K., and Kumar, A. Scaling llm test-
+time compute optimally can be more effective than scal-
+ing model parameters. arXiv preprint arXiv:2408.03314,
+2024.
+Tan, S., Zhou, B., Agrawal, L. A., Zhang, J., Chen, Y.,
+Mang, Q., Lee, D., Jacob, D., Sen, K., Dimakis, A., et al.
+Scaling discovery requires forgetting.
+arXiv preprint
+arXiv:2610.20563, 2026.
+Team, G., Kamath, A., Ferret, J., Pathak, S., Vieillard, N.,
+Merhej, R., Perrin, S., Matejovicova, T., Ramé, A., Riv-
+ière, M., et al. Gemma 3 technical report. arXiv preprint
+arXiv:2503.19786, 2025.
+Team, Q. Qwen3. 5-omni technical report. arXiv preprint
+arXiv:2604.15804, 2026.
+Toledo, E., Hambardzumyan, K., Josifoski, M., Hazra, R.,
+Baldwin, N., Audran-Reiss, A., Kuchnik, M., Magka, D.,
+Jiang, M., Lupidi, A., et al. Ai research agents for ma-
+chine learning: Search, exploration, and generalization in
+mle-bench. Advances in Neural Information Processing
+Systems, 38:35309–35348, 2026.
+Wang, J., Wang, J., Athiwaratkun, B., Zhang, C., and Zou,
+J. Y. Mixture-of-agents enhances large language model
+capabilities. In International Conference on Learning
+Representations, volume 2025, pp. 33944–33963, 2025.
+Wang, X., Wei, J., Schuurmans, D., Le, Q., Chi, E., Narang,
+S., Chowdhery, A., and Zhou, D. Self-consistency im-
+proves chain of thought reasoning in language models.
+arXiv preprint arXiv:2203.11171, 2022.
+Zelikman, E., Lorch, E., Mackey, L., and Kalai, A. T. Self-
+taught optimizer (stop): Recursively self-improving code
+generation. arXiv preprint arXiv:2310.02304, 2023.
+Zhang, J., Hu, S., Lu, C., Lange, R., and Clune, J. Darwin
+gödel machine: Open-ended evolution of self-improving
+agents. In International Conference on Learning Repre-
+sentations, volume 2026, pp. 104223–104294, 2026.
+Zhang, J. et al. Verbalized sampling: How to mitigate
+mode collapse and unlock LLM diversity. arXiv preprint
+arXiv:2510.01171, 2025.
+8
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+A. Supplementary results
+Table 4. MLE-bench Lite, for context. Top: any-medal rates on the Lite (low-complexity) split from the official MLE-bench
+leaderboard (Chan et al., 2025), with each agent’s model and running time per competition; frontier models and 12–24 hours, so not
+comparable with our runs. Bottom: our runs over the 22 Lite competitions, CPU only.
+Run (ours, CPU only)
+Any medal (%)
+Valid submission (%)
+≥Median (%)
+Gold (%)
+API cost / comp.
+Ensemble (5 small)
+18.2
+95.5
+40.9
+4.5
+$1.42
+Qwen 3.5 9B
+13.6
+90.9
+22.7
+4.5
+$0.41
+Ministral 8B
+13.6
+95.5
+18.2
+4.5
+$0.39
+Granite 4.2 8B
+13.6
+100.0
+13.6
+4.5
+$0.25
+Gemma 3 12B
+9.1
+100.0
+9.1
+4.5
+$0.24
+Llama 3.1 8B
+9.1
+95.5
+9.1
+4.5
+$0.39
+Llama 3.3 70B
+9.1
+100.0
+9.1
+4.5
+$0.58
+Qwen 3.5 122B-A10B
+27.3
+95.5
+40.9
+18.2
+$1.90
+Table 5. Cost per improvement. RSI cost: the run’s own calls (shared zero-shot rounds excluded). Jumps: how often the returned
+program changed. Cost per test point: RSI cost per competition over the mean improvement in percentage points. Stalled: share of rounds
+inside a stretch of at least 20 without a jump.
+Run
+RSI cost / comp.
+Jumps / comp.
+Jumps / 100 programs
+Cost / jump
+Cost / test point
+Stalled
+Ensemble (5 small)
+$1.34
+14.1
+1.4
+$0.095
+$0.035
+66
+Qwen 3.5 9B
+$0.33
+5.4
+2.7
+$0.062
+$0.012
+86
+Ministral 8B
+$0.31
+0.8
+0.4
+$0.404
+$0.040
+99
+Granite 4.2 8B
+$0.18
+4.6
+2.3
+$0.039
+$0.013
+88
+Gemma 3 12B
+$0.16
+1.5
+0.8
+$0.105
+$0.046
+97
+Llama 3.1 8B
+$0.31
+2.4
+1.2
+$0.129
+$0.038
+95
+Llama 3.3 70B
+$0.50
+2.8
+1.4
+$0.181
+$0.040
+95
+Qwen 3.5 122B-A10B
+$1.83
+9.0
+4.5
+$0.204
+$0.044
+80
+Table 6. Members inside the ensemble over 22 competitions. Programs and new bests are totals; tokens and cost are per competition.
+New bests: programs that became the ensemble’s new best. Final program: competitions where the member wrote the program the
+ensemble returned. Best alone: competitions where the member’s own run ended best among the five members alone.
+Inside the ensemble
+Per competition
+Member
+Programs
+Valid
+New bests
+Final program
+Best alone
+Tokens (M)
+Cost
+Qwen 3.5 9B
+4,400
+19
+43 (14)
+3 of 22
+12 of 22
+2.54
+$0.32
+Ministral 8B
+4,400
+9
+26 (8)
+1 of 22
+3 of 22
+2.50
+$0.27
+Granite 4.2 8B
+4,400
+49
+80 (26)
+4 of 22
+3 of 22
+2.53
+$0.19
+Gemma 3 12B
+4,400
+51
+82 (26)
+5 of 22
+1 of 22
+2.65
+$0.19
+Llama 3.1 8B
+4,400
+38
+79 (25)
+9 of 22
+3 of 22
+2.21
+$0.37
+B. Every competition
+9
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+Table 7. The competitions: metric and direction; Kaggle teams on MLE-bench’s leaderboard copy; the shared start program’s test score
+and whose zero-shot program it is (∗: no member wrote a runnable one in 30 calls).
+Competition
+Metric
+Teams
+Start (test)
+Start from
+Aerial Cactus
+auc-roc
+↑
+1221
+0.9739
+Qwen 9B
+Denoising Documents
+root_mean_squared_error
+↓
+162
+0.2029
+Granite 8B
+Spooky Author
+multi-class-log-loss
+↓
+1242
+0.5833
+Gemma 12B
+Random Acts of Pizza
+auc-roc
+↑
+462
+0.5694
+Granite 8B
+Nomad2018
+mean-column-wise-rmsle
+↓
+879
+0.0640
+Qwen 9B
+Leaf
+multi-class-log-loss
+↓
+1596
+0.9310
+Gemma 12B
+TPS May 2022
+auc-roc
+↑
+1152
+0.8826
+Qwen 122B∗
+Jigsaw Toxic Comments
+column-wise ROC AUC
+↑
+4539
+0.9592
+Granite 8B
+MLSP 2013 Birds
+auc-roc
+↑
+81
+0.6764
+Qwen 122B∗
+Right Whale Redux
+auc-roc
+↑
+129
+0.5476
+Granite 8B
+Detecting Insults
+auc-roc
+↑
+50
+0.8806
+Gemma 12B
+Text Normalization (en)
+accuracy
+↑
+261
+0.9900
+Granite 8B
+Plant Pathology 2020
+mean-column-wise-roc-auc
+↑
+1318
+0.5472
+Granite 8B
+Text Normalization (ru)
+accuracy
+↑
+163
+0.9735
+Qwen 9B
+TPS Dec 2021
+multi-class-classification-accuracy
+↑
+1189
+0.9094
+Gemma 12B
+Dog Breed
+multi-class-log-loss
+↓
+1281
+4.7828
+Gemma 12B
+Dogs vs. Cats
+log-loss
+↓
+1315
+0.5664
+Qwen 9B
+NYC Taxi Fare
+rmse
+↓
+1485
+10.0293
+sample file∗
+Histopathologic Cancer
+auc-roc
+↑
+1149
+0.8650
+Qwen 9B
+RANZCR CLiP
+auc-roc
+↑
+1547
+0.5171
+Gemma 12B
+APTOS 2019
+quadratic-weighted-kappa
+↑
+2929
+0.7395
+Qwen 9B
+SIIM-ISIC Melanoma
+auc-roc
+↑
+3308
+0.6482
+Gemma 12B
+Spaceship Titanic
+accuracy
+↑
+2288
+0.7954
+Granite 8B
+Table 8. Improvement over the start on the test set, per competition and run (%). Superscripts: MLE-bench’s grade (G gold, S silver,
+B bronze, M above the median team). “–”: no test score. On 2 competitions the shared start alone already medals.
+Competition
+Ensemble
+Qwen 9B
+Ministral 8B
+Granite 8B
+Gemma 12B
+Llama 8B
+Llama 70B
+Qwen 122B
+Aerial Cactus
+97.2M
+98.3M
+60.5
+70.2
+3.4
+49.0
+66.0
+98.5M
+Denoising Documents
+70.5M
+8.1
+64.1M
+24.9
+0.0
+24.9
+0.0
+93.0G
+Spooky Author
+39.3M
+35.8M
+0.0
+16.8
+12.9
+19.1
+0.0
+33.6M
+Random Acts of Pizza
+36.8B
+−3.6
+32.7B
+−1.5
+−9.7
+0.0
+1.8
+0.0
+Nomad2018
+4.8S
+5.1S
+0.0B
+3.5S
+2.6B
+7.1S
+4.9S
+4.9S
+Leaf
+94.5M
+78.7
+−79.7
+58.3
+0.0
+15.1
+30.2
+21.2
+TPS May 2022
+54.9
+50.3
+0.0
+17.2
+0.0
+13.5
+0.0
+82.2M
+Jigsaw Toxic Comments
+51.5
+45.5
+27.5
+7.7
+27.1
+12.1
+8.9
+52.0
+MLSP 2013 Birds
+41.6
+43.9
+0.0
+0.0
+0.0
+−2.4
+41.9
+48.7
+Right Whale Redux
+5.2
+2.3
+−0.6
+18.8
+3.3
+0.0
+4.9
+11.2
+Detecting Insults
+23.3G
+7.7G
+13.4G
+7.1G
+2.5G
+3.0G
+10.3G
+27.1G
+Text Normalization (en)
+11.5B
+16.3S
+–
+1.6
+0.0
+1.6
+0.0
+10.1B
+Plant Pathology 2020
+34.9
+49.4
+43.4
+8.8
+7.1
+−1.0
+5.3
+76.9
+Text Normalization (ru)
+–
+–
+0.0
+20.8B
+0.0
+0.0
+0.0
+–
+TPS Dec 2021
+40.3
+0.0
+0.0
+0.0
+0.0
+10.7
+23.7
+57.4G
+Dog Breed
+9.4
+3.5
+2.2
+2.8
+1.8
+0.0
+0.0
+11.9
+Dogs vs. Cats
+1.8
+5.0
+0.0
+−4.1
+−1.6
+−3.2
+−5.8
+11.4
+NYC Taxi Fare
+59.6
+53.4
+0.0
+0.0
+0.0
+0.0
+56.1
+43.9
+Histopathologic Cancer
+68.4M
+–
+0.0
+0.0
+3.6
+–
+0.1
+89.0G
+RANZCR CLiP
+37.3
+47.6
+0.0
+39.3
+24.8
+19.5
+24.8
+51.0
+APTOS 2019
+11.0
+2.6
+0.0
+2.7
+0.0
+4.6
+0.0
+16.9
+SIIM-ISIC Melanoma
+6.0
+2.4
+0.0
+7.3
+0.0
+0.0
+0.0
+27.8
+Spaceship Titanic†
+5.1M
+6.2M
+9.0B
+0.6M
+−2.2
+3.9M
+0.6M
+10.1S
+10
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+C. What the programs contain
+This appendix looks inside the programs behind the MLE-bench results. Model families are read from the code of each
+final program, with comments, docstrings and imports removed, so a model that is only named does not count (Figure 4
+and Table 9). The ensemble improved on the shared start in all 22 competitions, against 70% of the small models’ runs
+alone and 82% of the large models’ runs. Its final programs combine more model families than the small models’ alone
+(1.14 per program against 0.97). Like the large models, it turned many starts into boosted trees on hand-made features: 45%
+of its final programs fit boosted trees, against 32% of the starts; the large models did so most often (75%).
+0
+10
+20
+30
+40
+50
+60
+70
+80
+Share of final programs that fit the family (%)
+Boosted trees
+Random forest, extra trees
+Linear model
+Naive Bayes
+Kernel method (SVM, kernel ridge)
+Nearest neighbours
+Neural net (scikit-learn MLP)
+No learned model
+(rules, filters, lookups)
+32
+45
+45
+75
+27
+26
+27
+34
+14
+17
+27
+20
+5
+4
+5
+7
+5
+4
+5
+9
+0
+1
+0
+2
+0
+1
+5
+0
+18
+15
+14
+11
+Shared start
+Small models alone
+Ensemble of the five
+Large models
+Figure 4. Model families in the final programs: share of final programs whose code fits each family (a program can fit several). Small
+models alone: 110 programs (five models, 22 competitions); ensemble: 22; large models: 44. Grey: the shared start.
+Table 9. The final programs by kind of model, over 22 competitions.
+Small alone
+Ensemble
+Large
+Final program is still the start (%)
+30
+0
+18
+Model families per final program (mean; start 0.82)
+0.97
+1.14
+1.48
+Two or more model families (%)
+9
+18
+36
+Length of the final program (median characters)
+5,846
+6,822
+7,522
+Standout programs.
+Below are the final programs that stand out on the test set, each described from its code. Five are
+the ensemble’s: three that are the best of all eight runs (Leaf, NYC Taxi Fare, Spooky Author) and two far ahead of every
+small model alone (Histopathologic Cancer, Denoising Documents). Each was built in steps by several members (Figure 5):
+one member’s idea makes the large step, and others extend and tune it. No member reached these programs alone, which
+illustrates how the ensemble gains over its members (Section 5.1). Three are Qwen 3.5 122B’s gold medals, and one is a
+small model’s best-of-eight silver. Relative error is as in the main text, and each program is compared with the runs it beats.
+THE ENSEMBLE
+Leaf (above median). Test log loss 0.931 →0.05107, the best of the eight runs; relative error 74% lower than the best
+small model alone (Qwen 9B), 92% lower than Llama 70B and 93% lower than Qwen 122B. Program: Uses the 192 shape,
+margin and texture descriptors the competition provides and adds three summaries of them (mean margin, spread of the
+shape values, entropy of the texture histogram). A 900-tree balanced random forest and a logistic regression vote on soft
+probabilities inside isotonic calibration (three folds), and the probabilities are clipped and renormalised. Path: Granite made
+the start’s random forest class-balanced and tuned it (iterations 3 to 15). Ministral replaced it with a vote of isotonically
+calibrated forests at iteration 18, the run’s biggest step, and Granite and Gemma tuned the calibrated forest. Ministral added
+the logistic regression and the summary features at iteration 154, the second big step; Llama 8B and Gemma tuned the result.
+11
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+0
+50
+100
+150
+200
+Round
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Qwen 122B
+Llama 70B
+Qwen 9B alone
+Leaf (log loss)
+0
+50
+100
+150
+200
+Round
+4
+5
+6
+7
+8
+9
+10
+Qwen 122B
+Qwen 9B alone
+Llama 70B
+NYC Taxi Fare (RMSE)
+0
+50
+100
+150
+200
+Round
+0.35
+0.40
+0.45
+0.50
+0.55
+0.60
+Llama 70B
+Qwen 122B
+Qwen 9B alone
+Spooky Author (log loss)
+0
+50
+100
+150
+200
+Round
+0.86
+0.88
+0.90
+0.92
+0.94
+0.96
+Llama 70B
+Gemma 12B alone
+Histopathologic Cancer (AUC)
+0
+50
+100
+150
+200
+Round
+0.050
+0.075
+0.100
+0.125
+0.150
+0.175
+0.200
+Llama 70B
+Ministral 8B alone
+Denoising Documents (RMSE)
+Member that wrote the step
+Qwen 9B
+Ministral 8B
+Granite 8B
+Gemma 12B
+Llama 8B
+Shared start
+Final program of a run it beats
+Figure 5. How the ensemble’s standout programs were built: test score of each new best over the 200 rounds, with each dot coloured
+by the member that wrote it. Axes are flipped where lower is better, so up is always better. Dashed lines: the final programs of the runs it
+beats.
+NYC Taxi Fare. Test RMSE 10.03 →4.049, the best of the eight runs; relative error 13% lower than the best small model
+alone (Qwen 9B), 8% lower than Llama 70B and 28% lower than Qwen 122B. Program: Reads the first three million
+rides and trains LightGBM (1,200 rounds, 120 leaves) on the coordinates, the time (hour, weekday, seconds since 1970),
+Euclidean and Manhattan distances, the coordinate differences and passenger interactions; no fare is predicted below $2.50.
+Path: The start only copies the sample submission. Ministral wrote the first real model at iteration 31, LightGBM on two
+million rides with distance and time features; Gemma raised the training data to five million rides at iteration 34; Gemma,
+Qwen 9B and then Llama 8B tuned the features and the model from iteration 80 on.
+Spooky Author (above median). Test log loss 0.5833 →0.354, the best of the eight runs; relative error 5% lower than the
+best small model alone (Qwen 9B), 39% lower than Llama 70B and 9% lower than Qwen 122B. Program: Puts character
+1–3-gram and word 1–2-gram TF-IDF side by side and stacks three models on them with five-fold cross-validation: a
+class-balanced logistic regression, a multinomial naive Bayes and a LightGBM, with a small LightGBM on top. Path: Qwen
+9B paired naive Bayes with a calibrated logistic regression at iteration 1. Ministral added character n-grams and a soft vote
+at iteration 4, the biggest step. Gemma tuned the vote (iterations 6 to 10), Ministral turned it into a stack at iteration 11, and
+Llama 8B tuned the stack over nine more new bests.
+Histopathologic Cancer (above median). Test AUC 0.865 →0.9574, second of the eight runs; relative error 67% lower
+than the best small model alone (Gemma 12B) and 68% lower than Llama 70B. Program: Describes each tissue patch by
+sixteen colour and texture statistics at full resolution (per-channel means and spreads, correlations between the channels,
+brightness, Sobel edge density, contrast and a Laplacian response) and averages a five-fold LightGBM. Path: For twenty
+iterations the members tuned the start’s LightGBM on grey pixels. At iteration 23 Qwen 9B replaced the pixels with colour
+statistics, the big step; Llama 8B, Qwen 9B and Gemma then refined the statistics and the cross-validated model to the end.
+Denoising Documents (above median). Test RMSE 0.2029 →0.05986, second of the eight runs; relative error 18% lower
+than the best small model alone (Ministral 8B) and 71% lower than Llama 70B. Program: Learns a lookup table from the
+clean training pages: each 3×3 window is reduced to a pattern of three levels relative to its local mean and spread, and
+replaced by the average clean value seen for that pattern. A smoothing filter covers unseen patterns, and edges are blended
+with the input. Path: Gemma and Llama 8B first tuned the start’s smoothing filter. Granite’s filter learned from the clean
+12
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+pages (iteration 42) and Ministral’s multi-scale pattern matching (iteration 64) made the big steps; Gemma refined the result
+to the end.
+QWEN 3.5 122B-A10B
+Histopathologic Cancer (gold). Test AUC 0.865 →0.9851, the best of the eight runs; relative error 89% lower than the
+best small model alone (Gemma 12B), 65% lower than Ensemble and 89% lower than Llama 70B. Program: Shrinks each
+96×96 patch to 32×32 pixels and converts it to HSV. It computes histograms of hue, saturation, brightness and gradient
+magnitude, channel statistics and correlations, local variance at two scales and statistics over a 4×4 grid of cells, and trains
+one LightGBM (180 leaves, early stopping). There is no convolutional network: every piece is classical image analysis.
+Path: At iteration 2 it replaced the start’s grey pixels with colour histograms, its biggest step. It then added HSV colour
+(iteration 4), gradient features (iteration 7) and statistics over a grid of cells (iteration 74), and kept refining them to iteration
+134.
+Denoising Documents (gold). Test RMSE 0.2029 →0.0143, the best of the eight runs; relative error 80% lower than the
+best small model alone (Ministral 8B), 76% lower than Ensemble and 93% lower than Llama 70B. Program: Learns from
+the noisy and clean training pairs pixel by pixel. Each pixel gets 23 features: its 3×3 neighbourhood, its differences from
+box, Gaussian and median filters, a difference of Gaussians, how far it sits from the local minimum and maximum, gradients
+in four directions, the local spread and the page’s mean. LightGBM is trained on two million sampled pixels. Path: At
+iteration 5 it replaced the start’s smoothing filter with a per-pixel LightGBM, its biggest step. Later new bests added the
+local minimum and maximum (iteration 29), the Gaussian (iteration 54) and median (iteration 167) filter differences, and
+finally the gradients and the page’s mean (iteration 199).
+TPS Dec 2021 (gold). Test accuracy 0.9094 →0.9614, the best of the eight runs; relative error 52% lower than the best
+small model alone (Llama 8B), 29% lower than Ensemble and 44% lower than Llama 70B. Program: Trains LightGBM
+(600 trees, 40 leaves) on a stratified sample of 550,000 rows with fifteen engineered features: elevation minus the vertical
+distance to water, counts of active soil and wilderness flags, ratios of the distances to water and roads, total hillshade, and
+products of elevation, slope and aspect. Path: It tuned the start’s random forest, switched to LightGBM at iteration 21,
+sampled 550,000 rows at iteration 49 and added the engineered features at iteration 55; its last new best (iteration 162) tuned
+them.
+QWEN 3.5 9B ALONE
+Text Normalization (en) (silver). Test accuracy 0.99 →0.9917, the best of the eight runs; relative error 15% lower than the
+best small model alone (Granite 8B), 5% lower than Ensemble, 16% lower than Llama 70B and 7% lower than Qwen 122B.
+Program: Memorises spoken forms in context: for each token it takes the most frequent spoken form seen with the same
+previous and next token, then with the same next token, then for the token alone, and copies tokens it has never seen. Path:
+Starting from a plain lookup of each token, it added the previous token as context at iteration 2, the next token at iteration 70,
+and the three-level back-off at iterations 170 and 174.
+D. Kernel study
+Each program defines KernelBuilder.build_kernel; the kernel is built in a sandboxed process and simulated in a
+separate process that never runs the program’s code, on the take-home’s frozen problem, with 120 s of CPU and 2 GB per
+practice evaluation and up to 16,384 output tokens. The prompt contains the take-home’s text and problem file, the interface,
+the evaluation and the rules, and no published cycle counts. Llama 3.3 70B’s two runs were re-run from the same start after
+a repair to the notes parser; the first runs ended at the start. Following the take-home’s license, we publish no kernel code.
+E. Implementation, prompt and evaluator
+We implemented DiVE on the open-source OpenEvolve framework (Sharma), reusing its prompt builder, evaluator interface
+and run bookkeeping: 293 lines of code, 6 configuration values and 3 template placeholders, with the framework’s own
+8,893 lines unchanged. All models were called through OpenRouter, each pinned to one provider (precision where the
+provider states it): Qwen 3.5 9B on Parasail (bf16), Ministral 8B (2512) on Mistral, Granite 4.2 8B on DeepInfra (bf16),
+Gemma 3 12B on DeepInfra, Llama 3.1 8B on Novita (fp8), Llama 3.3 70B on Parasail (fp8) and Qwen 3.5 122B-A10B on
+13
+
+
+Diversity over Scale: RSI with Small Open-Weight Ensembles
+Table 10. Kernel optimization. Final kernel’s cycles on the nine-input test (the same as on the two practice inputs), improvement over the
+start (147,734 cycles), share of the run’s programs that built a correct kernel, and API cost.
+Bare feedback
+Debug feedback
+Run
+Cycles
+Impr. (%)
+Valid
+Cost
+Cycles
+Impr. (%)
+Valid
+Cost
+Ensemble (5 small)
+131,338
+11.1
+25
+$1.96
+135,445
+8.3
+25
+$2.28
+Qwen 3.5 9B
+147,734
+0.0
+2
+$0.61
+147,734
+0.0
+2
+$0.62
+Ministral 8B
+147,734
+0.0
+0
+$0.21
+147,734
+0.0
+0
+$0.22
+Granite 4.2 8B
+147,724
+0.0
+2
+$0.26
+147,734
+0.0
+2
+$0.27
+Gemma 3 12B
+147,732
+0.0
+19
+$0.20
+147,732
+0.0
+16
+$0.20
+Llama 3.1 8B
+147,734
+0.0
+10
+$0.70
+147,734
+0.0
+34
+$0.72
+Llama 3.3 70B
+147,734
+0.0
+100
+$0.55
+147,734
+0.0
+85
+$0.55
+Qwen 3.5 122B-A10B
+102,671
+30.5
+28
+$2.16
+147,734
+0.0
+0
+$2.30
+Alibaba.
+The system message has four versioned, hashed sections (prompt mle-v1): the role (“You are an expert in machine learning
+and data science. Design an algorithm for this machine-learning competition.”); the task (MLE-bench’s description, the
+file listing with sample rows, the solve interface, the evaluation, and the rules: libraries, no network or subprocesses,
+deterministic, one core, 300 s CPU, 4 GB, at most 4,000 characters of literal data); the output format and idea card (name,
+idea, numbered steps); and what the feedback numbers mean. The user message is a full-rewrite template with the parent and
+its practice results, the run’s recent failed programs with their errors, the strategy notes, the request to rewrite the program,
+and last, the request to rewrite the notes in a notes block. A program without a complete idea card is rejected before it
+runs.
+14

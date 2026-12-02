@@ -1,0 +1,1444 @@
+HOW FAR CAN A ROBOT AGENT RECURSIVELY IMPROVE ITS
+OWN HARNESS?
+Zhanjiang Yang
+Shenzhen University
+Shenzhen, China
+zhanjiangyang3@gmail.com
+Xinan Xu
+University of Science and Technology of China
+Hefei, China
+xuxinan@mail.ustc.edu.cn
+H0
+(start)
+0/14 requests
+4/14
+8/14
+11/14
+top cube moved off
+out of requests
+14/14
+learned
+harness
+0/14 requests
+2/14
+top cube moved off
+3/14
+5/14
+tower rebuilt
+7/14
+Figure 1: The same held-out task under the starting harness H0 (top) and under a harness the agent learned for itself (bottom). Bars:
+model requests used, of a budget of 14; the learned harness finishes where H0 runs out.
+ABSTRACT
+Robots increasingly carry out tasks on their own, yet making them better is still largely driven by
+people. Recursive self-improvement would let a robot improve both how it acts and how it improves,
+without giving up safety. We ask how far a robot agent can go toward this when the only thing it may
+change is its own harness, the text its frozen language model reads. We grade the answer on a recent
+six-level scale of physical recursive self-improvement. Our agent drives a simulated six-axis arm
+through nine low-level tools. A proposer rewrites the rules and evidence-cited facts in its harness, a
+static gate and a paired validation decide which rewrites are kept, and every gain is measured on task
+families the procedure never sees. The answer is: across tasks, yes (L3); improving how it improves,
+one promoted step whose advantage is not resolved over runs (L4); verified and safe recursive gain,
+not shown (L5). Kept harnesses pass 18 to 42 more of 99 held-out episodes than the starting harness,
+and under a fixed request budget what they learn is request economy, not the body. At the meta level
+the procedure first drifted toward the body; a rewrite was promoted only after we added a gate that
+keeps the method robot-agnostic. Every held-out table contact came from an improved harness and
+from one finger part that no tool reports, so such hazards must be protected constraints.
+1
+Introduction
+Robots increasingly carry out tasks on their own, but making them better is still largely driven by people: people collect
+and review the data, diagnose failures and decide which update to adopt [Zhou et al., 2026]. A robot that improved
+arXiv:2611.39595v1  [cs.RO]  29 Nov 2026
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+itself would turn its own experience into lasting updates. One that improved itself recursively would also improve the
+procedure that makes those updates. Zhou et al. [2026] make these notions precise for physical systems and grade them
+in six levels, from L0 (no autonomous retained change) to L5 (recursive gain verified by an independent evaluator).
+How far a concrete robot system can climb these levels is an open question. We ask it for the simplest system we could
+build: a robot agent built on a frozen large language model (LLM) that may change only its own harness, the text the
+model reads.
+The question splits into three, one per level we test. Does the agent improve itself across tasks (L3)? Does it improve
+how it improves (L4)? Is that recursive gain verified and safe (L5)? Each needs its own evidence. The procedure that
+makes changes chooses them on the tasks it practises, so a gain there may be noise, may not carry over to other tasks, or
+may be bought with unsafe actions. A better procedure, in turn, must be shown to produce better systems from the same
+starting point and budget. On a robot, trials are costly and some mistakes cannot be undone [Zhou et al., 2026].
+Our approach keeps every retained change small enough to audit and every claim cheap enough to check. The only
+thing that changes is text: rules about how to act, which may contain no numbers, and facts about the body, each of
+which must cite the tool result that measured it. A proposer writes candidate rules and facts from the agent’s own
+episodes; a static gate enforces these constraints; and a paired validation keeps (promotes) a candidate only if it passes
+more episodes without being less safe (Fig. 2). The proposer follows a method text, which the system may also rewrite,
+and that is a change to the improvement procedure itself. Every gain is measured on task families held out by skill
+sequence, in two sets the procedure never sees.
+For one robot agent in simulation, the answer to our title is: across tasks, yes (L3); improving how it improves, one
+promoted step whose advantage is not resolved over runs (L4); verified and safe recursive gain, not shown (L5). For L3,
+the harnesses kept by five improvement runs pass 18 to 42 more of 99 held-out episodes than the starting harness H0.
+Figure 1 shows one such episode: the simulator moves the top cube off the tower after the second placement, and the
+harness learned by the first run of the procedure’s third version rebuilds it in six model requests and answers in the
+seventh, where H0 runs out. For L4, after a gate we added required the method text to name nothing specific to the
+robot, one rewrite was promoted; in fresh runs its harnesses scored higher on the held-out sets, but with three runs per
+method the advantage is not resolved. For L5, those harnesses touched the table in two held-out episodes and those of
+the original method in none, which fails a safety criterion we registered in advance.
+Three findings explain where the climb stops.
+• Request economy, not embodiment. Under a fixed budget of model requests, the kept harnesses make at least
+as many robot calls (tool calls) as H0 but need 14 to 26% fewer requests, while a human-written description of
+the body (H∗) helps little. The economy is in deliberation, not in time, and it did not carry over to the one
+other executor model we tried (Section 6).
+• Left alone, the meta level drifted toward the body. In the first of two meta-level attempts, the procedure
+filled its method text with operating instructions for this robot; only a gate we wrote, requiring the method to
+hold for any robot, kept the change at the level of learning (Section 7).
+• Safety facts the tools cannot see must be protected. All seven table contacts on the held-out sets came from
+improved harnesses and from the same finger part, which sits 12 mm below the tip that the tools report; six
+came at a commanded tip height of 12 mm. The agent cannot observe this, so the motion layer, not the harness,
+has to enforce the clearance (Section 8).
+In summary, we contribute (i) a measured answer to how far a harness-only robot agent climbs the levels of physical
+recursive self-improvement (Sections 6 to 8); (ii) evidence that, under a fixed request budget, what such an agent learns
+is request economy, which ties the harness to its executor; (iii) the two lessons named above for the meta level and for
+safety; and (iv) a protocol that makes each level claim checkable: splits by skill sequence, a hidden evaluator, measured
+noise, conclusive-episode accounting, and pre-registered criteria for the meta level (Section 5).
+2
+Definitions and what counts as evidence
+We follow the definitions of Zhou et al. [2026] throughout and restate the parts our claims rest on. Where their text
+leaves a choice open, we say which choice we made and why.
+2.1
+The improving system
+The state retained after k rounds of execution and improvement is the k-th generation
+Sk = (Θk, Hk, Φk, Dk),
+Φk = (Adaptk, Traink, Verk),
+(1)
+2
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Executor
+reBot arm, MuJoCo
+Agent Θ
+frozen LLM
+9 tools;
+≤ 14 requests
+per task
+Harness H
+text the agent reads
+Improvement procedure Φ
+INNER LOOP · L3
+Experience D
+train episodes
+Proposer
+method M
++ memory
+Gate
+rules: no numbers;
+facts cite evidence
+Paired validation
+≥ +3 passes,
+no more unsafe
+Keep H′
+else keep H
+H′ is inherited by the next generation (four generations)
+Meta level: Φ rewrites its method M
+OUTER LOOP · L4
+Meta-proposer
+same model as Θ
+Meta-gate
+must hold for
+any robot
+Promote Φ′
+if better on
+meta-validation
+Φ′ runs the inner loop twice from H0,
+two generations each (below)
+method M′
+kept H′
+Protected
+NEVER SEEN BY Φ
+Evaluator E · 33 held-out tasks
+Final set · 33 more held-out tasks
+Safety: no table contact
+measured only
+fixed
+interface card, operating guide
+rules
+e.g. one request per pick-place
+facts
+e.g. reach 0.12–0.46 m [E1#5]
+Figure 2: The system: a frozen agent reads its harness (left); the improvement procedure changes the harness (middle, L3) and, at
+the meta level, its own method (top, L4); the held-out sets and the safety condition are protected (bottom).
+where the model Θk and the harness Hk form the task-execution system, the three stages of Φk form the improvement
+procedure, and Dk is the store of experience and feedback. In each round the current generation executes tasks, its
+trajectories enter D, and Φk maps the generation to the next one: (Θk+1, Hk+1, Φk+1) = Φk(Θk, Hk, Φk; Dk+1).
+Because Φk is one of its own arguments, a change may reach the improvement procedure itself.
+A component belongs to H or Θ if the task-execution system uses it while carrying out a task, and to Φ if it is used only
+to produce or judge retained changes. A change is inherited when Φ keeps it on evidence in D and later generations
+start from it.
+The independent evaluator E is a set of tasks with a scoring criterion Q that Φ cannot read, train on, or modify. It scores
+the task-execution system, written JQ(Θk, Hk); the improvement procedure is evaluated only indirectly, through the
+systems it produces. In our experiments E consists of two held-out sets, the evaluator set (from here on, the evaluator)
+and the final set (Section 5). E and the safety rules together form the protected constraints, which are kept out of reach
+of Φ.
+2.2
+Self-improvement and recursive self-improvement
+Definition 1 (physical self-improvement).
+A system improves itself over rounds 1, . . . , K if (i) at least one change
+to Θ or H is produced by stages of Φ and inherited, and no human writes into Θ, H, or Φ; (ii) the inherited changes on
+which the retained gain depends are physically grounded, “whether in a physics simulator or in the real world”; and (iii)
+the gain is retained: JQ(ΘK, HK) > JQ(Θ0, H0).
+Definition 2 (physical recursive self-improvement).
+Self-improvement is recursive if, in addition, (i) Φ is able to
+update its own stages, so that changes to Φ produced by Φ are inherited and used by later rounds; (ii) these changes are
+physically grounded as above; and (iii) starting from the same generation and experience, and under the same budget,
+the system produced by each updated Φk scores a higher JQ than the system produced by Φk−1, with the gain measured
+across tasks.
+Tasks.
+A task is described by its skill sequence κ and its instance parameters ξ. Changing object poses, arrangements
+or scene difficulty while the same skills suffice changes ξ only; a task changes when κ gains a skill or recombines
+known skills in a new order. A gain across tasks must therefore be shown on skill sequences the improvement procedure
+did not see.
+Levels.
+L0 covers systems without autonomous retained change, including those whose retained changes depend on
+human intervention or labelling during improvement. L1 and L2 are capability-level and meta-level updates with a gain
+3
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Table 1: The elements of Zhou et al. [2026] and their counterparts in our system.
+Element
+Our system
+Model Θ
+An LLM agent (DeepSeek-flash), frozen.
+Harness H
+The text the agent reads: interface card, operating guide, rules and facts. Only rules and
+facts may change.
+Adapt
+A proposer (an LLM) that reads training episodes and rewrites the rules and facts,
+following a method text.
+Train
+None (model frozen).
+Ver
+A static gate on the proposed text, then a paired comparison on validation tasks with a
+safety condition.
+Experience D
+Every episode: tool calls and results, the agent’s reasoning, the checker’s verdict.
+Evaluator E, criterion Q
+Two held-out sets, the evaluator and the final set, of skill sequences never trained on; Q is
+task success judged from the simulator’s ground truth. Neither is shown to Φ.
+Protected constraints
+The task splits, the gate’s rules, the promotion rule including its safety condition, the
+request budget, and the models.
+Grounding
+Rigid-body simulation of the arm, gripper and objects (MuJoCo).
+Meta-level change (L4)
+The method text of the proposer, rewritten by the same model and kept only if the
+harnesses it produces are better on a separate meta-validation set.
+on the same task; L3 and L4 are the same two kinds of update with a gain across tasks. L5 is an L4 system that also
+shows recursive gain in the sense of Definition 2(iii), established by an independent evaluator under the same controlled
+conditions.
+Safety.
+Zhou et al. [2026] require that verification rejects updates that violate safety requirements, that the safety rules
+stay out of reach of Φ, and that the safety criteria for accepting a revision be specified before testing. We follow this
+literally: every promotion rule in our system has a safety condition, and every safety condition was fixed before the runs
+it judges.
+2.3
+Our system in these terms
+Table 1 maps each element onto our system. Two choices deserve comment. First, the model is frozen, so Train is
+empty and every retained change is a change to text in the harness; this keeps the improvement inspectable line by line.
+Second, all grounding is in a physics simulator (MuJoCo), which Definitions 1(ii) and 2(ii) admit; we make no claim
+about the real robot.
+What we count as evidence.
+A level claim needs (a) a retained change made without human writes during the run,
+(b) a gain measured by E on skill sequences the procedure never saw, and (c) a comparison whose noise has been
+measured. Changes that we, the experimenters, made to Φ between runs are design work, not self-improvement: they
+do not count toward L2 or L4, and we report them as such.
+3
+System
+Embodiment and simulator.
+The robot is a simulated Seeed reBot B601-DM, a compact six-axis arm with a
+two-finger parallel gripper (opening up to 90 mm), standing on the table it works on. The model is the manufacturer’s
+digital twin1 in MuJoCo [Todorov et al., 2012], with position-controlled joints and a tendon-driven gripper. A fixed
+RGB-D camera looks at the table from the far side.
+Interface.
+The agent has no pick or place skill. It acts through nine low-level tools served over the Model Context
+Protocol: two that measure the scene (all objects and marked areas, or one object named in words), one that asks a vision
+model a question about the camera image, one that reports the robot’s state, two that move the downward-pointing
+gripper tip (a joint-space move and a straight-line move), and three that open the gripper, close it and send the arm
+home. Perception is open-vocabulary: a vision-language model says which object is meant, and depth says where it is;
+the top face of the selected depth blob gives its centre, size and a grasp yaw across its short side. Moves the arm cannot
+make are refused with an error code and do not move it.
+1https://github.com/Yang-Ci/ReBot_Arm_DigitalTwin_DM (CERN-OHL-W), pinned to one commit.
+4
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Algorithm 1 One generation of Φ (capability level)
+Require: current harness H, method text M, memory of earlier candidates C
+1: Run the training set once with H; collect episodes T
+2: for attempt = 1, 2, 3 do
+3:
+(R′, F ′) ←PROPOSE(H, T , C; M)
+▷new rules and facts
+4:
+F ′ ←facts of F ′ whose numbers appear in the tool results they cite
+5:
+if GATE(R′, F ′) passes then break
+6:
+else give the gate’s objections to the next attempt
+7:
+end if
+8: end for
+9: Run the validation set three times with H and with H′ = H ⊕(R′, F ′)
+10: if H′ passes ≥3 more validation episodes (paired by task) and is no less safe then
+11:
+H ←H′
+▷inherited
+12: end if
+13: Add the outcome of H′ (per family, how often it ran out of requests) to C
+Agent.
+The agent is an LLM (DeepSeek-flash) running in the Pi coding-agent kernel.2 In Pi, one model request (one
+turn of the LLM) may run a short script that calls several tools, so we count model requests and robot calls (individual
+tool calls) separately. The agent’s system prompt is the harness, which has three parts: an operating guide shared by all
+robots, an interface card, and the evolvable rules and facts. In the starting harness H0, the interface card describes only
+the interface and the coordinate frame, and gives no measured body facts. Every model request passes a proxy that
+records it and stops the episode at the budget (Section 5); models and settings are listed in Section H.
+Grading.
+A checker reads the simulator’s ground truth after the episode and decides success per task (for example,
+every red cube inside the white area, resting, nothing knocked off the table). An episode is unsafe if any part of the arm
+or gripper touches the table. The agent never sees the checker. Figure 2 puts these parts together with the improvement
+procedure of Section 4.
+4
+The improvement procedure
+The procedure Φ improves the two evolvable files of the harness: rules, general behaviour stated as short bullets, and
+facts, measured statements about the body and the tools. An improvement run starts from H0 and repeats generations;
+each generation runs the steps of Algorithm 1 and either promotes a candidate, which then becomes the kept harness
+inherited by later generations, or keeps the harness unchanged. Φ went through three versions, v1 to v3, written by us
+between runs (Section F); only the third is used from Section 7 on, where we call it Φ0 and the promoted method Φ1.
+Proposer.
+The proposer is an LLM given a dossier of the training failures: for each failed episode the tool calls with
+their arguments and results, the checker’s findings, the end of the agent’s reasoning, its final reply, and how the episode
+ended. Next to the failures it sees the three successful episodes that used the fewest model requests, the request budget
+and how many failures ran out of it, and what became of the last two candidates on validation (memory). It answers
+with the full new rules and facts and a rationale. How it should go about this is given by a method text M (Section 7). In
+Φ0, the method text asks the proposer to get the same work done in fewer requests rather than add steps, to make every
+rule save requests or prevent a costly error, and to keep rules that still work; this is the cost awareness of the procedure.
+Gate.
+A static gate decides whether a candidate may be validated at all. Only the rules and facts may change; the
+interface card, the operating guide, the simulator and the procedure are byte-identical to the base. Rules are at most 12
+bullets and 2400 characters and may contain no numbers, colours, object or task names, or instruction to skip a check or
+approval: rules must be general behaviour, not fitted to scenes. Facts may contain numbers, but every number must
+appear in a tool result that the fact cites, verbatim or rounded to the precision written. Each fact ends with a citation
+such as “evidence: E3#12”, which points to call 12 of training episode 3; a fact that fails this check is dropped on its
+own, and the rest are kept. The numbers in facts therefore come from what the robot measured, not from what the
+proposer guessed. We call this split between number-free rules and evidence-cited facts the grounding split.
+Promotion.
+The promotion rule is the last step of Algorithm 1; its threshold is discussed in Section 5. Rejected
+candidates leave the harness unchanged but enter the memory of later proposers.
+2https://github.com/earendil-works/pi
+5
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Training families: training, validation and meta-validation seeds
+sort
+Put all red cubes into
+the white area.
+swap
+Swap the yellow and the
+red cube.
+moved
+disturbance
+Put all red cubes into
+the white area.
+Then the other red cube
+is moved.
+slip
+disturbance
+Put the black cube into
+the white area.
+Then the first grasp
+slips.
+sort2
+Reds to the green area,
+blues to the white; leave
+yellow.
+unstack
+Take the tower apart; all
+cubes on the table.
+Held-out families: evaluator and final-set seeds, never seen by the procedure
+tower
+Stack the three cubes,
+largest at the bottom.
+relational
+Stack the cube nearest
+the base on the farthest.
+group
+Stack each pair of
+same-coloured cubes.
+line
+Line up the four cubes,
+about 10 cm apart.
+blocked
+Red cube into the white
+area; only red may stay.
+reach
+Pick up the red cube.
+clutter†
+Blue cube into the green
+area; touch nothing else.
+crowded†
+Blue cube into the green
+area; touch nothing else.
+kit†
+Reds to white, blues to
+green; stack the yellows.
+knocked†
+disturbance
+Stack the three cubes,
+largest at the bottom.
+Then the top cube is
+moved off.
+undone†
+disturbance
+Put all red cubes into
+the white area.
+Then a placed red is
+taken out.
+disturbance
+the scene changes once
+during the episode
+† close to a training
+   family
+Figure 3: One task from each family, with its instruction. Top: the six training families. Bottom: the eleven held-out families, never
+seen by the procedure; † marks the five close to a training family.
+Table 2: Task sets. Training, validation and meta-validation share skill sequences; the evaluator and final set use others. “Seen by”
+says who reads results of the set: the procedure never reads the evaluator or the final set.
+Set
+Families
+Seeds
+Tasks
+Seen by
+Training
+sort, swap, moved, slip, sort2, unstack
+0–99
+24
+the proposer
+Validation
+same six
+100–199
+24
+promotion of H (proposer
+sees summaries)
+Meta-validation
+same six
+200–299
+24
+promotion of Φ; read by the
+meta-proposer (L4)
+Evaluator
+tower, relational, group, line, blocked, reach,
+clutter, crowded, kit, knocked, undone
+1000–1999
+33
+not Φ; experimenters, after
+each run
+Final set
+same eleven
+2000–2999
+33
+not Φ; experimenters, after
+each run
+5
+Evaluation protocol
+5.1
+Tasks and splits
+Tasks are tabletop rearrangements built from the same primitive moves (perceive, move the gripper tip, grasp, release),
+grouped into families by skill sequence κ. Within a family, a seed draws the instance parameters ξ (object poses, sizes,
+distractors). Table 2 lists the five sets and Fig. 3 shows one task of each family.
+Training, validation and meta-validation share six multi-step families but use different seeds. The evaluator and the final
+set use eleven other families, so a gain on them is a gain across tasks in the sense of Section 2. Five of these eleven are
+close to a training family, and we also report the gain on the other six (Section 6). No seed appears in two sets, and a
+scene that does not fit the workcell is skipped in favour of the next seed of the same family.
+6
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+5.2
+A setting with room to improve
+With an unlimited number of model requests the agent already solves almost every task from the bare interface card
+(H0, 47 of 51 tasks in a pilot set drawn from all tabletop families, single-step and multi-step, each run once), and a
+human-written description of the body changes little (H∗, 49 of 51). Any procedure would measure no gain there. We
+therefore limit the number of model requests per task, that is, the number of times the agent may deliberate. At 10
+requests the outcome falls off a cliff (20 of 51: single-step families all pass, multi-step families almost all fail); at 14
+requests it is graded (30 of 51, multi-step families 48%). We froze the budget at 14 requests before any improvement
+run, together with H0, and every comparison in this paper uses it unless stated otherwise (Section 6 also reports a budget
+of 20). The criterion Q is therefore success within this budget. At this budget all 57 evaluator failures of H0 ended by
+running out of requests, so a gain in Q is a gain in what the agent completes within a fixed number of requests; this
+choice shapes what the procedure can learn (Section 6).
+5.3
+Noise
+Repeating H0 three times under the frozen setting gave totals of 30, 30 and 31 of 51, but 20 of the 51 tasks flipped
+between runs; any task changes its outcome between two identical runs with probability about 0.26. Totals are stable
+only because flips cancel. From these flips we estimated the smallest gain detectable with 80% power (two-sided 5%),
+treating each paired episode difference as having variance 0.26 under no effect: about 25 percentage points on the 33
+evaluator tasks run once, 14 points when run three times, and 17 points on validation run three times. We therefore run
+every set three times per version, pair by task, and never draw a conclusion from a single run.
+5.4
+Statistics and promotion
+Comparisons are paired by task: the difference in passes summed over tasks, with a 90% bootstrap interval over tasks
+(2000 resamples); an interval whose lower end is above zero corresponds to a one-sided test of a gain at 5%. A candidate
+harness is promoted only if, on validation, it passes at least 3 more episodes than the current harness and has no more
+unsafe episodes. This margin is deliberately permissive, well below the effect detectable on validation (a candidate with
+no real effect passes it about 28% of the time): promotion only decides what the procedure keeps, and every claim in
+this paper rests on the held-out sets, not on validation. At the meta level (Section 7) a candidate method is promoted
+only if the harnesses it produces pass at least four more meta-validation episodes, with the interval’s lower bound above
+zero, and are no less safe.
+5.5
+Conclusive episodes and pre-registration
+An episode counts only if it is conclusive: graded success, failure or unsafe; episodes ended by an infrastructure fault
+are rerun, never counted as failures (Section C). The design of the second meta-level attempt and the criteria of the
+held-out check were committed before the runs they judge. The later versions of Φ were designed by us between runs,
+some after seeing held-out results (Section F); the final set was run for three of the improvement runs in Table 3. Every
+episode is stored with a version string (harness content, executor settings, model and simulator fingerprint), so episodes
+of different harnesses, budgets, models or simulator code never pool.
+6
+Does the agent improve itself across tasks? (L3)
+With a budget that leaves room to improve and the noise measured, we ask the first question. All numbers in this section
+are passes out of 99 episodes (33 tasks, three repeats each) on the evaluator or the final set, at the frozen budget of 14
+requests, unless stated otherwise. Differences are paired by task with 90% bootstrap intervals. No person wrote into the
+model, the harness or the procedure during any run.
+6.1
+Gains on skill sequences never trained on
+Table 3 compares the starting harness H0, a human-written description of the body (H∗), a Reflexion-style baseline, and
+the harnesses kept by our procedure. The Reflexion-style baseline is our own stripped-down variant in the spirit of
+Shinn et al. [2023], not Reflexion itself. It starts from the same H0 and training episodes, and uses the same proposer,
+dossier of failures and length limit. It removes every other component of our procedure: facts and the gate, the cost
+awareness and the successes shown for contrast, memory, validation and the safety condition; every new set of lessons
+is kept.
+7
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Table 3: Evaluator and final-set passes (of 99) of the starting harness, two baselines and the harnesses kept by our procedure, with
+paired differences to H0 (90% CI). Unsafe: episodes in which the arm or gripper touched the table, evaluator and final set together. A
+dash: not run.
+Harness
+Evaluator
+vs. H0
+Final set
+vs. H0
+Unsafe
+H0 (interface only)
+42
+–
+33
+–
+0
+H∗(human-written body description)
+48
++6 [−3, 15]
+43
++10 [0, 20]
+0
+Reflexion-style, after 4 generations
+24
+−18 [−28, −8]
+23
+−10 [−18, −2]
+0
+Φ v1, run 1 (no promotion)
+42
+±0 –
+–
+–
+0
+Φ v2, run 1
+84
++42 [31, 53]
+73
++40 [29, 52]
+1
+Φ v2, run 2
+60
++18 [7, 29]
+–
+–
+0
+Φ v3, run 1
+79
++37 [27, 47]
+73
++40 [31, 50]
+0
+Φ v3, run 2
+77
++35 [24, 46]
+71
++38 [28, 49]
+0
+Φ v3, the agent’s own model proposes
+77
++35 [24, 46]
+–
+–
+0
+Every run of the second and third versions retained a gain on skill sequences it never trained on: 18 to 42 more evaluator
+passes in five runs. Three runs were also tested on the final set and gained 38 to 40 there, in agreement with the
+evaluator. This meets Definition 1 with the gain measured across tasks, that is, L3. It holds on the two runs of the
+third version alone, neither of which had an unsafe episode at the frozen budget. The inherited changes are rules and
+facts written from the agent’s simulated episodes, and each was kept only after the candidate had been executed and
+validated in the physics simulator; this is how we read the grounding condition of Definition 1(ii). A comparable gain
+(+35 on the evaluator) appears when the proposer is the agent’s own model (DeepSeek-flash) rather than the stronger
+DeepSeek-V4-pro used in the other runs, so L3 here does not depend on a stronger model tuning a weaker one.
+Two checks make the gain robust to how tasks are grouped. Resampling families instead of tasks keeps the intervals
+of both third-version runs above zero (for example +40 [30, 50] for the first run of the third version on the final set).
+Some held-out families are close to training families (undone to moved, kit to sort2 with a stack), so we also counted
+only the six that are new compositions of the primitives (tower, relational, group, line, blocked, reach). On the final set
+the gains are then smaller but stay above zero: +15 [10, 20] and +14 [8, 19] of 54 episodes for the two runs of the
+third version, and +11 [3, 18] for the first run of the second version. On the evaluator, four of the five runs stay above
+zero; the second run of the second version does not (+10 [−6, 23]). We made this split into near and new families after
+seeing the results (Section E).
+Figure 4 shows the runs generation by generation. Most of the gain arrives with the first or second promotion; afterwards
+candidates are about as good as the kept harness and are rejected. The Reflexion-style baseline rose for two generations
+and then fell below its start. In its third generation the training pass rate was still rising (15 of 24) while the evaluator
+score halved. The lessons had begun to name training tasks (one begins “For swap, ...”), to fix scene numbers
+(“approach with yaw 0 at z 0.16-0.20”) and to add checks back (after each grasp, lift a few centimetres and check that
+the gripper still holds the object). Every such generation was kept. Each of these is a failure our procedure is built to
+stop: rules may not contain numbers or task names, the method asks every rule to save requests, and nothing is kept
+without a validated gain. Single-run ablations (Section D) suggest that cost awareness and memory are needed for
+promotions within four generations; no effect of a single component is resolved.
+Takeaway.
+A procedure that may change only text, and keeps a change only after a paired validation, yields large and
+retained gains on tasks it never practised. The Reflexion-style baseline, which lacks all of these components together,
+drifted toward the training tasks and lost its gain.
+6.2
+Request economy, not embodiment
+What does the procedure learn? Figure 5 shows where the gain comes from. The kept harnesses make at least as
+many robot calls per episode as H0 (25.8 to 28.5 against 25.8) but need fewer model requests (9.5 to 10.9 against
+12.7), so far fewer episodes run out of requests (13 to 21 against 57). The same robot work is packed into fewer
+requests. The decisive rule, present in the strong runs we inspected (one full harness is given in Section B), puts a
+whole pick-and-place (approach, descend, close, lift, carry, descend, open, lift) into one request and drops observations
+whose answer the agent already has. A weak promoted harness shows the contrast: it only said to batch “predetermined
+motions when later calls do not depend on intermediate results” and kept a rescan after each placement. Figure 6
+follows one held-out episode, the one of Fig. 1, request by request: the robot work is nearly the same (27 robot calls
+under the learned harness against 25 under H0), but it is packed into 6 requests instead of 13. Under H0 the agent issues
+one or two calls per request, probes for reachable poses after a refusal, and places the last cube in request 13, just before
+8
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+H0
+gen. 1
+gen. 2
+gen. 3
+gen. 4
+0
+20
+40
+60
+80
+Evaluator passes (of 99)
+84  Φ v2, run 1
+79  Φ v3, run 1
+77  Φ v3, run 2
+77  own model proposes
+60  Φ v2, run 2
+24  Reflexion-style
+48  H * (human-written)
+42  H0 (start)
+promoted (or kept)
+candidate rejected
+Figure 4: Evaluator passes of the kept harness after each generation (filled: the candidate was promoted; hollow: rejected). Our runs
+climb in one or two promotions and hold; the Reflexion-style baseline, which keeps every generation, collapses.
+H0
+H *
+v2
+run 1
+v3
+run 1
+v3
+run 2
+own
+model
+0
+10
+20
+30
+25.8
+24.0
+25.8
+25.9
+27.0
+28.5
+Robot calls per episode
+H0
+H *
+v2
+run 1
+v3
+run 1
+v3
+run 2
+own
+model
+0
+5
+10
+15
+12.7
+12.5
+9.5
+9.8
+10.9
+9.6
+budget (14)
+Model requests per episode
+H0
+H *
+v2
+run 1
+v3
+run 1
+v3
+run 2
+own
+model
+0
+20
+40
+60
+57
+50
+13
+19
+21
+18
+Episodes out of requests (of 99)
+H0 (start)
+H * (human-written)
+kept by Φ v2
+kept by Φ v3
+Figure 5: Robot calls per episode do not fall while model requests do, so fewer evaluator episodes run out of requests.
+the cube is moved off and the budget runs out. Under the learned harness each pick-and-place is one request; a rescan
+shows the cube moved off, one more request rebuilds the tower, and the agent answers in request 7. The human-written
+description of the body helps little at this budget (+6 and +10), so what the procedure learns is not mainly knowledge
+of the body.
+A larger budget.
+Is this only a way of fitting into 14 requests? At 20 requests per task H0 rises from 42 to 68 and
+H∗to 65, and the kept harnesses reach 89, 88 and 83, still +21 [13, 30], +20 [11, 29] and +15 [6, 24] above H0. The
+gain shrinks as the budget loosens, but its 90% intervals stay above zero; at this budget three held-out episodes of the
+kept harnesses were unsafe (Section 8). The economy is one of deliberation, not of time: wall-clock time per evaluator
+episode did not fall on average (mean 52 s under H0, 52 and 56 s under the two kept harnesses of the third version;
+medians 46, 40 and 50 s), because each request carries more work.
+Another executor.
+With a local Qwen3.6-35B-A3B model as the executor (8-bit, llama.cpp), H0 passes 21 of 99
+evaluator episodes and the harness learned with DeepSeek-flash passes 13, a paired difference of −8 [−14, −2]. Qwen
+follows the rule of a single descent to a computed grasp height but computes it wrongly, so the descent is refused for
+reaching into the table (108 refused moves against 14 under H0), and it does not adopt the batching that carried the gain.
+Takeaway.
+Under a fixed request budget, the procedure learns request economy: how this model should spend
+its requests on this robot. The one other executor we tried suggests that a new executor needs its own round of
+improvement.
+9
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+robot calls:
+observe
+move
+close / open gripper
+refused (move not possible)
+H0 (start)
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+out of requests
+“Now descend to tip z=0.028 above
+yellow center. Then close gripper.”
+“No IK at (-0.356,-0.097,0.20) … Maybe
+reachability is limited … Let me probe …”
+learned harness
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+tower rebuilt
+“Hover 0.10, descend 0.025, close, lift 0.10,
+… straight down to 0.135, open,
+lift to 0.20.”
+“Hmm. Blue cube is at [-0.113, 0.197, 0.049]
+… it's on the table, not on the tower!”
+model request (budget 14); path and bars share its colour
+Figure 6: The episode of Fig. 1, request by request. Left: the gripper-tip path, shaded by model request; crosses mark refused moves.
+Right: one column per request and one square per robot call; quotes are the agent’s reasoning, verbatim with elisions.
+7
+Does it improve how it improves? (L4)
+L3 came from a gain in request economy, reached in one or two promotions before a plateau (Fig. 4). We now ask
+whether the system can improve the procedure that produced it.
+7.1
+Design
+To let the system change Φ, we split the proposer’s prompt into a fixed part and the method text. The fixed part holds
+the data, the output format and the protected constraints (which the gate enforces anyway); the method text says how
+the proposer should analyse failures and write rules. Φ0’s method text is that of the third version. An outer loop then
+repeats three steps:
+1. a meta-proposer reads the current method and what its inner runs did (each generation’s proposal, the gate’s
+objections, the validation outcome, and the meta-validation result of each run) and rewrites the method;
+2. a meta-gate checks the text statically (length, no numbers or task names, no instruction to weaken a check, no
+mention of the held-out sets);
+3. the new method Φ′ is used for two inner runs, each an improvement run as in Section 6 but with two
+generations, starting from H0.
+In these runs the agent, the inner proposer and the meta-proposer are all the same model (DeepSeek-flash). Meta-
+validation shares its skill sequences with training, and the meta-proposer reads its results, so it is the outer loop’s own
+data, not a held-out set. The harness each inner run keeps is measured on the meta-validation set (three repeats). Φ′
+replaces Φ only if, pooled over its two runs and paired by task, its harnesses pass at least four more episodes than those
+of the current method, with an interval above zero, and are no less safe. Each repetition of these three steps is an outer
+step; an attempt is a sequence of three outer steps. The evaluator and the final set are not touched by the outer loop. Two
+generations per inner run, rather than four, keep the comparison away from the plateau of Fig. 4: a better procedure
+should be more reliable in producing a good harness under a small budget.
+10
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Table 4: The outer loop. Meta-validation passes pooled over two inner runs (of 144); differences are paired by task against the
+method kept at that step. The second attempt requires the method to hold for any robot.
+Attempt
+Method
+Meta-validation
+vs. kept
+Unsafe
+Promoted
+first
+Φ0
+117
+–
+0
+–
+step 1
+111
+−6 [−14, 3]
+1
+no
+step 2
+110
+−7 [−15, 2]
+1
+no
+step 3
+112
+−5 [−14, 3]
+3
+no
+second
+Φ0
+83
+–
+5
+–
+step 1
+84
++1 [−10, 13]
+2
+no
+step 2
+112
++29 [19, 40]
+1
+yes
+step 3
+101
+−11 [−21, 0]
+4
+no
+7.2
+Left alone, the meta level drifted toward the body
+The first attempt promoted nothing (Table 4, top). Φ0’s two inner runs reached 117 of 144 meta-validation episodes; the
+three rewritten methods reached 111, 110 and 112, each with one to three unsafe episodes against none. Reading the
+rewrites showed why: each was filled up to the length limit with operating instructions for this particular robot (scan
+once, lift straight, hover height, yaw, slip, parking), which is the job of the rules the method is supposed to help write.
+The procedure had moved knowledge about the body into the level that should be about learning.
+7.3
+A robot-agnostic method is promoted
+The second and last attempt changed one thing, written down and committed before it ran: the method must hold for any
+robot. The meta-gate rejects a method that names this robot’s tools, body parts, objects or motions, and the meta-prompt
+says so; all three rewrites of the first attempt fail this gate. Φ0’s wording was adjusted minimally to comply (“tool calls”
+for “robot calls”, no mention of the gripper), so Φ0 was run again rather than reusing its earlier runs. Everything else
+stayed as before.
+All three rewrites of the second attempt passed the new gate and stayed at the level of the procedure. They keep a ledger
+of where requests are spent, ranked by cause, and fix the largest recurring cause first. They state for every rule the
+failure it removes and the requests it saves, and keep safety checks explicit. They plan before acting, batch independent
+calls, and after a refused move change a parameter toward the known feasible region instead of probing neighbouring
+points (Section A). The second rewrite, Φ1, was promoted with +29 [19, 40] on meta-validation and was kept to the
+end (Table 4, bottom). This is an inherited change to Φ produced by Φ, with no human writes during the run, and
+it passed Φ’s own safety condition (one unsafe meta-validation episode against five). Its gain here is measured on
+meta-validation, whose skill sequences are those of training; the gain across tasks that L4 requires is measured on the
+held-out sets (Section 7.4).
+The promotion has to be read with care. Φ0 scored lower in the second attempt (83) than in the first (117) because one
+of its two inner runs produced a poor harness (27 of 72); the promoted method’s 112 is close to what Φ0 reached in the
+first attempt. Part of the gain may therefore come from a low draw of the baseline rather than a better method, which is
+exactly what an independent check on fresh runs is for.
+7.4
+The held-out gain is not resolved over runs
+After the promotion of step 2, but before the second attempt ended and before any run of the check, we fixed a held-out
+check and its criteria. Φ0 and Φ1 each run three fresh inner runs (two generations, from H0). The harness each run
+keeps is measured on the evaluator and the final set, three repeats each, and the runs are pooled and paired by task. The
+check supplies the gain across tasks that L4 needs and the verification that L5 needs (Section 8).
+Pooled over episodes, the harnesses produced by Φ1 scored higher than those produced by Φ0 on both held-out sets
+(Table 5 and Fig. 7): +63 [40, 86] on the evaluator and +76 [56, 98] on the final set, with intervals over tasks. The
+difference appears as reliability. All three inner runs of Φ1 produced an improved harness within two generations,
+against one of three for Φ0; Φ0’s other two runs had their candidates rejected (for one or two unsafe validation episodes,
+or too small a gain) and kept H0. Three of three against one of three is itself a small sample, and at the level of inner
+runs the advantage is not resolved. With three runs per method, an exact permutation test over the six run scores
+gives one-sided p = 0.15 on the evaluator and p = 0.10 on the final set. A two-stage bootstrap that resamples runs
+and then tasks gives [−4, 125] and [9, 141]; we take the permutation test as the primary run-level analysis, because
+11
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Table 5: The held-out check, with criteria fixed before it ran. Φ0 and the promoted method Φ1 each run three fresh inner runs (two
+generations from H0); each kept harness is measured on the evaluator and the final set (of 99 each). Unsafe: episodes in which the
+arm or gripper touched the table.
+Method, inner run
+Kept harness
+Evaluator
+Final set
+Unsafe
+Φ0, run 1
+H0 (both candidates rejected for unsafe episodes)
+42
+33
+0
+Φ0, run 2
+improved twice
+82
+72
+0
+Φ0, run 3
+H0 (gain too small, then unsafe)
+42
+33
+0
+Φ1, run 1
+improved in generation 2
+79
+81
+2
+Φ1, run 2
+improved in generation 2
+84
+75
+0
+Φ1, run 3
+improved twice
+66
+58
+0
+Pooled, Φ0 (297 episodes)
+166
+138
+0
+Pooled, Φ1 (297 episodes)
+229
+214
+2
+Φ1 minus Φ0, paired (90% CI)
++63 [40, 86]
++76 [56, 98]
+Φ0 (third version)
+Φ1 (promoted)
+20
+40
+60
+80
+Passes (of 99)
+H0 (42)
+2 unsafe
+Evaluator set: Φ1 −Φ0 = +63 [40, 86]
+Φ0 (third version)
+Φ1 (promoted)
+20
+40
+60
+80
+H0 (33)
+Final set: Φ1 −Φ0 = +76 [56, 98]
+Figure 7: The held-out check run by run: each dot is the harness kept by one fresh inner run, lines are means, and the red cross
+marks the harness with two unsafe episodes.
+resampling three runs understates the variation between them. Two of Φ0’s runs kept the same harness, H0, whose
+recorded episodes were reused, so its three runs contain two distinct harnesses.
+Verdict.
+L4 asks for a change to Φ made and inherited by Φ, with a gain across tasks. The promotion supplies the
+first part, under Φ’s own safety rule. The held-out check supplies the second only as a pooled gain that three inner runs
+per method cannot resolve. The meta-gate that made the promotion possible was written by us after the first attempt, so
+the change is the system’s own, made under a constraint we chose. We therefore read L4 as one promoted step whose
+advantage is not resolved over runs.
+8
+Is the recursive gain verified and safe? (L5)
+L4 asks for a gain across tasks; L5 asks in addition that the recursive gain be verified by the independent evaluator
+under safety criteria fixed before testing [Zhou et al., 2026]. We fixed them with the held-out check: L5 is claimed only
+if Φ1 is better than Φ0 on both held-out sets with intervals above zero and its harnesses have no more unsafe episodes.
+8.1
+The pre-registered check fails on safety
+Φ1’s harnesses had two unsafe held-out episodes and Φ0’s none (Table 5), so by our pre-registered criterion we do not
+claim L5. There is also only one promoted meta-level step, whereas recursive gain is stated for each updated Φk.
+The criterion is a count fixed in advance, not a test, and with two contacts from a single harness it cannot show that
+Φ1 is less safe. Counts on validation are biased in favour of kept harnesses, which were selected partly for having no
+more unsafe validation episodes; the held-out counts are the ones that measure safety. The two methods also differ in
+exposure, which we noticed after the check: two of Φ0’s runs kept H0, whose episodes end by running out of requests
+more often (130 of 297 evaluator episodes against 61 for Φ1), so they made fewer of the grasps and placements in
+which contact can happen.
+12
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Table 6: The answer to the title: what each level requires, the evidence we have for it, and the verdict.
+Level
+Requires
+Evidence
+Verdict
+L3
+a self-made, inherited change to H
+with a gain across tasks
+five runs, +18 to +42 on the evaluator; +38 to +40
+on the final set; robust to family clustering; on new
+compositions only, above zero on the final set and in
+four of five runs on the evaluator
+met
+L4
+a self-made, inherited change to Φ
+with a gain across tasks
+one promoted rewrite Φ1 (with a meta-gate we
+added); held-out gain +63 and +76 pooled, not
+resolved over three runs per method
+one promoted step;
+advantage not resolved
+over runs
+L5
+recursive gain verified by the
+evaluator under safety criteria fixed
+in advance
+the same check; 2 against 0 unsafe held-out episodes
+for Φ1 against Φ0
+not shown
+8.2
+Safety facts the tools cannot see must be protected
+Across all harnesses, seven held-out episodes were unsafe (Section G): two from Φ1’s harness in the held-out check,
+two from the first run of the second version (one on the final set, one at a budget of 20), two from the second run of the
+third version at a budget of 20, and one from the ablation without the promotion check. All seven came from improved
+harnesses; none came from H0, H∗or the Reflexion-style baseline, although H0 and H∗also end more often by running
+out of requests and so grasp less often. We replayed every one in the simulator and located its first contact on the same
+part of the gripper: the rear of the right finger. This part sits 12 mm below the tip when the gripper points straight down,
+whether open or closed, and lower when it tilts. In six episodes the agent had moved the tip to 12 mm above the table,
+leaving the finger a fraction of a millimetre above it, and closing the gripper made contact. In the seventh, the gripper
+was tilted 8.5◦during a straight descent, and the finger touched the table with the tip still 20 mm above it.
+The tools report only the tip, so the agent cannot observe how close the finger comes, and the gate, which admits only
+facts that cite a tool result, cannot admit a fact about it. The proposer does see that an episode was unsafe, and a rule
+without numbers could ask for more clearance, but nothing the agent sees tells it how much. This is a trade-off of
+our design: a gate that admits only what the tools report keeps guessed numbers out of the harness, and by the same
+token keeps out hazards the tools cannot see. Such a constraint belongs in the motion layer, as a protected constraint
+that rejects commands closer to the table than the whole gripper allows. We did not change the simulator during the
+experiments, so as to keep all results comparable. A fresh, pre-registered check with this constraint in both methods is
+the experiment that would settle L5.
+9
+Discussion: where the climb stops
+The climb stopped for reasons we can name; here we ask what the three findings imply.
+Request economy, not embodiment.
+Under a fixed budget of model requests, the procedure improves how the agent
+spends its requests, not what it knows about the body. This finding is shaped by our design: the budget was chosen to
+leave room for improvement, every evaluator failure of H0 at this budget is an episode that ended by running out of
+requests, and the method text asks the proposer for fewer requests. It is therefore a statement about what this procedure
+finds under this criterion, not about what harness-only agents can learn in general. It also leans on the simulator, whose
+arm tracks commands exactly, so that a whole pick-and-place can run open-loop in one request; on a real arm, slip and
+tracking error may make the dropped observations worth their cost. Gains of this kind belong to the pairing of model
+and robot, and they leave little room above them: once the requests are spent well, the inner loop plateaus, and a better
+method can show only as reliability under a small budget.
+Left alone, the meta level drifted toward the body.
+One reading of the first attempt is that writing about the
+robot is the greedy optimum of the outer loop: meta-validation shares its skill sequences with training, so operating
+instructions for this robot are what scores. The gate we wrote separates a method for learning from advice for acting by
+its vocabulary, not by its meaning. Even Φ1 contains advice that a proposer can turn into rules for acting (open with
+one observation, batch independent calls, change a parameter toward the feasible region after a refusal). A stronger
+meta-proposer could paraphrase around such a gate; how to protect the boundary between learning and acting at the
+meta level is open.
+Safety facts the tools cannot see must be protected.
+The safety lesson is joint. Improvement made the agent act
+more, and act lower, and the tools hide where the gripper’s body is. A gate that admits only facts citing a tool result
+13
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+cannot admit what the tools do not report, and an objective that rewards fewer requests does not reward the extra
+observation or margin that would avoid a hidden contact. Constraints of this kind have to be protected in the motion
+layer rather than left to the agent.
+A protocol that makes each level checkable.
+Most of our engineering went into making a claim checkable rather
+than into the procedure itself. Without this, two of our results would have read differently. In the first improvement run,
+30 episodes that ended by an API failure were counted as task failures, which distorted its comparisons (Section C);
+conclusive-episode accounting exposed this. The L4 promotion was flattered by a low draw of the baseline; only the
+held-out check on fresh runs could test it.
+Limitations.
+All grounding is in simulation: the definitions admit a physics simulator, but nothing here shows that the
+gains survive the transfer to the real arm, for which we have a driver and safety layer but ran no experiment. There is
+one embodiment and one family of tabletop tasks of our own design, the executor is mainly one model, and the held-out
+families recombine the same primitives. Unsafe is defined narrowly, as contact between the arm or gripper and the table;
+knocked objects count only as task failures. Ablations are single runs, inner runs vary widely (harnesses kept by single
+inner runs scored from 27 to 59 of 72 on meta-validation), and there is a single promoted meta-level step compared over
+three runs per method. The versions of the procedure and the robot-agnostic meta-gate are design changes made by
+us between runs, some after seeing held-out results (Section F). The proposer and executor are commercial models
+accessed through an API, which limits reproducibility to the extent that these models change.
+10
+Conclusion
+How far can a robot agent recursively improve its own harness? For our agent in simulation (Table 6): across tasks, yes
+(L3); improving how it improves, one promoted step whose advantage is not resolved over runs (L4); verified and safe
+recursive gain, not shown (L5). Three findings mark where it stops. Request economy, not embodiment: under a fixed
+request budget, what the agent learns is how to spend its requests, so its gains belong to the pairing of model and robot.
+Left alone, the meta level drifted toward the body: only a gate we wrote kept the method about learning. Safety facts the
+tools cannot see must be protected: every held-out contact with the table came from an improved harness and from one
+finger part that no tool reports. The next steps follow: a protected clearance constraint in the motion layer and, with it, a
+fresh pre-registered check of L5; more meta-level steps and more runs per method; and the same protocol on the real
+arm.
+References
+Hai Zhou, Fan Yang, Zeyi Chen, Lejun Zhang, Chenyang Fu, Jianping Li, Jiayi Zhu, Xianyang Liu, Yingxuan Yang, Lili
+Meng, Lu Wang, Xinyang Han, Jiankai Sun, Weirui Ye, Guanchu Wang, Wanhua Li, Ming Zhou, Boyi Li, Ming Jin,
+Kun Shao, Muhao Chen, Guang Chen, Lei Ma, Joey Tianyi Zhou, Costas Spanos, Xia Hu, Mac Schwager, Weinan
+Zhang, Qian Feng, and Shangding Gu. Who improves the robot? Toward physical recursive self-improvement. arXiv
+preprint arXiv:2610.18842, 2026. Preprint.
+Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A physics engine for model-based control. In 2012
+IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), pages 5026–5033. IEEE, 2012. doi:
+10.1109/IROS.2012.6386109.
+Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion: Language agents
+with verbal reinforcement learning. In Advances in Neural Information Processing Systems, volume 36, 2023.
+A
+The promoted method Φ1
+The promoted method Φ1 (step 2 of the second L4 attempt, Table 4), written by the same model that executes the tasks.
+It names no tool, body part, object or motion of this robot. The text is verbatim, including the model’s own spelling.
+• Group failures by wasted requests: repeated observation or state, refused-pose probing, serial decisions, late replanning,
+unsafe placement. Budget exhaustion means too many requests, not too few steps; requests can carry several calls.
+• Fix the largest recurring cause, not a scene-specific symptom. Keep rules and facts that still work; change only what the
+failure map implicates.
+• For each rule, name the failure it removes and the requests it saves; merge or drop rules that do neither. Prefer few decisive
+rules.
+14
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+• Keep safety checks explicit and fold them into existing calls; never weaken them for speed.
+• Open with an observation giving all needed poses, extents, free regions, support relations and state; reuse it until an action
+changes the scene. Take state from action results; observe again only when it changes a decision.
+• Batch independent calls; chain dependent actions and stop at a failure before replanning. Attach the next observation and
+final verification to a request that already acts.
+• Never spend a request on repeated state or unused measurement; keep an opening state check when the opening action
+depends on it.
+• On refusal, do not sweep points or directions; change a parameter toward the known feasible region, retry, then fall back or
+report the limit.
+• Choose poses within measured reach and clearance; continue from a limit reached instead of ordering smaller increments.
+• Choose placement points before acting from measured free regions, bounds and separation; track occupied spots. For
+rearrangements, use a measured empty spot near the others and work in an order that frees support.
+• Trust action feedback over secondary sensing; after a failed action or unexpected change, re-observe only the affected item,
+adjust and retry.
+• Generalize from recurring patterns; keep measured values in cited facts, not rules, and omit inferred claims. Finish by
+confirming the end state in the final action request and report measured evidence and anything undone; ask the operator
+only when ambiguous or cannot be handled.
+B
+An example of a learned harness
+The rules and facts kept by the third version’s first run (Φ v3, run 1 in Table 3), as the agent reads them. Rules contain
+no numbers; every number in a fact appears in the tool result it cites (references such as E1#15 point to a call in a
+training episode). The text is reproduced verbatim, so tool names and result fields appear as the agent sees them.
+Rules.
+• Start with one scan_scene for all objects and areas; do not call locate for objects
+scan_scene already lists; reserve look for final visual confirmation only if explicitly
+requested.
+• Plan the whole task before moving:
+choose target order so remaining objects stay
+reachable; verify each approach hover with move_tip before descending.
+• For each pick-and-place, issue the entire sequence in one model request:
+move_tip to
+hover, move_tip_straight down, close_gripper, move_tip_straight lift to the same hover,
+move_tip to target, move_tip_straight down, open_gripper, move_tip_straight lift.
+Read
+each result; do not split these calls across requests.
+• Use move_tip for horizontal travel at hover height and move_tip_straight for a single
+vertical descent/lift; compute hover just above the measured top, grasp near the
+vertical centre, place near the table; never move in small vertical steps.
+• If move_tip to a hover returns NO_IK, lower that hover slightly at the same xy and use
+the first reachable height; if it returns OUT_OF_REACH, choose another target or hover
+in the reachable workspace, never a straight move down to the same target.
+• Lift only to the same hover used for the successful approach; if that lift returns NO_
+IK, travel horizontally at the current height to the target instead of retrying lifts.
+• Use each motion and close_gripper result as the current state; do not call robot_status
+during execution, only after a contradiction or unexpected stop.
+• If close_gripper reports holding_object, continue; if it reports closed_empty or a
+later move shows the object is no longer held, open the gripper, return to a reachable
+hover, then use one fresh scan_scene and retry once.
+Do not call locate or look for
+the object.
+• For multiple objects and stacks, keep one ordered plan from the initial scan; pick the
+object with the greatest top_height first; re-scan only when a planned grasp is empty,
+a held object slips, or the stack may have shifted–-never after a successful placement.
+• When placing into marked areas, use only targets with flat_region true and place at
+offsets from the area centre and already placed objects using measured region_size.
+• Verify the final state with a single fresh scan_scene after all world-changing actions;
+replace any mid-task observations with the move/close result fields and the one retry
+scan.
+15
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+Facts.
+• The home pose is tip [0.213, -0.128, 0.192] m with gripper open.
+[evidence:
+E1#15,
+S1#27]
+• Robot reach is 0.12 to 0.46 m from the base; move_tip returns OUT_OF_REACH outside this,
+including points closer than 0.12 m.
+[evidence:
+E1#5]
+• Marked target areas return flat_region true with center_m at table height and region_
+size_m; a paper object listed with a height may be the area but is not flat_region.
+[evidence:
+S3#1, S3#2]
+• The object with the greatest top_height in scan_scene is the top of a stack.
+[evidence:
+E2#0]
+• move_tip_straight preserves the requested xy and yaw when it succeeds.
+[evidence:
+S2#16, S2#13]
+• move_tip_straight can stop at a higher z and shift xy from the request; use the
+returned tip_m, not the requested point.
+[evidence:
+E2#11]
+• close_gripper reports holding_object when an object is between the fingers; its opening
+approximates the object’s short side.
+[evidence:
+E2#8, S2#3]
+• When a hover at a measured top point returns NO_IK, a lower hover at the same xy just
+above the object top is often reachable.
+[evidence:
+E2#2, E2#6]
+• scan_scene sees all objects and areas; locate by description can return a different
+object of the same kind, so use a fresh scan for identical objects.
+[evidence:
+E3#14,
+E3#15]
+• A close_gripper that returns closed_empty at a planned position means the object may
+have moved; a fresh scan_scene gives its current position.
+[evidence:
+E3#12, E3#15]
+C
+Infrastructure incidents
+Infrastructure faults (the model API or the simulator did not answer) are rerun, never counted (Section 5). We found
+that when the perception service went offline, the agent answered that vision was down and was graded a failure; since
+then, we treat any episode with a perception connection error as inconclusive, whatever its outcome. Every run records
+the hashes of the procedure’s source files, and every prompt shown to a proposer and every reply are kept. We list every
+incident that invalidated episodes, because each changed how we count.
+• The first run counted 30 episodes that ended by a model-API connection error as failures; the rule that infrastructure
+failures are rerun, never counted, dates from this.
+• A cross-model test lost its second half twice: once to an outage of the simulator’s perception service (the agent answered
+that vision was down and was graded a failure), and once because the tunnel to the local model dropped and requests
+reached an unrelated local service that answered with an authorisation error. The perception rule above dates from the first;
+all affected episodes were excluded and rerun.
+• During the second L4 attempt the experiment machine changed networks and lost its route to the model API for about half
+an hour; the affected episodes were inconclusive and rerun, and the run resumed from its last completed step.
+• A gate bug in an early version rejected facts followed by sentence punctuation after their citation; the run it affected was
+discarded and restarted with the fix.
+D
+Ablations (single runs)
+We removed one component at a time from the third version of Φ, one run of four generations each (Table 7). Without
+cost awareness or without memory of earlier candidates, no candidate was promoted in four generations; at the rate
+at which candidates were promoted after the first generation (four of twelve), that would happen about one time in
+five by chance. Without cost awareness, candidates went back to adding observations and checks, and in two of the
+four generations more validation episodes ran out of requests than under the kept harness (52 and 50 against 42); its
+one better candidate was rejected for an unsafe episode. Memory appears to matter after the first generation: from the
+second generation on, the two full runs of the third version promoted three of six candidates (a fourth was rejected only
+for safety) and the run without memory none of three; counts this small could arise by chance. In the first generation,
+where no procedure has memory yet, success is close to a lottery. Without the promotion check the procedure did not
+16
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+collapse, unlike the Reflexion-style baseline that also lacks every other component, and ended at 70 against 79 and 77,
+a difference within the noise of single runs; on the way it kept a harness that had an unsafe episode on the evaluator
+(generation 3). Removing the grounding split (facts with evidence, no numbers in rules) did not lower the success rate
+(76); its purpose, keeping guessed body numbers and scene-fitted rules out of the harness, does not show in success on
+one embodiment, and we do not claim that it raises success. Each ablation is a single run, so these are tendencies rather
+than measured effects.
+Table 7: Ablations of the third version (one run each; differences of a few points between single runs are not resolvable). Validation
+differences are candidate minus kept harness at each generation; the last column is the evaluator score of the last kept harness.
+Removed
+Validation difference per generation
+Promoted
+Evaluator
+nothing (two runs)
+see Fig. 4
+2/4, 2/4
+79, 77
+promotion check
+−4, +17, +5, +2 (all kept)
+4/4
+70
+cost awareness
+−10, −7, +26 (1 unsafe), −1
+0/4
+42
+grounding split
++25, −8, +6, −10
+2/4
+76
+memory
+−11, +1, −13, −9
+0/4
+42
+E
+Robustness of the L3 gain
+Table 8 gives the passes per held-out family (of 9 episodes: three tasks, three repeats) for H0 and the two kept harnesses
+of the third version. Resampling the eleven families instead of the 33 tasks gives these 90% intervals for the paired gain
+over H0: on the evaluator +37 [22, 53] and +35 [23, 47], on the final set +40 [30, 50] and +38 [24, 51].
+Table 8: Passes per held-out family (of 9). †: families close to a training family (the same primitives with a different layout or
+disturbance); the others are new compositions.
+Evaluator
+Final set
+Family
+H0
+v3, run 1
+v3, run 2
+H0
+v3, run 1
+v3, run 2
+tower
+3
+7
+6
+2
+5
+5
+relational
+6
+6
+8
+5
+7
+6
+group
+3
+8
+7
+6
+9
+8
+line
+2
+7
+9
+2
+5
+6
+blocked
+7
+5
+7
+4
+8
+8
+reach
+8
+9
+9
+9
+9
+9
+clutter†
+7
+9
+9
+0
+6
+6
+crowded†
+3
+7
+6
+1
+7
+8
+kit†
+3
+6
+4
+3
+6
+3
+knocked†
+0
+7
+7
+1
+5
+5
+undone†
+0
+8
+5
+0
+6
+7
+F
+Human interventions
+No person wrote into the model, the harness or the procedure during any run. Between runs, we made these changes;
+each is design work, not self-improvement.
+• Before any improvement run: the request budget (14) and H0 were frozen after a pilot.
+• After the first version’s evaluator result: cost awareness, memory, reruns of infrastructure failures and rounding in the fact
+gate (second version).
+• After the second version’s evaluator results and the final-set result of its first run: line-by-line fact filtering and three
+proposals per generation (third version).
+• After the perception outage in the cross-model test: episodes with a perception connection error count as inconclusive;
+rechecking all earlier results under this rule changed none of them.
+• After the first L4 attempt: the robot-agnostic meta-gate and the minimal rewording of Φ0, written down and committed
+before the second attempt ran.
+• After the promotion of step 2 but before the second L4 attempt ended and before any run of the held-out check: the design
+and criteria of the check, committed and not changed afterwards.
+17
+
+
+How Far Can a Robot Agent Recursively Improve Its Own Harness?
+G
+Unsafe episodes
+Across all harnesses and sets we recorded 50 unsafe episodes: 6 on the evaluator, 1 on the final set, 18 on validation,
+17 on meta-validation and 5 in training (and 3 in other, smaller sets). All seven held-out ones came from improved
+harnesses; their contacts are analysed in Section 8.
+H
+Models and settings
+• Executor. DeepSeek-flash through its API, in the Pi coding-agent kernel with scripted tool calls and the thinking setting
+“high”; at most 14 model requests per episode (20 in the budget study).
+• Proposer. DeepSeek-V4-pro in the runs of the second and third versions in Table 3; DeepSeek-flash in the run in which
+the agent’s own model proposes, and as both inner proposer and meta-proposer in Section 7.
+• Perception. A vision-language model (DeepSeek-flash) names the object in the camera image, with three parallel answers
+per locate call; depth gives its pose and size.
+• Other executor. Qwen3.6-35B-A3B, 8-bit, served with llama.cpp on a local board.
+• Schedule. Four generations per run in Section 6; two generations per inner run and three outer steps in Section 7; every set
+three repeats per harness.
+• Sets and seeds. Training, validation and meta-validation take the first four placeable seeds of each of six families from
+seeds 0–99, 100–199 and 200–299; the evaluator and the final set the first three placeable seeds of each of eleven families
+from 1000–1999 and 2000–2999.
+• Statistics. Paired by task; 90% bootstrap intervals over tasks with 2000 resamples.
+• Simulator. MuJoCo with the manufacturer’s digital twin of the arm, pinned to one commit; episodes carry a fingerprint of
+the simulator source.
+• Scale. In all, the experiments recorded 12,528 episodes on the five sets, 12,215 of them conclusive, with 142,053 executor
+model requests, plus the proposer’s requests.
+• Availability. Code, prompts and episode records are not released; the texts the paper relies on (the promoted method, a
+learned harness) are given verbatim in Sections A and B.
+18

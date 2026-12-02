@@ -1,0 +1,669 @@
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+Compounding Physical RSI:
+Turning Execution Failure into Inherited Capability
+Technical Report
+Yixuan Yang1, Qiang Chen1, Run Shao1, Shuwei Dong1, Wenhao Li1, Yunpeng Wang1
+Wenhan Fang1, Haomiao Wu1, Xingyu Wang1, Lichen Man, Rong Zhang
+Xuezhi Cui, Yuan Liu, Bingyan Lu, Jiawei Ma, Xiaoyang Ma, Zhemin Sun
+Zhuorui Yao, Yutong Dong, Yuxuan Zhao, Yichong Mu, Jiabao Jiang
+Wenxuan Deng, Junling Zhou, Yi Chen2, Deyu Zhang3, Yiming Yan3
+Yige Yuan3, Shan You, Fei Wang2, Haifeng Li4, Hongyan Xu2, Yichao Cao5, Xiu Su6,∗
+Author Contributions
+1 Core Algorithm Development & Implementation
+2 Principal Contributor
+3 Resource Contributor
+4 Project Leader
+5 Execution Leader & Principal Contributor
+6 Technical Leader & Principal Contributor
+∗Corresponding author
+CSU MinosLab
+ECCV 2026 RoboDojo Safe World Models Challenge
+|
+Champion
+|
+CSU-AI-07
+Abstract
+Generalist robot policies are predominantly trained on static offline datasets, yet physical manipulation unfolds
+sequentially across stages. Because a weakness in a downstream stage remains unobservable until the policy reliably
+passes earlier ones—a robot that fails to grasp an object never reveals how it would fail during transport—each
+resolved bottleneck exposes the next hidden failure mode. This staged structure calls for Recursive Self-Improvement
+(RSI), in which a policy iteratively executes, diagnoses its own failures, and updates itself. Moreover, because overall
+task completion behaves like a product of stage-level pass rates, recursive gains can multiply across generations
+if each round builds upon the last. In physical environments, however, three bottlenecks obstruct compounding:
+terminal execution feedback rarely localizes the stage that caused a failure, failed trajectories do not supply the
+corrective action, and updating shared parameters to fix one failure mode can degrade previously mastered skills.
+We propose Compounding Physical RSI, a self-evolving policy framework that turns execution failures into
+heritable capability across generations. First, to localize failure causes, automated capability-gap assessment traces
+failed rollouts to the exact task stage where progression breaks down and formulates a structured improvement
+objective. Second, conditioned directly on this objective, our remedy stage curates validated, stage-relevant experience
+and refines the policy via behavior-regularized offline reinforcement learning, achieving targeted improvement
+without requiring costly online rollouts at each optimization step. Third, to safeguard existing skills, our retention
+stage constructs weight-space candidates between the inherited reference policy and the refined policy, evaluates them
+across the full task suite, and promotes the best-performing candidate as the reference state for the next generation.
+Evaluated across all 42 tasks of the RoboDojo-Sim benchmark, our resulting policy, CSU-AI-07, ranks first on
+the overall leaderboard with a three-seed mean Overall Score of 26.15 and Success Rate of 20.70%, outperforming
+the next-best entry by 5.92 points (a 29% relative gain) and 5.82 percentage points (a 39% relative gain).
+Keywords: Compounding Physical RSI, Recursive Self-Improvement, Vision-Language-Action, capability inheri-
+tance, offline reinforcement learning, RoboDojo-Sim
+1
+arXiv:2611.06654v1  [cs.RO]  4 Nov 2026
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+1 Introduction
+Vision-language-action (VLA) models have substantially advanced generalist robot manipulation by
+unifying visual perception, language grounding, and action generation within a single policy [1–5]. Recent
+efforts have extended this paradigm across diverse embodiments [6–8], refined spatial representations and
+fine-tuning efficiency [9,10], and scaled pre-training to over 100K hours of real-world trajectories [11]. Yet
+despite these advances in pre-training scale, a generalist policy still encounters many of its fundamental
+capability limits only after static training has ended and closed-loop physical execution begins.
+This limitation stems from the sequential, stage-gated nature of manipulation. A robot must approach an
+object before grasping it, and must establish a stable grasp before transporting or placing it. Consequently,
+a deficiency in a downstream stage remains masked until the policy reliably passes all preceding stages: a
+policy that fails during grasping never reveals how it would fail during transport, because its rollouts never
+reach that state. Moreover, the failure modes encountered during transport depend directly on the contact
+configuration produced by the grasp, as each policy induces its own closed-loop state distribution [12]. We
+define the earliest task stage that a policy cannot yet pass reliably as its capability frontier. Because behavior
+beyond this frontier remains unobserved during execution, a fixed dataset cannot anticipate how the evolving
+policy will fail once it crosses the current barrier. Each successful fix advances the capability frontier and
+exposes the next latent failure mode.
+A moving capability frontier naturally motivates Recursive Self-Improvement (RSI) for embodied
+intelligence. Rooted in classical formulations of self-referential learning [13,14] and renewed in modern
+foundation-model research [15], RSI recognizes that when a policy’s next bottleneck becomes visible only
+after the current one is resolved, improvement cannot be reduced to a single static training run. Instead, the
+robot must iteratively execute, diagnose its own failures, learn from them, and execute again so that each
+generation uncovers the empirical evidence required by the next. Physical RSI formalizes this paradigm for
+embodied systems, where contact-rich physical experience drives persistent policy evolution [16,17]. Recent
+studies have explored key facets of embodied self-improvement, including inference-time self-correction and
+subtask backtracking [18], deployment-time adaptation and memory consolidation [19, 20], and iterative
+policy updates via autonomous data collection or residual reinforcement learning [8,21–23].
+While these efforts show that a robot policy can improve over a single update or within narrow task settings,
+the central open question is whether such improvements can compound across generations. The potential
+for compounding follows directly from the staged structure of manipulation. Because a task succeeds only
+when every constituent stage succeeds, overall task completion behaves like a product of stage-level pass rates.
+In such a product, stage-level gains multiply: stabilizing a grasp not only lifts the completion rate of every
+subsequent stage, but also sends a larger fraction of rollouts across the capability frontier, generating richer
+downstream evidence for the next generation. A recursive loop can therefore achieve super-additive progress
+across rounds, provided that each generation builds reliably upon the verified gains of its predecessor.
+However, making Physical RSI compound in practice is hindered by three fundamental bottlenecks
+that mirror the lifecycle of a policy update. First, execution feedback suffers from opaque temporal credit
+assignment [24]: a terminal failure flag indicates that a trial failed, but rarely localizes which stage broke,
+as visible failure often manifests long after the erroneous action that caused it. Second, failed rollouts lack
+corrective supervision: even a precisely localized failure shows what went wrong without specifying the
+counterfactual action the policy should have executed. Third, multi-task gains are fragile under shared weights:
+because a generalist policy encodes all skills in one parameter set, an unconstrained update that repairs one
+failure stage can silently degrade previously mastered tasks [25]. Under the same multiplicative structure
+that amplifies stage-level gains, such cross-task regressions multiply losses, causing naive recursive loops to
+accumulate policy churn rather than lasting capability.
+We argue that the core challenge of Physical RSI is therefore achieving compounding—ensuring that
+every generation diagnoses its active frontier, resolves it effectively, and inherits verified capabilities without
+regression. To this end, we propose Compounding Physical RSI, a three-stage self-evolving policy framework,
+2
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+and evaluate the resulting generalist policy, CSU-AI-07, across all 42 tasks of RoboDojo-Sim. Our main
+contributions are:
+• Formulating compounding as the central problem of Physical RSI. We show how the stage-gated
+structure of manipulation necessitates recursive improvement and establish a formal structural definition
+of compounding across policy generations.
+• A closed-loop Diagnosis–Remedy–Retention framework. We couple stage-level capability-gap diagnosis
+with objective-conditioned offline reinforcement learning (remedy) and evaluation-guided weight-space
+consolidation (retention), ensuring that targeted frontier fixes are absorbed without eroding prior skills.
+• State-of-the-art generalist benchmark performance. Across the 42 tasks of RoboDojo-Sim, CSU-
+AI-07 ranks first on the overall leaderboard in both Overall Score (26.15) and Success Rate (20.70%),
+outperforming thirteen public generalist policies by substantial margins.
+2 Compounding Physical RSI
+2.1 From improvement to compounding
+The stage-gated structure of manipulation imposes three strict requirements on a recursive improvement
+loop. First, because downstream weaknesses remain hidden behind earlier bottlenecks, improvement is most
+consequential where execution currently stalls; the loop must therefore accurately localize the active capability
+frontier. Second, because failed rollouts carry no explicit corrective labels, the loop must synthesize targeted
+supervision to cross that frontier. Third, because stage-level regressions multiply just as readily as stage-level
+gains, the loop must preserve previously mastered capabilities when absorbing new updates. Checking these
+three requirements across successive generations yields a structural definition of compounding:
+Compounding Physical RSI. A recursive improvement loop is compounding when each generation is
+diagnosed from its own closed-loop execution, refined specifically against that diagnosis, and promoted
+only as a behaviorally verified state that the next generation can inherit and build upon.
+The three clauses of this definition map one-to-one to the three stages of our framework: Diagnosis
+(Section 3), Remedy (Section 4), and Retention (Section 5). Consistent with recent formulations of Physical
+RSI [16], the term physical denotes that the loop is driven by closed-loop, contact-rich execution governed by
+physical dynamics—whether in physics simulation or on physical hardware. In our instantiation, closed-loop
+execution in RoboDojo-Sim supplies the empirical failure evidence, and full-benchmark behavioral outcomes
+determine which candidate policy survives into the next generation.
+2.2 The recursive policy transition
+For capability to accumulate across generations, the handover from one generation to the next must
+be governed by explicit operators. We formalize generation 𝑘as a structured policy transition in which
+each intermediate product fulfills a distinct functional role. Let 𝜋𝑘denote the inherited reference policy at
+generation 𝑘. Rolling out 𝜋𝑘across the task suite yields execution evidence 𝐸𝑘= {(𝑜𝑡, 𝑠𝑡, 𝑎𝑡, 𝑟𝑡, 𝜏𝑡)}𝑇
+𝑡=1,
+recording observations 𝑜𝑡, robot and object states 𝑠𝑡, actions 𝑎𝑡, rewards 𝑟𝑡, and task-stage annotations 𝜏𝑡.
+One recursive generation then proceeds as:
+𝑔𝑘= A(𝐸𝑘),
+B𝑘+1 = B𝑘∪F (𝐸𝑘),
+D𝑘+1 = C(B𝑘+1, 𝑔𝑘),
+𝜋′
+𝑘= Uoff(𝜋𝑘, D𝑘+1, 𝑔𝑘),
+𝜋𝑘+1 = S
+
+{𝜋(𝑖)
+𝑘}, V𝑘+1
+
+,
+(1)
+where A performs stage-level capability-gap assessment to extract the structured improvement objective 𝑔𝑘;
+F validates and normalizes new execution traces before integrating them into the accumulated experience
+base B𝑘; C curates the objective-relevant experience subset D𝑘+1; Uoff conducts behavior-regularized offline
+policy refinement to produce the evolved endpoint 𝜋′
+𝑘; and S selects the next generation’s reference policy
+3
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+𝜋𝑘+1 from weight-consolidated candidates {𝜋(𝑖)
+𝑘} via automated full-benchmark evaluation V𝑘+1. As shown
+in Figure 1, the upper pathway executes this within-generation progression from rollout diagnosis to candidate
+promotion, while the lower pathway transfers the promoted policy 𝜋𝑘+1 forward as the inherited reference
+state of generation 𝑘+ 1.
+This transition architecture directly addresses the practical constraints of learning from physical interaction.
+Because physical rollouts are costly, execution is reserved for gathering diagnostic evidence and verifying
+candidate policies, whereas policy optimization is performed offline over accumulated experience without
+requiring new environment interactions at each gradient step [26]. Equally important, because proxy training
+losses correlate poorly with closed-loop success in contact-rich manipulation, the recursive loop is closed by
+empirical task evaluation V𝑘+1, ensuring that a candidate advances only when its complete behavioral profile
+justifies promotion.
+Physical execution
+in RoboDojo-Sim
+Execution evidence  Eₖ
+{𝑜!, 𝑠!, 𝑎!, 𝑟!, 𝜏!}!"#
+$
+Diagnosis: RSI-driven
+capability assessment
+Capability-gap localization
+Approach
+Grasp
+Manip.
+Place
+Verify
+Improvement objective  gₖ
+• Task / target selection
+• Grasp stability
+• Stage transition
+• Contact persistence
+Retention: consolidation
+and promotion
+RoboDojo-Sim evaluation
+42 tasks  |  3 seeds  |  5 
+dimensions
+Promoted policy + evaluation record
+Retention: capability inheritance across generations
+Reference-state initialization  (from the promoted policy)
+Retained capabilities
+Previously verified
+reliable skills
+Refined capabilities
+Skills improved against
+identified gaps
+Extended capabilities
+Newly discovered and
+verified skills
+Cross-generation lineage record
+Model identity ·
+reference lineage
+Experience version ·
+evaluation
+configuration
+Next-generation policy
+πₖ₊₁  ·  deploy
+Deploy πₖ₊₁ as the next generation  (k + 1)
+···
+Evaluation results (CSU-AI-07)
+26.15
+20.70%
+Overall Score
+Success Rate
+Remedy: objective-
+conditioned offline RL
+Reference policy
+πₖ
+Experience
+Dₖ₊₁
+Improvement 
+objective  gₖ
+Offline reinforcement 
+learning
+Offline policy optimization
+Objective-conditioned 
+update
+Evolved policy candidate  
+π′ₖ
+Candidate policies  {πₖ⁽ⁱ⁾}
+Promote verified policy  πₖ₊₁
+Figure 1: Architecture of Compounding Physical RSI. Closed-loop execution in RoboDojo-Sim feeds automated
+stage-level capability-gap assessment (Diagnosis), which produces a structured objective 𝑔𝑘to guide experience curation
+and offline reinforcement learning (Remedy). Retention interpolates candidates between the inherited reference policy
+and the refined policy, promotes the best-performing candidate via full-benchmark evaluation, and passes it forward as
+the reference state for the next generation.
+3 Diagnosis: Making Failure Legible
+Diagnosis initiates each generation of the RSI loop by translating raw execution traces into an explicit
+specification of what the policy must improve next—fulfilling the first prerequisite for compounding.
+3.1 Execution evidence
+A binary terminal reward reports only whether an entire chain of manipulation stages succeeded, obscuring
+where a failed rollout broke down. Two policies with identical overall success rates may stall at entirely
+different stages and require fundamentally different updates. To preserve the temporal structure of every
+trial, we execute the current policy 𝜋𝑘across diverse task configurations in RoboDojo-Sim, which provides
+a repeatable testbed for behavioral probing. Each rollout is logged as a time-indexed trajectory capturing
+task-stage boundaries, action transitions, robot and object state changes, terminal conditions, and behavioral
+responses to environmental variation.
+4
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+(a)
+Case 1
+Interaction
+failure with
+desk object
+Execution evidence
+t₁: approach and contact
+t₂: no effective progress
+Diagnosis
+Failure stage:
+Interaction / transition
+Observed issue:
+Weak task progression
+(after contact, object not
+moved as intended).
+Gap analysis:
+Stage boundary and
+observation–action alignment.
+Remedy: selected experience
+Task
+exemplar
+Geometric
+exemplar
+Validated
+segment
+(b)
+Case 2
+Unstable
+manipulation
+during
+transport
+Execution evidence
+t₁: object lifted
+t₂: unstable during transport
+Diagnosis
+Failure stage:
+Grasp / transport
+Observed issue:
+Unstable manipulation
+(object not securely
+maintained).
+Gap analysis:
+State-transition coverage
+and recovery behavior.
+Remedy: selected experience
+Corrective
+exemplar
+Transport-stage
+exemplars
+Validated
+evidence
+RSI loop:
+execution → diagnosis → experience selection → policy refinement → verified inheritance.
+Figure 2: Diagnosis and remedy across two representative manipulation failure modes. (a) Contact-to-transition failure
+on a desk object, where physical contact fails to advance the task stage. (b) In-hand transport instability, where an object
+is lifted successfully but slips during transport. In both cases, Diagnosis traces execution evidence to the specific failing
+stage, conditioning the selection of validated corrective experience in Remedy.
+3.2 Stage-level capability-gap assessment
+Because manipulation progress is stage-gated, the most informative diagnostic signal in a failed rollout is
+the exact stage where progression halts. Downstream stages beyond that point remain unvisited—leaving
+little empirical basis for optimizing them—whereas resolving the bottleneck at the active capability frontier
+immediately benefits every subsequent stage. Our capability-gap assessment operator A therefore evaluates
+each rollout against the expected stage progression of the task (e.g., approach, grasp, manipulate, place, and
+verify). By detecting where closed-loop execution diverges from the expected progression and characterizing
+the conditions accompanying that divergence, the assessment isolates recurring failure patterns such as target
+misselection, unstable grasp formation, incomplete manipulation stages, inconsistent action transitions, and
+sensitivity to scene variations. Operating at the granularity of task stages allows A to pinpoint the exact
+interaction segment associated with the bottleneck.
+3.3 From capability gap to improvement objective
+For diagnostic findings to steer downstream learning, they must be represented in a form that directly
+parameterizes data curation and policy optimization. We therefore compile the identified capability gap into a
+structured improvement objective 𝑔𝑘that specifies the failing task context, the bottleneck stage, and the affected
+capability dimension—such as target selection, grasp stability, stage transition, or contact persistence. This
+structured objective 𝑔𝑘formally marks the capability frontier of generation 𝑘, conditioning both experience
+selection (C) and offline policy optimization (Uoff) in the Remedy stage.
+Figure 2 illustrates this diagnostic-to-remedy linkage on two representative cases. In Case (a), initial
+contact with a desk object fails to trigger the intended task progression, localizing the limitation to the
+boundary between contact establishment and stage transition. In Case (b), the object is grasped and lifted but
+loses stability during transport, localizing the limitation to grasp maintenance and in-hand state transition.
+Case (b) also exemplifies how the capability frontier shifts across updates: the transport instability becomes
+observable only after the policy has acquired a reliable lifting capability.
+5
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+4 Remedy: Making Failure Teachable
+While Diagnosis identifies where a policy fails, failed rollouts alone do not specify what the robot should
+do instead. The Remedy stage bridges this gap by curating validated, stage-targeted experience conditioned on
+𝑔𝑘and converting it into a policy update.
+4.1 Unified Episode representation
+Retrieving experience that directly addresses an improvement objective 𝑔𝑘requires a data representation
+that is jointly queryable by task, stage, and outcome. We standardize all robot experience into a unified, source-
+aware Episode schema that serves as the common unit for representing, validating, and releasing trajectories.
+Each Episode contains the task identity, language instruction, time-synchronized observation–state–action
+tuples, source provenance, task-stage boundaries, terminal outcome flags, quality status, and dataset version.
+Aligning observations, states, actions, and stage transitions along a shared time axis enables the same unit to
+support diagnostic analysis, stage-level experience selection, and offline policy optimization.
+4.2 Complementary experience sources
+Because a failed rollout lacks the optimal counterfactual action, no single form of experience can supply
+all that is missing. A geometrically feasible path does not guarantee semantic instruction completion, whereas
+clean expert demonstrations rarely cover recovery from the specific off-nominal states visited by an imperfect
+policy. We therefore organize the experience base B𝑘around three complementary sources: (i) task exemplars,
+which express instruction-conditioned behavior and feasible multi-stage action sequences; (ii) geometric
+exemplars, which encode target-conditioned spatial structure; and (iii) on-policy execution evidence, which
+captures the actual state distribution induced by 𝜋𝑘, including successful progressions, incomplete actions, and
+near-frontier recovery behaviors. Incorporating on-policy execution evidence is vital because offline updates
+are most effective when supported by experience near the states the policy actually visits [12,22].
+4.3 Automated quality validation
+Because offline learning optimizes directly against its dataset, even a small fraction of misaligned
+Episodes can teach erroneous behavior. Raw execution rollouts require particular care: failed trajectories
+are indispensable as diagnostic evidence, yet unsuitable as direct action targets. Our automated validation
+operator F resolves this tension through a five-stage pipeline: normalization, temporal alignment, task-stage
+association, consistency assessment, and versioned release. Normalization standardizes observation and
+state fields; temporal alignment verifies correspondence between observations and control actions; task-stage
+association maps each trajectory segment to its manipulation phase; and consistency assessment checks
+coherence among the language instruction, scene state, robot configuration, and action sequence. Incomplete
+or unstable rollouts are flagged and retained strictly for capability-gap diagnosis (A), whereas only validated,
+coherent segments join the experience base B𝑘+1 as actionable supervision.
+4.4 RSI-driven experience selection
+As the experience base B𝑘+1 grows across generations, trajectories relevant to the active capability frontier
+occupy only a small fraction of the repository, so uniform sampling would dilute the corrective signal needed
+at generation 𝑘. Instead, our curation operator C actively selects a targeted subset D𝑘+1 = C(B𝑘+1, 𝑔𝑘) guided
+by 𝑔𝑘. Specifically, C retrieves validated Episodes sharing the bottleneck task stage, object-interaction pattern,
+or state-transition boundary identified in 𝑔𝑘, prioritizing trajectories that demonstrate successful progression
+across the diagnosed limitation. The curated set D𝑘+1 is versioned and linked to the objective 𝑔𝑘and reference
+policy 𝜋𝑘, ensuring that every policy update is traceable to the failure mode that motivated it.
+4.5 Objective-conditioned offline reinforcement learning
+To turn the curated dataset D𝑘+1 into improved closed-loop behavior, the update must evaluate actions
+by their long-horizon consequences across stages [24] while learning strictly from a fixed offline experience
+distribution [26]. We formulate each remedy update Uoff as an objective-conditioned offline reinforcement
+6
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+learning problem over D𝑘+1, where the improvement objective 𝑔𝑘acts as a goal in the sense of universal
+value functions [27]. Specifically, the update seeks a policy that maximizes objective-conditioned value while
+remaining anchored to the inherited reference policy 𝜋𝑘:
+𝜋′
+𝑘= arg max
+𝜋
+E𝑠∼D𝑘+1, 𝑎∼𝜋(·|𝑠,𝑔𝑘) [𝑄(𝑠, 𝑎| 𝑔𝑘)] −𝜆D(𝜋, 𝜋𝑘),
+(2)
+where 𝑄(𝑠, 𝑎| 𝑔𝑘) is the learned value estimate on D𝑘+1, D(𝜋, 𝜋𝑘) measures divergence from the reference
+policy, and 𝜆> 0 controls anchor strength.
+While this formulation follows behavior-regularized and
+conservative offline reinforcement learning [28–30] to mitigate out-of-distribution value extrapolation, the
+divergence anchor serves a crucial second role in our framework: it constrains unnecessary parameter drift on
+states and tasks outside the current objective 𝑔𝑘. Rather than serving as a final deployment checkpoint, the
+refined candidate 𝜋′
+𝑘is passed to the Retention stage for verification.
+5 Retention: Making Gains Heritable
+Although Remedy produces an evolved policy 𝜋′
+𝑘with stronger performance on the targeted capability
+frontier, updating shared weights inevitably risks degrading previously mastered skills [25]. Because overall
+task success is a product of stage pass rates, even small cross-task regressions can erase net progress. The
+Retention stage governs what the next generation actually inherits, separating a compounding loop from a
+sequence of isolated fine-tuning runs.
+5.1 Reference-state initialization
+Capability inheritance requires an explicit predecessor against which behavioral changes can be measured.
+The framework therefore maintains a shared reference policy 𝜋𝑘that can be evaluated as a complete
+controller at the start of each generation.
+Compatible policy checkpoints provide its parameter-space
+basis—with compatibility established by matching model architectures, parameter representations, and
+execution interfaces—and are integrated via model-soup weight averaging and interference-aware merging
+[31,32]. The resulting reference state gives offline learning (Uoff) a coherent initialization that preserves the
+capabilities verified prior to generation 𝑘.
+5.2 Candidate consolidation
+Directly adopting the evolved endpoint 𝜋′
+𝑘rarely achieves the optimal balance between new frontier gains
+and existing skills: full adoption (𝜋′
+𝑘) risks cross-task regression, whereas full rejection (𝜋𝑘) discards the
+newly acquired capability. Consolidation exposes the Pareto frontier between these extremes by constructing
+candidates along the linear weight-space trajectory from the inherited reference parameters 𝜃𝑘to the evolved
+parameters 𝜃′
+𝑘:
+𝜃(𝑖)
+𝑘
+= (1 −𝛼𝑖) 𝜃𝑘+ 𝛼𝑖𝜃′
+𝑘,
+𝛼𝑖∈[0, 1],
+(3)
+where the consolidation coefficient 𝛼𝑖sets how strongly each candidate 𝜋(𝑖)
+𝑘
+incorporates the update. Searching
+this linear path is grounded in linear mode connectivity [33]: because 𝜃𝑘and 𝜃′
+𝑘share a common ancestor,
+weight-space interpolation retains functional coherence across the loss landscape.
+Moreover, because
+interpolation acts directly on weights rather than ensembling action distributions, each candidate 𝜋(𝑖)
+𝑘
+remains
+a single standalone policy with zero additional inference overhead.
+5.3 Evaluation-guided promotion
+Because parameter-space proximity alone cannot guarantee skill survival in contact-rich control, retention
+must be adjudicated on closed-loop behavior across the full task set. Each consolidated candidate 𝜋(𝑖)
+𝑘
+is evaluated under a standardized RoboDojo-Sim protocol (V𝑘+1) using Overall Score, Success Rate, and
+task-completion validity, weighing frontier gains on targeted tasks against any loss on others. The selection
+operator S promotes the best-performing candidate to 𝜋𝑘+1 and excludes all unpromoted variants.
+Promotion is the point at which the loop compounds: the promoted state 𝜋𝑘+1 becomes the inherited
+7
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+reference policy of generation 𝑘+ 1, which then executes 𝜋𝑘+1 to diagnose the newly exposed frontier. Model
+identity, reference lineage, experience version, and evaluation logs are archived together, endowing the policy
+with a traceable evolutionary history.
+6 Experimental Evaluation
+6.1 Why RoboDojo-Sim
+Validating whether a recursive framework compounds calls for a broad benchmark where narrow
+overfitting or cross-task forgetting is immediately penalized in aggregate metrics. We evaluate on RoboDojo-
+Sim, part of the unified RoboDojo benchmark for generalist robot manipulation [34]. Its 42 tasks span
+five capability dimensions—generalization, memory, long-horizon execution, precision, and open task
+specification—ensuring that a fix that breaks another skill lowers the aggregate result. Overall Score captures
+continuous stage-level task progress, while Success Rate (SR) measures binary full-task completion. Reading
+the two metrics together separates policies that merely advance through early stages from those that cross
+the final frontier to finish the task, matching the diagnostic interpretation emphasized by the benchmark
+authors [34]. A shared protocol and public leaderboard via XPolicyLab place all policies on equal terms [35],
+and the benchmark is highly demanding: the highest Success Rate among the thirteen public baselines in
+Table 2 is 14.88%.
+6.2 Aggregate performance and multi-seed stability
+Both the promoted policy checkpoint (CSU-AI-07) and the benchmark configuration are fixed before
+evaluation, and performance is reported as the arithmetic mean over three independent evaluation seeds.
+As shown in Table 1, CSU-AI-07 achieves a three-seed mean Overall Score of 26.15 and a mean Success
+Rate of 20.70%, with seed-level results spanning a narrow range of 1.07 points and 0.74 percentage points.
+Notably, while Seed 0 was used for candidate selection during iteration, held-out evaluations on Seeds 1 and 2
+remain closely aligned with Seed 0, confirming that evaluation-guided promotion yields stable cross-seed
+generalization.
+Table 1: Full-benchmark RoboDojo-Sim evaluation results for CSU-AI-07 across three independent evaluation seeds.
+Evaluation
+Overall Score ↑
+Success Rate (%) ↑
+Seed 0
+26.53
+21.05
+Seed 1
+25.46
+20.31
+Seed 2
+26.45
+20.75
+Three-seed mean
+26.15
+20.70
+6.3 Leaderboard comparison
+Table 2 presents the overall RoboDojo-Sim leaderboard, where CSU-AI-07 ranks first on both metrics. It
+surpasses the next-best Overall Score (20.23) by 5.92 points and the next-best Success Rate (14.88%) by 5.82
+percentage points—relative margins of 29.3% and 39.1%, respectively. Compared with 𝜋0.5 (6.93% SR), a
+widely adopted open generalist policy, CSU-AI-07 achieves nearly three times the task completion rate. At the
+same time, a 20.70% Success Rate leaves substantial room for further progress across the 42 tasks; within our
+framework, these remaining failed trials constitute the empirical evidence that subsequent generations will
+diagnose and consolidate into inherited capability.
+7 Discussion
+Compounding Physical RSI reframes generalist robot policy development: the central question shifts from
+how much static experience a policy consumes to how effectively each generation converts its own closed-loop
+failures into capabilities that its successors inherit. Crucially, the three stages of our framework are mutually
+indispensable in this loop: without stage-level Diagnosis, policy updates lack directional focus at the capability
+8
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+Table 2: Overall RoboDojo-Sim leaderboard comparing CSU-AI-07 against thirteen public generalist policies. The
+benchmark protocol follows RoboDojo-Sim [34].
+Policy
+Overall Score ↑
+Success Rate (%) ↑
+CSU-AI-07
+26.15
+20.70
+GalaxeaVLA (G0.5) [36]
+20.23
+14.88
+Xiaomi-Robotics-1 [11]
+20.07
+13.93
+Hy-Embodied-0.5-VLA [37]
+13.07
+8.80
+SimpleMemVLA [38]
+12.58
+9.27
+Spatial Forcing [9]
+12.38
+8.04
+𝜋0.5 [5]
+11.44
+6.93
+InternVLA-A1.5 [39]
+11.15
+7.14
+VLAct [40]
+10.65
+7.58
+X-VLA [41]
+10.13
+6.52
+X-WAM [42]
+7.69
+3.83
+StarVLA [43]
+6.40
+3.24
+𝜋0 [4]
+3.48
+1.53
+GR00T-N1.7 [44]
+2.85
+1.31
+frontier; without targeted Remedy, localized failure modes do not translate into corrective supervision; and
+without evaluation-guided Retention, unconstrained updates risk silently erasing the accumulated gains of
+earlier generations.
+The present scope also defines clear next steps. First, while our benchmark results evaluate the integrated
+system across 42 tasks, fine-grained ablations isolating the individual contributions of diagnosis, experience
+selection, and weight consolidation will further clarify the mechanics of compounding. Second, compounding
+here operates on policy capability while the improvement operators (A, C, Uoff) remain fixed; extending RSI
+to evolve the improvement procedure itself is the higher bar set by recent formulations of Physical RSI [16,17].
+Finally, carrying this closed-loop framework from physics simulation to physical hardware—where each trial
+is far costlier—will make verified capability inheritance even more valuable.
+8 Conclusion
+Because behavior beyond the current capability frontier remains unobserved during execution, a generalist
+manipulation policy learns what it needs next by executing, failing, and improving. This report has argued
+that the central challenge of Physical RSI is ensuring that such iterative improvements compound across
+generations. Compounding Physical RSI addresses this challenge by diagnosing failure at the granularity of
+task stages, remedying it via objective-conditioned offline reinforcement learning over curated experience, and
+retaining verified gains through evaluation-guided weight consolidation. The resulting policy, CSU-AI-07,
+ranks first on the overall RoboDojo-Sim leaderboard across 42 tasks with a three-seed mean Overall Score of
+26.15 and Success Rate of 20.70%, demonstrating that execution failure can be systematically transformed
+into inherited capability.
+References
+[1] A. Brohan et al., “RT-1: Robotics Transformer for Real-World Control at Scale,” in Proceedings of Robotics: Science and Systems (RSS), 2023.
+[2] B. Zitkovich et al., “RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control,” in Proceedings of the Conference on Robot Learning
+(CoRL), PMLR, vol. 229, pp. 2165–2183, 2023.
+[3] M. J. Kim et al., “OpenVLA: An Open-Source Vision-Language-Action Model,” in Proceedings of the Conference on Robot Learning (CoRL), PMLR, vol. 270, pp.
+2679–2713, 2025.
+[4] K. Black et al., “𝜋0: A Vision-Language-Action Flow Model for General Robot Control,” in Proceedings of Robotics: Science and Systems (RSS), 2025.
+[5] K. Black et al., “𝜋0.5: A Vision-Language-Action Model with Open-World Generalization,” in Proceedings of the Conference on Robot Learning (CoRL), PMLR,
+vol. 305, pp. 17–40, 2025.
+[6] Open X-Embodiment Collaboration, “Open X-Embodiment: Robotic Learning Datasets and RT-X Models,” in Proceedings of the IEEE International Conference
+on Robotics and Automation (ICRA), pp. 6892–6903, 2024.
+[7] D. Ghosh et al., “Octo: An Open-Source Generalist Robot Policy,” in Proceedings of Robotics: Science and Systems (RSS), 2024.
+[8] K. Bousmalis et al., “RoboCat: A Self-Improving Generalist Agent for Robotic Manipulation,” Transactions on Machine Learning Research, 2024.
+9
+
+
+CSU-AI-07 | CSU MinosLab
+Compounding Physical RSI Technical Report
+[9] F. Li et al., “Spatial Forcing: Implicit Spatial Representation Alignment for Vision-Language-Action Model,” arXiv:2510.12276, 2025.
+[10] M. J. Kim, C. Finn, and P. Liang, “Fine-Tuning Vision-Language-Action Models: Optimizing Speed and Success,” in Proceedings of Robotics: Science and
+Systems (RSS), 2025.
+[11] Xiaomi Robotics Team et al., “Xiaomi-Robotics-1: Scaling Vision-Language-Action Models with over 100K Hours of Real-World Trajectories,” arXiv:2607.15330,
+2026.
+[12] S. Ross, G. J. Gordon, and J. A. Bagnell, “A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning,” in Proceedings of the
+International Conference on Artificial Intelligence and Statistics (AISTATS), PMLR, vol. 15, pp. 627–635, 2011.
+[13] I. J. Good, “Speculations Concerning the First Ultraintelligent Machine,” Advances in Computers, vol. 6, pp. 31–88, 1966.
+[14] J. Schmidhuber, “Gödel Machines: Fully Self-Referential Optimal Universal Self-Improvers,” in Artificial General Intelligence, Springer, pp. 199–226, 2007.
+[15] Y. Duan et al., “The Last AI Built by Humans: Toward Genuine Recursive Self-Improvement,” arXiv:2609.11873, 2026.
+[16] H. Zhou et al., “Who Improves the Robot? Toward Physical Recursive Self-Improvement,” arXiv:2610.18842, 2026.
+[17] M. Luo et al., “Toward Recursive Self-Improvement in Physical AI,” arXiv:2610.29677, 2026.
+[18] C. Ma et al., “CycleVLA: Proactive Self-Correcting Vision-Language-Action Models via Subtask Backtracking and Minimum Bayes Risk Decoding,”
+arXiv:2601.02295, 2026.
+[19] H. Zhang et al., “Self-Adaptive VLA for Robust Robot Deployment,” arXiv:2609.30092, 2026.
+[20] W. He et al., “ME-Brain-1.0: Memory, Cognition and Action for Evolving Embodied Intelligence,” arXiv:2609.24271, 2026.
+[21] Physical Intelligence et al., “𝜋∗
+0.6: A VLA That Learns from Experience,” arXiv:2511.14759, 2025.
+[22] W. Xiao et al., “Self-Improving Vision-Language-Action Models with Data Generation via Residual RL,” in Proceedings of the International Conference on
+Learning Representations (ICLR), 2026.
+[23] H. Lang et al., “EmbodiRSI: Recursive Self-Improvement for Data-Efficient Robot Adaptation,” arXiv:2609.38905, 2026.
+[24] R. S. Sutton and A. G. Barto, Reinforcement Learning: An Introduction, 2nd ed., MIT Press, 2018.
+[25] J. Kirkpatrick et al., “Overcoming Catastrophic Forgetting in Neural Networks,” Proceedings of the National Academy of Sciences, vol. 114, no. 13, pp. 3521–3526,
+2017.
+[26] S. Levine et al., “Offline Reinforcement Learning: Tutorial, Review, and Perspectives on Open Problems,” arXiv:2005.01643, 2020.
+[27] T. Schaul et al., “Universal Value Function Approximators,” in Proceedings of the International Conference on Machine Learning (ICML), PMLR, vol. 37, pp.
+1312–1320, 2015.
+[28] Y. Wu, G. Tucker, and O. Nachum, “Behavior Regularized Offline Reinforcement Learning,” arXiv:1911.11361, 2019.
+[29] A. Kumar et al., “Conservative Q-Learning for Offline Reinforcement Learning,” in Advances in Neural Information Processing Systems (NeurIPS), vol. 33, pp.
+1179–1191, 2020.
+[30] I. Kostrikov, A. Nair, and S. Levine, “Offline Reinforcement Learning with Implicit Q-Learning,” in Proceedings of the International Conference on Learning
+Representations (ICLR), 2022.
+[31] M. Wortsman et al., “Model Soups: Averaging Weights of Multiple Fine-Tuned Models Improves Accuracy Without Increasing Inference Time,” in Proceedings of
+the International Conference on Machine Learning (ICML), PMLR, vol. 162, pp. 23965–23998, 2022.
+[32] P. Yadav et al., “TIES-Merging: Resolving Interference When Merging Models,” in Advances in Neural Information Processing Systems (NeurIPS), vol. 36, pp.
+7093–7115, 2023.
+[33] J. Frankle et al., “Linear Mode Connectivity and the Lottery Ticket Hypothesis,” in Proceedings of the International Conference on Machine Learning (ICML),
+PMLR, vol. 119, pp. 3259–3269, 2020.
+[34] T. Chen et al., “RoboDojo: A Unified Sim-and-Real Benchmark for Comprehensive Evaluation of Generalist Robot Manipulation Policies,” arXiv:2607.04434,
+2026.
+[35] XPolicyLab Community et al., “XPolicyLab: A Unified Standard and Open Ecosystem for Robot Policy Evaluation and Deployment,” arXiv:2608.09892, 2026.
+[36] Y. Liu et al., “G0.5: One Autoregressive Stream for Robot Reasoning and Action,” arXiv:2608.11739, 2026.
+[37] H. Zhang et al., “Hy-Embodied-0.5-VLA: From Vision-Language-Action Models to a Real-World Robot Learning Stack,” arXiv:2606.14409, 2026.
+[38] C. Yin et al., “SimpleMemVLA: A Simple but Effective Native-Video Memory for Vision-Language-Action Models,” arXiv:2609.05533, 2026.
+[39] H. Ma et al., “InternVLA-A1.5: Unifying Understanding, Latent Foresight, and Action for Compositional Generalization,” arXiv:2607.04988, 2026.
+[40] S. Yang et al., “Beyond Data Scaling: Representation-Centric Continued Pre-training for Vision-Language-Action Models,” arXiv:2608.27550, 2026.
+[41] J. Zheng et al., “X-VLA: Soft-Prompted Transformer as Scalable Cross-Embodiment Vision-Language-Action Model,” in Proceedings of the International
+Conference on Learning Representations (ICLR), 2026.
+[42] J. Guo et al., “Unified 4D World Action Modeling from Video Priors with Asynchronous Denoising,” arXiv:2604.26694, 2026.
+[43] StarVLA Community, “StarVLA: A Lego-like Codebase for Vision-Language-Action Model Developing,” arXiv:2604.05014, 2026.
+[44] NVIDIA, “NVIDIA Isaac GR00T N1.7: A Foundation Model for Generalist Robots,” official project repository, 2026. Available: https://github.com/NVIDIA/
+Isaac-GR00T.
+10

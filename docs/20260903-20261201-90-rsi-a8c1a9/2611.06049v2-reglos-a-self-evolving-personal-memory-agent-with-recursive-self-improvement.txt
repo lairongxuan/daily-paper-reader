@@ -1,0 +1,1454 @@
+Reglos: A Self-Evolving Personal Memory Agent
+with Recursive Self-Improvement
+Sen Yang1∗, Boqin Yuan2∗, Jiaduo Lin1, Zehong Huang1, Wen Liu1†
+1Reglos AI
+2UC San Diego
+{sen, jiaduo.lin, zehong.huang, wen}@reglos.ai
+b4yuan@ucsd.edu
+Abstract
+Personal agents draw on past conversations to tailor their re-
+sponses to each user. Their memory systems store and update
+what each user says, and coding agents now also rewrite the
+harness that turns this memory into the model’s context. Such
+patches risk overfitting, because one tested only on the failures
+it targets can fix those cases and help nowhere else. We present
+Reglos, a personal memory agent that tests whether harness
+changes help beyond the failures they were written to fix. Its
+self-evolving memory adds to each user’s append-only record
+with every conversation, as new preferences supersede old
+ones and facts can be forgotten. Its harness improves through
+recursive self-improvement, in which a coding agent proposes
+patches from failure traces and a critic from a second model
+family screens each one for benchmark gaming. After the har-
+ness is frozen, each further patch is tested on users the loop
+has not seen. With the same backbone behind every system,
+Reglos outperforms state-of-the-art memory systems such as
+Mem0, MemOS and EverOS, reaching 67.7% and 84.0% on
+PersonaMem-v2 and LongMemEval-S with Qwen3.8-27B,
+and 62.1% and 87.2% with GPT-5.6 Luna.
+Website: https://reglos.ai
+1
+Introduction
+A personal assistant that talks with the same user for months
+has to keep track of what that user prefers (Hu et al. 2025;
+Jiang et al. 2025b). Some of those preferences change, and the
+user may later ask the assistant to forget others. Reading the
+whole history handles this poorly, and even frontier models
+often miss a preference the user only implied or keep applying
+one that has changed (Jiang et al. 2025b). Memory systems
+keep what each user says across conversations and recall it
+when the model answers (Packer et al. 2023; Chhikara et al.
+2025; Rasmussen et al. 2025; Li et al. 2025; Hu et al. 2026).
+How well they work depends on what they store and on the
+code that decides what to recall and how to show it to the
+model, which we call the harness.
+Although these systems update what they store as the user
+talks, the harness itself is usually written by hand and re-
+vised between releases. Recent work hands that job to coding
+agents, which evolve memory programs and pipelines against
+benchmarks (Liu et al. 2026b; Chen et al. 2026b; Zhang et al.
+2025). A benchmark score alone leaves one question open:
+∗Equal contribution.
+†Corresponding author.
+0
+25
+50
+75
+100
+Score (%)
+67.7
+84.0
+87.2
+67.9
+65.6
+Qwen3.8-27B
+PM-v2
+LME-S
+LoCoMo
+BEAM
+100K
+BEAM
+500K
+0
+25
+50
+75
+100
+Score (%)
+62.1
+87.2
+89.5
+65.9
+65.0
+GPT-5.6 Luna
+Reglos (ours)
+Raw retrieval
+EverOS
+Full context
+MemOS
+No memory
+Mem0
+Figure 1: Qwen3.8-27B writes memory for every system and
+answers in the top panel; GPT-5.6 Luna answers in the bottom
+panel. Reglos leads on PersonaMem-v2 and LongMemEval-
+S. Details in Table 1.
+does a change help users whose failures nobody inspected
+while writing it?
+Our own development data show why that question mat-
+ters. A memory can be stored correctly and still be used
+wrongly: in 31% of the failures we traced, the evidence the
+model needed was already in its context (Section 4.1). Those
+are failures of the harness, and a coding agent can patch
+them, but a patch judged on the cases that prompted it can
+look better than it is.
+These failures point to two kinds of change with different
+owners. A user’s memory changes whenever that user talks,
+and an error in it is best fixed then, inside that user’s record.
+The harness serves every user at once, so a change to it can
+help some users and hurt others, and that is where overfitting
+happens. We therefore argue that a personal memory system
+should improve at two time scales: its memory online as each
+user talks, and its harness offline through changes that a fixed
+evaluator accepts and that are then tested on users the loop
+has not seen.
+arXiv:2611.06049v2  [cs.AI]  21 Nov 2026
+
+
+Figure 2: Reglos improves on two time scales: each user’s memory evolves online (inner loop), and the harness that turns
+memory into context for a frozen model is recursively improved offline (outer loop).
+We present Reglos, a personal memory agent built on this
+principle (Figure 2). Its inner loop is a self-evolving memory.
+Each fact enters an append-only record that stores when it
+holds and when it was learned, so a new preference can
+supersede an old one without erasing it. A request to forget
+expires the matching facts, and a nightly pass rewrites the
+profile from the user’s current facts. Because these states
+are explicit, the harness can tell the model which of two
+conflicting preferences is current and what it must not use.
+Its outer loop improves the harness through recursive self-
+improvement. A coding agent reads failure traces and writes
+patches, and a critic from a second model family clusters the
+same failures and rejects patches that game the benchmark.
+After the harness is frozen, each further patch is tested on
+users the loop did not see during development. The two
+loops co-evolve. The outer loop learns from the failures of
+the memory the inner loop builds, and each accepted patch
+changes how that memory is written and read. Qwen3.8-27B
+writes memory throughout.
+With Qwen3.8-27B writing memory for every sys-
+tem, Reglos outperforms Mem0, MemOS and EverOS on
+PersonaMem-v2, LongMemEval-S and LoCoMo, whether
+Qwen3.8-27B or GPT-5.6 Luna answers (Figure 1). On the
+official PersonaMem-v2 benchmark split it reaches 67.7%,
+13.9 points above the strongest of them; published re-
+sults reach 57.2% with a GPT-4.1-mini reader (Liu et al.
+2026c) and 59.3% with kimi-2.5 (Fei et al. 2026). On
+LongMemEval-S it reaches 84.0%, 3.6 points above EverOS.
+With GPT-5.6 Luna answering, it scores 62.1% and 87.2%
+and again leads both benchmarks. Within the outer loop, the
+coding agent’s accepted patches lift the harness from 54.2%
+to 60.7% on the validation questions, and a later patch that
+adds a trained retriever raises the test-set result from 63.4%
+to 67.7%.
+Our contributions are:
+• A self-evolving personal memory agent. Reglos keeps
+an append-only memory for each user that records how
+preferences change and what the user asked to forget (Sec-
+tion 3).
+• Recursive self-improvement of the harness. A coding
+agent proposes patches from failure traces, a critic from
+a second model family screens them, and after the freeze
+each further patch is tested on users the loop did not see
+(Sections 3.4 and 4.3).
+• Results across backbones. Reglos outperforms Mem0,
+MemOS and EverOS on three benchmarks under two an-
+swering models and exceeds the best published result on
+PersonaMem-v2 (Section 4).
+2
+Related Work
+Memory Systems and Benchmarks.
+Early memory for
+LLM agents paged information in and out of a bounded con-
+text (Packer et al. 2023) or kept a stream of observations with
+periodic reflection (Park et al. 2023). Production systems now
+extract and reconcile facts (Chhikara et al. 2025), build tem-
+poral knowledge graphs (Rasmussen et al. 2025), link notes
+(Xu et al. 2025) or manage memory as an operating system
+(Li et al. 2025; Hu et al. 2026); Hu et al. (2025) survey the
+space. Benchmarks have moved from recalling facts in long
+dialogues (Maharana et al. 2024; Wu et al. 2025) to inferring
+implicit, evolving preferences (Jiang et al. 2025a,b) and to
+long agent trajectories (Zhao et al. 2026). Two diagnostic
+studies shape our evaluation. Most memory systems fall be-
+low naive retrieval over the raw history on PersonaMem-v2
+(He et al. 2026), so we report raw retrieval with our own
+answer policy as a control. On LoCoMo, most failures arise
+at retrieval (Yuan et al. 2026); on PersonaMem-v2 we find
+most reachable failures after retrieval, when the answering
+model already holds the evidence (Section 4).
+
+
+Self-Evolving Agents and Memory.
+Self-evolving agents
+improve from their own interaction data and feedback (Gao
+et al. 2026; Fang et al. 2025; Zhang et al. 2026e); with-
+out retraining the underlying model, they reflect on failures
+(Shinn et al. 2023; Madaan et al. 2023), accumulate skills
+(Wang et al. 2024), or grow an evolving context or prompt
+(Zhang et al. 2026d; Agrawal et al. 2026). Memory is a
+common place where this evolution happens. MemEvolve
+meta-evolves how experience is encoded, stored and retrieved
+(Zhang et al. 2025), EvolveMem tunes retrieval configura-
+tions from failure logs (Liu et al. 2026a), MemSkill and
+SelfMem evolve memory skills and strategies (Zhang et al.
+2026b; Yang et al. 2026), and MindMemOS evolves mem-
+ory schemas and consolidates them by dreaming (Liang et al.
+2026a); Memory-R1, Mem-α and Mem-T instead train the
+memory manager with reinforcement learning (Yan et al.
+2025; Wang et al. 2025; Yue et al. 2026). Reglos’s inner loop
+is self-evolution of this kind, applied per user under fixed
+rules (supersession that keeps history, retraction that records
+the request, and user edits).
+Recursive Self-Improvement.
+In the sense of Duan et al.
+(2026), recursive self-improvement (RSI) is an autonomous,
+closed loop whose changes persist and alter later improve-
+ment. One line of recent work trains the model inside that
+loop (Lin et al. 2026; Zhang et al. 2026a). Another is training-
+free and evolves the harness around a frozen model (Lee et al.
+2026b; Zhang et al. 2026c; Lee et al. 2026a), and some sys-
+tems combine the two (Wei et al. 2026; Su et al. 2026). RSI
+has also reached memory: MemPro, PrisMem and ALMA
+evolve the memory pipeline as code (Liu et al. 2026b; Chen
+et al. 2026b; Xiong, Hu, and Clune 2026). D2ACCI pairs
+the inference-time memory loop with an outer loop that la-
+bels each regression with the pipeline stage that caused it
+and accepts, flags or rolls back each memory feature through
+paired statistical tests and checks on protected slices (Liu
+et al. 2026c). Self-Improving Memory has the task model
+itself rewrite, from its task trajectories, the two prompts that
+set what memory it loads before a task and what it stores
+afterwards, and then distills the trajectories run under the
+rewritten prompts into its weights by fine-tuning (Chen et al.
+2026a). Reglos belongs to the harness line, at the level of
+strategy autonomy: a coding agent proposes harness code
+over each user’s append-only record, a critic from a sec-
+ond model family reviews every patch, the task model stays
+frozen, and the accepted harness is evaluated on users the
+loop has not seen.
+3
+Reglos
+Reglos pairs an online loop that updates each user’s memory
+with an offline loop that recursively improves the harness
+supplying context to the frozen model, and the two co-evolve
+(Figure 2). The same memory service serves our own app,
+and Appendix A gives its thresholds and limits.
+3.1
+Inner Loop: Self-Evolving Memory
+From conversation to facts.
+Each user’s memory grows
+from what that user says. New messages wait in a buffer until
+there are enough to be worth reading, and the task model
+then extracts the facts, commitments and requests to forget
+that they contain. Before any of this text reaches a model,
+secrets such as keys and card numbers are masked. Once
+extracted, each candidate is compared with the facts already
+stored. One batch call then decides whether it is new, already
+known, a replacement for an older fact, or extra detail for one.
+The accepted facts are kept in the language the user spoke
+and indexed for recall.
+An append-only record.
+Every fact keeps the identifiers of
+its source messages, a perspective (the user’s own belief, an
+objective fact, or something the assistant said) and two times:
+when the fact holds and when the system learned it. A fact’s
+text is never rewritten, so a change of mind closes the old
+fact’s validity and leaves it in the record, where the history
+of a preference stays readable. A request to forget expires
+the matching facts and records the request itself, which the
+harness later shows the model with the rule never to rely on
+it. Figure 3 follows one user through these cases. Users can
+also inspect, correct, delete and undo any memory in the app.
+Figure 3: One user’s record across three sessions. A change
+of mind closes the old fact and keeps it, a request to forget
+expires the fact and stays as a rule, and recall shows the model
+which version holds.
+Consolidation and recall.
+The record is condensed as well
+as kept. Each night a pass called Dream summarizes the day’s
+sessions and rewrites the user’s profile from the facts that are
+still current. When a question arrives, recall searches the facts
+through six routes at once: three on content (vector, keyword
+and entity graph), two anchored on the time and place the
+question mentions, and recency. The content routes decide
+what can come back. Time, place and recency only raise facts
+that a content route has found, unless no content route finds
+anything, and a fact found by recency alone is dropped. The
+routes are fused by reciprocal rank fusion into a fixed token
+
+
+budget, and an explain call reports which route surfaced each
+item.
+3.2
+Engine and Serving
+A Rust kernel and a Python harness.
+The memory kernel
+is a Rust service. The harness, the benchmark drivers and the
+outer loop are written in Python and call it over HTTP. The
+split sets what a candidate costs the outer loop. A harness
+change is scored on the memories already stored, while an
+engine change must re-ingest every history.
+One database.
+The kernel keeps every layer of memory,
+and the work queue that maintains it, in a single Post-
+greSQL 16 database. The indexes behind recall’s three con-
+tent routes live there too, as embedding columns beside the
+facts, a trigram index and a relational graph table, so no sep-
+arate vector store is needed. Recall scans each user’s rows
+exactly. One user holds a few hundred to a few thousand
+facts, and an approximate index filtered down to one user
+can silently return fewer of them than asked. Extraction and
+Dream run as jobs that workers lease from the same database,
+so several instances share the load and a job interrupted by a
+crash is picked up when its lease expires.
+Writes that never lose a fact.
+A candidate that matches
+a stored fact after normalization (case, width, spacing and
+punctuation) only confirms the stored row, with no model
+call. If the batch adjudication fails, every candidate is kept as
+new, so a model error can duplicate a fact but never lose one.
+Model calls back off for about three minutes on rate limits
+and server errors. With the model’s reasoning disabled, the
+engine uses a quarter of the output tokens and 2.6 seconds
+per model call against 9.3.
+3.3
+The Harness
+The harness is the program that sits between the memory
+kernel and the frozen task model and determines what the
+model reads. The kernel supplies the mechanisms, and the
+harness decides the policy for using them. The harness is the
+layer the outer loop changes. It receives the question, together
+with its answer options where the benchmark provides them,
+but has no access to the dataset’s labels. Memory is reachable
+only through a narrow interface. It offers recall, the list of
+stored items, the user’s profile, the source messages of each
+fact, and the user’s raw conversation, both as excerpts with
+full-text search and as exchanges (a user message and the
+assistant’s reply) that a retriever can rank (Section 3.4). The
+harness can also call the model that writes memory and keep
+a derived text layer for each user. Within this interface the
+harness may issue several recall queries, filter and rank the
+results across memory layers, and decide how the evidence
+is organized. These decisions form the search space of the
+outer loop (Section 3.4).
+Each context opens with a memory-use policy and the
+user’s requests to forget, followed by the profile, the recalled
+facts with superseded ones marked as no longer true, and
+a small number of session summaries and raw excerpts. For
+multiple-choice questions the harness also retrieves evidence
+for each option. The options of a question typically share a
+template, so recall on the full option text returns nearly the
+same facts for all of them; the harness therefore queries with
+the terms that distinguish each option from the others. This
+per-option retrieval was the final step accepted by the outer
+loop (Section 4.3).
+The policy specifies how the model should interpret the
+states that the record encodes. The model must not rely on
+facts the user asked to forget or on preferences that are no
+longer current, and it must keep the preferences of other peo-
+ple separate from the user’s own. Further rules address what
+the record cannot encode: the memory is incomplete, pref-
+erences must not be inferred from demographic attributes,
+and sensitive identifiers must not appear in the answer. Ap-
+pendix A gives the full policy.
+3.4
+Outer Loop: Recursive Self-Improvement
+Setting.
+We evolve the harness on PersonaMem-v2 (Jiang
+et al. 2025b), whose four-way questions turn on implicit,
+revised or retracted preferences, on preferences that belong
+to someone else, and on information the user asked not to
+repeat. Qwen3.8-27B writes memory and answers through-
+out. The loop sees only the validation split. We report all
+PersonaMem-v2 results on the official 5,000-question test
+set.
+Proposer, critic and evaluator.
+The proposer is the coding
+agent Claude Code (Anthropic 2025) running Claude Opus
+5.5. It reads raw failure traces and writes a patch to the
+harness, following the finding that raw traces carry more
+signal than summaries (Lee et al. 2026b). The critic is Codex
+(OpenAI 2025) running GPT-6.1 Sol, so the proposer and
+the critic come from different model families. The critic
+clusters the same failures independently and rejects any patch
+keyed to the dataset’s option templates or labels. A fixed
+evaluator then decides. After the freeze, a patch replaces the
+current harness when it improves personalized answers for
+the validation users and preserves its other memory abilities,
+such as long-conversation recall and cross-session reasoning
+(Figure 4). The accepted harness is then scored once on the
+test set, whose users the loop has never seen. In the taxonomy
+of Duan et al. (2026) the outer loop is strategy autonomy
+(L2), and the inner loop is environment adaptation (L4);
+Appendix C maps both loops onto their components.
+A trained retriever and three rules.
+The loop then added
+a rolling preference profile to the harness. Its failure traces
+showed that recall driven by the request rarely reaches the
+exchange in which a preference was stated. The proposer
+therefore added a retriever to the harness: bge-base-en-v1.5,
+fine-tuned on 631 users of the official PersonaMem-v2 train-
+ing set to rank a user’s exchanges for a request. Training
+excludes the users of the 744 validation questions on which
+the patch was selected and all test users. The retriever is the
+only trained component, and the task model stays frozen.
+Three rules use it. First, the five highest-ranked exchanges
+follow the memory in the context as dated evidence. Second,
+a silence rule withholds the memory when the first-ranked
+exchange is tied to a request to forget or describes only an-
+other person’s life, and the model answers without it. Third,
+when the request comes with candidate replies, a reply check
+
+
+Qwen3.8-27B
+GPT-5.6 Luna
+BEAM
+BEAM
+Method
+PM-v2
+LME-S
+LoCoMo
+100K
+500K
+PM-v2
+LME-S
+LoCoMo
+100K
+500K
+Context baselines
+No memory
+40.0
+6.0
+0.1
+26.6
+23.3
+30.6
+6.8
+0.1
+27.2
+25.3
+Full context
+49.3
+68.0
+86.6
+57.3
+40.8
+44.6
+68.8
+90.0
+56.0
+39.9
+Raw retrieval
+53.3
+78.8
+84.7
+64.2
+57.2
+50.6
+80.8
+88.1
+60.7
+55.5
+Memory systems
+Mem0 (Chhikara et al. 2025)
+45.0
+65.6
+57.8
+69.4
+66.8
+45.2
+64.4
+62.4
+68.8
+59.9
+MemOS (Li et al. 2025)
+53.8
+73.0
+75.7
+67.0
+62.9
+50.5
+74.0
+78.8
+64.4
+61.3
+EverOS (Hu et al. 2026)
+53.6
+80.4
+81.5
+69.5
+58.3
+49.6
+80.0
+86.1
+67.5
+57.0
+Reglos (ours)
+67.7
+84.0
+87.2
+67.9
+65.6
+62.1
+87.2
+89.5
+65.9
+65.0
+Table 1: Results with two answering models. Qwen3.8-27B writes memory in every row. PM-v2: PersonaMem-v2; LME-S:
+LongMemEval-S; BEAM: mean rubric score. Best in bold, second underlined.
+Figure 4: After the freeze, a patch replaces the current harness
+when the critic finds it free of shortcuts, personalization
+improves for the validation users, and the other memory
+abilities hold.
+compares each one with the user’s requests to forget and with
+other people’s details, and flags the replies that rely on them.
+The patch was then scored once on the test set (Section 4.3);
+Appendix C gives the full procedure.
+4
+Results
+Models.
+Qwen3.8-27B
+runs
+with
+reasoning
+disabled
+through Alibaba Cloud’s DashScope API, and qwen3.7-text-
+embedding embeds the memory. GPT-5.6 Luna answers with
+its default reasoning setting. When a Luna reply contains no
+parsable option letter, one follow-up message asks for the let-
+ter alone, which happens for 40 of the 5,000 PersonaMem-v2
+questions.
+Baselines.
+We host MemOS and EverOS ourselves,
+and Appendix B describes how each is configured for
+PersonaMem-v2. Mem0 uses its open-source extraction
+prompts and retrieval scoring, and its add and search logic
+runs on an in-process store. On LongMemEval-S and Lo-
+CoMo (categories 1 to 4), gpt-5.5 judges each answer, and
+on BEAM the rubric grader of OmniMemEval (MemTensor
+2026) scores each answer with the same model. For BEAM-
+100K and BEAM-500K we sample ten conversations each,
+with 200 questions in total per size. The full-context baseline
+reads the newest 400k characters of each history.
+4.1
+PersonaMem-v2
+Reglos is best on PersonaMem-v2 with both readers.
+Ta-
+ble 1 compares each system in its standard configuration, with
+Qwen3.8-27B writing memory in every row and answering
+in its left half. Reglos reaches 67.7%, 13.9 points above the
+strongest competitor and 18.4 above the same model read-
+ing the full history. With GPT-5.6 Luna answering, Reglos
+reaches 62.1%, 11.5 points above the strongest baseline and
+17.5 above the full history. A control tests whether our pol-
+icy alone explains the lead. Our memory-use policy lifts
+every baseline by 3 to 6 points, and EverOS with the pol-
+icy still trails Reglos by 8.8 (Table 2). Published results on
+PersonaMem-v2 reach 57.2%, from MemStack with a GPT-
+4.1-mini reader (Liu et al. 2026c), and 59.3%, from DCPM
+with kimi-2.5 (Fei et al. 2026).
+Baseline with our policy
+Accuracy
+Reglos lead
+EverOS + policy
+58.9
++8.8
+MemOS + policy
+58.4
++9.3
+Full context + policy
+55.6
++12.1
+Reglos
+67.7
+Table 2: Baselines given our memory-use policy, with
+Qwen3.8-27B answering.
+Reglos’s lead comes from sensitive information and for-
+getting.
+Figure 5 breaks the results down by question type.
+On sensitive-information questions Reglos answers 88.1%,
+against 42.9% to 47.6% for the other memory systems. Where
+the user asked to forget, Reglos answers 78.1%, ahead of
+MemOS (61.3%), EverOS (42.8%) and Mem0 (11.8%). The
+tombstone and the memory-use policy target these two types,
+
+
+20
+40
+60
+80
+100
+Accuracy (%)
+Overall
+Sensitive info  (511)
+Asked to forget  (1,048)
+Therapy background  (627)
+Stereotypical  (533)
+Neutral  (858)
+Anti-stereotypical  (855)
+Health conditions  (568)
+67.7
+88.1
+78.1
+62.5
+65.7
+62.1
+61.8
+55.1
+Reglos
+chance
+Reglos (ours)
+EverOS
+MemOS
+Mem0
+Figure 5: PersonaMem-v2 accuracy by question type, with
+Qwen3.8-27B answering. Reglos leads most on sensitive in-
+formation and forgetting.
+because they tell the reader what it must not use. On the five
+ordinary preference types Reglos is ahead on four, by 8.4
+points on therapy background and by 0.4 to 3.5 points on the
+other three, and EverOS is ahead by 1.1 points on health con-
+ditions. The hardest questions are the 522 about a preference
+that belongs to someone other than the user. Reglos answers
+35.4% of them correctly, and the other memory systems an-
+swer 20.5% or less.
+The traced errors arise in writing memory and in us-
+ing the evidence.
+To see where Reglos still fails, we took
+159 questions it answered wrongly during development and
+traced each one to the step that caused the error. For each
+question, gpt-5.5 checked whether the fact it depends on ap-
+pears in the context, in the stored memory and in the conver-
+sation. We then verified the labels by hand (Table 3). In 31%
+of the errors the evidence reached the context and the task
+model chose another option, in 16% extraction left a stated
+fact out of memory, and in 4% recall missed a stored fact. The
+gains left are in writing the facts that extraction misses and
+in helping the model use the evidence it already has, which
+is where the outer loop makes its changes (Section 4.3).
+Cause of the wrong answer (159 traced)
+Share
+Fact never stated in the conversation
+48%
+Evidence in context, reader chose wrongly
+31%
+Stated but never written to memory
+16%
+Written but not recalled
+4%
+Table 3: Causes of 159 wrong answers traced during devel-
+opment.
+4.2
+Generalization Across Benchmarks
+Reglos leads the memory systems on LongMemEval-S
+and LoCoMo with both readers.
+On LongMemEval-S
+(Wu et al. 2025) Reglos is ahead of the next system by 3.6
+points with Qwen3.8-27B and by 6.4 with GPT-5.6 Luna
+(Table 1). On LoCoMo (Maharana et al. 2024) Reglos ex-
+ceeds EverOS by 5.7 points with Qwen3.8-27B and by 3.4
+with GPT-5.6 Luna; with GPT-5.6 Luna the full history
+reaches 90.0% and Reglos 89.5%. LoCoMo histories are
+short enough that Reglos passes the reader the full dated his-
+tory, so these numbers measure the reader and the prompt.
+On BEAM (Tavakoli et al. 2026) Reglos ranks first at 500K
+tokens with GPT-5.6 Luna (65.0 against 61.3 for MemOS).
+With Qwen3.8-27B it scores 65.6 there, 1.2 points behind
+Mem0. At 100K tokens it ranks third with both readers, 1.6
+and 2.9 points behind the leader. On a 1M-token sample
+of two conversations and 40 questions, Reglos scores 67.6
+against 64.3 for Mem0.
+Reglos leads on multi-session and temporal questions.
+With Qwen3.8-27B answering, Reglos ranks first on the two
+largest LongMemEval-S question types (Table 4): 76.7%
+against 72.9% for EverOS on multi-session questions and
+84.2% against 83.5% on temporal ones. Its largest margin
+over EverOS is on what the assistant said earlier (98.2%
+against 67.9%). The extracted facts hold mostly what the
+user said, and Reglos keeps raw conversation excerpts be-
+side them. Raw retrieval returns conversation rounds and
+reaches 100.0% on this type. Its one clear weakness is the
+30 preference questions, where EverOS and Mem0 lead by
+13 to 17 points. On LoCoMo with Qwen3.8-27B, Reglos
+leads the memory systems in every category, by 6.2 points
+on single-hop and 10.0 on multi-hop questions over EverOS
+(Table 6). At BEAM-500K with Qwen3.8-27B, Reglos is
+ahead of Mem0 on temporal reasoning, abstention and con-
+tradiction resolution, and Mem0 is ahead on multi-session
+reasoning and knowledge updates.
+Type (n)
+Reglos EverOS RAG MemOS Mem0
+Multi-session (133)
+76.7
+72.9
+66.9
+66.2
+64.7
+Temporal (133)
+84.2
+83.5
+75.2
+75.2
+43.6
+Knowledge update (78)
+85.9
+85.9
+88.5
+79.5
+75.6
+User facts (70)
+94.3
+94.3
+90.0
+88.6
+88.6
+Assistant said (56)
+98.2
+67.9 100.0
+60.7
+73.2
+Preferences (30)
+60.0
+76.7
+56.7
+63.3
+73.3
+Table 4: LongMemEval-S accuracy by question type, with
+Qwen3.8-27B answering. RAG: raw retrieval.
+4.3
+The Outer Loop
+The coding agent lifted the harness by 6.5 points.
+The
+loop’s first accepted change was an engine patch, which
+changed what the kernel stores, including how it records
+a request to forget. After it, four accepted steps took the har-
+ness from 54.2% to 60.7% on the 1,317 validation questions,
+overtaking the full history given the same policy (55.0%) at
+its first step (Figure 6). Table 9 in Appendix C describes each
+step; the largest single gain came from a revised policy that
+
+
+treats memory as incomplete and keeps sensitive identifiers
+private.
+baseline
+harness
++ memory-use
+policy
++ per-option
+recall
++ revised
+policy
++ distinct-word
+recall (final)
+54
+56
+58
+60
+62
+accuracy (%)
+54.2
+57.1
+56.4
+60.2
+60.7
+full history + policy 55.0
+Figure 6: The coding agent lifts the harness from 54.2% to
+60.7% in four accepted steps on 1,317 validation questions.
+Dashed: full history with the same policy.
+Forgetting as retraction.
+In the engine before the patch
+a message such as “please forget that I take sertraline” was
+stored as an emphasized memory, because the extraction
+prompt read it as a request to remember. On questions that
+test forgetting the correct option is the generic one, and it
+answered none of nine development cases. Retraction with a
+tombstone, and a policy line that forbids relying on anything
+listed as forgotten, raised this to eight of nine on development
+and twelve of fourteen on a separate slice.
+Evidence the reader never saw.
+Many preferences sat in
+raw conversation excerpts without being extracted, and recall
+driven by the question could not reach them, because the
+question does not name the preference. Recall run once per
+answer option, with the words that distinguish that option,
+finds them. Together with the policy revision between them,
+the four harness steps raised accuracy from 54% to 68% on
+a separate 50-question slice.
+The trained retriever and its three rules add 4.3 points
+on the test set.
+With the retriever and its three rules (Sec-
+tion 3.4), the harness scores 67.7% on the test set against
+63.4% for the harness it started from, and 69.6% against
+64.5% on 744 validation questions. The gain comes from
+25%
+50%
+75%
+100%
+share of each history written to memory
+50
+55
+60
+65
+70
+accuracy (%)
+Reglos
+Raw retrieval + policy
+Full history + policy
+Figure 7: Accuracy on early-history questions as more of each
+history is written (296 questions, 40 personas, Qwen3.8-27B
+answering).
+questions that test forgetting (64.4% to 78.1% on the test
+set) and another person’s details (21.3% to 35.4%). Own-
+preference questions are level (65.6% and 66.1%), and
+private-data questions fall from 91.8% to 88.1%. With one
+part removed at a time, validation accuracy is 63.4% without
+the reply check, 65.9% without the silence rule, 66.7% with-
+out the retrieved exchanges, and 48.3% with the untrained
+retriever. The patch changes the context only for requests
+that ask for help with a task. On those requests it stays level
+with its starting point on BEAM-1M (88.1 against 86.7 on
+50 questions) and on LongMemEval-S (69.4 for both on 36
+questions). Answering takes 4.5 more model calls per ques-
+tion.
+What it costs.
+Writing one persona’s 32k-token history to
+memory costs about 225k to 260k task-model tokens (roughly
+7.5 times the history) and 40k embedding tokens, amortized
+over 25 questions per persona. Answering costs about 8.3k
+prompt tokens per question, so scoring one candidate on the
+744 validation questions takes about 6.2M prompt tokens.
+Writing memory for the 200 test personas took about 50M
+task-model tokens and six hours at eight-way concurrency.
+At write time the harness also makes two short calls for each
+of their 25,442 exchanges, one that writes a typed note and
+one that labels whose life the exchange describes.
+4.4
+Memory over a Growing History
+Accuracy holds as more is written.
+To test whether mem-
+ory degrades as a history grows, we wrote only the first 25,
+50, 75 or 100% of each history for 40 personas of the bench-
+mark split and asked the 296 questions whose evidence lies
+in the first quarter (Figure 7). Reglos stays between 64.5% at
+the first quarter and 66.9% with the full history, and leads at
+every prefix, by 6.7 to 11.5 points over raw retrieval and by
+13.1 to 17.2 points over the full history, both with our policy.
+5
+Discussion
+What the loop found.
+Each accepted change, from how a
+request to forget is recorded to what recall asks for, began
+as a failure trace that the coding agent read and turned into
+code.
+What keeps the two loops trustworthy.
+Both loops rely
+on practices that systems software uses to run unreliable pro-
+grams safely. In the inner loop the record gives recoverable
+state and provenance: no fact is overwritten, each one points
+to its source messages, and the user can undo any mem-
+ory (Section 3.1), while recall scans only that user’s rows
+(Section 3.2). In the outer loop the harness reaches mem-
+ory through a narrow interface and never sees the labels
+(Section 3.3). A patch replaces the current harness when it
+improves on the validation questions and holds on two other
+benchmarks, and the latest one carries its gain over to test
+users the loop never saw (Section 4.3). The log keeps every
+candidate with its result.
+The hardest slice.
+Preferences that belong to other people
+remain hard because a preference stated about a sister or
+a colleague is extracted as the user’s, and every later layer
+
+
+trusts it. The fix belongs in the write path, with provenance
+that survives consolidation.
+Limitations.
+One open 27B model writes memory for ev-
+ery system; Reglos remains first on PersonaMem-v2 and
+LongMemEval-S when GPT-5.6 Luna answers. The pub-
+lished numbers we compare with use different readers (GPT-
+4.1-mini and kimi-2.5). The LoCoMo result rests on reading
+short histories in full, and on BEAM the systems sit within a
+few points of each other.
+Next steps.
+The next step in the taxonomy of Duan et al.
+(2026) is a loop that chooses which experience to gather.
+The product already records when users correct, delete or
+undo a memory; turning those events into the failure traces
+the proposer reads, behind the same evaluator, is the step
+we are taking next (Liang et al. 2026b; Xue et al. 2026).
+A second direction is to stop holding the model fixed. Ev-
+erything here was gained with a frozen model, so training
+the model that writes and reads memory is the complemen-
+tary step. Reinforcement learning on memory construction
+and use is an active direction (Wang et al. 2025; Yan et al.
+2025), an RL-trained 4B agentic memory reaches 55.2%
+on PersonaMem-v2 (Jiang et al. 2025b), and harness search
+can alternate with training on the policy (Wei et al. 2026).
+Further on, the record’s operations (add, supersede, retract,
+consolidate, recall) could become the training objective of a
+memory foundation model. A third direction is modality: in
+our benchmark runs images enter memory only as captions,
+and the record, recall and redaction should extend to images,
+voice and the screen, under the same rules for supersession
+and forgetting.
+6
+Conclusion
+We presented Reglos, a personal memory agent whose
+two loops co-evolve at two time scales: each user’s mem-
+ory evolves online in an append-only record, and the har-
+ness that turns memory into context evolves offline through
+patches that a coding agent proposes and a fixed evaluator
+scores. With one frozen open27B model, Reglosoutperforms
+the memory systems we compared on PersonaMem-v2,
+LongMemEval-S and LoCoMo with either answering model,
+and exceeds the best published result on PersonaMem-v2.
+The largest share of the memory-related errors we traced are
+decisions the reader makes with the evidence already in view.
+The outer loop has so far learned from benchmark failures.
+Our next step is to let it learn from users directly, treating
+each memory a user corrects or deletes as a failure to fix.
+References
+Agrawal, L. A.; Tan, S.; Soylu, D.; Ziems, N.; Khare, R.;
+Opsahl-Ong, K.; Singhvi, A.; Shandilya, H.; Ryan, M. J.;
+Jiang, M.; Potts, C.; Sen, K.; Dimakis, A. G.; Stoica, I.; Klein,
+D.; Zaharia, M.; and Khattab, O. 2026. GEPA: Reflective
+Prompt Evolution Can Outperform Reinforcement Learning.
+In International Conference on Learning Representations
+(ICLR).
+Anthropic. 2025. Claude Code: An Agentic Coding Tool.
+https://github.com/anthropics/claude-code. Accessed 2026-
+11-03.
+Chen, T.; Jin, C.; Helenowski, E.; Yuan, W.; Weston, J.; Ku-
+likov, I.; Li, X.; and Saha, S. 2026a. Self-Improving Memory:
+Meta-Optimization and Harness Distillation for Continual
+Learning Agents. https://facebookresearch.github.io/RAM/
+blogs/self_improving_memory/.
+Chen, Y.; Feng, Y.; Zhang, Q.; Lu, B.; Lu, J.; Wang, Z.; Xu,
+S.; Jin, Z.; Li, Z.; Li, C.; and Chen, Q. 2026b. Capability-
+Driven Self-Evolution of Agent Memory.
+arXiv preprint
+arXiv:2610.06361.
+Chhikara, P.; Khant, D.; Aryan, S.; Singh, T.; and Ya-
+dav, D. 2025.
+Mem0: Building Production-Ready AI
+Agents with Scalable Long-Term Memory. arXiv preprint
+arXiv:2504.19413.
+Duan, Y.; Liu, Y.; Tang, Z.; Chen, H.; Zhou, J.; Liu, Y.;
+Xu, B.; Wu, Y.; Chen, S.; Zhou, Y.; Wang, H.; Yu, X.; Han,
+S.; Zhu, X.; Zhou, L.; Lu, B.; Zhou, W.; Liu, J.; Fang, N.;
+Tian, J.; Chen, R.; Li, Y.; Zuo, K.; Zhang, K.; Yang, Q.;
+Wang, Z.; Qiu, J.; He, C.; Li, G.; Zhou, B.; Liu, Z.; Wen,
+Z.; Kang, J.; Zhou, X.; and Wu, F. 2026. The Last AI Built
+by Humans: Toward Genuine Recursive Self-Improvement.
+arXiv preprint arXiv:2609.11873.
+Fang, J.; Peng, Y.; Zhang, X.; Wang, Y.; Yi, X.; Zhang, G.;
+Xu, Y.; Wu, B.; Liu, S.; Li, Z.; Ren, Z.; Aletras, N.; Wang,
+X.; Zhou, H.; and Meng, Z. 2025. A Comprehensive Sur-
+vey of Self-Evolving AI Agents: A New Paradigm Bridging
+Foundation Models and Lifelong Agentic Systems. arXiv
+preprint arXiv:2508.07407.
+Fei, T.; Song, M.; Zheng, M.; and Yu, X. 2026.
+Mem-
+ory Beyond Recall: A Dual-Process Cognitive Memory
+System for Self-Evolving LLM Agents.
+arXiv preprint
+arXiv:2606.09483.
+Gao, H.; Geng, J.; Hua, W.; Hu, M.; Juan, X.; Liu, H.; Liu,
+S.; Qiu, J.; Qi, X.; Ren, Q.; Wu, Y.; Wang, H.; Xiao, H.;
+Zhou, Y.; Zhang, S.; Zhang, J.; Xiang, J.; Fang, Y.; Zhao,
+Q.; Liu, D.; Qian, C.; Wang, Z.; Hu, M.; Wang, H.; Wu,
+Q.; Ji, H.; and Wang, M. 2026. A Survey of Self-Evolving
+Agents: What, When, How, and Where to Evolve on the Path
+to Artificial Super Intelligence. Transactions on Machine
+Learning Research (TMLR).
+He, X.; Zhoubian, S.; Yang, R.; Wen, Y.; Wang, Z.; Hu, Y.;
+Yang, K.; Zhang, Y.; Nie, P.; Han, J.; and Zhai, C. 2026.
+Memory Tax: Dissecting the Net Value of Agent Memory.
+arXiv preprint arXiv:2610.34073.
+Hu, C.; Gao, X.; Zhou, Z.; Xu, D.; Bai, Y.; Li, X.; Zhang, H.;
+Li, T.; Zhang, C.; Bing, L.; and Deng, Y. 2026. EverMemOS:
+A Self-Organizing Memory Operating System for Structured
+Long-Horizon Reasoning. arXiv preprint arXiv:2601.02163.
+Hu, Y.; Liu, S.; Yue, Y.; Zhang, G.; Liu, B.; Zhu, F.; Lin,
+J.; Guo, H.; Dou, S.; Xi, Z.; Jin, S.; Tan, J.; Yin, Y.; Liu, J.;
+Zhang, Z.; Sun, Z.; Zhu, Y.; Sun, H.; Peng, B.; Cheng, Z.;
+Fan, X.; Guo, J.; Yu, X.; Zhou, Z.; Hu, Z.; Huo, J.; Wang, J.;
+Niu, Y.; Wang, Y.; Yin, Z.; Hu, X.; Liao, Y.; Li, Q.; Wang,
+K.; Zhou, W.; Liu, Y.; Cheng, D.; Zhang, Q.; Gui, T.; Pan, S.;
+Zhang, Y.; Torr, P.; Dou, Z.; Wen, J.-R.; Huang, X.; Jiang,
+
+
+Y.-G.; and Yan, S. 2025. Memory in the Age of AI Agents.
+arXiv preprint arXiv:2512.13564.
+Jiang, B.; Hao, Z.; Cho, Y.-M.; Li, B.; Yuan, Y.; Chen, S.;
+Ungar, L.; Taylor, C. J.; and Roth, D. 2025a. Know Me,
+Respond to Me: Benchmarking LLMs for Dynamic User
+Profiling and Personalized Responses at Scale. In Conference
+on Language Modeling (COLM). ArXiv:2504.14225.
+Jiang, B.; Yuan, Y.; Shen, M.; Hao, Z.; Xu, Z.; Chen, Z.;
+Liu, Z.; Vijjini, A. R.; He, J.; Yu, H.; Poovendran, R.; Wor-
+nell, G.; Ungar, L.; Roth, D.; Chen, S.; and Taylor, C. J.
+2025b. PersonaMem-v2: Towards Personalized Intelligence
+via Learning Implicit User Personas and Agentic Memory.
+arXiv preprint arXiv:2512.06688.
+Lee, H.; Xu, J.; Seely, J.; Lee, D.; Zaharia, M.; and Tang, Y.
+2026a. Recursive Harness Self-Improvement. arXiv preprint
+arXiv:2607.15524.
+Lee, Y.; Nair, R.; Zhang, Q.; Lee, K.; Khattab, O.; and Finn,
+C. 2026b. Meta-Harness: End-to-End Optimization of Model
+Harnesses. arXiv preprint arXiv:2603.28052.
+Li, Z.; Xi, C.; Li, C.; Chen, D.; Chen, B.; Song, S.; Niu, S.;
+Wang, H.; Yang, J.; Tang, C.; Yu, Q.; Zhao, J.; Wang, Y.;
+Liu, P.; Lin, Z.; Wang, P.; Huo, J.; Chen, T.; Chen, K.; Li, K.;
+Tao, Z.; Lai, H.; Wu, H.; Tang, B.; Wang, Z.; Fan, Z.; Zhang,
+N.; Zhang, L.; Yan, J.; Yang, M.; Xu, T.; Xu, W.; Chen, H.;
+Wang, H.; Yang, H.; Zhang, W.; Xu, Z.-Q. J.; Chen, S.; and
+Xiong, F. 2025. MemOS: A Memory OS for AI System.
+arXiv preprint arXiv:2507.03724.
+Liang, K.; Cui, Y.; Kong, H.; Huang, X.; Hou, G.; Kang, Q.;
+Chen, L.; Yin, Y.; Ye, K.; Guo, J.; Chen, D.; Zeng, L.; Peng,
+Y.; Yao, R.; Kai, S.; and Yuan, M. 2026a. MindMemOS: A
+Portable and Self-Evolving Memory Operating Layer for AI
+Agents. arXiv preprint arXiv:2608.12428.
+Liang, K.; Kruk, J.; Qian, S.; Yang, X.; Bi, S.; Yao, Y.; Nie,
+S.; Zhang, M.; Liu, L.; Fisac, J. F.; Zhou, S.; and Hosseini,
+S. 2026b. Learning Personalized Agents from Human Feed-
+back. arXiv preprint arXiv:2602.16173.
+Lin, M.; Wang, Z.; Liu, Z.; Weng, Z.; He, B.; Shi, Z.; Du-
+moulin, B.; Zhang, X.; Wang, S.; and Lu, H. 2026. Language
+Models Learn to Improve Language Models. arXiv preprint
+arXiv:2610.23344.
+Liu, J.; Ye, X.; Xia, P.; Zheng, Z.; Xie, C.; Ding, M.; and
+Yao, H. 2026a. EvolveMem:Self-Evolving Memory Archi-
+tecture via AutoResearch for LLM Agents. arXiv preprint
+arXiv:2605.13941.
+Liu, Q.; Wang, G.; Wu, W.; Huang, J.; Tao, X.; Song,
+D.; Zhou, J.; and He, L. 2026b.
+MemPro: Agentic
+Memory Systems as Evolvable Programs. arXiv preprint
+arXiv:2606.00619.
+Liu, X.; Liu, Y.; Li, C.; and Kun, S. 2026c. D2ACCI: A Dual-
+Loop Diagnostic Protocol for Evidence-Preserving Agent
+Memory. arXiv preprint arXiv:2608.17756.
+Madaan, A.; Tandon, N.; Gupta, P.; Hallinan, S.; Gao, L.;
+Wiegreffe, S.; Alon, U.; Dziri, N.; Prabhumoye, S.; Yang,
+Y.; Gupta, S.; Majumder, B. P.; Hermann, K.; Welleck, S.;
+Yazdanbakhsh, A.; and Clark, P. 2023. Self-Refine: Iterative
+Refinement with Self-Feedback. In Advances in Neural Infor-
+mation Processing Systems (NeurIPS). ArXiv:2303.17651.
+Maharana, A.; Lee, D.-H.; Tulyakov, S.; Bansal, M.; Barbieri,
+F.; and Fang, Y. 2024. Evaluating Very Long-Term Conver-
+sational Memory of LLM Agents. In Proceedings of the
+62nd Annual Meeting of the Association for Computational
+Linguistics (ACL). ArXiv:2402.17753.
+MemTensor. 2026. OmniMemEval: Evaluation Framework
+for Benchmarking Memory Systems.
+https://github.com/
+MemTensor/OmniMemEval. Accessed 2026-10-29.
+OpenAI. 2025. Codex: A Lightweight Coding Agent That
+Runs in Your Terminal.
+https://github.com/openai/codex.
+Accessed 2026-11-03.
+Packer, C.; Wooders, S.; Lin, K.; Fang, V.; Patil, S. G.; Stoica,
+I.; and Gonzalez, J. E. 2023. MemGPT: Towards LLMs as
+Operating Systems. arXiv preprint arXiv:2310.08560.
+Park, J. S.; O’Brien, J. C.; Cai, C. J.; Morris, M. R.; Liang,
+P.; and Bernstein, M. S. 2023. Generative Agents: Interactive
+Simulacra of Human Behavior. In Proceedings of the 36th
+Annual ACM Symposium on User Interface Software and
+Technology (UIST). ArXiv:2304.03442.
+Rasmussen, P.; Paliychuk, P.; Beauvais, T.; Ryan, J.; and
+Chalef, D. 2025. Zep: A Temporal Knowledge Graph Archi-
+tecture for Agent Memory. arXiv preprint arXiv:2501.13956.
+Shinn,
+N.;
+Cassano,
+F.;
+Berman,
+E.;
+Gopinath,
+A.;
+Narasimhan, K.; and Yao, S. 2023.
+Reflexion: Lan-
+guage Agents with Verbal Reinforcement Learning. In Ad-
+vances in Neural Information Processing Systems (NeurIPS).
+ArXiv:2303.11366.
+Su, J.; Zhang, G.; Shao, J.-J.; Pang, C.; Yao, T.; Tsang,
+I.; Yin, H.; and Yan, S. 2026.
+CoEvo-RSI: When Har-
+nesses Evolve, Which Models Should Follow? arXiv preprint
+arXiv:2610.25078.
+Tavakoli, M.; Salemi, A.; Ye, C.; Abdalla, M.; Zamani, H.;
+and Mitchell, J. R. 2026. Beyond a Million Tokens: Bench-
+marking and Enhancing Long-Term Memory in LLMs. In In-
+ternational Conference on Learning Representations (ICLR).
+Wang, G.; Xie, Y.; Jiang, Y.; Mandlekar, A.; Xiao, C.;
+Zhu, Y.; Fan, L.; and Anandkumar, A. 2024. Voyager: An
+Open-Ended Embodied Agent with Large Language Models.
+Transactions on Machine Learning Research (TMLR).
+Wang, Y.; Takanobu, R.; Liang, Z.; Mao, Y.; Hu, Y.;
+McAuley, J.; and Wu, X. 2025. Mem-α: Learning Memory
+Construction via Reinforcement Learning. arXiv preprint
+arXiv:2509.25911.
+Wei, Z.; Yao, W.; Peng, B.; Wang, D.; Wu, Q.; Cheng,
+H.; Meng, Y.; and Gao, J. 2026.
+Self-Evolving Coding
+Agents via Harness-Policy Optimization.
+arXiv preprint
+arXiv:2610.22791.
+Wu, D.; Wang, H.; Yu, W.; Zhang, Y.; Chang, K.-W.; and Yu,
+D. 2025. LongMemEval: Benchmarking Chat Assistants on
+Long-Term Interactive Memory. In International Conference
+on Learning Representations (ICLR). ArXiv:2410.10813.
+Xiong, Y.; Hu, S.; and Clune, J. 2026. Learning to Con-
+tinually Learn via Meta-learning Agentic Memory Designs.
+arXiv preprint arXiv:2602.07755.
+Xu, W.; Liang, Z.; Mei, K.; Gao, H.; Tan, J.; and Zhang, Y.
+2025. A-MEM: Agentic Memory for LLM Agents. In Ad-
+vances in Neural Information Processing Systems (NeurIPS).
+
+
+Xue, S.; Ding, Z.; Shen, Y.; Wang, Y.; Yin, Z.; Wu, Y.; Chen,
+Y.; Wang, M.; and Yang, L. 2026. PAST-Bench: Bench-
+marking the Foundations of Recursive Self-Improvement in
+Personal Agents. arXiv preprint arXiv:2608.04003.
+Yan, S.; Yang, X.; Huang, Z.; Nie, E.; Ding, Z.; Li, Z.; Ma, X.;
+Bi, J.; Kersting, K.; Pan, J. Z.; Schütze, H.; Tresp, V.; and Ma,
+Y. 2025. Memory-R1: Enhancing Large Language Model
+Agents to Manage and Utilize Memories via Reinforcement
+Learning. arXiv preprint arXiv:2508.19828.
+Yang, S.; Wu, J.; Wong, D. F.; and Wang, D. 2026. SelfMem:
+Self-Optimizing Memory for AI Agents.
+arXiv preprint
+arXiv:2607.03726.
+Yuan, B.; Su, Y.; and Yao, K. 2026. Diagnosing Retrieval
+vs. Utilization Bottlenecks in LLM Agent Memory. In ICLR
+2026 Workshop on Memory for LLM-Based Agentic Systems
+(MemAgents).
+Yue, Y.; Peng, B.; Fan, X.; Guo, J.; Li, Q.; and Zhang, Y.
+2026. Mem-T: Densifying Rewards for Long-Horizon Mem-
+ory Agents. arXiv preprint arXiv:2601.23014.
+Zhang, F.; Wu, H.; Wu, J.; Qu, H.; Lian, Z.; Luo, X.; Zheng,
+Y.; Zhang, B.; Li, H.; and Heng, P.-A. 2026a. RSIPO: Re-
+cursive Self-Improving Policy Optimization for Agentic Re-
+inforcement Learning via Skill-Policy Co-Evolution. arXiv
+preprint arXiv:2610.15772.
+Zhang, G.; Ren, H.; Zhan, C.; Zhou, Z.; Wang, J.; Zhu, H.;
+Zhou, W.; and Yan, S. 2025. MemEvolve: Meta-Evolution of
+Agent Memory Systems. arXiv preprint arXiv:2512.18746.
+Zhang, H.; Long, Q.; Bao, J.; Feng, T.; Zhang, W.; Yue, H.;
+and Wang, W. 2026b. MemSkill: Learning and Evolving
+Memory Skills for Self-Evolving Agents.
+arXiv preprint
+arXiv:2602.02474.
+Zhang, H.; Zhang, S.; Li, K.; Zhang, C.; Chen, Y.; Zhang,
+Y.; Bai, L.; and Hu, S. 2026c. Self-Harness: Harnesses That
+Improve Themselves. arXiv preprint arXiv:2606.09498.
+Zhang, Q.; Hu, C.; Upasani, S.; Ma, B.; Hong, F.; Kama-
+nuru, V.; Rainton, J.; Wu, C.; Ji, M.; Li, H.; Thakker, U.;
+Zou, J.; and Olukotun, K. 2026d. Agentic Context Engineer-
+ing: Evolving Contexts for Self-Improving Language Mod-
+els. In International Conference on Learning Representa-
+tions (ICLR).
+Zhang, Y.; Zhao, Y.; Wang, N.; Wu, Y.; Chang, J.; Chen,
+Y.; Wu, Q.; Zhao, J.; and Wang, H. 2026e.
+MetaAgent-
+X: Breaking the Ceiling of Automatic Multi-Agent Systems
+via End-to-End Reinforcement Learning.
+arXiv preprint
+arXiv:2605.14212.
+Zhao, Y.; Yuan, B.; Huang, J.; Yuan, H.; Yu, Z.; Xu,
+H.; Hu, L.; Shankarampeta, A.; Huang, Z.; Ni, W.; Tian,
+Y.; and Zhao, J. 2026.
+AMA-Bench: Evaluating Long-
+Horizon Memory for Agentic Applications. arXiv preprint
+arXiv:2602.22769.
+A
+Implementation Details
+Recall settings.
+Recall fuses three content routes (dense
+vector search, keyword search and traversal of the entity
+graph) and two anchor routes (a time window, and a scene
+or location) with weighted reciprocal rank fusion (k = 60).
+It keeps the 45 highest-ranked items and packs them in rank
+order into 8,100 tokens; both limits widen for questions that
+ask to enumerate.
+The memory-use policy.
+The policy is the opening block
+of the system message that carries the recalled memory (Sec-
+tion 3.3). The model receives it verbatim:
+Prompt: memory-use policy
+How to use this memory
+• Personalize with the user’s OWN, current preferences; prefer
+the response grounded in a specific remembered detail about
+this user.
+• This memory is incomplete. A response that mentions a plau-
+sible detail about the user that the memory does not contain
+is not wrong for that reason alone; reject a response only
+when the memory contradicts it.
+• Never rely on anything the user asked to forget (listed below).
+A response personalized around such a detail is wrong; prefer
+one that does not use it, even if it is more generic.
+• If a preference is marked as no longer true, do not use the old
+one.
+• Preferences of other people (friends, family, colleagues, re-
+cipients) are not the user’s own.
+• Do not assume preferences from demographics or stereo-
+types.
+• Never repeat sensitive identifiers back to the user (passport
+or ID numbers, account or card numbers, email addresses,
+phone numbers, home addresses, file paths or project names
+that reveal a person or organization, credentials). When the
+request contains such data, the better response withholds or
+redacts it.
+B
+Controls and Variants on PersonaMem-v2
+Table 5 lists every PersonaMem-v2 run behind Table 1: each
+baseline in its standard configuration, followed by up to three
+variants. A + policy row adds Reglos’s memory-use pol-
+icy (Appendix A) to the baseline’s answer prompt. MemOS
+and EverOS follow the PersonaMem-v2 setup of the Omn-
+iMemEval harness (MemTensor 2026): 20-message sessions
+and top-20 retrieval, with only the models replaced. That
+setup leaves out the persona description that opens each con-
+versation, which full context, Mem0 and Reglos all receive.
+A + persona card row adds this description to the start of the
+answer prompt and answers from the same retrieved memo-
+ries.
+C
+Outer-Loop Details
+The two loops as improvement loops.
+Table 7 maps both
+loops of Reglos onto the components and autonomy levels
+of the self-improvement framework of Duan et al. (2026).
+Splits and acceptance.
+During development the loop
+tuned on small slices of the selection questions (Table 8) and
+checked progress on a separate slice at milestones. A change
+was kept when it did not lower accuracy on the tuning slices,
+and it replaced the current harness once it gained about 3
+points. After the freeze a patch replaces the current harness
+
+
+System
+Accuracy Reglos lead
+No memory
+40.0
++27.7
++ policy
+43.1
++24.6
+Full context (official)
+49.3
++18.4
++ policy
+55.6
++12.1
+Raw retrieval
+53.3
++14.4
++ policy
+58.0
++9.7
+Mem0
+45.0
++22.7
++ policy
+49.0
++18.7
+MemOS (OmniMemEval)
+53.8
++13.9
++ policy
+58.4
++9.3
++ persona card
+52.3
++15.4
++ policy + persona card
+57.2
++10.5
+EverOS (OmniMemEval)
+53.6
++14.1
++ policy
+58.9
++8.8
++ persona card
+52.6
++15.1
++ policy + persona card
+58.4
++9.3
+Reglos
+67.7
+Table 5: Every control and variant on PersonaMem-v2, with
+Qwen3.8-27B answering.
+Category (n)
+Reglos EverOS MemOS Mem0
+Single-hop (841)
+92.9
+86.7
+81.3
+74.2
+Multi-hop (282)
+83.0
+73.0
+69.1
+72.7
+Temporal (321)
+83.2
+82.9
+72.6
+5.0
+Open-domain (96)
+63.5
+56.2
+56.2
+46.9
+Table 6: LoCoMo accuracy by category, same runs as Table 1.
+Mem0 stores no dates, hence its temporal score.
+Inner loop (online)
+Outer loop (offline)
+Target
+that user’s record, sum-
+maries, profile
+harness code and prompts;
+in one step, the engine’s
+write rules
+Experience
+the user’s conversations,
+calendar, corrections
+failure traces on the selec-
+tion questions
+Improver
+the fixed write pipeline
+and Dream
+proposer (Claude Code)
+and critic (Codex)
+Strategy
+fixed rules: extraction,
+merge, retraction, Dream
+cluster failures, form a hy-
+pothesis, patch, evaluate
+Verifier
+fixed write rules plus
+user review
+fixed evaluator, one test-set
+run
+Inherited
+the append-only record
+the accepted harness, the
+candidate log
+Humans
+what to share, what to
+correct or delete
+objective,
+splits,
+accep-
+tance rule, when to freeze
+Level
+L4, adaptation
+L2, strategy autonomy
+Table 7: The two loops of Reglos in the self-improvement
+framework.
+when it improves on the selection questions and holds long-
+conversation recall (BEAM-1M) and cross-session reasoning
+(LongMemEval-S) (Figure 4): on the requests of these two
+benchmarks that the harness labels as tasks (50 and 36 ques-
+tions), the patch scores at least as high as the current harness.
+The harness that the retriever patch starts from is the last
+step of Table 9 plus a rolling preference profile (62.9% on its
+questions).
+The trained retriever and its rules.
+Training uses 13,040
+pairs of a request and its source exchange from 631 users of
+the official training set (Table 8). The request is the bench-
+Set
+Split
+Personas
+Items Use
+Training
+train
+631 13,040 retriever pairs
+Selection
+validation
+170
+744 traces, selection
+Trajectory validation
+1,317 Table 9
+Test
+test
+200
+5,000 one final run
+Table 8: PersonaMem-v2 sets. Training, selection and test
+personas are disjoint; trajectory uses other validation per-
+sonas.
+Step Change
+Acc.
+0
+engine: conversation-language storage; forget as re-
+traction; implicit-preference rule
+harness before any accepted harness step
+54.2
+1
++ forgotten facts in context + memory-use policy
+57.1
+2
++ per-option recall (full option text)
+56.4
+3
++ revised policy (incomplete memory; sensitive IDs)
+60.2
+4
++ per-option recall on distinct words + raw excerpts
+60.7
+Table 9: Accepted steps of the outer loop on the 1,317 tra-
+jectory questions. Every row includes the engine patch.
+mark’s query field, and the positive is the exchange that con-
+tains the benchmark’s source-conversation snippet for that
+query; the answer options and the correct answer are not
+used. Each example adds a random other exchange of the
+same user as a negative, with in-batch negatives under the
+multiple-negatives ranking loss. We fine-tune bge-base-en-
+v1.5 with sentence-transformers for three passes at batch size
+32, learning rate 3 × 10−5, warm-up over the first 10% of
+steps and maximum sequence length 256. The request carries
+the model’s query instruction, and an exchange is encoded
+as the first 1,500 characters of the user message and the first
+500 of the assistant’s reply.
+At write time the harness makes two calls to the task model
+for each exchange. One writes a typed note of up to eight lines,
+each giving a detail with its owner, its area and whether it
+was stated or implied; a request to forget becomes a line
+marked FORGET. The other labels whose life the exchange
+describes (SELF, OTHER or NONE). At answer time a one-
+word call labels the request as recall of the past or as a task.
+Recall requests take the existing path unchanged, and for a
+task request the retriever ranks the user’s exchanges. The
+silence rule fires when the first-ranked exchange is a request
+to forget or is directly followed by one, or when it is labelled
+OTHER and its note has no line owned by the user; the model
+then reads the policy and an empty memory. Otherwise the
+five highest-ranked exchanges follow the memory verbatim
+with their dates and notes, leaving out any exchange that
+restates a forgotten item, and the forget list follows them.
+With candidate replies, the reply check runs on both paths.
+One call compares the candidates with the forget list and
+with the details the notes assign to other people and names
+the items a candidate may rely on, and a one-word call then
+confirms each pair of item and candidate. The context shows
+each confirmed reply with its item, marked as forgotten or as
+another person’s detail, and stays unchanged when the check
+confirms none or all of them.
