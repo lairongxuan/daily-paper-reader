@@ -51,14 +51,14 @@
       <span class="dpr-home-dashboard-kicker">2026-11-23 ~ 2026-12-02</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 18 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-02 06:48:40 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-02 06:56:47 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>11/23–12/2 日报共筛出 17 篇（精读 6、速读 11），两篇 9.0 分论文领跑：自进化评估环境与仓库级证据问答。</p>
-<p>最值得看的方向是“自进化 Agent 如何被可靠评估”，以及“证据接地的仓库级任务合成”；前者可结合 8.0 分的 EvoLink-Bench 长程任务流评测一起看。</p>
-<p>普通读者建议先精读两篇 9.0 分论文，再按兴趣补看 EvoLink-Bench 等 8.0 分速读项。</p>
+<p>本期筛读18篇论文、精读7篇、速读11篇，重点锁定计算机使用智能体与仓库级问答。</p>
+<p>最值得看的是两篇9分精读：自演化评测环境，以及证据溯源式仓库级QA合成。</p>
+<p>普通读者可先读这两篇精读，再扫一眼两篇8分的递归自我改进速读。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
 <ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Self-Evolving Evaluation Environments for Computer-Use Agents">Self-Evolving Evaluation Environments for Computer-Use Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RepoEviAgent: Scalable Synthesis of Evidence-Grounded Repository-Level Question Answering Tasks">RepoEviAgent: Scalable Synthesis of Evidence-Grounded Repository-Level Question Answering Tasks</span></li><li><span class="dpr-home-dashboard-paper-title" title="RecurSciBench: Benchmarking Recursive Self-Improvement in Data-Driven Scientific Research">RecurSciBench: Benchmarking Recursive Self-Improvement in Data-Driven Scientific Research</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>7</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -96,7 +96,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="EvoLink-Bench: A Benchmark for Evaluating Self-Evolving Agents in Long-Horizon Interdependent Task Streams">EvoLink-Bench: A Benchmark for Evaluating Self-Evolving Agents in Long-Horizon Interdependent Task Streams</span></li><li><span class="dpr-home-dashboard-paper-title" title="TeachRSI$^2$: Learning Structured Visual Relations for Multimodal Agent Self-Improvement">TeachRSI$^2$: Learning Structured Visual Relations for Multimodal Agent Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="RECAST: Training-Based Recursive Self-Improvement in VideoLLM">RECAST: Training-Based Recursive Self-Improvement in VideoLLM</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Beyond Self-Consistency: Recursive Self-Improvement at Test Time">Beyond Self-Consistency: Recursive Self-Improvement at Test Time</span></li><li><span class="dpr-home-dashboard-paper-title" title="What Improves, Who Drives It: A Roadmap Towards Reliable Recursive Self-Improvement">What Improves, Who Drives It: A Roadmap Towards Reliable Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="StateForge: Synthesizing Verifiable Long-Horizon Data for Tool-Using Agents via State-Change Supervision">StateForge: Synthesizing Verifiable Long-Horizon Data for Tool-Using Agents via State-Change Supervision</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>11</strong></span></div>
 </section>

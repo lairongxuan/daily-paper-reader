@@ -1,0 +1,1381 @@
+TRAE: Trustworthy Automated ESG Annotation via
+Multi-Agent Consensus and Confidence Assessment
+Jaeyoung Lee
+Department of Data Science
+Hanyang University
+Seoul, Republic of Korea
+jaeylee@hanyang.ac.kr
+Misuk Kim*
+Department of Data Science
+Department of Artificial Intelligence
+Hanyang University
+Seoul, Republic of Korea
+misukkim@hanyang.ac.kr
+Abstract—With the growing demand for ESG disclosure and
+evaluation, constructing high-quality datasets for automatically
+extracting ESG-related information from large-scale documents
+has become essential. However, ESG annotation remains chal-
+lenging due to strong context dependence, ambiguous label
+boundaries, and the need for domain expertise, resulting in
+high annotation cost and limited scalability. To address these
+challenges, we propose TRAE (TRustworthy Automated ESG
+annotation), a multi-agent framework for scalable and reliable
+ESG data construction. Unlike direct LLM-based annotation,
+TRAE evaluates annotation reliability by modeling agreement,
+confidence, and reasoning consistency among multiple agents
+through a structured multi-step reasoning process. Experimental
+results demonstrate that TRAE improves annotation perfor-
+mance compared with existing automated annotation strategies.
+Furthermore, TRAE supports a hybrid human-AI annotation
+strategy that assigns expert labeling only to uncertain samples,
+reducing annotation cost while preserving data quality. Using
+TRAE, we construct a high-quality ESG dataset containing
+approximately 20,000 instances with complete reasoning traces,
+intermediate agent outputs, and reliability information to en-
+hance transparency and reproducibility. Overall, this work pro-
+vides a practical and scalable framework for trustworthy ESG
+data construction. The code and data are publicly available at:
+https://github.com/nowzer0/TRAE.
+Index Terms—Trustworthy data annotation, ESG dataset
+construction, ESG information extraction, multi-agent systems,
+expert-in-the-loop annotation
+I. INTRODUCTION
+To evaluate sustainability as a key criterion for assessing
+corporate activities, Environmental, Social, and Governance
+(ESG) aspects are widely considered. Companies disclose,
+in various forms, environmental impacts (e.g., climate, re-
+sources, pollution), social issues (e.g., labor, human rights,
+supply chains), and governance factors (e.g., decision-making
+structures, risk management, disclosure reliability). Stakehold-
+ers use this information to assess sustainability management
+and risks and to inform policy and investment decisions.
+However, ESG information is dispersed across large volumes
+of unstructured documents (e.g., news, sustainability reports,
+business reports), imposing substantial costs to obtain and
+analyze. Therefore, the importance of technologies that au-
+tomatically extract and classify ESG-related information from
+*Corresponding author.
+documents is increasing [1]. ESG information extraction is
+a prerequisite for downstream tasks such as evaluation, risk
+detection, monitoring, and model training, and its quality
+strongly affects overall performance and reliability. However,
+ESG information extraction is constrained by the lack of
+high-quality labeled ESG data. Because ESG interpretations
+are context-dependent with ambiguous label boundaries, and
+accurate judgment requires domain expertise, expert-centered
+manual annotation is costly and time-consuming [2]. As a
+result, building reliable large-scale ESG datasets is difficult,
+limiting the identification of clear ESG-related information.
+Recent advances in large language models (LLMs) suggest
+that annotation processes can be automated given their natural
+language understanding and reasoning capabilities [3]. Infer-
+ence techniques that mitigate response variability via multi-
+sampling or improve judgment consistency through cross-
+verification among multiple agents further support more effec-
+tive automation [4], [5]. However, in highly context-dependent
+domains with fine-grained label boundaries such as ESG, a
+single inference outcome can be skewed by inherent LLM
+biases, and annotation errors with unclear justification may
+accumulate. Therefore, clear reliability criteria and an op-
+erational strategy that determines when to apply additional
+reasoning or involve experts—while considering the cost–
+quality trade-off—are needed. Moreover, annotation outputs
+should be released with the decision process and supporting
+rationale to ensure transparency and reproducibility.
+To this end, we propose TRAE (TRustworthy Automated
+ESG annotation), a multi-agent framework for trustworthy
+automated ESG annotation. TRAE collects candidates from
+multiple LLM agents through multi-stage reasoning and eval-
+uates stage-wise outcomes using inter-agent consensus and
+confidence. It then applies conditional routing: reliable sam-
+ples are automatically annotated, while uncertain samples are
+sent to additional reasoning or expert annotation. This expands
+LLM-based automation while adding verification in error-
+prone regions, enabling efficient and trustworthy annotation
+that balances cost and quality. We validate TRAE by measur-
+ing agreement with expert annotations and downstream task
+performance. Results show high expert agreement, and ESG
+classifiers trained on automatically annotated data achieve
+arXiv:2611.30035v1  [cs.MA]  23 Nov 2026
+
+
+significant performance improvements. We further show that
+a hybrid strategy combining automated and expert annotation
+reduces cost while still enabling reliable, high-quality dataset
+construction. Our contributions are as follows.
+• We propose TRAE, a multi-agent framework for trust-
+worthy ESG annotation that combines multi-stage rea-
+soning with consensus- and confidence-based conditional
+routing.
+• We validate TRAE via agreement with expert annotations
+and downstream experiments, showing that an expert-in-
+the-loop hybrid strategy reduces annotation cost while
+enabling reliable, high-quality dataset construction.
+• In collaboration with ESG experts, we build an ESG
+information extraction dataset of approximately 20,000
+instances using TRAE, and improve transparency and
+reproducibility by releasing stage-wise reasoning paths
+and intermediate outputs.
+Overall, TRAE enables efficient and trustworthy annotation,
+alleviating the high cost and limited scalability of ESG data
+construction and supporting downstream ESG tasks, including
+ESG information extraction.
+II. RELATED WORKS
+A. LLMs as Annotators
+Using LLMs as annotators to automatically generate labels
+is promising in terms of time and cost, and many studies have
+adopted this approach [6]–[8]. However, annotation perfor-
+mance varies substantially across tasks: it reaches human-level
+performance in some cases [9], [10] but remains limited in
+others [11], [12]. Accordingly, recent work increasingly eval-
+uates LLM-based annotation against verifiable criteria [13].
+To stabilize annotation, some studies strengthen prompts or
+incorporate external knowledge [14], [15], while others argue
+that human intervention is necessary [16], [17]. Beyond NLP,
+LLM-based annotation has also been discussed in text-as-
+data social science research [18]; nevertheless, more work is
+needed on operational approaches that ensure both domain
+trustworthiness and quality.
+B. LLMs for ESG Data Construction
+Recent studies have addressed ESG data scarcity, a major
+bottleneck in ESG research [19]. However, ESG dataset con-
+struction remains time- and cost-intensive, motivating LLM-
+based approaches. Prior work builds ESG datasets by com-
+bining keyword retrieval with LLM API labeling and training
+models on the resulting data [20]. Others incorporate GRI
+index mapping, embedding-based similarity, and LLM filter-
+ing into a refinement pipeline to remove noisy labels [21],
+and further improvements have been reported via GPT-based
+multi-label annotation with imbalance correction [22]. Expert
+involvement has also been explored to strengthen trustwor-
+thiness: ESGenius generates candidate questions grounded
+in standards such as GRI and SASB using LLMs, which
+ESG experts then verify and revise to build an evaluation
+benchmark [2].
+Existing LLM-based ESG data construction studies rely
+on automatically generated annotations but provide limited
+verification or reporting of label-policy trustworthiness and
+reasoning rationales. Given ESG’s context dependence and
+ambiguous label boundaries, automated annotation alone can
+accumulate errors and constrain downstream use. Therefore,
+a trustworthy procedure is needed that clearly separates re-
+liability from uncertainty and ensures quality via additional
+verification for uncertain cases.
+III. TRAE
+TRAE is composed of heterogeneous LLM agents to miti-
+gate error accumulation from single-LLM biases [5] and con-
+sists of three modules (Sections III-A∼III-C): (i) Relevance
+Assessment to determine whether information is ESG-related,
+(ii) ESG Factor Labeling to identify the specific ESG factor,
+and (iii) Ambiguity Resolution to finalize ambiguous samples
+via additional reasoning or verification (Fig. 1). Within each
+module, TRAE applies conditional routing based on inter-
+agent consensus and confidence to determine the processing
+path: reliable samples are finalized early via automated anno-
+tation, while uncertain samples are forwarded to subsequent
+modules or routed to final verification. Finally, TRAE aggre-
+gates stage-wise outcomes to construct the dataset and records
+each sample’s processing path and supporting rationale to
+enhance transparency and reproducibility.
+Prompt. We use Chain-of-Thought (CoT)-based prompts in
+all modules [23], and assign each agent a role—such as an
+ESG expert, a reviewer, or a Judge responsible for the final
+decision—via the system prompt. Each agent’s response is
+designed to include an annotation, a confidence score, and a
+decision rationale. To prevent confidence scores from being
+produced in arbitrary ranges and thus becoming less compa-
+rable, we provide explicit instructions for a fixed confidence
+scale. In addition, to ensure labeling reliability and consistency
+of criteria, we curate and unify ESG issues presented by
+major ESG frameworks and standard-setters—MSCI (Morgan
+Stanley Capital International), SASB (Sustainability Account-
+ing Standards Board), the GRI Standards (Global Reporting
+Initiative), and TCFD (Task Force on Climate-related Finan-
+cial Disclosures)—through domain experts, and use them as
+annotation guidelines.
+Conditional Routing. TRAE applies conditional routing to
+determine each sample’s processing path based on multi-agent
+responses in each module. In each module, K agents produce
+an annotation outcome, a confidence score, and a rationale;
+routing jointly evaluates inter-agent consensus and confidence.
+Consensus indicates whether agents output the same annota-
+tion, while confidence is each agent’s self-reported certainty
+and serves as a threshold to control automatic annotation. Each
+module defines a consensus threshold α0 and a confidence
+threshold τ0, and automatically annotates only samples that
+satisfy both. Thus, a label is finalized only when consensus
+and confidence are sufficiently high; otherwise, the sample is
+forwarded to the next module or separated into an uncertain
+set. This design expands automation while mitigating error
+
+
+ESG Relevance Assessment 
+Debate
+Prompt
+Dataset
+Relevance: Yes
+Confidence: 70%
+Rationale: …
+Relevance: Yes
+Confidence: 85%
+Rationale: …
+Relevance: No
+Confidence: 90%
+Rationale: …
+Prompt
+Prompt
+ESG Factor Labeling
+Prompt
+Label: S
+Confidence: 80%
+Rationale: …
+Label: E
+Confidence: 60%
+Rationale: …
+Label: S
+Confidence: 70%
+Rationale: …
+Prompt
+Prompt
+(𝛼!"#, 𝜏!"# )
+(𝛼$%&, 𝜏$%& )
+𝑆'
+𝒜
+𝑆!"#
+Expert
+Ambiguity Resolution
+Aggregation
+Conditional Routing
+Conditional Routing
+ℱ(
+ℱ!
+(𝑺𝑰, 𝑺𝑬𝑺𝑮, 𝓕𝑴) (𝑺𝑰, 𝑺𝑬𝑺𝑮, 𝓕𝑬)
+Dataset
+Fig. 1: Overview of TRAE, a multi-agent ESG annotation framework composed of three modules—Relevance Assessment, ESG Factor
+Labeling, and Ambiguity Resolution—connected via consensus- and confidence-based conditional routing to finalize reliable labels and route
+uncertain samples to additional verification.
+accumulation in uncertain regions. We treat α0 and τ0 as
+hyperparameters and empirically study the automation–quality
+trade-off.
+A. Relevance Assessment
+The Relevance Assessment module determines whether a
+sentence is ESG-related. Sentences from corporate disclosures,
+reports, and news often include substantial non-ESG content
+(e.g., general financial information, company introductions,
+and marketing phrases). This module explicitly filters such
+non-ESG sentences in advance, reducing unnecessary process-
+ing and noise in later stages. Agents assess each sentence’s
+ESG relevance and output the label with a confidence score
+and supporting rationale. Via conditional routing, reliably
+finalized samples SI are labeled as I(Irrelevant) and
+excluded, while the remaining samples are forwarded to the
+ESG Factor Labeling module.
+B. ESG Factor Labeling
+The ESG Factor Labeling module identifies the ESG factor
+for potential ESG candidates while re-validating ESG rele-
+vance. As the core annotation step, each sample is labeled
+according to the fine-grained factors in the unified ESG
+guidelines. Agents assign E (Environmental), S (Social), G
+(Governance), or I, and output the label with a confidence
+score and supporting rationale. Via conditional routing, reli-
+ably finalized samples SESG are annotated into four classes
+(E, S, G, I), while samples that fail the routing criteria are
+placed in the uncertain set A and forwarded to the Ambiguity
+Resolution module.
+C. Ambiguity Resolution
+The Ambiguity Resolution module finalizes annotations for
+the uncertain set A that does not satisfy the conditional
+routing criteria. Depending on the setting, it follows either
+an expert-in-the-loop or a fully automated path to mitigate
+error accumulation while ensuring trustworthy final labels. In
+the fully automated setting, multiple agents generate claims
+supporting their initial predictions, and a higher-capacity Judge
+agent synthesizes the initial outputs and claims to determine
+the final label via a debate-style strategy. In the expert-in-
+the-loop setting, a domain expert finalizes the label using the
+annotation guidelines and model-generated candidate labels
+and rationales as reference information to improve efficiency.
+Accordingly, samples in A are labeled as either the fully
+automated set FM or the expert-involved set FE.
+Finally, we construct a high-quality annotated dataset by
+combining the module-wise outputs SI and SESG with either
+FM or FE, depending on the setting. For each sample, we
+store the final label and metadata including the reasoning
+path, reasoning process, supporting rationale, and confidence,
+ensuring transparency and reproducibility.
+IV. PRELIMINARY ANALYSIS OF MULTI-AGENT ESG
+REASONING
+Before presenting the full evaluation of TRAE, we conduct
+a preliminary analysis to examine how different agents reason
+about ESG relevance assessment, factor labeling, and ambigu-
+ity resolution. For each module, we quantitatively analyze the
+relationship between automation rate and annotation reliability
+across different routing settings. We perform this analysis
+independently for each module.
+A. Experimental Settings
+TRAE
+uses
+heterogeneous
+LLM
+agents
+to
+mitigate
+single-model
+bias
+while
+keeping
+large-scale
+annotation
+cost
+manageable.
+Specifically,
+we
+use
+lightweight
+API
+models
+(gpt-4.1-mini,
+deepseek-chat,
+and
+gemini-2.5-flash)
+as
+annotation
+agents,
+and
+a
+stronger
+Judge
+LLM
+(gemini-3-flash-preview),
+which is invoked only for samples routed to fully automated
+Ambiguity Resolution. All LLM calls use low-temperature
+
+
+TABLE I: Inter-agent agreement matrices (Cohen’s κ × 100). Rows
+follow the same model order in both matrices.
+Relevance Assessment
+ESG Factor Labeling
+ChatGPT DeepSeek Gemini
+ChatGPT DeepSeek Gemini
+ChatGPT
+–
+77.47
+62.16
+–
+84.88
+82.19
+DeepSeek
+77.47
+–
+69.47
+84.88
+–
+80.49
+Gemini
+62.16
+69.47
+–
+82.19
+80.49
+–
+decoding with temperature 0.2, top-p 1.0, and a maximum
+output length of 3000 tokens; for the debate-based Judge
+stage, we set thinking_level=high to strengthen final
+decision reasoning. For conditional routing, we use K = 3
+agents, resulting in agreement thresholds α ∈{ 1
+3, 2
+3, 1}, and
+apply confidence thresholds τ ∈{0.90, 0.70, 0.50} to decide
+whether each sample is automatically finalized or routed to
+additional verification.
+For reliability analysis, we sample 6,000 sentences from
+ESG-KOR [19], a Korean ESG information extraction dataset
+manually labeled by ESG experts, while considering both sec-
+tor and label balance. We evaluate annotation quality against
+expert labels using Agreement Accuracy (AA) and Agreement
+F1-score (AA-F1), and define coverage as the proportion of
+samples automatically finalized by TRAE. For downstream
+evaluation, we train BERT-based ESG classifiers on annotated
+data and report accuracy and F1-score on fixed validation and
+test sets, each consisting of 1,008 sector- and label-balanced
+samples.
+B. Disagreement in Relevance Assessment and Factor Label-
+ing
+Fig. 2 reports class-wise recall for annotations produced by
+each individual LLM agent. In both Relevance Assessment and
+ESG Factor Labeling, we observe noticeable variance across
+models; in particular, recall for the Irrelevant class is
+low or shows large inter-model differences. Because models
+apply different criteria for identifying Irrelevant samples,
+relying on a single agent can raise stability issues. Inter-agent
+disagreement is also reflected by Cohen’s κ (Table I), which
+adjusts observed agreement (po) by chance agreement (pe) and
+is defined as κ = (po −pe)/(1 −pe). For each module, we
+compute κ from the final labels assigned by two models to
+the same samples (pairwise agreement). Across both modules,
+pairwise agreement does not reach perfect consistency for
+all model combinations, indicating that different models can
+reach different conclusions depending on sample difficulty and
+context dependence. This supports the view that a single-path
+annotation approach is insufficient to consistently maintain
+annotation quality.
+C. Effect of Conditional Routing
+Annotation quality. In this experiment, we analyze how
+conditional routing controls automatic annotation quality and
+automation coverage by varying the consensus threshold α0
+and confidence threshold τ0. Fig. 3 shows the effect of chang-
+ing τ under full consensus (α = 1). Across both Relevance
+(a) Relevance Assessment Results
+(b) ESG Factor Labeling Results
+Fig. 2: Class-wise recall of single-agent annotations across LLMs.
+Fig. 3: Effect of conditional routing.
+Assessment and ESG Factor Labeling, a higher confidence
+threshold yields stronger agreement with expert annotations
+but lower coverage, while relaxing the threshold substan-
+tially increases coverage at the cost of reduced agreement.
+For example, in Relevance Assessment, τ = 0.90 achieves
+high expert agreement but covers only 32.9% of samples,
+whereas τ = 0.70 increases coverage to 84.0%. These results
+show that conditional routing provides a direct mechanism
+for controlling the quality–coverage trade-off. Since higher
+coverage reduces the number of samples routed to additional
+reasoning or expert verification, threshold selection directly
+affects annotation cost as well as quality. Therefore, the routing
+thresholds should be selected according to the target objective,
+balancing reliability and annotation efficiency.
+Calibration of routing confidence. TRAE uses confidence
+as a routing signal to determine whether an annotation can
+be automatically finalized. However, self-reported LLM con-
+
+
+TABLE II: Calibration results for confidence-based routing. Lower
+ECE and Brier scores indicate better calibration.
+Setting
+AA (%)
+ECE
+Brier
+ChatGPT-4.1-mini
+80.25
+0.1376
+0.1719
+DeepSeek-Chat
+80.17
+0.0943
+0.1596
+Gemini-2.5-flash
+79.20
+0.1558
+0.1816
+TRAE (α = 1)
+87.06
+0.0365
+0.1075
+TRAE (α = 1, τ = 0.90)
+95.33
+0.0106
+0.0442
+fidence does not always accurately reflect prediction cor-
+rectness. We therefore compare raw single-agent confidence
+and consensus-filtered confidence from a calibration perspec-
+tive (Table II). We use Expected Calibration Error (ECE) and
+Brier score, where ECE measures the gap between predicted
+confidence and empirical accuracy, and Brier score measures
+the squared error between confidence and the binary correct-
+ness indicator. The results show that single-agent confidence
+tends to be overconfident, yielding relatively high ECE and
+Brier scores. In contrast, applying confidence after full consen-
+sus (α = 1) substantially improves calibration, and combining
+full consensus with a high confidence threshold (τ = 0.90)
+yields the best-calibrated routing signal. This indicates that
+consensus-filtered confidence provides a more reliable signal
+for automatic annotation than raw confidence alone.
+D. Effect of Debate on Ambiguity Resolution
+We apply either an expert-in-the-loop or a fully automated
+approach to uncertain samples, depending on the setting. In the
+fully automated setting, labels are finalized via a debate-based
+strategy with a Judge LLM. To verify its effectiveness, we test
+whether debate-based finalization improves annotation quality
+over majority voting for uncertain samples that do not satisfy
+the conditional routing criteria. Fig. 4 compares agreement
+with expert annotations between majority voting and debate
+within the uncertain region after conditional routing under full
+consensus (α = 1) with varying τ.
+Results show that debate consistently achieves higher agree-
+ment with expert annotations than majority voting across all
+settings. Whereas majority voting reflects only label frequency,
+debate elicits strengthened claims and rationales from agents,
+which the Judge LLM holistically reviews to make the final
+decision. This suggests that debate yields more trustworthy
+annotations in uncertain regions by incorporating diverse per-
+spectives.
+E. Discussion and Implications
+Our preliminary analysis reveals substantial recall variance
+across individual models and imperfect pairwise κ agreement,
+indicating that single-model annotation is insufficient for con-
+sistently maintaining quality and may accumulate errors. We
+also find that conditional routing controls the trade-off between
+automation coverage and expert agreement through threshold
+selection, and that consensus-filtered confidence provides a
+better-calibrated reliability signal than raw single-agent con-
+fidence. These results suggest that conditional routing can
+Fig. 4: Effect of debate strategy. Comparison between majority voting
+and debate-based resolution on ambiguous samples
+serve as a key mechanism for jointly managing annotation
+cost and quality. Finally, in uncertain regions, debate-based
+finalization consistently yields higher agreement with experts
+than majority voting, confirming that identifying uncertain
+samples and applying follow-up verification stabilizes anno-
+tation. Collectively, these observations motivate a trustworthy
+framework that mitigates agent-level judgment errors, controls
+the scope of automated annotation, and adds verification for
+uncertain samples.
+V. EXPERIMENTAL RESULTS
+In this section, we evaluate TRAE in terms of annota-
+tion reliability, downstream ESG information extraction per-
+formance, and practical usability in real-world settings. We
+use the same models, data, and evaluation metrics as in
+Section IV-A. We first assess the fully automated annotation
+reliability of TRAE against expert labels, compare it with
+single-agent and multi-agent LLM annotation baselines, and
+analyze the contribution of each module. We then evaluate
+the downstream utility of datasets constructed under fully
+automated and expert-in-the-loop settings. Finally, we apply
+TRAE to corporate reports from TCFD Hub [24] to construct
+ESG-EN, a large-scale English ESG information extraction
+dataset, and validate its downstream utility and practical
+annotation-cost efficiency.
+A. Automatic ESG Annotation Performance
+We evaluate end-to-end TRAE performance under the fully
+automated setting and quantify the trade-off between anno-
+tation quality and automation coverage across conditional-
+routing thresholds (Table III). We first compute coverage and
+agreement with expert annotations for the outputs of Relevance
+Assessment and ESG Factor Labeling, i.e., SI∪SESG. We then
+label all remaining uncertain samples via Judge-LLM debate
+in the Ambiguity Resolution module and evaluate performance
+after including the resulting dataset FM.
+Under high-threshold settings for high-quality annotation,
+agreement with expert annotations remains very high (94.64%
+on SI ∪SESG), while coverage is limited to 41.67%. Relaxing
+thresholds substantially increases coverage but tends to reduce
+agreement. At the setting with the highest expert agreement,
+41.67% of the data are automatically finalized before Ambi-
+guity Resolution, maintaining high-quality annotations while
+
+
+TABLE III: TRAE annotation performance under different conditional routing thresholds. αrel, τrel and αESG, τESG are applied to Relevance
+Assessment and ESG Factor Labeling, respectively. |SI|, |SESG|, and |FM| denote the numbers of samples finalized at each module. We
+report coverage and agreement (AA/AA-F1) before debate (SI ∪SESG) and after ambiguity resolution (SI ∪SESG ∪FM). For readability
+and space efficiency, we report representative consensus thresholds α ∈{1, 2
+3}, as other threshold settings show only marginal performance
+differences.
+αrel
+αESG
+τrel
+τESG
+|SI |
+|SESG|
+|FM |
+SI ∪SESG
+SI ∪SESG ∪FM
+Coverage(%)
+AA(%)
+AA-F1(%)
+AA(%)
+AA-F1(%)
+1
+1
+0.90
+0.90
+254
+2246
+3500
+41.67
+94.64
+93.09
+82.67
+81.87
+0.90
+0.70
+254
+4657
+1089
+81.85
+86.87
+84.87
+82.63
+81.83
+0.70
+0.90
+869
+2021
+3110
+48.17
+91.04
+88.50
+82.37
+81.73
+0.70
+0.70
+869
+4285
+846
+85.90
+85.66
+84.59
+82.33
+81.69
+2
+3
+2
+3
+0.90
+0.90
+940
+4559
+501
+91.65
+84.25
+83.40
+81.98
+81.44
+0.90
+0.70
+940
+5015
+45
+99.25
+81.73
+81.11
+81.45
+80.87
+0.70
+0.90
+1344
+4313
+343
+94.28
+82.29
+81.92
+80.78
+80.58
+0.70
+0.70
+1344
+4625
+31
+99.48
+80.63
+80.36
+80.43
+80.19
+TABLE IV: Comparison with LLM-based annotation settings.
+Method
+AA(%)
+AA-F1(%)
+Single-Agent
+79.20
+76.95
+Self-Consistency
+79.87
+78.75
+Multi-Agent
+80.22
+80.18
+TRAE (ours)
+82.67
+81.87
+TABLE V: Ablation study of TRAE. A checkmark indicates that the
+module is enabled.
+ESG Factor
+Relevance
+Ambiguity
+AA(%)
+AA-F1(%)
+Labeling
+Assessment
+Resolution
+✓
+80.22
+80.18
+✓
+✓
+81.18
+80.59
+✓
+✓
+81.58
+80.92
+✓
+✓
+✓
+82.67
+81.87
+substantially reducing the manually annotated portion, poten-
+tially lowering cost and improving efficiency. Moreover, after
+labeling all uncertain samples via the Ambiguity Resolution
+module, final performance remains relatively stable across
+threshold settings.
+Additionally, following prior work on LLM-based annota-
+tors [13], [20], [22], we compare TRAE with representative
+annotation settings, including single-agent annotation, self-
+consistency, and multi-agent aggregation (Table IV). The re-
+sults show that TRAE achieves higher agreement with expert
+annotations than all comparison settings. These results suggest
+that staged ESG reasoning, uncertainty identification, and final
+verification jointly contribute to the observed improvement
+over simple multi-agent aggregation. Nevertheless, the fully
+automated setting still leaves room for improvement, and
+ambiguous samples require expert verification. In the expert-
+in-the-loop setting, TRAE achieves approximately 99% anno-
+tation accuracy, supporting the need for a dataset construction
+strategy that automatically finalizes reliable samples while
+selectively routing uncertain samples to experts.
+B. Ablation Study
+We analyze how each TRAE module contributes to annota-
+tion quality (Table V). Ambiguity Resolution follows the fully
+automated setting with debate-based finalization. The results
+show that performance improves when the Relevance Assess-
+ment module is added before ESG Factor Labeling and when
+the Ambiguity Resolution module is applied afterward. This
+indicates that proactively separating ESG-irrelevant samples
+contributes to stabilizing overall annotation quality, while the
+follow-up verification step in Ambiguity Resolution effectively
+mitigates error accumulation by refining uncertain labels.
+C. Case Study
+We qualitatively analyze annotation cases produced by
+TRAE. Table VI summarizes examples for each case study.
+Label boundary ambiguity. ESG annotation can be unstable
+under a single model’s judgment because the same sentence
+may map to multiple factors. In the label boundary ambiguity
+case in Table VI, strengthening security infrastructure can be
+interpreted as S (data security/customer privacy) or G (risk
+management). By prioritizing the S linkage specified in the
+guideline and finalizing the label as S, the Judge demonstrates
+that guideline-grounded prioritization can stabilize boundary-
+case decisions when agents’ judgments diverge.
+Keyword-triggered over-inference. Function/product de-
+scriptions should be labeled I unless directly linked to
+policies, programs, outcomes, or management systems, even
+when ESG-related keywords appear. In the keyword-triggered
+over-inference case (Table VI), the Judge assigns E from
+cues such as eco-driving and consumables, although the sen-
+tence is essentially a vehicle-management function description.
+This indicates that keyword-driven interpretation expansion in
+uncertain regions can cause errors; thus, guidelines should
+prioritize I when no explicit ESG linkage is stated.
+Policy–definition mismatch. In corporate-vision declara-
+tives, annotation errors can arise when the dataset’s operational
+definitions and the Judge’s implicit criteria are misaligned.
+In the policy-definition mismatch case (Table VI), the Judge
+labeled the sentence I as a high-level vision statement lacking
+concrete actions; under our policy, however, vision state-
+ments that include stakeholder responsibility and responsible-
+management principles are classified as G. This indicates that
+automated annotation performance depends on how explicit
+and consistent the labeling policy is; thus, it is beneficial
+to predefine sentence-type inclusion/exclusion rules, include
+boundary-case examples, and use policy-grounded reasoning
+traces as learning signals.
+
+
+TABLE VI: Qualitative case study. The ‘Judge (summary)’ column provides a summarized version of the Judge LLM’s rationale. Keywords in
+sentences and key cues in the Judge summary are highlighted. Blue indicates correct (Gold=TRAE) and red indicates incorrect (Gold̸=TRAE).
+Type
+Sentence
+Judge (Summary)
+Result
+Label boundary
+ambiguity
+In addition, the company invested in
+Upstream Security (an overseas mobility
+innovation firm) to strengthen its
+security infrastructure.
+Interprets security infrastructure as a
+data security / customer privacy issue under the
+Social pillar; treats the Governance “risk
+management” view as less direct for this sentence.
+Gold:S
+TRAE: S
+Keyword-
+triggered
+over-inference
+The Autocare System provides vehicle-status
+information and eco-driving information, and
+notifies replacement/inspection timing for
+consumables (e.g., oil, filters, brake pads), while
+also checking abnormalities.
+Anchors on eco-driving and
+consumables management and infers
+environmental impact (E), which can
+over-extend beyond the dataset policy for
+product/function descriptions.
+Gold:I
+TRAE: E
+Policy–
+definition
+mismatch
+We will create value for a sustainable future
+together with all stakeholders and share the
+results in a balanced way.
+Applies an implicit concreteness criterion (needs
+concrete actions/practices); thus treats it as a
+high-level vision statement and filters it as I.
+Gold:G
+TRAE: I
+Fig. 5: ESG classification performance on ESG-KOR under different
+dataset construction settings. Test accuracy and F1-score of KLUE-
+RoBERTa trained with increasing numbers of samples.
+D. Downstream ESG Information Extraction Performance
+As a downstream evaluation, we assess ESG factor clas-
+sification to examine the effectiveness of the proposed au-
+tomatic annotation framework. We construct fixed validation
+and test sets from ESG-KOR by considering sector and label
+distributions, and train KLUE-RoBERTa classifiers while pro-
+gressively increasing the amount of TRAE-annotated training
+data. Based on the two annotation paths in the Ambiguity
+Resolution module and the threshold settings in Table III,
+we define four labeled datasets: Silver+, Silver, Bronze+, and
+Bronze. The Silver datasets use an expert-in-the-loop hybrid
+strategy, whereas the Bronze datasets are fully automated. For
+both strategies, we fix full consensus (α = 1) and vary the
+confidence threshold τ: Silver+/Bronze+ use a conservative,
+quality-focused setting (τ = 0.90), while Silver/Bronze use
+a more balanced setting (τ
+= 0.70) that considers both
+quality and cost. As shown in Fig. 5, performance consistently
+improves as the amount of training data increases across all
+settings. In particular, Silver+ approaches the performance of
+the Gold expert-annotated setting, demonstrating that TRAE’s
+expert-in-the-loop strategy can provide reliable supervision
+while reducing manual annotation cost.
+E. Expert-in-the-Loop ESG Dataset Construction
+Construction of ESG-EN. To assess the practical utility of
+the proposed TRAE, we construct and validate a new English
+ESG information extraction and classification dataset, ESG-
+EN, from ESG reports provided by TCFD Hub. Although
+Fig. 6: ESG classification performance on ESG-EN under different
+dataset construction settings. Test accuracy and F1-score of RoBERTa
+trained with increasing numbers of training samples.
+TABLE VII: Data statistics for ESG-EN dataset construction.
+Company
+Industry
+Number of
+Reports
+Number of
+Sentences
+AcBel Polytech
+Capital Goods
+2
+4,795
+3M
+Capital Goods
+2
+5,824
+Ford
+Automobiles and Components
+1
+851
+Toyota
+Automobiles and Components
+1
+621
+Croda International
+Chemicals
+1
+4,475
+SK hynix
+Manufacturing
+1
+317
+TSMC
+Manufacturing
+1
+518
+Goldfields
+Metals and Mining
+3
+965
+Novartis
+Pharmaceutical
+1
+1,904
+Total
+13
+20,270
+TCFD Hub covers a wide range of industries, we focus
+on manufacturing-related companies to ensure within-sector
+comparability while maintaining company diversity. We use
+13 reports from 9 companies and obtain 20,270 sentence
+samples after preprocessing, including sentence segmentation,
+duplicate removal, and filtering of noisy sentences. Table VII
+summarizes the source reports used for ESG-EN construction.
+To prevent data leakage and enable reliable evaluation, do-
+main experts first label 1,000 samples each for validation and
+test before the annotation of training data begins. Two ESG
+domain experts participated in the annotation process, with
+one serving as the primary annotator and the other supervising
+guideline consistency and ambiguous-case resolution. Both ex-
+perts have experience in ESG disclosure analysis, sustainabil-
+ity reporting, and finance-related document interpretation, and
+
+
+Fig. 7: The performance of augmenting a limited number of ESG-ENgold samples with additional data from ESG-ENsilver+ and ESG-ENbronze+.
+We cap the total training set size at 9,305 samples (the size of the expert-involved set). The red dashed line denotes the performance without
+augmentation (Gold-only).
+TABLE VIII: Number of samples per label for each dataset in the
+ESG-EN downstream experiments.
+Dataset
+E
+S
+G
+I
+ESG-ENbronze
+5,593
+4,592
+3,081
+5,004
+ESG-ENbronze+
+5,601
+4,750
+3,456
+4,463
+ESG-ENsilver
+5,484
+4,581
+3,104
+5,101
+ESG-ENsilver+
+5,239
+4,602
+3,419
+5,010
+used a shared guideline to ensure consistent label decisions.
+The remaining 18,270 sentences are annotated collaboratively
+by TRAE and ESG experts. Specifically, experts intervene
+only for ambiguous samples identified via conditional rout-
+ing and finalize labels using the same annotation guidelines
+as TRAE, while referring to model-provided rationales and
+confidence information. We observe that the performance gap
+between the fully automated and expert-in-the-loop settings
+tends to be relatively smaller than in ESG-KOR, which was
+annotated by experts without model assistance. This suggests
+that the collaborative setting helps align decision criteria for
+sentence types with ambiguous label boundaries.
+Through this process, we construct ESG-EN, an English
+ESG dataset consisting of 18,270 training samples and 1,000
+expert-labeled samples each for validation and test. The dataset
+is comparable in scale to the single-sector subset of the exist-
+ing high-quality Korean dataset ESG-KOR, while providing
+a new English resource for ESG information extraction and
+classification.
+Downstream evaluation on ESG-EN. Following the Sil-
+ver/Bronze construction settings defined in Section V-D, we
+construct four ESG-EN training variants and evaluate their
+downstream utility for ESG classification. Table VIII reports
+the label distribution of each variant used in the experiments.
+Based on these datasets, we vary the amount of training data
+and examine whether TRAE-annotated data provide reliable
+supervision for downstream ESG classification (Fig. 6). The
+results show that performance improves steadily as the dataset
+size increases, indicating that TRAE-annotated data provide
+TABLE IX: Downstream ESG factor classification performance on
+ESG-EN with training sets constructed under different TRAE anno-
+tation settings induced by conditional-routing thresholds.
+Model
+ESG-ENbronze
+ESG-ENbronze+
+ESG-ENsilver
+ESG-ENsilver+
+Acc (%)
+F1 (%)
+Acc (%)
+F1 (%)
+Acc (%)
+F1 (%)
+Acc (%)
+F1 (%)
+DistilBERT
+82.20
+81.82
+82.60
+81.69
+84.30
+84.07
+85.20
+85.03
+BERT
+82.10
+81.63
+82.50
+82.25
+83.90
+83.58
+85.40
+85.29
+ALBERT
+81.90
+81.51
+82.10
+81.81
+84.10
+83.79
+84.30
+84.11
+RoBERTa
+82.30
+82.12
+82.20
+81.56
+84.10
+83.09
+85.20
+85.07
+effective supervision for model training. At the maximum
+training size, ESG-ENsilver+ achieves 85.20% accuracy, while
+ESG-ENsilver achieves 84.10% accuracy, confirming the mean-
+ingful reliability of the constructed dataset. In addition, Ta-
+ble IX reports downstream ESG classification performance on
+ESG-EN using DistilBERT, BERT, ALBERT, and RoBERTa,
+following the classifier settings of prior ESG classification
+work [19]. The results show that models stably learn ESG
+information across all dataset settings, with similar perfor-
+mance trends observed across backbones. In particular, ESG-
+ENsilver+, derived from the conservative routing setting, gener-
+ally achieves the strongest performance. This aligns with our
+preliminary finding that conservative conditional routing yields
+more reliable annotations and further supports the reliability
+of the constructed ESG-EN dataset.
+Fig. 7 shows the effect of augmenting limited Gold labels
+with TRAE-annotated data under different levels of label
+scarcity. We evaluate four Gold settings with 500, 1,000,
+2,000, and 3,000 expert-labeled samples, and report both
+accuracy and F1-score. Across all settings, adding TRAE-
+annotated data consistently improves performance over the
+Gold-only baseline, with particularly large gains in the most
+label-scarce setting. These results indicate that TRAE pro-
+vides cost-effective and reliable annotation support and can
+substantially improve downstream performance even when
+Gold labels are limited.
+
+
+VI. PRACTICAL COST AND REPRODUCIBILITY
+Practical cost analysis. To evaluate the practical annotation
+cost efficiency of TRAE, we compare fully manual labeling
+with the expert-in-the-loop annotation strategy during ESG-
+EN construction. To avoid overestimating the cost reduction,
+we use a conservative cost assumption based on general
+annotator wages rather than ESG expert rates; thus, the esti-
+mated fully manual annotation cost can be viewed as a lower
+bound of the actual expert-labeling cost. Under this assump-
+tion, manually labeling approximately 20,000 samples would
+require about 7–8 weeks of work and cost approximately
+$511. In contrast, TRAE substantially reduces the required
+expert workload by automatically finalizing reliable samples
+and routing only highly uncertain samples for expert review.
+Specifically, in the silver+ setting, only 49% of the training
+data require expert review, reducing the annotation time to
+about three weeks and the cost to approximately $236.6. In the
+silver setting, the expert-involvement rate decreases to 12.7%,
+requiring only about five days of work and approximately
+$81.3. As a result, TRAE reduces annotation cost by 54%
+and 84% compared with fully manual labeling, respectively. In
+terms of the number of samples requiring direct expert review,
+it reduces the manual review burden by 51%–87.3%, demon-
+strating its scalability as an annotation strategy for large-scale
+ESG data construction. The total LLM API inference cost for
+fully automated annotation of the complete dataset, without
+expert intervention, was approximately $106.78.
+These results show that TRAE is not intended to fully
+replace expert judgment with complete automation. Rather,
+it can be used as a cost-efficient hybrid annotation strategy
+that automatically finalizes reliable samples while concen-
+trating expert verification on samples with ambiguous label
+boundaries. For ESG annotation, where label decisions often
+depend on domain knowledge and policy-specific interpre-
+tation, TRAE provides a more practical balance between
+annotation quality and cost than fully manual expert labeling
+by selectively reducing the scope of expert intervention.
+Reproducibility and artifact release. To improve the re-
+producibility and verifiability of TRAE, we will provide a
+public artifact package. The package includes the source code
+for the end-to-end annotation pipeline, covering Relevance
+Assessment, ESG Factor Labeling, Ambiguity Resolution, and
+dataset export. It also provides the prompt templates, labeling
+guidelines, debate-agent and Judge prompts, routing thresh-
+olds, consensus settings, decoding parameters, and execution
+environment details used at each stage. In addition, we include
+stage-wise intermediate outputs, such as agent responses,
+confidence scores, claims and rationales, and routing/reasoning
+paths, to enable tracing and verification of annotation de-
+cisions. Finally, we will release the original data, dataset
+variants generated under the Silver+/Silver/Bronze+/Bronze
+settings, and the final exported ESG-EN dataset with stable
+identifiers that distinguish LLM-generated annotations from
+expert annotations, allowing future studies to reproduce and
+compare results under the same settings. In the current sub-
+mission, considering the scope of materials available for public
+release, we first provide prompt templates, labeling guidelines,
+agent response samples, and dataset samples through a public
+repository.
+VII. CONCLUSION
+In this study, we propose TRAE, a multi-agent frame-
+work for trustworthy automated ESG annotation. TRAE com-
+bines multi-stage modules with consensus- and confidence-
+based conditional routing, automatically finalizing reliable
+samples while directing uncertain samples to expert verifi-
+cation, thereby achieving both annotation quality and effi-
+ciency. Experimental results show that TRAE attains high
+agreement with expert annotations and outperforms existing
+automatic annotation approaches. Moreover, ESG information
+classification models trained on TRAE-annotated data achieve
+performance close to models trained on Gold data, confirming
+the utility of the automatically annotated data. Furthermore,
+through collaboration between TRAE and ESG experts, we
+construct a new dataset, ESG-EN, comprising approximately
+20,000 instances, and demonstrate that high-quality data can
+be obtained while substantially reducing annotation cost.
+Recent advances in LLM-based data generation and an-
+notation have driven rapid adoption; however, unclear la-
+beling policies, limited reporting of when and where hu-
+man intervention occurs, and unreleased intermediate artifacts
+can undermine reproducibility and trustworthiness, hindering
+comparative validation under identical settings and real-world
+deployment. For LLM-involved datasets in particular, without
+clear documentation of the generation procedure, it is diffi-
+cult to assess and compare real-world representativeness and
+potential biases. Therefore, such datasets should provide final
+labels with a clear distinction between synthetic and real data,
+explicit reporting of human-intervention stages, and stage-wise
+reasoning outputs. In this work, we release the reasoning paths
+and intermediate artifacts produced during dataset construction
+alongside the dataset, ensuring transparency and strengthening
+research ethics and reproducibility.
+Finally, ESG information extraction and classification is a
+key prerequisite for sustainability applications such as dis-
+closure analysis, risk assessment, and investment decision
+support, yet data quality and construction cost remain ma-
+jor bottlenecks for real-world deployment. Going beyond a
+framework proposal, this work presents expert-collaborative
+dataset construction and downstream validation, offering a
+practical pathway to mitigate data scarcity. The resources
+released in this study are broadly applicable to both industry
+and research and can complement existing resources across
+diverse scenarios. Overall, our results expand the foundation
+of ESG research, alleviate high-cost annotation burdens, and
+improve the feasibility and trustworthiness of sustainability
+analysis, supporting stakeholders’ sustainable decision-making
+and practical societal impact.
+
+
+ACKNOWLEDGMENT
+This work was supported by the Institute of Information
+& Communications Technology Planning & Evaluation (IITP)
+grant funded by the Korea government (MSIT) (No. RS-
+2020-II201373, Artificial Intelligence Graduate School Pro-
+gram (Hanyang University)), the Korea Planning & Evaluation
+Institute of Industrial Technology (KEIT), funded by the
+Ministry of Trade, Industry and Energy (MOTIE), Korea (No.
+RS-2026-25509027, Development and Demonstration of an
+Ontology- and On-Device AI-Based Autonomous Operation
+Agent System for Semiconductor Wafer Manufacturing Pro-
+cesses), and the National Research Foundation of Korea (NRF)
+grant funded by the Korea government (MSIT) (No. RS-2024-
+0040780).
+REFERENCES
+[1] J. Lee and M. Kim, “Esg information extraction with cross-sectoral
+and multi-source adaptation based on domain-tuned language models,”
+Expert Systems with Applications, vol. 221, p. 119726, 2023.
+[2] C. He, X. Zhou, Y. Wu, X. Yu, Y. Zhang, L. Zhang, D. Wang,
+S. Lyu, H. Xu, W. Xiaoqiao, W. Liu, and C. Miao, “ESGenius:
+Benchmarking
+LLMs
+on
+environmental,
+social,
+and
+governance
+(ESG) and sustainability knowledge,” in Proceedings of the 2025
+Conference on Empirical Methods in Natural Language Processing,
+C. Christodoulopoulos, T. Chakraborty, C. Rose, and V. Peng, Eds.
+Suzhou, China: Association for Computational Linguistics, Nov. 2025,
+pp. 14 612–14 653. [Online]. Available: https://aclanthology.org/2025.
+emnlp-main.739/
+[3] W. X. Zhao, K. Zhou, J. Li, T. Tang, X. Wang, Y. Hou, Y. Min, B. Zhang,
+J. Zhang, Z. Dong et al., “A survey of large language models,” arXiv
+preprint arXiv:2303.18223, vol. 1, no. 2, 2023.
+[4] X. Wang, J. Wei, D. Schuurmans, Q. V. Le, E. H. Chi, S. Narang,
+A. Chowdhery, and D. Zhou, “Self-consistency improves chain of
+thought reasoning in language models,” in The Eleventh International
+Conference on Learning Representations, 2023. [Online]. Available:
+https://openreview.net/forum?id=1PL1NIMMrw
+[5] J. Chen, S. Saha, and M. Bansal, “Reconcile: Round-table conference
+improves reasoning via consensus among diverse llms,” in Proceedings
+of the 62nd Annual Meeting of the Association for Computational
+Linguistics (Volume 1: Long Papers), 2024, pp. 7066–7085.
+[6] V. Veselovsky, M. H. Ribeiro, and R. West, “Artificial artificial artificial
+intelligence: Crowd workers widely use large language models for text
+production tasks,” arXiv preprint arXiv:2306.07899, 2023.
+[7] F. Gilardi, M. Alizadeh, and M. Kubli, “Chatgpt outperforms crowd
+workers
+for
+text-annotation
+tasks,”
+Proceedings
+of
+the
+National
+Academy of Sciences, vol. 120, no. 30, p. e2305016120, 2023. [Online].
+Available: https://www.pnas.org/doi/abs/10.1073/pnas.2305016120
+[8] C.-H. Chiang and H. yi Lee, “Can large language models be
+an alternative to human evaluations?” in Annual Meeting of the
+Association for Computational Linguistics, 2023. [Online]. Available:
+https://api.semanticscholar.org/CorpusID:258461287
+[9] Y. Zhu, P. Zhang, E.-U. Haq, P. Hui, and G. Tyson, “Can chatgpt
+reproduce human-generated labels? a study of social computing tasks,”
+2023. [Online]. Available: https://arxiv.org/abs/2304.10145
+[10] P. T¨ornberg, “Chatgpt-4 outperforms experts and crowd workers in
+annotating political twitter messages with zero-shot learning,” arXiv
+preprint arXiv:2304.06588, 2023.
+[11] M. V. Reiss, “Testing the reliability of chatgpt for text annotation and
+classification: A cautionary remark,” arXiv preprint arXiv:2304.11085,
+2023.
+[12] C. Ziems, W. Held, O. Shaikh, J. Chen, Z. Zhang, and D. Yang,
+“Can large language models transform computational social science?”
+Computational Linguistics, vol. 50, no. 1, pp. 237–291, Mar. 2024.
+[Online]. Available: https://aclanthology.org/2024.cl-1.8/
+[13] J. Ni, M. Shi, D. Stammbach, M. Sachan, E. Ash, and M. Leippold,
+“Afacta: Assisting the annotation of factual claim detection with
+reliable
+LLM
+annotators,”
+in
+Proceedings
+of
+the
+62nd
+Annual
+Meeting of the Association for Computational Linguistics (Volume
+1: Long Papers), ACL 2024, Bangkok, Thailand, August 11-16,
+2024, L. Ku, A. Martins, and V. Srikumar, Eds.
+Association for
+Computational Linguistics, 2024, pp. 1890–1912. [Online]. Available:
+https://doi.org/10.18653/v1/2024.acl-long.104
+[14] X. He, Z. Lin, Y. Gong, A.-L. Jin, H. Zhang, C. Lin, J. Jiao, S. M. Yiu,
+N. Duan, and W. Chen, “Annollm: Making large language models to be
+better crowdsourced annotators,” in Proceedings of the 2024 Conference
+of the North American Chapter of the Association for Computational
+Linguistics: Human Language Technologies (Volume 6: Industry Track),
+2024, pp. 165–190.
+[15] B. Ding, C. Qin, L. Liu, Y. K. Chia, B. Li, S. Joty, and L. Bing, “Is GPT-
+3 a good data annotator?” in Proceedings of the 61st Annual Meeting of
+the Association for Computational Linguistics (Volume 1: Long Papers),
+A. Rogers, J. Boyd-Graber, and N. Okazaki, Eds.
+Toronto, Canada:
+Association for Computational Linguistics, Jul. 2023, pp. 11 173–11 195.
+[Online]. Available: https://aclanthology.org/2023.acl-long.626/
+[16] K. Gligoric, T. Zrnic, C. Lee, E. Candes, and D. Jurafsky, “Can
+unconfident LLM annotations be used for confident conclusions?”
+in Proceedings of the 2025 Conference of the Nations of the
+Americas Chapter of the Association for Computational Linguistics:
+Human Language Technologies (Volume 1: Long Papers), L. Chiruzzo,
+A. Ritter, and L. Wang, Eds.
+Albuquerque, New Mexico: Association
+for Computational Linguistics, Apr. 2025, pp. 3514–3533. [Online].
+Available: https://aclanthology.org/2025.naacl-long.179/
+[17] H.
+Kim,
+K.
+Mitra,
+R.
+Li
+Chen,
+S.
+Rahman,
+and
+D.
+Zhang,
+“MEGAnno+: A human-LLM collaborative annotation system,” in
+Proceedings of the 18th Conference of the European Chapter of the
+Association for Computational Linguistics: System Demonstrations,
+N. Aletras and O. De Clercq, Eds.
+St. Julians, Malta: Association
+for Computational Linguistics, Mar. 2024, pp. 168–176. [Online].
+Available: https://aclanthology.org/2024.eacl-demo.18/
+[18] C. A. Bail, “Can generative ai improve social science?” Proceedings of
+the National Academy of Sciences, vol. 121, no. 21, p. e2314021121,
+2024. [Online]. Available: https://www.pnas.org/doi/abs/10.1073/pnas.
+2314021121
+[19] J. Lee, G. Son, and M. Kim, “ESG-kor: A Korean dataset for ESG-
+related information extraction and practical use cases,” in Findings of
+the Association for Computational Linguistics: EMNLP 2024, Y. Al-
+Onaizan, M. Bansal, and Y.-N. Chen, Eds.
+Miami, Florida, USA:
+Association for Computational Linguistics, Nov. 2024, pp. 6627–6643.
+[Online]. Available: https://aclanthology.org/2024.findings-emnlp.387/
+[20] L. Xia, M. Yang, and Q. Liu, “Using pre-trained language model
+for accurate ESG prediction,” in Proceedings of the Eighth Financial
+Technology and Natural Language Processing and the 1st Agent
+AI for Scenario Planning, C.-C. Chen, T. Ishigaki, H. Takamura,
+A. Murai, S. Nishino, H.-H. Huang, and H.-H. Chen, Eds.
+Jeju,
+South
+Korea:
+-,
+3
+Aug.
+2024,
+pp.
+1–22.
+[Online].
+Available:
+https://aclanthology.org/2024.finnlp-2.1/
+[21] S. A. Mousavian Anaraki, D. Croce, and R. Basili, “Automatic
+GRI-SDG
+annotation
+and
+LLM-based
+filtering
+for
+sustainability
+reports,” in Proceedings of the Eleventh Italian Conference on
+Computational
+Linguistics
+(CLiC-it
+2025),
+C.
+Bosco,
+E.
+Jezek,
+M. Polignano, and M. Sanguinetti, Eds.
+Cagliari, Italy: CEUR
+Workshop Proceedings, Sep. 2025, pp. 775–784. [Online]. Available:
+https://aclanthology.org/2025.clicit-1.73/
+[22] J.-W. Wu, L. H.-M. Lin, and R. T.-H. Tsai, “Enhancing esg reporting
+analysis: Leveraging gpt and resampling methods for improved multi-
+label classification,” in 2024 IEEE 4th International Conference on
+Electronic Communications, Internet of Things and Big Data (ICEIB),
+2024, pp. 415–418.
+[23] J.
+Wei,
+X.
+Wang,
+D.
+Schuurmans,
+M.
+Bosma,
+brian
+ichter,
+F. Xia, E. H. Chi, Q. V. Le, and D. Zhou, “Chain of thought
+prompting elicits reasoning in large language models,” in Advances
+in Neural Information Processing Systems, A. H. Oh, A. Agarwal,
+D. Belgrave, and K. Cho, Eds., 2022. [Online]. Available: https:
+//openreview.net/forum?id= VjQlMeSB J
+[24] Q. Wu, X. Xiang, H. Hejia, X. Wang, Y. Wei Jie, R. Satapathy, R. S.
+Filho, and B. Veeravalli, “susgen −gpt: A data-centric LLM for
+financial NLP and sustainability report generation,” in Findings of the
+Association for Computational Linguistics: NAACL 2025, L. Chiruzzo,
+A. Ritter, and L. Wang, Eds.
+Albuquerque, New Mexico: Association
+for Computational Linguistics, Apr. 2025, pp. 1184–1203. [Online].
+Available: https://aclanthology.org/2025.findings-naacl.66/
