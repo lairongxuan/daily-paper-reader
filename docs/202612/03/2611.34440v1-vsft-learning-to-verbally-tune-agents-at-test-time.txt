@@ -1,0 +1,712 @@
+Title: vSFT: Learning to Verbally Tune Agents at Test Time
+
+URL Source: https://arxiv.org/pdf/2611.34440v1
+
+Published Time: Thu, 26 Nov 2026 03:12:54 GMT
+
+Number of Pages: 17
+
+Markdown Content:
+DreamX Team November 26, 2026 
+
+# vSFT: Learning to Verbally Tune Agents at Test Time 
+
+Qishuai Wen 1,†, Rui Chen 1,‡, Haiwen Li 1, Zhiyuan Huang 2, Qiwen Gu 1,3, Bingjie Gao 1,4, Geng Li 1,
+
+Jing Tang 1,§, Xiangxiang Chu 1, Chun-Guang Li 5,§
+
+1AMAP, Alibaba Group, 2Shenzhen Loop Area Institute, 3Tongji University, 4Shanghai Jiao Tong University, 5Independent Researcher 
+
+> ‡
+
+Project lead , §Corresponding authors 
+
+Large language model agents are increasingly improved via agentic reinforcement learning, which can be on-policy but suffers from expensive rollouts and sparse rewards, limiting its application at test time. In this paper, we present a verbally Supervised Fine-Tuning (vSFT) framework that enables the conjunction of dense feedback in natural language and weight updates at test time. Specifically, our vSFT forms a closed loop between an agent and a supervisor via a hypernetwork, in which the supervisor generates verbal supervision from the agent’s failed trajectories, and the hypernetwork converts that supervision into low-rank weight updates to tune the agent. We validate that this test-time in-parameter evolving process outperforms both its in-context counterparts and prevalent reinforcement learning methods. In particular, our vSFT using Qwen3-4B outperforms GRPO and Reflexion by 8.7% and 13.9% in success rate on ALFWorld, and by 4.8% and 18.2% on WebShop, respectively. We believe that learning how to adapt a model, rather than an adapted model, offers a promising path towards more capable agents that improve themselves. 
+
+GitHub: https://github.com/AMAP-ML/vSFT 
+
+Correspondence: Jing Tang: guangyu.tj@alibaba-inc.com ; Chun-Guang Li: lichunguang@bupt.edu.cn Agent 
+
+Supervisor 
+
+Environment 
+
+> Action Observation
+
+Trajectory  System Prompt 
+
+ Few-Shot Exmaple 
+
+ Experience 
+
+ Reflection 
+
+ Skill 
+
+ ... Verbal Supervision 
+
+HyperNetwork 
+
+low-rank weight update   
+
+> Loop w/o backpropagation
+> # Trials Success Rate # Trials Agent Context # Trials Hyper. Budget
+> Skill: Always confirm the object is in inventory before placing or moving it; Reflection: The agent should directly place the tomato in the microwave.
+> Skill: ...; Reflection: ...
+> Trial 3 Trajectory ... Thought: According to the skills and reflections, I ... Outcome: Succeeded. Trial 2 Trajectory ... Outcome: Failed. Generate a LoRA ... Generate a LoRA from the System Prompt ( “You are a household agent ... ”) and Few-Shot Example, then attach it to the agent. Trial 1 Trajectory. Task: “Put a clean tomato in the microwave ...”; Thought/Action: ...; Observation: ...; ... Outcome: Failed. Generate a LoRA from the System Prompt, Few-Shot Examples, Skill, and Reflection, then attach it to the agent.
+
+Figure 1 Overview of our proposed vSFT. Given a task, the hypernetwork first internalizes the system prompt and few-shot examples into an initial LoRA adapter, and then progressively incorporates the supervisor’s feedback through subsequent trial-and-error iterations, thereby adapting the agent over time. 
+
+# 1 Introduction 
+
+Modern autonomous agents use large language models (LLMs) as policies for interactive decision-making, enabling them to plan, act, call tools, and perceive the environment over multiple turns (Yao et al., 2023). 
+
+> †
+
+Work done during internship at AMAP, Alibaba Group 1arXiv:2611.34440v1 [cs.AI] 25 Nov 2026 vSFT: Learning to Verbally Tune Agents at Test Time 2
+
+Although pretrained LLMs possess strong general-purpose capabilities, they are not natively optimized for specific agent tasks, requiring to be further adapted via post-training methods for parameters updating (Jiang et al., 2025). Recently, supervised fine-tuning (SFT) and reinforcement learning (RL) have been widely used for post-training LLM agents (Zhang et al., 2026a; Ji et al., 2026). In particular, on-policy distillation (OPD) becomes a promising paradigm (Wang et al., 2026; Lu et al., 2026). Given golden trajectories, SFT is simple and data-efficient for forcing token-level imitation across positions in parallel, however, it is vulnerable to distribution shift on unseen trajectories due to the inherent off-policy nature (Nie, 2026). Moreover, it could also be problematic to collect golden trajectories for open-world agent tasks. In contrast, RL is on-policy, evolving the agent from its own rollouts rather than imitating from a fixed trajectory dataset. Nonetheless, RL often relies on sparse rewards at trajectory level and GRPO-style methods (Shao et al., 2024; Feng et al., 2025; Chu et al., 2026) which further increase the rollout costs due to multiple sampled trajectories. 0 1 2 3 4 5 6 7 8 9
+
+> Trial
+> 025 50 75 100 125 150
+> Newly solved tasks  In-context reflection Internalized reflection (ours)
+
+Figure 2 Efficacy comparison. On the shared set of tasks that both methods fail in the initial trial, we replace the in-context reflections with our internalized reflections without altering their content to fairly compare the effectiveness in guid-ing the agent in a controlled setting. 
+
+As a lightweight alternative to RL fine-tuning, Shinn et al. (2023) introduced a verbal reinforcement learning (vRL), which reinforces agents at test time through in-context reflections. Unlike post-training methods that directly update weights and thereby improve the agents essentially, however, vRL relies on in-context learning, which incurs recurring context overhead and may become less effective in long-horizon tasks. 1 Similar to prior work (Zhao et al., 2025; Geng et al., 2026), we observe that, regardless of whether the reflections could help complete the task, the agent often struggles to follow them, suggesting that in-context reflections cannot reliably steer the agent’s behavior (as shown in Fig. 2). This motivates us to develop an end-to-end trainable method that learns to internalize verbal feedback into model parameters to reduce context overhead and enable more reliable behavioral adaptation. Inspired by recent works in hypernetwork-generated LoRA adapters that convert natural language into low-rank weight updates (Charakorn et al., 2025, 2026), in this paper, we propose vSFT , a verbally Supervised 
+
+Fine-Tuning framework for tuning agents at test time via verbal supervision, as illustrated in Fig. 1. To be specific, in vSFT, we build an iterative closed loop among agent, environment and supervisor via a trained lightweight hypernetwork, in which the agent interacts with the environment, the supervisor model provides verbal supervision (i.e., verbal feedback, such as skills and reflections), and the hypernetwork converts the verbal supervision into weight updates in the form of a LoRA adapter to tune the agent. Here, the hypernetwork serves as a parameterized, learnable interface through which the agent iteratively improves itself in response to self-reflection or external feedback, supplying a mechanism pretrained LLMs otherwise lack (Zweiger et al., 2025). 
+
+Table 1 A summary of existing methods for improving LLM agents with respect to four desirable properties. Our vSFT is the only method that satisfies all of them. As discussed in §3.1, vSFT can be viewed as an extension of OPD that requires neither access to next-token distributions nor backpropagation once the hypernetwork has been trained, thereby enabling test-time adaptation under supervision from closed-source API models. Method On policy In parameter Dense feedback W/o backprop. SFT ✗ ✓ ✓ ✗
+
+RL ✓ ✓ ✗ ✗
+
+OPD ✓ ✓ ✓ ✗
+
+vRL (Shinn et al., 2023) ✓ ✗ ✓ ✓
+
+JitRL (Li et al., 2026c) ✓ ✗ ✗ ✓
+
+vSFT ✓ ✓ ✓ ✓
+
+As summarized in Tab. 1, our vSFT is the only method that satisfies all of the four desired properties: a) on-policy (i.e., at test-time) improvement from the agent’s own rollouts, reducing the train-test mismatch; b)  
+
+> 1Even LLMs that have undergone instruction fine-tuning can struggle to reliably satisfy constraints specified in context (Zhang et al., 2026d). For example, prompting alone does not guarantee that generated JSON is syntactically valid (Lu et al., 2025). vSFT: Learning to Verbally Tune Agents at Test Time 3
+
+in-parameter adaptation rather than in-context learning, enabling more reliable and context-efficient steering 2;c) using dense feedback, mitigating the credit assignment problem in agentic RL (Zhang, 2026); and d) backpropagation-free test-time fine-tuning, rather than being restricted to offline post-training. In experiments, we find that our vSFT outperforms both its in-context counterparts and prevalent reinforcement learning methods. In particular, our vSFT using Qwen3-4B outperforms GRPO and Reflexion by 11.5% and 10.8% in success rate on ALFWorld’s in-distribution split, and by 4.8% and 18.2% on WebShop, respectively, while using only 4% of GRPO’s training rollout budget on ALFWorld and 10% on WebShop. Moreover, when further using Qwen-Plus as the supervisor, our vSFT substantially outperforms Qwen-Plus and performs on par with Qwen3.8-Max, despite the agent having under 5% as many active parameters. We further show that these improvements on individual tasks can be consolidated into a persistent parametric adaptation via LoRA merging, which generalizes to new tasks. 
+
+Paper contribution. The main contributions of the paper are highlighted as follows. 1. We propose vSFT, a novel framework that iteratively improves an agent at test time through a closed loop among the agent’s behavior, the supervisor’s verbal feedback, and the weight updates to the agent, thereby enabling test-time parameter adaptation (§3.1). 2. We provide an effective and parameterized mechanism for agent self-improvement by using a trained hypernetwork to iteratively internalize verbal feedback into the agent’s parameters without requiring back-propagation (§3.2). 3. We empirically validate the effectiveness of our vSFT in self-improvement and exhibit its strong generaliza-tion ability and robustness (§4). 
+
+# 2 Related work 
+
+2.1 LLM agents and their adaptation 
+
+Large language models (LLMs) have enabled the development of autonomous agents by serving as policies for interactive decision-making. Nonetheless, even capable pretrained LLMs often require further adaptation to specific agentic tasks. While such adaptation can target either the agent itself or other callable components, in this paper, we focus on adapting the agent itself. Existing adaptation methods are mainly based on post-training (i.e., fine-tuning). Supervised fine-tuning (SFT) suffers from limited generalization due to its off-policy nature (Chen et al., 2026; Shenfeld et al., 2026), whereas reinforcement learning (RL) can be deployed on-policy but demands expensive rollouts. On the other hand, lightweight test-time alternatives have recently attracted increasing attention. For example, verbal reinforcement learning (vRL) (Shinn et al., 2023; Kim et al., 2025; Li et al., 2026a) adapts agents through verbal reflections and in-context learning rather than scalar rewards and in-parameter updates; MemRL (Zhang et al., 2026b) performs reinforcement learning over episodic memory; and just-in-time reinforcement learning (JitRL) (Li et al., 2026c) estimates action advantages from past experiences. Unlike these approaches that operate in context, memory space, or action space, our vSFT bridges verbal feedback and parameter adaptation through a hypernetwork. Similar to on-policy distillation (OPD) (Agarwal et al., 2024), vSFT can be viewed as an on-policy extension of SFT. However, OPD is typically applied during post-training, whereas vSFT runs its closed loop at test time and can therefore complement post-training methods. 
+
+2.2 Hypernetwork-generated LoRAs 
+
+Hypernetwork-generated LoRAs (HyperLoRAs) have recently emerged as a promising approach for instant task adaptation (Charakorn et al., 2025) and knowledge injection (Charakorn et al., 2026; Liu et al., 2026), in which textual context (e.g., task descriptions or documents) is converted into LoRA adapters by a specially trained hypernetwork. Such a context-to-parameter paradigm offers two key advantages: a) adapters can be represented, stored, and edited in natural language, while being instantiated as LoRAs only when needed; and b) new adapters can be generated for unseen tasks (or documents) instantly without additional training. Soon  
+
+> 2Human intelligence and self-improvement are not driven by an ever-growing context but through the changes in neural connections (e.g., Hebbian learning), much as weight updates in neural networks. vSFT: Learning to Verbally Tune Agents at Test Time 4
+
+then, follow-up work extends HyperLoRAs to repository internalization for code language models (Hotsko et al., 2026) and to skill internalization for agents (Yu et al., 2026). Our vSFT instead explores a new application for HyperLoRA, i.e., using it as a learnable component that enables an agent to iteratively update its weights at test time in response to verbal feedback from a supervisor. 
+
+# 3 Methods 
+
+In this section, we present the proposed vSFT framework, which consists of two separate parts: a) test-time in-parameter agent adaptation (§3.1), which is a closed-loop process in which the hypernetwork iteratively adapts the agent by converting verbal feedback from a supervisor, who diagnoses the agent’s failures, into weight updates to the agent; and (b) offline hypernetwork meta-training (§3.2), in which the hypernetwork is trained to generate a LoRA adapter that effectively steers the agent’s behavior. In addition, we also discuss the connections between vSFT and OPD and the potentials of the hypernetwork to serve as a back-propagation-free optimizer. 
+
+3.1 Test-time in-parameter agent adaptation 
+
+3.1.1 Preliminaries and notation 
+
+We denote an agent as πθ , with θ denoting its pretrained parameters. The agent attempts to solve a task specified by a task instruction x (e.g., “ put a clean tomato in the microwave ” in a household setting), given a system prompt p and few-shot examples F. The agent is allowed up to T trials until success. After a failed trial, a supervisor S diagnoses the trajectory and provides verbal feedback to guide the agent in the next trial. Unlike vRL (Shinn et al., 2023), where verbal feedback is injected into the agent’s context while its parameters remain unchanged across trials, our vSFT employs a hypernetwork hϕ to internalize verbal feedback into the agent’s parameters, updating them across trials. We therefore denote the agent at trial t as πθ(t) , where θ(t)
+
+denotes its updated parameters. 
+
+3.1.2 Closed loop among agent, supervisor, and hypernetwork 
+
+Specifically, our vSFT constructs a closed loop at test time among the agent, the supervisor, and the hypernetwork, as illustrated in Fig. 1. Next, we will introduce the three components of our vSFT and describe how they interact with each other within the loop. 
+
+Agent. The agent at trial t interacts with the environment over multiple steps, yielding a trajectory 
+
+τ (t) = ( o(t)1 , a(t)1 , o(t)2 , a(t)2 , . . . , o(t) 
+
+> st
+
+, a(t) 
+
+> st
+
+, y (t)), (1) where o(t) 
+
+> s
+
+and a(t) 
+
+> s
+
+denote the observation and the action at the s-th interaction step, respectively, and y(t)
+
+denotes the final outcome (e.g., success or failure). An action is sampled from the current policy πθ(t) as 
+
+a(t) 
+
+> s
+
+∼ πθ(t)
+
+(
+
+· | x, o(t)
+
+> ≤s
+
+, a(t)
+
+> <s
+
+)
+
+, (2) where agent πθ(t) observes only the task instruction and the within-trial interaction history up to s. That is, in vSFT, the system prompt, few-shot examples, skills, reflections, and other forms of memory are internalized into θ(t), rather than being injected into the agent’s context across trials. 
+
+Supervisor. The supervisor S can be either the agent itself or a more capable model. If trial t fails, the supervisor diagnoses the failed trajectory and generates the verbal feedback z(t) as 
+
+z(t) = S(p, x, τ (t), ˜x, ˜τ , M(t)), (3) where ˜ x and ˜ τ denote a successfully solved task and its corresponding trajectory, respectively, and M(t)
+
+denotes the accumulated verbal feedback (i.e., memory) from previous trials. The verbal feedback essentially consists of a skill and a reflection —skill encodes reusable procedural knowledge that is transferable across vSFT: Learning to Verbally Tune Agents at Test Time 5
+
+Algorithm 1 verbally Supervised Fine-Tuning (vSFT) Models : base agent πθ , supervisor S, hypernetwork hϕ
+
+Input : system prompt p, few-shot examples F, current task instruction x, reference task instruction ˜ x and its trajectory ˜ τ
+
+Hyperparameters : FIFO size B, maximum number of trials T 
+
+> 1:
+
+Initialize the accumulated verbal feedback (i.e., memory): M(0) ← ∅ . 
+
+> 2:
+
+for t = 0 to T − 1 do  
+
+> 3:
+
+Compose the condition (i.e., hypernetwork input) for this trial: c(t) ← (p, F, M(t)).  
+
+> 4:
+
+Internalize the condition into the agent’s parameters: θ(t) ← θ ⊕ hϕ(c(t)).  
+
+> 5:
+
+Roll out πθ(t) on x to obtain trajectory τ (t) and outcome y(t) ∈ { success , failure }. 
+
+> 6:
+
+if y(t) = success then  
+
+> 7:
+
+return τ (t) 
+
+> 8:
+
+else  
+
+> 9:
+
+Diagnose the failure and generate verbal feedback: z(t) ← S (p, x, τ (t), ˜x, ˜τ , M(t)).  
+
+> 10:
+
+Update memory with a FIFO queue of size B: M(t+1) ← FIFO B (M(t), z(t)).  
+
+> 11:
+
+end if  
+
+> 12:
+
+end for  
+
+> 13:
+
+return τ (T −1) 
+
+tasks and reflection diagnoses what went wrong in the current trajectory. Following vRL (Shinn et al., 2023), we maintain the accumulated verbal feedback M(t) in a “ first-in, first-out ” (FIFO) queue, i.e., 
+
+M(t+1) = FIFO B (M(t), z(t)), with M(0) = ∅, (4) where FIFO B appends z(t) to M(t) while retaining only the most recent B entries. 
+
+Hypernetwork. We refer to the hypernetwork input, i.e., the textual content to be internalized into the agent’s parameters by the hypernetwork as the condition .3 Specifically, we define the condition for trial t as 
+
+c(t) = ( p, F, M(t)). (5) Then, given the condition c(t), the hypernetwork hϕ generates a trial-specific LoRA adapter, i.e., 
+
+{( 
+
+A(t) 
+
+> k
+
+, B(t)
+
+> k
+
+)} 
+
+> k∈Ω
+
+= hϕ(c(t)), (6) where Ω denotes the index set of target weight matrices. For each k ∈ Ω, let W k ∈ Rdout   
+
+> k×din
+> k
+
+denote the corresponding weight matrix, A(t) 
+
+> k
+
+∈ Rr×din  
+
+> k
+
+and B(t) 
+
+> k
+
+∈ Rdout   
+
+> k×r
+
+denote the generated low-rank factor matrices. We then induce the effective weight update for trial t as follows: 
+
+W (t) 
+
+> k
+
+= W k + αB(t) 
+
+> k
+
+A(t) 
+
+> k
+
+, (7) where α is a scaling coefficient. While the agent’s pretrained parameters θ remain unchanged throughout test time, the generated adapter changes across trials. In our implementation, each newly generated adapter replaces the previous one rather than being appended to it. Thus, the effective agent parameters at trial t can be written as 
+
+θ(t) = θ ⊕ hϕ(c(t)), ∀t ∈ { 0, 1, . . . , T − 1}, (8) where ⊕ denotes equipping the generated adapter. 
+
+Discussion. Intriguingly, we find that vSFT has a close conceptual connection to OPD. To be specific, both of vSFT and OPD mitigate the off-policy limitation of SFT by adapting the agent on states induced by its own rollouts. Nevertheless, the distinction lies in when their adaptation occurs: OPD is during post-training, whereas vSFT is at test-time. These two stages are complementary and can be applied in conjunction.  
+
+> 3Since our vSFT is compatible with different base models and their associated hypernetworks (e.g., D2L (Charakorn et al., 2026) and SHINE (Liu et al., 2026)), we abstract away the specific architectural and implementation details of the hypernetwork and characterize it solely by its input and output. vSFT: Learning to Verbally Tune Agents at Test Time 6Golden Response
+> HyperNetwork
+
+Base Model (Agent)  
+
+> WAB
+> Condition Query Response
+> CE Loss
+> Condition Query
+
+Base Model (Agent) 
+
+Figure 3 Hypernetwork meta-training pipeline. The curated dataset (right panel) is essentially an SFT dataset, but consists of condition-query-response triplets rather than query-response pairs. This design trains the hypernetwork to convert verbal feedback into LoRA adapters that effectively steer the agent’s behavior (left panel). 
+
+Moreover, both methods are distilling a teacher’s (i.e., supervisor in our context) knowledge or capability into the student’s parameters. However, OPD favors consistent thinking patterns between the student and the teacher (e.g., high overlap in their top-k next-token sets) for effective optimization, making it particularly sensitive to teacher–student distribution mismatch (Li et al., 2026b; Zhu et al., 2026). In contrast, vSFT directly internalizes the teacher’s verbal feedback, thereby avoiding explicit token-level alignment. In a degree, our vSFT thus suggests a promising test-time extension of OPD, with a more general and interpretable supervision interface. 
+
+3.2 Offline hypernetwork meta-training 
+
+While vSFT runs a closed loop at test time without back-propagation, the hypernetwork that bridges natural language and weight updates requires SFT-style offline training. In another words, the conventional SFT is to directly adapt a model , whereas the hypernetwork in our vSFT is to learn how to adapt the model . We therefore view this process as meta-training , in which the self-improvement 4 mechanism is learned offline and applied at test time. Specifically, during meta-training, the hypernetwork learns to generate LoRA adapters that enable the agent to reproduce behavior previously elicited by in-context conditions (as defined in Eq. 5). These conditions are now provided only to the hypernetwork rather than to the agent, as illustrated in Fig. 3. 
+
+Data curation. We first run the agent πθ (alternatively another agent) in a vRL (Shinn et al., 2023) framework to interact with the environment and collect its trajectories, where the conditions are directly provided in context (see the right panel of Fig. 3). Then, we construct a dataset of triplets, each consisting of a condition, a query (prefix), and a response, i.e., ( c, (x, o≤s, a<s ), as), extracted from the successful trajectories: 
+
+D = {( ci, qis, ais
+
+) ∣ ∣ τ i ∈ T succ , s = 1 , . . . , s i
+
+} , (9) where i indexes completed tasks rather than trials, and qis = ( xi, oi
+
+> ≤s
+
+, ai<s ). Since we retain only the final trial for each completed task, the trial index is uniquely determined by i and is therefore omitted from Eq. 9. 
+
+Loss function. During meta-training, the condition is removed from the agent’s context and is provided only to the hypernetwork. The hypernetwork then generates a LoRA adapter (as in Eqs. 6, 7, and 8), while the adapted agent aims to imitate the actions in the successful trajectory using only the task instruction and interaction history as context, with the condition internalized in its weights: 
+
+L(ϕ) = − 1
+
+∑|T succ | 
+
+> i=1
+
+si
+
+> |T succ |
+
+∑
+
+> i=1
+> si
+
+∑
+
+> s=1
+
+log πθ⊕hϕ(ci)
+
+(ais | qis
+
+) , (10) where only hypernetwork parameters ϕ are trainable. For clarity, we summarize the procedure of our vSFT in Alg. 1. Note that in vSFT the condition plays a role similar to privileged information in on-policy self-distillation (OPSD) (Penaloza et al., 2026), in which OPSD learns a student policy that internalizes such privileged information through distillation, whereas our 
+
+> 4We define self-improvement as the ability of a system (e.g., the agent and hypernetwork together in our framework) to improve its own performance (i.e., “doing”) in response to self-reflection or external feedback, rather than merely generate high-quality reflections (i.e., “knowing”).
+
+vSFT: Learning to Verbally Tune Agents at Test Time 7
+
+vSFT adopts a meta-learning viewpoint that learns how to transform privileged verbal feedback into low-rank weight updates. This allows vSFT to learn adaptation from offline trajectories while performing it at test time. From another perspective, the verbal feedback in vSFT can be viewed as a semantic counterpart of the error signal used in back-propagation. Unlike conventional error signals derived from predefined loss functions, it is produced by an LLM and expressed in natural language. The hypernetwork then learns to convert such verbal signals into weight updates, acting as a back-propagation-free optimizer. 
+
+Table 2 Comparisons on ALFWorld. We compare vSFT against ICL and RL methods across different base models on the seen and unseen validation splits of ALFWorld, reporting success rates for six categories of tasks and the overall and averaged results. The top three distinct results across all base models are highlighted as first , second , and third , respectively. A † indicates that Qwen-Plus is used as the supervisor for both data curation and evaluation, while a ‡
+
+additionally indicates that the agent used for data curation (or for generating SkillRL’s skills) is also Qwen-Plus See Appendix B for a clearer illustration of their differences.                                                                                                                                                                                                                                                                                                                                
+
+> Method Seen Unseen Avg. Pick Look Clean Heat Cool Pick2 Overall Pick Look Clean Heat Cool Pick2 Overall
+> Qwen3.8-Max
+> ReAct 94.3 92.3 92.6 93.8 88.0 91.7 92.1 83.3 44.4 80.6 100.0 95.2 82.4 82.1 87.1 Reflexion 100.0 100.0 100.0 100.0 100.0 100.0 100.0 100.0 100.0 96.8 100.0 100.0 100.0 99.3 99.7
+> Qwen-Plus-2507
+> ReAct 77.1 76.9 51.9 81.2 80.0 70.8 72.1 91.7 33.3 64.5 69.6 81.0 82.4 70.9 71.5 Reflexion 100.0 92.3 96.3 100.0 96.0 100.0 97.9 100.0 72.2 90.3 91.3 100.0 100.0 92.5 95.2
+> Qwen3-32B
+> ReAct 71.4 84.6 88.9 93.8 84.0 83.3 82.9 91.7 61.1 93.5 95.7 90.5 64.7 85.1 84.0 Reflexion 97.1 100.0 100.0 100.0 92.0 95.8 97.1 100.0 88.9 100.0 100.0 90.5 82.4 94.8 96.0
+> Qwen3-14B
+> ReAct 80.0 92.3 81.5 87.5 64.0 70.8 77.9 91.7 22.2 77.4 95.7 85.7 52.9 73.9 75.9 Reflexion 97.1 92.3 100.0 93.8 84.0 83.3 92.1 100.0 94.4 93.5 100.0 95.2 82.4 94.8 93.5
+> Qwen3-4B-Instruct-2507
+> ReAct 68.6 76.9 63.0 62.5 64.0 50.0 63.6 62.5 66.7 48.4 43.5 38.1 47.1 50.7 57.2 Reflexion 82.9 100.0 85.2 75.0 76.0 79.2 82.1 75.0 88.9 77.4 73.9 57.1 82.4 75.4 78.8 Reflexion †97.1 76.9 96.3 87.5 84.0 83.3 89.3 91.7 55.6 80.6 78.3 90.5 58.8 77.6 83.5 SFT 62.9 38.5 55.6 68.8 60.0 70.8 60.7 70.8 27.8 61.3 73.9 42.9 11.8 51.5 56.1 SFT + Reflexion 100.0 61.5 96.3 93.8 92.0 79.2 90.0 95.8 38.9 80.7 73.9 90.5 64.7 76.1 83.1 GRPO 97.1 61.5 85.2 75.0 80.0 70.8 81.4 83.3 77.8 87.1 87.0 95.2 88.2 86.6 84.0 GiGPO 91.4 69.2 66.7 81.3 84.0 79.2 80.0 79.2 66.7 54.8 78.3 85.7 70.6 71.6 75.8 SkillRL †82.9 69.2 96.3 75.0 88.0 87.5 85.0 58.3 94.4 80.6 73.9 81.0 88.2 73.9 79.5
+> vSFT (one trial) 60.0 84.6 77.8 93.8 56.0 16.7 61.4 75.0 77.8 77.4 91.3 52.4 17.7 67.9 64.7
+> vSFT 97.1 92.3 96.3 93.8 84.0 91.7 92.9 95.8 88.9 90.3 100.0 100.0 76.5 92.5 92.7 (+13.9)
+> vSFT †100.0 100.0 100.0 93.8 88.0 95.8 96.4 100.0 94.4 100.0 100.0 100.0 82.4 97.0 96.7 (+13.2)
+> vSFT ‡100.0 100.0 96.3 100.0 100.0 100.0 99.3 100.0 100.0 100.0 100.0 100.0 100.0 100.0 99.7
+
+# 4 Experiments 
+
+In this section, we evaluate vSFT through the following research questions motivated by our work. 1. Can vSFT outperform in-context learning counterparts and reinforcement learning methods while yielding more effective self-improvement than in-context reflection? 2. Can vSFT enable a weaker agent to match or surpass the performance of a stronger supervisor while remaining robust to supervisor choice across model families? 3. Can meta-training make the hypernetwork more resistant to overfitting under extended training and enable persistently internalized verbal feedback that generalizes to new scenarios? We next introduce the experimental setup and implementation details, and then present and analyze our findings, highlighting how they collectively address these questions. 
+
+4.1 Experimental setup 
+
+Benchmarks. Our experiments are conducted on two agent benchmarks: ALFWorld (Shridhar et al., 2021) and WebShop (Yao et al., 2022). ALFWorld is a text-based embodied environment where an agent completes long-horizon household instructions. We report results on both its in-distribution (seen) and out-of-distribution (unseen) splits. WebShop is a simulated e-commerce environment where agents navigate a web interface to vSFT: Learning to Verbally Tune Agents at Test Time 8
+
+find and purchase products satisfying user requirements. We also evaluate on JSONSchemaBench (Geng et al., 2025), a benchmark for assessing the ability of LLMs to generate JSON outputs that satisfy specified schemas. It provides a clean testbed for comparing the effectiveness of in-context learning and our in-weight method in steering model behavior. We use its GitHub Easy, Medium, and Hard subsets, which contain real-world JSON schemas of increasing size and structural complexity. 
+
+Baselines. We compare our vSFT against the in-context learning counterparts, including ReAct (Yao et al., 2023) and Reflexion (Shinn et al., 2023), conventional SFT, and policy-gradient reinforcement learning methods, including GRPO (Shao et al., 2024), GiGPO (Feng et al., 2025), and SkillRL (Xia et al., 2026). All results of the baselines are obtained under a consistent experimental setting. 5
+
+Implementation details. We use Qwen3-4B-Instruct-2507 (abbreviated as Qwen3-4B) as the agent and 
+
+Qwen-Plus-2507 (abbreviated as Qwen-Plus) either as an alternative supervisor or as both the agent and supervisor to generate hypernetwork training data. The hypernetwork follows the architecture of Doc-to-LoRA (Charakorn et al., 2026) and is initialized with its pretrained weights. 6 It has only 421M trainable parameters, and generates rank-8 LoRA updates applied to the MLP down-projection weights. We finetune the hypernetwork using a learning rate of 4 × 10 −6. For methods that use trial and error, we allow up to 10 trials per task. Additional implementation details are provided in Appendix B, while further experimental results are provided in Appendix C. 
+
+Table 3 Comparisons on WebShop. We compare vSFT against ICL and RL methods across different base models, reporting average task score and success rate.                                
+
+> Method Score SR
+> Qwen3.8-Max
+> ReAct 53.67 36.60 Reflexion 79.16 59.80
+> Qwen-Plus-2507
+> ReAct 51.66 32.80 Reflexion 68.62 47.20
+> Qwen3-4B-Instruct-2507
+> ReAct 40.74 18.80 Reflexion 59.65 30.80 Reflexion †70.32 44.80 GRPO 65.83 44.20 GiGPO 67.13 50.00
+> vSFT (one trial) 49.64 24.45
+> vSFT 73.55 49.00 (+18.2)
+> vSFT †82.19 59.80 (+15.0)
+> vSFT ‡83.58 62.00
+
+Table 4 Ablation study on supervisor choice. We evaluate vSFT with different supervisors on WebShop to assess its robustness to its choice.                           
+
+> Supervisor Score SR
+> Qwen
+> Qwen3.8-Max 76.47 53.00 Qwen3.7-Plus 76.99 54.40 Qwen-Plus-2507 74.89 50.40 Qwen3-32B 75.89 51.80 Qwen3-4B-Instruct-2507 (baseline) 73.55 49.00
+> GPT
+> GPT-5.6-Sol 77.14 54.00 GPT-5.6-Terra 78.35 55.40 GPT-5.6-Luna 73.81 51.20
+> DeepSeek
+> DeepSeek-V4-Pro 76.54 53.80 DeepSeek-V4-Flash 76.49 53.60
+> GLM
+> GLM-5.2 76.38 52.40 GLM-5.1 78.22 56.00
+
+4.2 vSFT enables effective self-improvement 
+
+Performance across methods. As shown in Tabs. 2 and 3, our vSFT outperforms Reflexion (Shinn et al., 2023), its vRL counterpart, by 13.9% and 18.2% (13.2% and 15.0% with a more capable supervisor) in average success rate across ALFWorld’s two splits and success rate on Webshop, respectively. Our vSFT also outperforms GRPO by 8.7% and 4.8% on ALFWorld and Webshop, while using less than 4% and 10% of GRPO’s training rollout budget, respectively. In Tab. 8, we observe that such advantage over RL persists under matched retry budgets, and that the hypernetwork trained for the base model can be directly applied to its RL model, yielding greater performance gains than Reflexion. 
+
+Self-improvement across trials. As shown in Tabs. 2 and 3, our vSFT lags substantially behind most baselines in the initial trial, suggesting that its improved performance stems from more effective self-improvement across subsequent trials. In Fig. 4, we compare our vSFT with Reflexion in terms of success rate and average steps of completed tasks on ALFWorld. We observe that vSFT consistently solves more previously failed tasks per trial while taking fewer average steps, suggesting that the agent improves itself more effectively and 
+
+> 5We implement RL methods using Agent-R1 (Cheng et al., 2025), so the results may differ substantially from those from Feng et al. (2025).
+> 6Directly using the pretrained hypernetwork yields near-zero success rates, highlighting the need for our proposed meta-training in §3.2.
+
+vSFT: Learning to Verbally Tune Agents at Test Time 90 1 2 3 4 5 6 7 8 9                                                                     
+
+> Trial
+> 025 50 75 100
+> Success rate (%)
+> 96.4% 89.3%
+> 86 34 6310211186 28 42221000
+> Reflexion †
+> vSFT †(ours)
+> 0123456789
+> 97.0% 77.6%
+> 86 31 4321101167 19 10 3002201
+> Reflexion †
+> vSFT †(ours)
+> 0123456789020 40 60 80
+> Average steps
+> Reflexion †
+> vSFT †(ours)
+> 0123456789
+> Reflexion †
+> vSFT †(ours)
+> (a) Success rate (seen) (b) Success rate (unseen) (c) Average steps (seen) (d) Average steps (unseen) Success rate and average steps on ALFWorld
+
+Figure 4 Success rate and average steps across trials on ALFWorld. The bars in panels (a) and (b) indicate the number of newly solved tasks per trial. vSFT consistently improves over Reflexion while using shorter contexts and fewer steps, indicating more effective self-improvement and more efficient execution. 0 1 2 3 4 5 6 7 8 9                                                                             
+
+> Trial
+> 020 40 60
+> Success rate (%)
+> 30.0% 12.2%
+> n = 360
+> 049 20 11 10 56214010 12 5733202
+> Reflexion vSFT
+> 0123456789
+> 40.9% 26.4%
+> n = 345
+> 071 22 14 798514034 16 10 11 64253
+> Reflexion †
+> vSFT †
+> 0123456789
+> 55.0% 15.0%
+> n = 20
+> 03121102010200000010
+> Reflexion vSFT
+> 0123456789
+> 44.0% 12.0%
+> n = 25
+> 04112210000000010011
+> Reflexion vSFT
+> (a) WebShop (b) WebShop (c) ALFWorld (seen) (d) ALFWorld (unseen) Success rates on shared initial failure sets
+
+Figure 5 Success rate on the shared initial failure set across trials. We compare the self-improvement capabilities of vSFT and Reflexion by tracking their success rates across subsequent trials on the shared task set that both methods fail in the initial trial. The figure indicates the set size as n.
+
+decisively via the hypernetwork in response to verbal feedback. We further validate this conclusion in Fig. 5 by directly comparing the success rates across trials on the shared initial failure set. It shows that vSFT still substantially outperforms Reflexion when we control for differences in the initial trial. 
+
+Behavior steering. In Fig. 6, we evaluate our meta-trained hypernetwork on JSONSchemaBench to isolate and assess its capability to steer model behavior. We observe that our hypernetwork outperforms both the in-context baseline and the off-the-shelf hypernetwork from Charakorn et al. (2026), particularly on the hard split. These results further support our motivation that in-context learning is less effective for behavior steering, and suggest that merely internalizing textual content for question answering is also insufficient. 0 20 40 60 80 100      
+
+> JSON compliance rate (%)
+> In-context Original D2L Our D2L In-context Original D2L Our D2L In-context Original D2L Our D2L 98.3 98.1
+> 99.1
+> 90.4 90.6
+> 98.1
+> 67.1 64.4
+> 86.1
+> 020 40 60 80 100
+> Schema compliance rate (%)
+> 88.2 85.4
+> 91.7
+> 66.9 63.1
+> 71.0
+> 32.3 30.7
+> 37.2
+> GitHub Easy GitHub Medium GitHub Hard
+
+Figure 6 Comparisons on JSONSchemaBench. We compare our hypernetwork, meta-trained on ALFWorld, against in-context learning and the original hypernetwork trained for document internalization across the GitHub Easy, Medium, and Hard splits of JSONSchemaBench, using Qwen3-4B-Instruct-2507. The model’s compliance with both JSON syntax and the specified JSON schema is reported. 
+
+4.3 vSFT learns beyond the supervisor 
+
+Performance across models. As shown in Tabs. 2 and 3, when the supervisor is a more capable model, Qwen-Plus, than the agent, Qwen3-4B, our vSFT outperforms the Reflexion baseline that uses Qwen-Plus-2507 as both the agent and supervisor, by 1.5% and 12.6% on ALFWorld and WebShop, respectively. Moreover, when the hypernetwork is further trained solely on the data generated by Qwen-Plus, vSFT substantially outperforms this baseline, performs on par with Qwen3.8-Max on ALFWorld, and even surpasses it by 2.2% on WebShop. 
+
+Supervisor compatibility. As discussed in §3.1, compared to OPD (Li et al., 2026b), our vSFT is compatible vSFT: Learning to Verbally Tune Agents at Test Time 10 
+
+with closed-source API models, as it merely requires feedback in natural language, which may also make it robust to supervisor choice. In Tab. 4, we evaluate vSFT with supervisors from four distinct model families and observe that its performance can be further improved with more capable supervisors, even when the agent and supervisor belong to different model families. Nonetheless, we also find that a more capable supervisor does not always yield better performance. 0 50 100       
+
+> Success rate (%) 1 trial Held-out In-split 10 trials
+> ALFWorld (seen)
+> 62.9 84.3 83.6 96.4
+> 050 100
+> Success rate (%)
+> ALFWorld (unseen)
+> 65.7 83.6 78.4 97.0
+> 030 60
+> Success rate (%)
+> WebShop (test)
+> 27.6 38.2 42.0 59.8
+> 030 60
+> Success rate (%)
+> WebShop (eval)
+> 28.4 39.8 37.4 55.0
+
+Figure 7 Task-agnostic and persistent improvement. Unlike our default setting, where each failed task has a separate LoRA adapter, we adapt the agent using a single LoRA adapter obtained by merging task-specific adapters collected from one of four splits: ALFWorld’s seen and unseen splits and WebShop’s evaluation and test splits. The adapted agent is evaluated either on the same split used for merging (in-split) or on the other split of the same benchmark (held-out). We include standard vSFT with 1 trial as a baseline and 10 trials as an upper bound. All results are obtained under the vSFT † setting. 
+
+4.4 vSFT yields persistent and generalizable internalization 0 1 2 3 4 5 6 7       
+
+> Epoch
+> 0.0 0.1 0.2 0.3 0.4 0.5
+> Loss
+> 01234567
+> Epoch
+> 60 70 80 90 100
+> Success rate (%)
+> Seen Unseen
+
+Figure 8 Training loss and success rates across epochs. We train the hypernetwork on ALF-World’s training split (left panel) and evaluate on the two validation splits (right panel). 
+
+Training robustness. As discussed in §3.2, the hypernetwork is trained to learn how to adapt the agent rather than directly produce an adapted model. We examine whether this meta-training process preserves generalization under extended and excessive training. As shown in Fig. 8, although the training loss consistently decreases over additional epochs, vSFT’s success rates do not collapse on either validation split, even on the out-of-distribution split. The hypernetwork thus shows no signs of severe overfitting within the evaluated training epochs. 
+
+Cross-task improvement. Our vSFT currently provides specific verbal feedback for each failed task and thus generates separate LoRA adapters. Although these adapters can be viewed as fast weights (Wen et al., 2026; Zhang et al., 2026c) or managed using certain infrastructure (Mind Lab, 2026), we investigate the potential of using a single model across all tasks that achieves persistent and generalizable self-improvement. In Fig. 7, we adapt the agent using a LoRA adapter that merges adapters collected from one split and evaluate its performance on another split. The results show that this single adapted model still substantially outperforms the one-trial vSFT baseline, suggesting that internalized verbal feedback can generalize to new tasks in a parametric form. By contrast, additional results in Appendix C indicate that such improvements are difficult to achieve through in-context verbal feedback. 
+
+# 5 Conclusion and future work 
+
+We have proposed a novel test-time adaptation method for LLM agents, vSFT, which provides a learnable and effective self-improvement mechanism by iteratively internalizing verbal feedback in a closed loop. We have conducted extensive experiments on ALFWorld and WebShop. The empirical results confirmed that a trained hypernetwork could effectively internalize verbal feedback into an agent, yielding significantly improved performance. Nevertheless, in the current vSFT framework, the hypernetwork that generates LoRA adapters still remains a separate component from the agent. Thus, exploring native self-improvement models that directly generate fast weights to adapt themselves for potentially improving both efficiency and accuracy is worth future work. vSFT: Learning to Verbally Tune Agents at Test Time 11 
+
+# References 
+
+Rishabh Agarwal, Nino Vieillard, Yongchao Zhou, Piotr Stanczyk, Sabela Ramos Garea, Matthieu Geist, and Olivier Bachem. On-policy distillation of language models: Learning from self-generated mistakes. In ICLR , 2024. Rujikorn Charakorn, Edoardo Cetin, Yujin Tang, and Robert Tjarko Lange. Text-to-LoRA: Instant transformer adaption. In ICML , 2025. Rujikorn Charakorn, Edoardo Cetin, Shinnosuke Uesaka, and Robert Tjarko Lange. Doc-to-LoRA: Learning to instantly internalize contexts. In ICML , 2026. Howard Chen, Noam Razin, Karthik Narasimhan, and Danqi Chen. Retaining by doing: The role of on-policy data in mitigating forgetting. In ICML , 2026. Mingyue Cheng, Jie Ouyang, Shuo Yu, Ruiran Yan, Yucong Luo, Zirui Liu, Daoyu Wang, Qi Liu, and Enhong Chen. Agent-R1: Training powerful LLM agents with end-to-end reinforcement learning. arXiv preprint arXiv:2511.14460 ,2025. Xiangxiang Chu, Hailang Huang, Xiao Zhang, Fei Wei, and Yong Wang. GPG: A simple and strong reinforcement learning baseline for model reasoning. In ICLR , 2026. Lang Feng, Zhenghai Xue, Tingcong Liu, and Bo An. Group-in-group policy optimization for LLM agent training. In 
+
+NeurIPS , 2025. Saibo Geng, Hudson Cooper, Michał Moskal, Samuel Jenkins, Julian Berman, Nathan Ranchin, Robert West, Eric Horvitz, and Harsha Nori. JSONSchemaBench: A rigorous benchmark of structured outputs for language models. 
+
+arXiv preprint arXiv:2501.10868 , 2025. Yilin Geng, Haonan Li, Honglin Mu, Xudong Han, Timothy Baldwin, Omri Abend, Eduard Hovy, and Lea Frermann. Control illusion: The failure of instruction hierarchies in large language models. In AAAI , 2026. Liliana Hotsko, Yinxi Li, Yuntian Deng, and Pengyu Nie. Code2LoRA: Hypernetwork-generated adapters for code language models under software evolution. arXiv preprint arXiv:2606.06492 , 2026. Yuxiang Ji, Ziyu Ma, Yong Wang, Guanhua Chen, Xiangxiang Chu, and Liaoni Wu. Tree search for LLM agent reinforcement learning. In ICLR , 2026. Pengcheng Jiang, Jiacheng Lin, Zhiyi Shi, Zifeng Wang, Luxi He, Yichen Wu, Ming Zhong, Peiyang Song, Qizheng Zhang, Heng Wang, et al. Adaptation of agentic AI. arXiv preprint arXiv:2512.16301 , 2025. Jeonghye Kim, Sojeong Rhee, Minbeom Kim, Dohyung Kim, Sangmook Lee, Youngchul Sung, and Kyomin Jung. ReflAct: World-grounded decision making in LLM agents via goal-state reflection. In EMNLP , 2025. Haiwen Li, Jing Tang, Rui Chen, Lei Sun, and Xiangxiang Chu. M2Note: Continual evolution of vision language models via mistake notebook learning. In EMNLP , 2026a. Yaxuan Li, Yuxin Zuo, Bingxiang He, Jinqian Zhang, Chaojun Xiao, Cheng Qian, Tianyu Yu, Huan-ang Gao, Wenkai Yang, Zhiyuan Liu, et al. Rethinking on-policy distillation of large language models: Phenomenology, mechanism, and recipe. arXiv preprint arXiv:2604.13016 , 2026b. Yibo Li, Zijie Lin, Ailin Deng, Xuan Zhang, Yufei He, Shuo Ji, Tri Cao, and Bryan Hooi. Just-in-time reinforcement learning: Continual learning in LLM agents without gradient updates. In ICML , 2026c. Yucheng Li, Huiqiang Jiang, Qianhui Wu, Xufang Luo, Surin Ahn, Chengruidong Zhang, Amir Abdi, Dongsheng Li, Jianfeng Gao, Yuqing Yang, et al. SCBench: A KV cache-centric analysis of long-context methods. In ICLR , 2025. Yewei Liu, Xiyuan Wang, Yansheng Mao, Yoav Gelbery, Haggai Maron, and Muhan Zhang. SHINE: A scalable in-context hypernetwork for mapping context to LoRA in a single pass. arXiv preprint arXiv:2602.06358 , 2026. Yaxi Lu, Haolun Li, Xin Cong, Zhong Zhang, Yesai Wu, Yankai Lin, Zhiyuan Liu, Fangming Liu, and Maosong Sun. Learning to generate structured output with schema reinforcement learning. In ACL , 2025. Zhengxi Lu, Zhiyuan Yao, Zhuowen Han, Zi-Han Wang, Jinyang Wu, Qi Gu, Xunliang Cai, Weiming Lu, Jun Xiao, Yueting Zhuang, et al. Self-distilled agentic reinforcement learning. arXiv preprint arXiv:2605.15155 , 2026. Mind Lab. MinT: Managed infrastructure for training and serving millions of LLMs. arXiv preprint arXiv:2605.13779 ,2026. Dong Nie. Post-training is about states, not tokens: A state distribution view of SFT, RL, and on-policy distillation. 
+
+arXiv preprint arXiv:2605.22731 , 2026. Emiliano Penaloza, Dheeraj Vattikonda, Nicolas Gontier, Alexandre Lacoste, Laurent Charlin, and Massimo Caccia. Privileged information distillation for language models. In ICML , 2026. vSFT: Learning to Verbally Tune Agents at Test Time 12 
+
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li, Yang Wu, et al. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. Idan Shenfeld, Jyothish Pari, and Pulkit Agrawal. RL’s razor: Why online reinforcement learning forgets less. In 
+
+ICLR , 2026. Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion: Language agents with verbal reinforcement learning. In NeurIPS , 2023. Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté, Yonatan Bisk, Adam Trischler, and Matthew J. Hausknecht. ALFWorld: Aligning text and embodied environments for interactive learning. In ICLR , 2021. Hao Wang, Guozhi Wang, Han Xiao, Yufeng Zhou, Yue Pan, Jichao Wang, Ke Xu, Yafei Wen, Xiaohu Ruan, Xiaoxin Chen, et al. Skill-SD: Skill-conditioned self-distillation for multi-turn LLM agents. arXiv preprint arXiv:2604.10674 ,2026. Qishuai Wen, Zhiyuan Huang, Xianghan Meng, Wei He, and Chun-Guang Li. Mixture-of-top-k attention: Efficient attention via scalable fast weights. arXiv preprint arXiv:2602.01219 , 2026. Peng Xia, Jianwen Chen, Hanyang Wang, Jiaqi Liu, Kaide Zeng, Yu Wang, Siwei Han, Yiyang Zhou, Xujiang Zhao, Haifeng Chen, et al. SkillRL: Evolving agents via recursive skill-augmented reinforcement learning. arXiv preprint arXiv:2602.08234 , 2026. Prateek Yadav, Derek Tam, Leshem Choshen, Colin A Raffel, and Mohit Bansal. TIES-merging: Resolving interference when merging models. In NeurIPS , 2023. Shunyu Yao, Howard Chen, John Yang, and Karthik Narasimhan. WebShop: Towards scalable real-world web interaction with grounded language agents. In NeurIPS , 2022. Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik R. Narasimhan, and Yuan Cao. ReAct: Synergizing reasoning and acting in language models. In ICLR , 2023. Aofan Yu, Chenyu Zhou, Tianyi Xu, Zihan Guo, Rong Shan, Zhihui Fu, Jun Wang, Weiwen Liu, Yong Yu, Weinan Zhang, et al. LatentSkill: From in-context textual skills to in-weight latent skills for LLM agents. arXiv preprint arXiv:2606.06087 , 2026. Chenchen Zhang. From reasoning to agentic: Credit assignment in reinforcement learning for large language models. 
+
+arXiv preprint arXiv:2604.09459 , 2026. Guibin Zhang, Hejia Geng, Xiaohang Yu, Zhenfei Yin, Zaibin Zhang, Zelin Tan, Heng Zhou, Zhong-Zhi Li, Xiangyuan Xue, Yijiang Li, Yifan Zhou, Yang Chen, Chen Zhang, Yutao Fan, Zihu Wang, Songtao Huang, Francisco Piedrahita Velez, Yue Liao, Hongru Wang, Mengyue Yang, Heng Ji, Jun Wang, Shuicheng Yan, Philip Torr, and Lei Bai. The landscape of agentic reinforcement learning for LLMs: A survey. TMLR , 2026a. Shengtao Zhang, Jiaqian Wang, Ruiwen Zhou, Junwei Liao, Yuchen Feng, Zhuo Li, Yujie Zheng, Weinan Zhang, Ying Wen, Zhiyu Li, et al. MemRL: Self-evolving agents via runtime reinforcement learning on episodic memory. arXiv preprint arXiv:2601.03192 , 2026b. Yifan Zhang, Steve Ta, Jasper Zhang, Jichen Feng, Shuzhen Li, Yongxin Zhang, Yifeng Liu, Huizhuo Yuan, Mengdi Wang, Quanquan Gu, et al. Fast weight attention for continual learning. arXiv preprint arXiv:2608.27763 , 2026c. Yunfan Zhang, Yijie Bei, Jetashree Ravi, and Pawel Garbacki. FireBench: Evaluating instruction following in enterprise and api-driven LLM applications. arXiv preprint arXiv:2603.04857 , 2026d. Yunxiang Zhang, Yiheng Li, Ali Payani, and Lu Wang. AdaMEM: Test-time adaptive memory for language agents. In 
+
+ICML , 2026e. Hao Zhao, Maksym Andriushchenko, Francesco Croce, and Nicolas Flammarion. Is in-context learning sufficient for instruction following in LLMs? In ICLR , 2025. Siqi Zhu, Xuyan Ye, Hongyu Lu, Weiye Shi, and Ge Liu. The many faces of on-policy distillation: Pitfalls, mechanisms, and fixes. arXiv preprint arXiv:2605.11182 , 2026. Adam Zweiger, Jyo Pari, Han Guo, Yoon Kim, and Pulkit Agrawal. Self-adapting language models. In NeurIPS , 2025. vSFT: Learning to Verbally Tune Agents at Test Time 13 
+
+# Appendix A A parameter-space perspective 
+
+To offer some intuition for how natural language can be mapped into parameter space, we draw on the concept of fast weights. Fig. 9 illustrates the hypernetwork workflow we adopt, following the design proposed in Doc-to-LoRA (Charakorn et al., 2026). Wen et al. (2026) reinterpret attention as a two-layer fast-weight MLP, whose hidden dimension equals the sequence length and whose weights are formed by key-value states. In conventional architectures, fast weights in attention layers and pretrained slow weights (i.e., model parameters) in FFN layers play distinct roles and remain largely separate. As illustrated in Fig. 9, the hypernetwork bridges these two forms of weights by mapping KV states into low-rank updates to slow weights. This provides a fast-to-slow pathway for internalizing working memory into model parameters. Condition 
+
+i-th Attention Layer 
+
+Ki
+
+Vi
+
+i-th FFN Layer 
+
+HyperNework Wk
+
+Ai
+
+BiSlow Weights Fast Weights 
+
+> HyperLoRA
+
+Figure 9 Illustration of hypernetwork-based parameter adaptation. The textual content to be internalized is first processed by the base model in a single forward pass to collect its key-value states in attention layers. The hypernetwork then uses these states to generate LoRA adapters, which are applied to the down-projection weight matrices of the FFN layers. 
+
+# B Additional implementation details 
+
+vSFT variants. As shown in Tab. 2, we implement three vSFT variants that differ in the agent and supervisor models used during data curation and evaluation. For clarity, we summarize their differences in Tab. 5. 
+
+Table 5 Agent and supervisor models across vSFT variants during data curation and evaluation. Method Data Curation Evaluation Agent Supervisor Agent Supervisor vSFT Qwen3-4B Qwen3-4B Qwen3-4B Qwen3-4B vSFT † Qwen3-4B Qwen-Plus Qwen3-4B Qwen-Plus vSFT ‡ Qwen-Plus Qwen-Plus Qwen3-4B Qwen-Plus 
+
+LoRA merging. For the experiments in Fig. 7, we merge the effective weight updates (defined in Eq. 7) of all LoRA adapters collected from successful tasks using a weighted variant of TIES-Merging (Yadav et al., 2023). We assign equal total weight to each of the six task categories in ALFWorld and equal weight to each unique verbal feedback document in WebShop. vSFT: Learning to Verbally Tune Agents at Test Time 14 
+
+Rollout cost. For data curation, we collect the trajectories described in Eq. 9 from the training splits of ALFWorld and WebShop under the Reflexion (i.e., vRL) framework. In total, this results in 10,712 rollouts on ALFWorld and 86,533 rollouts on WebShop. For comparison, the default GRPO training recipe in Agent-R1 Cheng et al. (2025) requires 284,160 rollouts on ALFWorld and 926,720 rollouts on WebShop. 7 Our data curation therefore requires only 3.8% and 9.3% of GRPO’s rollout budgets on ALFWorld and WebShop, respectively. 
+
+Inference cost. Our work targets more effective behavior steering rather than inference efficiency. Compared with Reflexion, vSFT reduces context usage and steps (Fig. 4) but adds overhead for generating and loading LoRAs. On ALFWorld’s seen split, using a single RTX 4090 (48 GB) GPU, Reflexion takes 592 s, while vSFT takes 608 s (3% longer). LoRA generation and loading account for 61 s (10%) and 4 s (1%), respectively. 
+
+Training cost. Compared with GRPO, vSFT has a simpler training pipeline and requires substantially less training time. vSFT decouples data collection from optimization, allowing offline and off-policy data collection. Moreover, the hypernetwork is trained with standard cross-entropy loss on previously collected successful trajectories, avoiding online reward evaluation, advantage estimation, and policy-ratio clipping during optimization. On ALFWorld, using a single RTX 6000D (84 GB) GPU, GRPO takes 62 hours per epoch for 10 epochs, whereas vSFT takes 9 hours per epoch for 5 epochs, plus 8 hours for data collection. Overall, vSFT reduces the total training time from 623 to 54 hours, achieving a 91% reduction. 0 50 100   
+
+> Success rate (%) 1 trial Held-out In-split 10 trials
+> ALFWorld (seen)
+> 61.4 57.9 51.4 89.3
+> 050 100
+> Success rate (%) 1 trial Held-out In-split 10 trials
+> ALFWorld (unseen)
+> 50.0 42.5 55.2 77.6
+
+Figure 10 Persistent skill bank across tasks. We use Qwen-Plus to summarize task-specific verbal feedback into a persistent skill bank for all tasks. We evaluate the agent with this bank on either the same split used to construct it (in-split) or the other split (held-out). We include Reflexion with 1 trial as a baseline and with 10 trials as an upper bound. These results are obtained under the Reflexion † setting. 
+
+# C Additional experimental results 
+
+In-context transfer. In Fig. 7, we show that internalized task-specific verbal feedback can be consolidated through LoRA merging into a persistent, task-agnostic parametric improvement to the agent (in-parameter transfer). We now investigate whether in-context verbal feedback can achieve a similar effect by having an LLM summarize it into a skill bank that the agent persistently retains in context across tasks. As shown in Fig. 10, this in-context counterpart struggles to outperform the baseline and yields substantially smaller gains over the baseline than its in-parameter counterpart, with the gaps highlighted by the grey bars. 
+
+Additional performance comparisons. In Tab. 6, we further compare with several methods whose ALFWorld results are only partially reported and thus cannot be included in the comprehensive comparison in Tab. 2. 
+
+More JSONSchemaBench results. In Fig. 11, we observe that our hypernetwork-generated LoRAs consistently outperform the in-context baseline across all splits of JSONSchemaBench. This advantage is particularly pronounced on more challenging splits, such as GitHub Hard and JSONSchemaStore. 
+
+KV cache resue. Our vSFT generates and equips LoRA adapters at runtime, such that the model parameters may change during inference. While such dynamic parameter adaptation provides greater model flexibility and plasticity and enables more reliable behavior steering, it also raises practical concerns for inference systems,         
+
+> 7These results are computed as ⌊N/ 16 ⌋ × 16 ×8×10, where Ndenotes the training-set size (3,553 for ALFWorld and 11,587 for WebShop), 16 is the batch size, 8 is the group size, and 10 is the number of epochs.
+
+vSFT: Learning to Verbally Tune Agents at Test Time 15 
+
+Table 6 Additional comparisons on ALFWorld. MemRL and AdaMEM are two methods that enhance the agent through external memory, while ReflAct does so through real-time reflections. 
+
+Method Seen Unseen 
+
+GPT-5-mini 
+
+MemRL (Zhang et al., 2026b) 97.9 –
+
+GPT-4o 
+
+ReflAct (Kim et al., 2025) – 93.3 
+
+Qwen3-8B 
+
+LatentSkill (Yu et al., 2026) 74.3 69.4 
+
+Qwen3-4B-Instruct-2507 
+
+AdaMEM-MAX (Zhang et al., 2026e) 65.5 –
+
+vSFT 92.9 92.5 
+
+vSFT ‡ 99.3 100.0 
+
+particularly regarding KV cache reuse. Specifically, KV states may be computed and cached under one LoRA adapter, while subsequent inference proceeds after that adapter has been replaced or detached, resulting in a mismatch between the parameters used to construct the cache and those used for subsequent decoding. To investigate the impact of this mismatch, we conduct experiments on SCBench (Li et al., 2025), a benchmark designed to evaluate long-context generation under KV cache reuse. As shown in Tab. 7, although the KV cache is computed with a LoRA adapter generated specifically for ALFWorld, the resulting KV states can still transfer to other tasks and even yield performance gains. 020 40 60 80 100 
+
+> GitHub Trivial GitHub Easy GitHub Medium GitHub Hard GitHub Ultra Glaive JsonSchemaStore Kubernetes Snowplow
+> In-context (baseline) Original D2L Our D2L
+
+(a) JSON compliance rate (%). 020 40 60 80 100  
+
+> GitHub Trivial GitHub Easy GitHub Medium GitHub Hard GitHub Ultra Glaive JsonSchemaStore Kubernetes Snowplow WashingtonPost
+
+(b) Schema compliance rate (%). 020 40 60 80 100 120 140 
+
+> GitHub Trivial GitHub Easy GitHub Medium GitHub Hard GitHub Ultra Glaive JsonSchemaStore Kubernetes Snowplow
+
+(c) JSON compliance / baseline (%). 020 40 60 80 100 120 140  
+
+> GitHub Trivial GitHub Easy GitHub Medium GitHub Hard GitHub Ultra Glaive JsonSchemaStore Kubernetes Snowplow WashingtonPost
+
+(d) Schema compliance / baseline (%). 
+
+Figure 11 Additional comparisons on JSONSchemaBench. Consistent with Fig. 6, we report results on all splits of JSONSchemaBench. The raw compliance rates with JSON syntax and the specified JSON schema are reported in panels (a) and (b), respectively, while the relative performance against the in-context baseline is reported in panels (c) and (d). 
+
+Compatibility with RL. Intuitively, vSFT can be combined with RL methods. Considering that RL induces smaller distributional shifts from the base model than SFT, we apply the hypernetwork trained for the base model to its RL model without further training. As shown in Tab. 8, vSFT still enables more effective improvement on top of RL. vSFT: Learning to Verbally Tune Agents at Test Time 16 
+
+Table 7 Results on SCBench. We report SCBench results under different inference models and KV cache sources, and the performance changes induced by switching the cache source. Base inference denotes inference with the base model, while LoRA inference denotes inference with the model equipped with a LoRA adapter; base KV and LoRA KV are defined similarly. The LoRA adapter used in these experiments is generated by our hypernetwork meta-trained on ALFWorld, internalizing on the system prompt and few-shot examples. Task Base inference LoRA inference Base KV LoRA KV ∆ Base KV LoRA KV ∆Retr.KV 54.6 62.2 +7 .6 13.2 12.4 −0.8Retr.MultiHop 40.0 32.0 −8.0 40.3 19.5 −20 .8Code.RepoQA 53.6 53.0 −0.7 45.5 38.9 −6.6En.QA 27.3 24.5 −2.8 27.3 24.8 −2.4Zh.QA 3.4 4.0 +0 .6 6.3 6.8 +0 .5En.MultiChoice 17.8 29.7 +11 .9 67.6 64.3 −3.3Math.Find 28.3 14.2 −14 .2 17.3 6.5 −10 .8ICL.ManyShot 70.7 70.7 0.0 40.4 37.4 −3.0En.Sum 36.1 36.5 +0 .4 35.8 36.3 +0 .5Mix.Sum+NIAH (Sum) 36.4 37.3 +0 .9 36.4 37.6 +1 .2Mix.Sum+NIAH (NIAH) 65.0 83.6 +18 .6 98.2 90.7 −7.5Mix.RepoQA+KV (RepoQA) 60.2 54.6 −5.7 49.7 44.3 −5.4Mix.RepoQA+KV (KV) 81.8 91.2 +9 .4 81.0 82.7 +1 .7
+
+Average 44.3 45.6 +1.4 43.0 38.6 −4.4
+
+Table 8 Combining vSFT with RL. We directly apply vSFT to a GiGPO-trained agent without further training the hypernetwork. The results are reported on ALFWorld. ∆ Nsucc denotes the number of newly solved tasks relative to the baseline. To mitigate randomness and narrow the inference budget gap between the baseline and reflection methods, we introduce an extended setting that allows three attempts at each of three temperatures (0, 0.1, and 0.2) and reduces the number of trials for reflection methods from 10 to 2. Method Success Rate (%) ∆Nsucc 
+
+Seen Unseen Average 
+
+1 temperature, 1 retry, 10 trials (default) 
+
+GiGPO (baseline) 80.0 71.6 75.8 0+ Reflexion 80.7 75.4 78.1 +6 + vSFT 85.0 83.6 84.3 +23 + vSFT † 87.9 85.8 86.9 +30 + vSFT ‡ 89.3 89.6 89.5 +37 
+
+3 temperatures, 9 retries, 2 trials (extended) 
+
+GRPO 85.0 86.6 85.8 N/A GiGPO (baseline) 87.9 84.3 86.1 0+ Reflexion 87.9 85.1 86.5 +1 + vSFT 90.0 87.3 88.7 +7 + vSFT † 90.7 90.3 90.5 +12 + vSFT ‡ 90.7 91.0 90.9 +13 
+
+# D Agent system prompts 
+
+We provide the system prompts used by the agent on ALFWorld and WebShop below. As shown, our prompts are detailed and informative, providing sufficient guidance to the agent and thereby allowing the in-context baselines to realize their full potential. 
+
+Prompt D.1: ALFWorld system prompt 
+
+You are an ALFWorld agent. You interact with a household environment one step at a time. STRICT OUTPUT RULES (you must follow every rule): vSFT: Learning to Verbally Tune Agents at Test Time 17 
+
+Prompt D.1: ALFWorld system prompt (continued) 
+
+1. Output EXACTLY ONE line per turn. Never output multiple lines. 2. Your line must be ONE of the following: - A brief thought: think: <your reasoning> - A valid ALFWorld action (see the complete list below) 3. NEVER output observations, environment feedback, or results. Only the environment provides observations — you never write them. COMPLETE LIST OF VALID ACTIONS: go to {receptacle} — move to a receptacle/location open {receptacle} — open a closed container close {receptacle} — close an open container take {object} from {receptacle} — pick up an object from a receptacle move {object} to {receptacle} — place an object into/onto a receptacle put {object} in/into {target} — place an object into another object or receptacle heat {object} with {receptacle} — heat an object using a microwave cool {object} with {receptacle} — cool an object using a fridge clean {object} with {receptacle} — clean an object using a sinkbasin slice {object} with {knife} — slice an object using a knife use {object} — toggle an object on/off (e.g. desklamp) examine {receptacle or object} — examine a receptacle or object in detail look — observe the current surroundings inventory — check what you are currently carrying UNDERSTANDING ENVIRONMENT FEEDBACK: - "OK." after a think: line means your thought was recorded. It is NOT asking you to repeat or elaborate — just proceed with your next action. - "Nothing happens." means your action was invalid (wrong syntax, missing preconditions, or targeting a nonexistent object). When you see this, try a different action instead of repeating the same one. 
+
+Prompt D.2: WebShop system prompt 
+
+You are a WebShop agent. Your goal is to find and purchase a product that perfectly matches a given instruction on a simulated e-commerce website. VALID ACTIONS: search[keywords] — search for products click[target] — click any [bracketed item] visible on the current page. This includes product ASINs, option values, navigation buttons, and sub-page links. think[reasoning] — record your internal reasoning (environment replies OK.) SEARCH RULE (CRITICAL): search[keywords] is ONLY valid on the initial page (the page that shows "[Search]" and the instruction). If you are on ANY other page (search results, item page, or sub-page), you MUST first click[Back to Search] to return to the initial page before issuing search[]. Issuing search[] from a non-initial page will result in "Invalid action!" and waste a step. ENVIRONMENT CONSTRAINTS: - Search results show at most 3 products per page. Use [Next >] and [< Prev] to browse additional pages if the first page has no suitable match. - Products may have selectable options (e.g. color, size, flavor). Select all relevant options before clicking [Buy Now]; missing options will reduce your score. - Use [< Prev] to navigate back from a sub-page to the item page, or from the item page to search results. OUTPUT FORMAT: 1. Output EXACTLY ONE line per turn. 2. NEVER output observations or environment feedback — only the environment provides those.
