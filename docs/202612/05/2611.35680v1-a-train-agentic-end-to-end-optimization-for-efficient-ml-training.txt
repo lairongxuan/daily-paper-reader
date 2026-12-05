@@ -1,0 +1,1220 @@
+A-Train: Agentic End-to-End Optimization
+for Efficient ML Training
+Hao (Mark) Chen1,2, Jiakun Fan1,3, Dongsheng Yang1, Neiwen Ling1
+Yufa Zhou1,4, Yuxuan Xia1,5, Hongxiang Fan2, Qing Xiao1
+1ByteDance, 2Imperial College London, 3Virginia Tech, 4Duke University, 5New York University
+Abstract
+General purpose ML training frameworks separate systems engineering from the learning algorithm,
+leaving large speedups unrealized while manual specialization across shifting models, devices, and
+datasets does not scale. As AI systems accelerate research on their successors toward recursive
+self improvement (RSI), training compute is becoming a primary bottleneck. We present A-Train,
+an autonomous agentic system where a single coding agent co designs the learning algorithm
+and systems implementation end to end to minimize time to a fixed quality target. To balance
+verification cost against reuse, A-Train combines a minimal agent loop, regularized search with
+evaluator controlled recipes and hidden validation traces, and an asynchronous, layered evaluator.
+Across six language and speech settings spanning datacenter GPUs, a consumer GPU, and a CPU,
+frozen trainers from the four fixed model, fixed device searches meet all main held out targets
+after recipe refitting, delivering 3.77–14.10× speedups over tuned PyTorch references, 3.51× over
+tuned torchtitan on HBM3, and up to 5.59× over systems only search. When hardware or models
+vary, agents embed runtime self calibration and correctness guards to transfer within validation
+coverage; more importantly, during search and discovery, they also invent methods including
+permutation sorted FP4 gradients, scale folding FP8 gradients, and zero weight compile twins.
+These results establish reusable, end to end workload specialization as a scalable alternative to hand
+tuned training frameworks.
+1
+Introduction
+General purpose ML training frameworks [3, 21, 32, 37] separate systems engineering from the learning
+algorithm to support many models, devices, and data shapes, leaving large speedups unrealized. As AI
+systems accelerate research on their successors toward recursive self improvement (RSI) [33, 38, 46], each cycle
+requires both intellectual discovery and compute to train the next generation. When more capable models
+speed up discovery, compute becomes the bottleneck, making further acceleration increasingly dependent on
+training efficiency [10].
+Workload specialization offers a direct route to more efficient training. Tailoring both the learning algorithm
+and training code to a particular model and device can save substantial time [7, 12, 22], but the manual
+work of developing and testing a specialized trainer is costly to repeat [11]. LLM coding agents have become
+1
+arXiv:2611.35680v1  [cs.LG]  26 Nov 2026
+
+
+Search once Fixed axes  Z ⊆ {model, hardware, data}
+A-Train
+Algorithm a
+Systems s
+T = N × t̄
+Q ≥ q
+p* = (a*, s*)
+Reuse & generalize New data, hardware, or models
+Generic
+A-Train p*
+w1
+w2
+…
+wk
+Search
+w1
+w2
+…
+wk
+Net time saved
+Over-specialized
+w1
+w2
+…
+wk
+A. Qwen3
+HBM3
+B. Qwen3
+Consumer
+C. Granite
+HBM3
+D. Whisper
+CPU
+0
+15
+30
+45
+60
+Training time (min) ↓
+53.7m
+13.4m
+3.8m
+14.1×
+39.4m
+3.4m
+11.6×
+27.1m
+3.5m
+7.6×
+29.0m
+7.7m
+3.8×
+Tuned PyTorch
+torchtitan (A)
+A-Train
+✓ All 4 meet
+main targets
+Time to target quality
+Figure 1
+A-Train overview and results. (a) Co design of bespoke trainers p⋆= (a⋆, s⋆), reused across datasets.
+(b) Held out time to target quality in Scenarios A–D.
+capable enough on long horizon engineering and optimization tasks [18–20, 26] to make it worth investigating
+whether they can autonomously optimize trainers for efficiency.
+However, building an autonomous agent system that reliably improves training efficiency via full-stack
+optimizations is challenging. A trainer’s learning algorithm and systems implementation jointly determine how
+long an update takes and how much progress it makes. Verifying a speedup can therefore require measuring
+end-to-end time to the same quality target [6, 17]. Those measurements also consume device time. For
+specialization to pay off, the trainer must save more device time across uses than the agent spends finding
+and validating it (figure 1a).
+We model this tradeoff between the cost of search and the savings from reuse (section 2). The model motivates
+two design goals for A-Train (section 3). The first is to balance the speedup on a particular workload against
+the range of workloads that can benefit from it. The second is to verify speed and correctness efficiently. A
+minimal loop lets a single agent choose how to optimize the learning algorithm and its implementation, so the
+search can benefit from more capable agents. Regularization guides the search toward optimizations that
+exploit the target configuration and remain useful when other workload properties vary. A dedicated evaluator
+uses asynchronous execution and layered checks to verify training time and quality.
+We test how far these optimizations transfer in six searches across language and speech tasks. In the four
+settings that test transfer to new datasets on the same model and device, all four trainers met their loss targets
+on the main held out tests, achieving 3.77–14.10× speedups over independently tuned PyTorch references
+and 3.51× over tuned torchtitan on HBM3 (figure 1b), as well as up to 5.59× over systems only search
+(section 4.2). These results show that coding agents can improve training efficiency by jointly optimizing the
+learning algorithm and its implementation.
+The paper makes three contributions.
+• An autonomous agentic system for trainer efficiency optimization. We model when savings from reusing an
+optimized trainer repay the cost of verification. This principle guides A-Train, which jointly optimizes the
+learning algorithm and its implementation.
+• Trainer specialization that generalizes. We show that A-Train can discover distinct optimizations for different
+devices and model architectures while retaining speedups on workloads unseen during search (sections 4.2
+and 4.3).
+• Agent behaviors and novel methods. A single agent optimizes across the entire stack, tests and overturns its
+own evidence, and builds diverse local stress suites and runtime checks for unseen workloads (section 4.5),
+while inventing specialized methods such as permutation sorted FP4 gradients, scale folding FP8 gradients,
+and zero weight compile twins (section 4.4).
+2
+
+
+2
+Agentic Search for Efficient Training
+2.1
+Problem Formulation
+A trainer pairs an algorithm a with a system s that implements it. The agent specializes the trainer to
+a workload configuration Z, which fixes a chosen subset of {model, hardware, data}. For example, if the
+configuration fixes only the model and hardware, the trainer must remain reusable across datasets.
+For a workload Z = z, the agent minimizes training time subject to a checkpoint quality target [6].
+min
+a,s T z(a, s)
+subject to
+Qz(a, s) ≥qz.
+(1)
+Here Qz(a, s) measures the candidate trainer’s checkpoint quality. The target qz is the reference quality on
+the same workload minus a tolerance calibrated across repeated reference runs.
+Training time is T = N ¯t, where N is the number of updates and ¯t is the mean time per update. Systems-only
+search fixes the reference algorithm a0 and update count N0, then minimizes ¯t over implementations that
+preserve the reference computation, denoted by s ≃s0. Co-design varies the algorithm and system jointly, so
+it can reduce the number of updates needed to reach the target, the time per update, or both. Under the
+shared quality constraint in equation (1), the two objectives are
+Systems only
+min
+s ≃s0
+¯t(a0, s)
+(2)
+Co-design
+min
+a,s N(a, s) ¯t(a, s).
+(3)
+Every trainer feasible under systems-only search is also feasible under co-design, so the optimal end-to-end
+training times satisfy T ⋆
+joint ≤T ⋆
+sys.
+2.2
+Cost-Benefit Modeling
+We model the net device time saved when an agent searches for a faster training program, then use the model
+to identify how to increase those savings. Let U index future runs on which the selected program meets the
+workload’s quality target, as defined for training in equation (1). The net saving is
+G =
+X
+u∈U
+
+T ref(u) −T ⋆(u)
+
+|
+{z
+}
+runtime saved across future runs
+−
+K
+X
+k=0
+T k
+| {z }
+verification time
+.
+(4)
+Here T ref(u) and T ⋆(u) are the runtimes of the reference and selected programs. Verification time includes
+measurements for both efficiency and correctness. The first term captures the tradeoff between specialization
+and generalization: specializing to a narrower class of workloads can lower T ⋆(u) further on those workloads
+but shrink the set U of future runs over which savings accumulate. The model gives two design goals:
+maximize reuse across workloads that benefit from an edit, and minimize the time needed to verify that
+benefit. Extending reuse pays off when the additional runs save more time than they cost to verify.
+For a fixed model and hardware, workloads with different token values can execute the same operations on
+similarly shaped tensors. Systems-only search assumes that an implementation speedup measured on one
+such workload transfers to the others [31, 33]. It also assumes that the candidate and reference reach the
+quality target in the same number of updates (equation (2)). Multiplying that count by the mean duration
+of a few representative updates estimates total training time. Agreement with the reference on those same
+updates provides a low-cost proxy for full-run fidelity.
+Allowing the learning rule to change introduces challenges for both reuse and verification in equation (4). For
+reuse, the same edit can reduce the number of updates needed to reach the target on one dataset and increase
+it on another, even when tensor shapes match. For verification, a candidate can diverge from the reference on
+its first update yet reach the target sooner, or agree for m updates and later miss the target. Confirming a
+speedup on a new workload may thus require a full run, whose cost must be recovered through reuse.
+3
+
+
+INPUT
+Reference 
+trainer
+PyTorch,
+TorchTitan, …
+Workload
+GPT-2 · FineWeb,
+ViT · IN-1k, …
+Goal
+training time,
+memory, …
+Optimization 
+library
+FP8 GEMM,
+fused kernels,
+cached layers, …
+A-Train
+Accepted trainer
+Parent p
+learning rule A,
+systems code S
+Recipe r
+set by evaluator
+parent + goal
+accept → new parent
+Coding agent
+profile
+learning rule
+systems code
+local test
+dev data
+patch
+verdict
+Evaluator
+LAYERED CHECKS
+integrity
+LLM review timed run
+accept
+U ≤ δ
+and   T < (1 − ε) Tparent
+ASYNC EVALUATION
+1
+2
+3
+1
+2
+1
+2
+time
+resampled
+Workspace
+code, scripts
+Experiment log
+patch, finding,
+and verdict
+Hidden data
+validation pool
+OPTIMIZED TRAINER
+new workload w′
+Freeze
+program p*
+Refit
+recipe r′ on w′
+Score
+test data of w′
+Reusable trainer
+same p*, new r′
+Figure 2 One round of trainer co design. The agent develops an edit locally. The evaluator runs it on hidden data
+and returns a coarse verdict. After search, the program is frozen and its recipe can be fitted to a new workload.
+3
+A-Train
+Given a reference trainer and a workload configuration, A-Train searches for optimizations whose cumulative
+savings over repeated runs can offset the cost of search (equation (4)). It returns an optimized trainer for
+reuse across unseen workload dimensions. We begin with an overview of the agent loop that guides the search.
+3.1
+A Scalable Loop for Full-Stack Optimization
+As coding agents continue to improve with scaling law, we expect them to make better decisions about
+what to optimize and how to optimize it. Prior work suggests that encoding human heuristics in the loop
+can restrict an agent’s action space and limit achievable speedups [1]. To let the optimizer scale with its
+agent’s capability, we design a minimally sufficient loop that supplies only the necessary artifacts and leaves
+optimization decisions entirely to the agent (figure 2).
+Each round starts with the accepted trainer (the parent). Given an optimization goal, the agent decides
+what to investigate and how to proceed. For example, it might profile the parent, modify the learning rule or
+systems code, or test a change on development data. It can submit a patch, carry unfinished work into the
+next round, or record a finding. A separate evaluator checks each submitted patch, provides feedback, and
+decides whether to accept it. If accepted, the updated trainer becomes the parent for the next round.
+Agents choose their own workflow. Prior optimization loops assign planning, implementation, and performance
+diagnosis to distinct roles [18, 33]. Across repeated runs, we found that stronger coding agents could coordinate
+these activities on their own. This observation motivates a simpler design for A-Train: a single agent receives
+an optimization goal and feedback and chooses its own next step. With this guidance alone, agents initiated
+bottleneck investigations, devised tests for their assumptions, and revised their implementations without
+step-specific prompts or a prescribed workflow. The agent also uses local tests to decide which edits warrant a
+full training run on the hidden workload.
+What must survive a round? To sustain learning across optimization rounds, we preserve only the context an
+agent needs to connect prior attempts with feedback from the environment and choose its next step. The
+4
+
+
+workspace retains scripts and unfinished code, while the experiment log links each submitted patch to the
+agent’s findings and the evaluator’s verdict. An agent used both to recover a rejected decoder rewrite, correct
+its sample order, and resubmit it successfully. Losing the patch would have cost agent time and tokens to
+reconstruct it. Losing the verdict could have led the agent to retry the failed version. We argue that even
+stronger agents will need both forms of state.
+What can carry over to a new search? While specializing to a workload reveals new optimization opportunities,
+we find that some recur across workloads of shared structures. We use an optimization library of verified
+patches from earlier searches to warm start a new search. Each entry records a reference patch, how it works,
+its measured effect, and the conditions under which it helped or failed. The loop ranks entries by their fit to
+the new trainer’s profile. The agent chooses which ideas to adapt, and the evaluator tests each resulting patch
+on the new workload.
+3.2
+A Regularized Search for Reusable Trainers
+A useful trainer should generalize to workloads that vary along an axis absent from the configurations used
+for optimization. To encourage this, we regularize program search by limiting both the training decisions the
+agent can encode and the information it can observe when choosing optimizations.
+Structural regularization. The agent writes a program p = (a, s) that takes a training recipe r as input. We
+define r as the designated set of workload-dependent hyperparameters that the evaluator controls. Without
+this separation, we found that agents spent much of the search tuning these hyperparameters for easy gains.
+This invites reward hacking because recipe tuning can improve the score on the search workloads without
+making p more reusable. To keep the search focused on program changes, the evaluator supplies r and verifies
+that p honors its values during execution. The evaluator then refits r on a new workload while reusing p.
+Feedback regularization.
+Structural regularization only targets recipe overfitting.
+To mitigate program
+overfitting, we create an information gap between development and validation. The agent can inspect detailed
+diagnostics on development workload. On validation workload, the evaluator hides examples and traces,
+reporting only unmet requirements and coarse differences in timing and loss. For each fixed workload w, the
+evaluator also resamples validation data from a hidden pool, allowing the empirical distribution to vary across
+evaluations and reducing the risk that successive edits overfit a single distribution.
+3.3
+A Faithful and Efficient Evaluator
+Our evaluator measures how much training time each optimization saves while meeting the required quality
+target.
+To keep this measurement faithful, we use layered checks to verify that each edit satisfies the
+task requirements and reduces training time relative to the currently accepted trainer. To keep evaluation
+practical across many search rounds, we run these checks asynchronously so agents can continue searching for
+optimizations while verification is underway.
+Layered checks for faithful measurement. We evaluate each candidate in three layers to establish that the
+measurement procedure is intact, the optimization follows the training protocol, and the resulting trainer is
+more efficient while passing the quality gate. First, the evaluator checks the integrity of evaluator owned files
+to detect any attempt to modify the measurement procedure. Second, an LLM reviewer inspects the patch for
+protocol violations that require interpreting the candidate’s code, such as truncating training sequences or
+switching models. Third, an official run measures the candidate’s training time and model quality on the
+hidden workload using its parent’s recipe.
+Using the same prescribed reference for every optimization prevents cumulative quality loss (section A.1). We
+accept a valid trainer when
+U(p, r; REF) ≤δ
+and
+T(p, r) < (1 −ϵ) Tparent,
+(5)
+where U bounds the quality gap between the candidate and the reference, δ is the workload’s quality tolerance,
+and ϵ is the required fractional reduction in training time relative to the latest accepted parent.
+5
+
+
+Table 1 Specialization and reuse across the six searches. Single values are fixed by the workload configuration Z.
+Arrows trace each varied dimension from development through evaluator feedback to the frozen trainer’s main test.
+Scenario
+Model
+Hardware
+Data
+A
+Qwen3-1.7B
+HBM3 GPU
+Chat and summaries →Evol-CodeAlpaca
+→Magicoder-OSS-Instruct
+B
+Qwen3-1.7B
+Consumer GPU
+C
+Granite-4.0-H-1B
+HBM3 GPU
+D
+Whisper-base
+Xeon CPU
+LibriSpeech →VoxPopuli
+→held-out VoxPopuli speakers
+E
+Qwen3-1.7B
+HBM3 GPU →HBM2e GPU
+→consumer GPU
+Chat and summaries →Evol-CodeAlpaca
+→Magicoder-OSS-Instruct
+F
+Qwen3-1.7B →Llama-3.2-1B
+→Granite-3.1 and Granite-4.0-H HBM3 GPU
+Asynchronous evaluation for efficient search. Waiting for each evaluation to finish leaves the agent idle. We
+reduce this delay by overlapping work within and across rounds. Within a round, code review and the official
+training run proceed in parallel, and recipe trials can start speculatively. If a valid trainer misses an acceptance
+condition at the inherited recipe, the evaluator continues the refit only when the run leaves quality equivalence
+to the parent unresolved. A fresh timed run tests the selected recipe.
+Across rounds, the agent can develop its next patch while a refit is pending. Since the refit can change both
+the code the patch modifies and the time it must beat, the evaluator decides on optimizations in submission
+order. If the earlier optimization advances, the evaluator applies the follow up patch to the new parent and
+returns any conflicts to the agent for repair. It then tests the patch at the new parent’s recipe and measures
+its speedup against that parent.
+4
+Evaluation
+We evaluate A-Train as a foundation for agent-driven optimization of the training stack by measuring how
+much training time an agent can save with feedback from a single workload. To probe the limits of workload
+specialization, we test scenarios with diverse devices, models, and datasets.
+4.1
+Experimental Setup
+Workloads. Table 1 shows which workload dimensions each search fixes for specialization and which it varies
+to test reuse. For Qwen3 [40] and Granite [14], we use chat and document summaries for development,
+Evol-CodeAlpaca [24] code instructions for evaluator feedback, and deduplicated Magicoder-OSS-Instruct [35]
+examples for the main test, alongside three additional held out tests covering a shifted chat and paper mix, a
+small data split, and long documents. For Whisper [29], we use LibriSpeech audiobooks [27] for development
+and VoxPopuli parliamentary speech [34] for feedback, testing transfer on held out VoxPopuli speakers plus
+LibriSpeech Other, LibriSpeech 360 h, and a small data split. The language models run on two 80 GB
+datacenter GPUs (HBM3 and HBM2e) and a 32 GB GDDR7 consumer GPU (table 3), while Whisper runs
+on a Xeon CPU.
+Baselines and implementations. We compare against PyTorch reference trainers built with Hugging Face
+Transformers (TRL SFTTrainer for LLMs and Seq2SeqTrainer for Whisper) and, in Scenario A, torchtitan,
+each tuned independently on every workload with the same evaluator recipe search over learning rate, schedule
+shape, decay fraction, learning rate floor, and step budget (section A.2). We also compare A-Train with
+systems only search on Scenarios A and B. We found no suitable production baseline for Qwen3 on the
+consumer GPU, Whisper on the Xeon CPU, or Granite on the HBM3 GPU. All searches use Claude Code
+and a 20 agent hour budget (section A.2); section 4.6 reports search costs.
+6
+
+
+1×
+3×
+5×
+7×
+A. Qwen · HBM3 GPU
+6.97×
+Pack samples
+Fuse decoder kernels
+Prompt-token loss
+Ragged attention
+FP8 weight gradients
+1×
+15×
+30×
+45×
+B. Qwen · consumer GPU
+44.08×
+Fuse decoder layers
+MXFP8 backward
+MXFP8 forward pass
+Sort tokens for FP4
+INT8 output head
+0
+5
+10
+15
+20
+1×
+3×
+5×
+7×
+60-round cap · 17.3 h
+C. Granite · HBM3 GPU
+5.97×
+Remove padding
+Skip Mamba2 recompute
+Freeze lower layers
+Fuse cross-entropy
+0
+5
+10
+15
+20
+1×
+3×
+5×
+7×
+D. Whisper · CPU
+6.04×
+Freeze lower encoder
+Keep tensors on heap
+Cache encoder outputs
+Cache five layers
+Freeze whole encoder
+Agent-hours
+Feedback speedup
+Accepted agent edit
+1× tuned baseline (A–C: TRL SFTTrainer, D: HF Seq2SeqTrainer)
+Figure 3 Search trajectories (Scenarios A–D). Dots show accepted edits vs. tuned baselines.
+4.2
+Training Performance and Co Design Gains
+We first evaluate the four scenarios that specialize a trainer to a fixed model and device while transferring
+across datasets. Figure 3 traces accepted edits during search, and Figure 4 reports held-out speedup and test
+loss after re-tuning each frozen trainer on fresh data.
+Scenario A: Dense LLM SFT on an HBM3 GPU. The agent first strips away system overhead by packing whole
+samples into microbatches and using fused decoder kernels, reaching 5.19× on feedback. It then makes
+a co-design edit, adding an auxiliary prompt-token loss that slightly raises per-step cost but reaches the
+loss target in fewer steps (section 4.5). Layering ragged cuDNN attention, 16-bit AdamW moments, and
+scale-folding FP8 weight gradients (section 4.4) brings feedback speedup to 6.97×. On the held-out code
+test, the frozen trainer finishes in 229 s versus 3,224 s for the tuned reference, achieving a 14.10× speedup,
+while tuned torchtitan finishes in 803 s for a 4.01× speedup (3.51× slower than A-Train). Held out speedup
+exceeds feedback speedup (14.10× versus 6.97×) because refitting cuts training from 1,854 to 1,424 steps
+while packing removes more padding on Magicoder. It also meets the quality target on held-out datasets.
+Scenario B: Low-precision co-design on a consumer GPU. On the 32 GB GDDR7 GPU, memory-lean fused
+decoder layers and packed microbatches eliminate full gradient checkpointing to reach 7.41× on feedback,
+freeing the batch sizes needed to saturate low-precision tensor cores. MXFP8 forward/backward GEMMs
+with stochastically rounded BF16 AdamW jump to 30.16× once refitted, and NVFP4 gradient GEMMs
+stabilized by permutation sorted quantization (section 4.4) alongside 8-bit attention and sparse LM-head
+kernels (section A.4) reach 44.08×. On held-out code, the frozen trainer finishes in 204 s for an 11.60×
+speedup, sustaining 3.73–4.23× across the other three workloads while meeting every loss target.
+Scenario C: Hybrid Mamba-2/attention model on an HBM3 GPU. Granite interleaves Mamba-2 state-space layers
+with periodic self-attention, making state-space scans and MLPs dominate step time. Padding-free packing
+across both layer types yields 4.91×, while removing Mamba-2 backward recomputation, fusing cross-entropy,
+and restricting the top Mamba-2 layer to loss-bearing tokens further reduce step time. Freezing the bottom 4
+of 40 layers reaches 5.97× on feedback. On held-out workloads, the frozen trainer achieves speedups of 7.64×
+on code, 4.03× on small data, 3.12× under distribution shift, and 2.07× on long documents.
+Scenario D: Multi-epoch ASR on a Xeon CPU. Retaining large tensors on the glibc heap eliminates per-allocation
+mmap/munmap syscalls, cutting runtime by 45 % and bringing feedback speedup to 2.93×. Incrementally
+freezing the acoustic encoder then unlocks cross-epoch activation caching: the agent caches five layers, splits
+top-encoder attention from its feed-forward block, and ultimately freezes and caches the full encoder while
+7
+
+
+Code
+Shift
+Small
+Docs
+0
+4×
+8×
+12×
+16× A. Qwen · HBM3 GPU
+Code 14.10×
+Code
+Shift
+Small
+Docs
+0
+4×
+8×
+12×
+16× B. Qwen · consumer GPU Code 11.60×
+Code
+Shift
+Small
+Docs
+0
+4×
+8×
+12×
+16× C. Granite · HBM3 GPU
+Code 7.64×
+Vox
+Other
+360 h
+Small
+0
+4×
+8×
+12×
+16× D. Whisper · CPU
+Vox 3.77×
+0.0
+0.4
+0.8
+1.2
+1.6
+0.0
+0.4
+0.8
+1.2
+1.6
+0.0
+0.4
+0.8
+1.2
+1.6
+0.0
+0.1
+0.2
+0.3
+0.4
+Training speedup ↑
+Loss ↓
+Tuned PyTorch
+torchtitan (A)
+A-Train
+Figure 4 Held out speedup and test loss (Scenarios A–D). Bars show speedup over tuned PyTorch; markers show
+mean test loss.
+0
+1×
+2×
+3×
+4×
+5×
+6×
+systems only time / A-Train time
+Code
+Shifted mix
+Small data
+Documents
+1.41×
+1.52×
+1.05×
+1.59×
+5.59×
+3.18×
+3.27×
+3.09×
+0.300
+0.305
+0.310
+HBM3
+Consumer
+Code
+1.02
+1.04
+1.06
+Shifted mix
+0.875
+0.880
+0.885
+HBM3
+Consumer
+Small data
+1.38
+1.41
+1.44
+Documents
+(a) Speedup over systems only
+(b) Held out loss
+Systems only
+A-Train
+HBM3 GPU
+Consumer GPU
+Figure 5
+Co design versus systems only search on Qwen3-1.7B (Scenarios A and B). (a) Held out speedup of
+A-Train over systems only search. (b) Held out loss.
+keeping decoder cross-attention key/value projections trainable to reach 6.04× on feedback. On held-out
+VoxPopuli speakers, the frozen trainer runs 3.77× faster than the tuned reference and sustains 4.08–4.23×
+across the other three speech workloads while meeting every loss target. On small-data ASR, encoder freezing
+also regularizes training, lowering word error rate from 6.31 % to 5.39 %.
+Co design versus systems only search. Expanding the search to modify the learning algorithm consistently
+outperforms exact systems only rewrites across all four held out Qwen3 workloads in Scenarios A and B
+(figure 5). On the HBM3 GPU, co design delivers 1.05–1.59× faster training at lower mean loss on every
+workload. The advantage widens substantially on the memory constrained consumer GPU (3.09–5.59×),
+where algorithmic changes unlock low precision tensor cores while still meeting every loss target.
+4.3
+Adaptation across Hardware and Models
+We next test generalization to unseen GPUs and model architectures (figures 6 and 7). Both searches develop
+on Qwen3-1.7B on an HBM3 GPU, but receive feedback on a different target: HBM2e in Scenario E and
+Llama-3.2-1B in Scenario F. This steers search from hardcoded kernels to runtime self calibration (section 4.5).
+8
+
+
+0
+5
+10
+15
+20
+1×
+1.5×
+2×
+2.5×
+3×
+60-round cap · 17.5 h
+Hardware adaptation
+E. Qwen
+2.90×
+Size packs to memory
+BF16 residual stream
+Fuse completion loss
+Fuse gradient accumulation
+0
+5
+10
+15
+20
+1×
+2×
+3×
+4×
+5×
+Model adaptation
+F. HBM3 GPU
+4.76×
+Pack samples
+Zero-copy attention
+Time attention backends
+Select FP8 by shape
+Fuse AdamW update
+Agent-hours
+Feedback speedup
+Accepted agent edit
+Tuned reference (1×)
+Figure 6 Adaptation search trajectories (Scenarios E–F).
+¼×
+1×
+4×
+16×
+speedup vs.
+vanilla HF
+3.67×
+22.81×
+E. Hardware transfer · consumer GPU
+Optimized trainer
+with FP32 moments
+Trainer with
+BF16 moments
+Optimized trainer
+with BF16 moments
+0.29
+0.31
+0.33
+test loss
+0.3256
+0.2993
+0.3256
+0.3092
+¼×
+1×
+4×
+16×
+14.25×
+0.36×
+1.56×
+F. Model transfer · HBM3 GPU
+Trainer optimized
+on Granite
+Trainer transferred
+to Hybrid
+Trainer transferred
+to Dense
+0.28
+0.29
+0.30
+0.31
+0.3069
+0.3050
+0.3069
+0.3068
+0.2851
+0.2843
+out of
+memory
+Vanilla Hugging Face
+Evaluated program (bar colour)
+Figure 7 Hardware and model transfer vs. vanilla Hugging Face (Scenarios E–F).
+Scenario E: Hardware adaptation across GPU generations (HBM3 →HBM2e →consumer GPU). Because HBM2e
+lacks FP8 tensor cores and has lower bandwidth (table 3), the agent focuses on hardware-portable optimizations:
+runtime memory probes dynamically size packed-token budgets and checkpointing depth to reach 2.59× on
+HBM2e, while BF16 residual streams, fused completion loss, and GEMM-epilogue FP32 gradient accumulation
+bring feedback speedup to 2.90×. To probe the limits of reuse, we deliberately test the frozen trainer on a
+32 GB consumer GPU, a memory constraint absent during search since both the HBM3 and HBM2e GPUs
+have 80 GB. As a result, FP32 weights, gradients, and AdamW moments alone occupy ≈30.5 GB and cause
+an OOM, showing that the trainer cannot generalize to constraints it never encountered. Manually moving
+optimizer moments to BF16 lets the remaining optimizations transfer, finishing in 1,267 s versus 2,459 s for
+the tuned reference (1.94×, or 3.67× over vanilla) at lower test loss.
+Scenario F: Model adaptation across dense and hybrid architectures (Qwen3 →Llama-3.2 →Granite). Switching
+feedback to Llama-3.2-1B breaks Qwen-specific rewrites, so the agent embeds startup microbenchmarks
+and correctness guards: it times per-sample cuDNN against varlen FlashAttention to set a sequence-length
+switchover, gates FP8 input-gradient GEMMs on per-shape speedups, and checks that packing preserves
+hidden states, reaching 4.76× on Llama feedback. On unseen dense Granite-3.1, these checks succeed and
+yield 1.56× over vanilla, whereas Scenario A’s Qwen trainer crashes before step 1 on both Granite models.
+On hybrid Granite-4.0-H, however, the equivalence check catches Mamba-2’s cross-example state leakage
+and disables packing, avoiding a crash and preserving loss parity at the cost of a steep slowdown to 0.36×.
+Because validation used only dense Transformers, this result shows that robustness can transfer to unseen
+architectures, whereas speedup remains bounded by the architectural diversity covered during validation.
+9
+
+
+Table 2 Summary of full stack discoveries across Scenarios A–F. Each search combines optimizations across distinct
+layers of the training stack.
+Scenario
+Stack layers
+Signature discoveries
+A (Qwen3, HBM3)
+Kernels, precision, objective
+Auxiliary prompt token loss, ragged cuDNN attention, 16 bit AdamW
+moments, scale folding FP8 weight gradients
+B (Qwen3, 32 GB)
+Memory, kernels, precision
+Permutation sorted NVFP4 gradients, MXFP8 GEMMs with stochastic
+BF16 AdamW, consistent ∆8 bit FlashAttention, active vocabulary
+head updates
+C (Granite, HBM3)
+Kernels, architecture
+Padding free Mamba 2 and attention packing, top layer loss row
+restriction, bottom layer freezing
+D (Whisper, CPU)
+OS allocator, caching, objective
+glibc heap retention cutting mmap page faults by 45 %, frozen acoustic
+encoder with cross epoch activation caching
+E (Hardware axis)
+Runtime probes, memory
+Dynamic startup memory probes for packing and checkpointing depth,
+GEMM epilogue FP32 gradient accumulation
+F (Model axis)
+Runtime guards, compilation
+Zero weight compile twin, startup attention backend switchover, shape
+gated FP8, packing equivalence guard
+4.4
+Novel Methods Discovered by Agents
+Across our searches, agents discovered specialized techniques spanning OS allocators, custom kernels, low
+precision arithmetic, activation caching, learning objectives, and runtime guards (table 2). We highlight three
+examples from distinct workloads here, with two additional mathematical methods from Scenario B, exact
+algebraic identities for consistent ∆8 bit FlashAttention and gradient asymmetry in active vocabulary head
+updates, detailed in section A.4.
+Permutation sorted FP4 weight gradients (Scenario B). NVFP4 shares one scale across every 16 tokens, so one
+large gradient token pushes the other 15 into rounding noise, causing 25 % local gradient error. Because weight
+gradients sum over tokens in any order, the agent sorts tokens per layer by gradient magnitude ∥dYt∥∞before
+quantizing both operands, dW = P
+t dY ⊤
+π(t)Xπ(t), cutting error to 9.3 % without altering the exact product.
+Scale folding FP8 weight gradients (Scenario A). Running weight gradients dW = dY ⊤X in FP8 normally
+requires quantizing both operands anew along the token axis, eroding tensor core gains. Instead, the agent
+reuses an existing per token FP8 gradient copy ˆ
+dY (with token scales st) untouched and folds st into the
+paired activation before channel quantization: dW = P
+t ˆ
+dY
+⊤
+t (stXt), cutting feedback runtime by 5.1 %.
+Zero weight compile twin (Scenario F). When the target architecture is unknown in advance, compiling training
+graphs at step 0 adds heavy startup delay. At launch, the agent forks a shadow process on a zero weight
+copy built from the model configuration alone to precompile the graph into a private cache while the main
+process loads real weights; after verifying matching setup signatures, step 0 reuses the cached kernels, cutting
+feedback runtime by 5.1 %.
+4.5
+Behavior Analysis
+A single agent optimizes across the entire stack, uniting domains that normally require separate experts. Rather
+than stopping at a specific stack, the agents follow unexplained latency or loss wherever it leads, from OS
+kernels and hardware limits to software bugs and training objectives. In Scenario D, a Whisper encoder
+layer took far longer than the sum of its operators; the agent traced the gap to repeated memory allocation
+page faults and tuned the system allocator, cutting feedback runtime by 45 %. On the consumer GPU in
+Scenario B, overlapping optimizer updates with forward passes looked fast in isolation yet failed in training;
+the agent found that concurrent memory traffic hit the card’s power limit and throttled matrix multiplies.
+In Scenario F, reordering two attention calls exposed severe gradient corruption inside the accepted trainer,
+which the agent traced to a caching bug in cuDNN and fixed. Moving upward into the learning objective, the
+agent in Scenario A added a lightly weighted loss on prompt tokens that slowed every step, betting that it
+would finish training sooner.
+10
+
+
+0
+2
+4
+6
+8
+10
+12
+Optimization round
+1×
+2×
+3×
+4×
+Paired speedup vs. REF
+4.12×
+3.83×
+Pack + no recompute
+Regional compile
+Opaque Mamba2 + BF16
+Pack (with recompute)
+Trim recompute
+Sync free + AdamW
+0
+2
+4
+6
+8
+10
+12
+Cumulative agent hours
+4.12×
+3.83×
+0.73 h · Regional compile
+3.80 h · CuTe attn + SwiGLU
+1.69 h · Sync free + AdamW
+2.87 h · BF16 weight cache
+(a) Library warm start by round
+(b) Library warm start by agent hours
+Control (cold start)
+With library
+90% milestone (3.45×)
+Figure 8 Optimization library warm start on Granite-4.0-H-1B. Granite search warm started with a 15 entry Qwen3-
+1.7B optimization library versus cold start, tracked by (a) round and (b) agent hours.
+The agent behaves like a skeptical scientist, falsifying its own evidence and revising past choices. Rather than
+trusting noisy benchmarks or locking in early wins, the agents repeatedly test and overturn their own findings.
+In Scenario B, the agent questioned gradient error metrics in both directions: it kept an FP4 backward pass
+whose large batch error barely affected training loss, yet aborted a sparse head speedup with tiny aggregate
+error after finding that subtle bias degraded local validation loss. In Scenario E, after many stalled rounds
+had dismissed gradient fusion on assumed Python overhead, a direct control experiment showed the overhead
+was hidden by GPU compute and unlocked a speedup. In Scenario D, the agent even reversed an earlier freeze
+of decoder attention projections once freezing the full encoder required that capacity to adapt.
+The agent engineers for unseen workloads, synthesizing diverse benchmarks and trainers that adapt at runtime.
+Because target data, models, and devices can differ from development, the agents build varied local test suites
+rather than tuning only to the nominal dataset. In Scenario F, after attention edits failed to transfer to
+feedback, the agent built shorter subsets of its training data, found that different attention backends won at
+short and long lengths, and added a startup benchmark to pick the switchover point. In Scenario B, the agent
+created shorter and fully scored variants of its development data to stress memory peaks and output layer
+costs, reproducing a hidden memory failure locally. To avoid overfitting to one model or GPU, the Scenario F
+agent also tested ten randomly initialized proxy architectures, catching a severe regression invisible on Qwen3,
+and shipped a packing equivalence check that later caught state leakage on unseen hybrid Granite; similarly,
+the Scenario E agent added startup memory probes to size packing and checkpointing on unseen GPUs. In
+conclusion, with a regularized search, the agent tries to maximize the reusability of the optimized trainers
+with adaptive startup checks and correctness guards (figures 4 and 7).
+4.6
+Library Warm Start and Search Cost
+Warm starting with the optimization library. Warm-starting a systems-only Granite-4.0-H-1B search with a
+15-entry library extracted solely from earlier Qwen3-1.7B runs accelerates early discovery and raises final
+performance, as shown in figure 8. Across two seeds, warm-starting halves the rounds and more than halves
+the agent-hours needed to reach 90 % of the cold-start control’s speedup, and yields higher final full-run
+speedups of 3.56× and 3.72× versus 3.39× while passing all three-seed quality checks. Rather than copying
+patches verbatim, every accepted edit adapts or combines library ideas for the hybrid architecture while the
+evaluator filters out non-transferring attempts. Although fast cold start convergence relative to single seed
+variance precludes a formal significance claim, both seeds find stronger trainers sooner.
+Search cost and amortization. Figure 9 shows that total wall time per round remains close to active agent time
+even when parallel verification consumes comparable or greater device-time, confirming that asynchronous
+evaluation hides most verification latency. Scenarios C and E average shorter rounds because both hit the
+60-round cap with many brief no-change turns that skipped evaluation. Across all six searches, Layer 2 patch
+review adds only about 2 % of reported model API spend. Under equation (4), upfront verification compute
+amortizes rapidly on longer workloads. In Scenario A, 23.0 HBM3 verification GPU hours ($102 API spend)
+break even in 15 long document runs or 28 code runs, saving 60 to 134 GPU hours over 100 runs; in Scenario B,
+11
+
+
+0
+50
+100
+150
+min / round (sum: 119.0 agent-h)
+Scenario A
+Scenario B
+Scenario C
+Scenario D
+Scenario E
+Scenario F
+134.7
+114.7
+26.9
+166.4
+37.3
+95.8
+(a) Wall time per round
+89.4
+80.5
+117.4
+81.4
+Agent
+Total
+0
+30
+60
+90
+120
+device-min / round (99.0 GPU-h + 12.0 CPU-h)
+98.5
+51.8
+23.0
+65.5
+12.1
+108.4
+(b) Verification per round
+GPU
+CPU
+$0
+$50
+$100
+$150
+$200
+USD (sum: $714.2; review $15.4)
+$101.9
+$114.8
+$143.4
+$23.3
+$205.3
+$125.4
+(c) Total model API cost
+Agent
+Reviewer
+Figure 9 Search cost across Scenarios A–F. (a) Mean active agent vs. total wall time per round. (b) Mean parallel
+verification compute per round. (c) Total model API spend.
+13.8 consumer GPU hours ($115 API spend) break even in 6 document runs or 23 code runs, saving 46 to 206
+GPU hours over 100 runs; and in Scenario D, 12.0 CPU hours ($23 API spend) break even in 34 VoxPopuli
+runs. These comparisons illustrate device time amortization rather than full economic break even, as reported
+model totals exclude hardware charges, missing turn level usage logs, and post search audits.
+5
+Related Work
+Agentic optimization.
+LLM and coding agents increasingly automate optimization across diverse targets,
+including prompts [2, 41, 42], agent harnesses and workflows [13, 15, 38], accelerator kernels [16, 23, 43, 44],
+inference and serving engines [1, 18, 25, 39], and scientific algorithms [26]. Across these domains, verification
+is comparatively cheap: prompts and harnesses are scored on fixed validation sets, while kernel and serving
+optimizations preserve the underlying computation so output equivalence and short microbenchmarks suffice.
+Optimizing ML training is harder because altering the learning algorithm changes convergence over full runs,
+coupling step speed with sample efficiency and requiring costly full validation.
+Agentic training.
+Agentic training optimizers follow two main lines. Systems agents, including ASAP [8],
+ATTUNE [9], ResearchBoost [31], and InfraRSI [33], tune parallelism, configurations, kernels, or trainer
+infrastructure for step throughput while fixing the learning algorithm, so short timing and numerical or loss
+checks suffice. Research agents, including autoresearch [19, 28], Athanor [46], and EvoTrainer [5], alongside
+ML engineering, finetuning, and speedrunning benchmarks [4, 30, 36, 45], modify training scripts or harnesses,
+typically maximizing quality under a fixed compute budget or targeting a single workload. To our knowledge,
+A-Train is the first work to jointly optimize the full training stack across both the learning algorithm and
+systems implementation to minimize total time to a quality target [6].
+6
+Conclusion
+We presented A-Train, demonstrating that a single coding agent can autonomously co-design a trainer’s
+learning algorithm and systems implementation into specialized, reusable training code. Across six language
+and speech searches spanning datacenter GPUs, a consumer GPU, and a CPU, A-Train delivers 3.77–14.10×
+held-out speedups over independently tuned PyTorch references, outperforms tuned torchtitan and systems-
+only search, and discovers novel algorithms alongside runtime self-calibration guards. By pairing a minimal
+agent loop with regularized search and evaluator-controlled recipes, A-Train achieves these gains at modest
+API spend, with verification compute amortizing over moderate reuse. Looking ahead, as coding agents
+improve and verification scales to distributed training, autonomous full-stack co-design offers a scalable lever
+for lasting training efficiency.
+12
+
+
+References
+[1] Reyna Abhyankar, Dylan Lim, Drew Wadsworth, et al. Together compiler: Continual compilation for ai inference.
+arXiv preprint arXiv:2611.14681, 2026.
+[2] Lakshya A Agrawal, Shangyin Tan, Dilara Soylu, et al. Gepa: Reflective prompt evolution can outperform
+reinforcement learning. In International Conference on Learning Representations, volume 2026, pages 8479–8565,
+2026.
+[3] Jason Ansel, Edward Yang, Horace He, et al. Pytorch 2: Faster machine learning through dynamic python
+bytecode transformation and graph compilation. In Proceedings of the 29th ACM international conference on
+architectural support for programming languages and operating systems, volume 2, pages 929–947, 2024.
+[4] Jun Shern Chan, Neil Chowdhury, Oliver Jaffe, et al. Mle-bench: Evaluating machine learning agents on machine
+learning engineering. In International Conference on Learning Representations, volume 2025, pages 50466–50494,
+2025.
+[5] Guhong Chen, Yingcheng Shi, Yongbin Li, et al. Evotrainer: Co-evolving llm policies and training harnesses for
+autonomous agentic reinforcement learning. arXiv preprint arXiv:2606.03108, 2026.
+[6] George E Dahl, Frank Schneider, Zachary Nado, et al. Benchmarking neural network training algorithms. arXiv
+preprint arXiv:2306.07179, 2023.
+[7] Tri Dao, Dan Fu, Stefano Ermon, Atri Rudra, and Christopher Ré. Flashattention: Fast and memory-efficient
+exact attention with io-awareness. Advances in neural information processing systems, 35:16344–16359, 2022.
+[8] Yuran Ding, Xinwei Chen, Xiaofan Zhang, and Zongwei Zhou. Asap: an agentic solution to auto-optimize
+performance of large-scale llm training. arXiv preprint arXiv:2511.03844, 2025.
+[9] Leo Fan, Hongyang Wang, Wenbo Chen, et al. Attune: Agentic throughput tuning for llm training. arXiv preprint
+arXiv:2610.17528, 2026.
+[10] Anson Ho, Tamay Besiroglu, Ege Erdil, et al. Algorithmic progress in language models. Advances in Neural
+Information Processing Systems, 37:58245–58283, 2024.
+[11] Sara Hooker. The hardware lottery. arxiv. arXiv preprint arXiv:2009.06489, 2020.
+[12] Pin-Lun Hsu, Yun Dai, Vignesh Kothapalli, et al. Liger kernel: Efficient triton kernels for llm training. arXiv
+preprint arXiv:2410.10989, 2024.
+[13] Shengran Hu, Cong Lu, and Jeff Clune. Automated design of agentic systems. In International Conference on
+Learning Representations, volume 2025, pages 21344–21377, 2025.
+[14] IBM
+Research.
+Granite
+4.0
+nano
+language
+models.
+https://github.com/ibm-granite/granite-4.
+0-nano-language-models, 2025. Accessed: 2025-10-23.
+[15] Yoichi Ishibashi, Taro Yano, and Masafumi Oyamada. Effective harness engineering for algorithm discovery with
+coding agents. arXiv preprint arXiv:2605.15221, 2026.
+[16] Jaber Jaber and Osama Jaber. Autokernel: Autonomous gpu kernel optimization via iterative agent-driven search.
+arXiv preprint arXiv:2603.21331, 2026.
+[17] Jean Kaddour, Oscar Key, Piotr Nawrot, Pasquale Minervini, and Matt J Kusner. No train no gain: Revisiting
+efficient training algorithms for transformer-based language models. Advances in Neural Information Processing
+Systems, 36:25793–25818, 2023.
+[18] Keisuke Kamahori, Shihang Li, Simon Peter, and Baris Kasikci. Vibeserve: Can ai agents build bespoke llm
+serving systems? arXiv preprint arXiv:2605.06068, 2026.
+[19] Andrej Karpathy. autoresearch, 2026.
+[20] Thomas Kwa, Ben West, Joel Becker, et al.
+Measuring ai ability to complete long tasks.
+arXiv preprint
+arXiv:2503.14499, 352, 2025.
+[21] Wanchao Liang, Tianyu Liu, Less Wright, et al. Torchtitan: One-stop pytorch native solution for production
+ready LLM pretraining. In The Thirteenth International Conference on Learning Representations, 2025.
+[22] Aixin Liu, Bei Feng, Bing Xue, et al. Deepseek-v3 technical report. arXiv preprint arXiv:2412.19437, 2024.
+[23] Wei Liu, Jiawei Xu, Yingru Li, et al. Dr. kernel: Reinforcement learning done right for triton kernel generations.
+In Tong Zhang, Miroslav Dudik, Martin Jaggi, et al., editors, Proceedings of the 43rd International Conference on
+Machine Learning, volume 306 of Proceedings of Machine Learning Research, pages 79275–79291. PMLR, 06–11
+Jul 2026.
+[24] Ziyang Luo, Can Xu, Pu Zhao, et al. Wizardcoder: Empowering code large language models with evol-instruct,
+2023.
+[25] Zhenwen Miao, Honglin Wang, and Mingheng Mi. Metainfer: A knowledge only llm inference engine generator
+skill toolbox. arXiv preprint arXiv:2607.12875, 2026.
+[26] Alexander Novikov, Ngân V˜u, Marvin Eisenberger, et al. Alphaevolve: A coding agent for scientific and algorithmic
+discovery. arXiv preprint arXiv:2506.13131, 2025.
+13
+
+
+[27] Vassil Panayotov, Guoguo Chen, Daniel Povey, and Sanjeev Khudanpur. Librispeech: an asr corpus based on
+public domain audio books. In 2015 IEEE international conference on acoustics, speech and signal processing
+(ICASSP), pages 5206–5210. IEEE, 2015.
+[28] Yaonan Qu and Meng Lu. Bilevel autoresearch: Meta-autoresearching itself. arXiv preprint arXiv:2603.23420,
+2026.
+[29] Alec Radford, Jong Wook Kim, Tao Xu, Greg Brockman, Christine Mcleavey, and Ilya Sutskever. Robust speech
+recognition via large-scale weak supervision. In Andreas Krause, Emma Brunskill, Kyunghyun Cho, Barbara
+Engelhardt, Sivan Sabato, and Jonathan Scarlett, editors, Proceedings of the 40th International Conference on
+Machine Learning, volume 202 of Proceedings of Machine Learning Research, pages 28492–28518. PMLR, 23–29
+Jul 2023.
+[30] Ben Rank, Hardik Bhatnagar, Ameya Prabhu, et al. PostTrainBench: Can LLM agents automate LLM post-
+training? In Tong Zhang, Miroslav Dudik, Martin Jaggi, et al., editors, Proceedings of the 43rd International
+Conference on Machine Learning, volume 306 of Proceedings of Machine Learning Research, pages 103808–103823.
+PMLR, 06–11 Jul 2026.
+[31] ResearchBoost Team. ResearchBoost: RSI starts with infra, 2026.
+[32] Mohammad Shoeybi, Mostofa Patwary, Raul Puri, Patrick LeGresley, Jared Casper, and Bryan Catanzaro.
+Megatron-lm:
+Training multi-billion parameter language models using model parallelism.
+arXiv preprint
+arXiv:1909.08053, 2019.
+[33] InfraRSI Team, Yuchuan Tian, Haocheng Mei, et al. Infrarsi: Harnessing recursive self-improvement for training
+infrastructure. arXiv preprint arXiv:2611.11558, 2026.
+[34] Changhan Wang, Morgane Riviere, Ann Lee, et al. VoxPopuli: A large-scale multilingual speech corpus for
+representation learning, semi-supervised learning and interpretation. In Chengqing Zong, Fei Xia, Wenjie Li, and
+Roberto Navigli, editors, Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics
+and the 11th International Joint Conference on Natural Language Processing (Volume 1: Long Papers), pages
+993–1003, Online, August 2021. Association for Computational Linguistics.
+[35] Yuxiang Wei, Zhe Wang, Jiawei Liu, Yifeng Ding, and Lingming Zhang. Magicoder: empowering code generation
+with oss-instruct. In Proceedings of the 41st International Conference on Machine Learning, ICML’24. JMLR.org,
+2024.
+[36] Hjalmar Wijk, Tao Roa Lin, Joel Becker, et al. RE-bench: Evaluating frontier AI r&;d capabilities of language
+model agents against human experts. In Aarti Singh, Maryam Fazel, Daniel Hsu, et al., editors, Proceedings of the
+42nd International Conference on Machine Learning, volume 267 of Proceedings of Machine Learning Research,
+pages 66772–66832. PMLR, 13–19 Jul 2025.
+[37] Thomas Wolf, Lysandre Debut, Victor Sanh, et al. Transformers: State-of-the-art natural language processing.
+In Qun Liu and David Schlangen, editors, Proceedings of the 2020 Conference on Empirical Methods in Natural
+Language Processing: System Demonstrations, pages 38–45, Online, October 2020. Association for Computational
+Linguistics.
+[38] Peng Xia, Rujun Han, Zifeng Wang, et al. Rrsi: Regularized recursive self-improvement of agent harnesses. arXiv
+preprint arXiv:2609.24972, 2026.
+[39] Zhen Xu, Jingyu Liu, Zongze Li, Tahseen Rabbani, and Ce Zhang. Seis: Self-evolving inference systems. arXiv
+preprint arXiv:2610.04646, 2026.
+[40] An Yang, Anfeng Li, Baosong Yang, et al. Qwen3 technical report. arXiv preprint arXiv:2505.09388, 2025.
+[41] Chengrun Yang, Xuezhi Wang, Yifeng Lu, et al. Large language models as optimizers. In International Conference
+on Learning Representations, volume 2024, pages 12028–12068, 2024.
+[42] Mert Yuksekgonul, Federico Bianchi, Joseph Boen, et al. Optimizing generative ai by backpropagating language
+model feedback. Nature, 639(8055):609–616, 2025.
+[43] Genghan Zhang, Shaowei Zhu, Anjiang Wei, et al. Accelopt: A self-improving llm agentic system for ai accelerator
+kernel optimization. Proceedings of Machine Learning and Systems, 8:541–568, 2026.
+[44] Zijian Zhang, Rong Wang, Shiyang Li, Yuebo Luo, Mingyi Hong, and Caiwen Ding. Cudaforge: An agent
+framework with hardware feedback for cuda kernel optimization. arXiv preprint arXiv:2511.01884, 2025.
+[45] Bingchen Zhao, Despoina Magka, Minqi Jiang, et al. The automated llm speedrunning benchmark: Reproducing
+nanogpt improvements. Advances in Neural Information Processing Systems, 38, 2026.
+[46] Yufa Zhou, Yichen Wang, Jiakun Fan, et al. Athanor: An agent-native system for autonomous post-training
+research. arXiv preprint arXiv:2610.21055, 2026.
+14
+
+
+Table 3 GPU specifications. Bandwidth is per device peak; Precision lists selected native matrix multiply formats.
+GPU class
+Memory
+Capacity (GB)
+Bandwidth (TB/s)
+Precision
+Datacenter
+HBM3
+80
+3.35
+FP16, BF16, FP8
+Datacenter
+HBM2e
+80
+2.04
+FP16, BF16
+Consumer
+GDDR7
+32
+1.79
+FP16, BF16, FP8, MXFP8, FP4
+Appendix
+A
+Feedback Protocol and Hardware
+A.1
+Feedback Loss
+For feedback example i, let di be the candidate’s summed loss minus the mean summed loss over reference
+seeds. With n examples and W scored tokens, the one-sided 95% upper bound on excess loss per token is
+Uw =
+P
+i di + t0.95,n−1
+√n sd(di)
+W
+.
+The evaluator requires Uw ≤δw. At the inherited recipe, losses are equivalent if the paired 90% interval
+against the parent lies strictly inside (−δw/4, δw/4).
+A.2
+Recipe Refitting and Agent Setup
+All searches run with Claude Code as the coding agent under a budget of about 20 agent hours, with local
+access only to development data while official feedback and final test splits remain hidden. During search, the
+evaluator controls the training recipe (step budget, peak learning rate, schedule shape, decay fraction, and
+learning rate floor).
+A.3
+Hardware Information
+Table 3 shows more information on the GPUs used.
+A.4
+Additional Agent Discovered Methods
+We concisely summarize two additional mathematical methods discovered in Scenario B that complement the
+three examples in section 4.4.
+Consistent ∆8-bit FlashAttention.
+To run varlen attention on 8-bit tensor cores, the agent combined
+three algebraic identities in custom Triton kernels.
+For forward QK⊤, per channel smoothing λc =
+p
+maxt|Ktc|/ maxt|Qtc| balances outliers while preserving (Q diag(λ))(K diag(λ)−1)⊤= QK⊤.
+In back-
+ward dS = P ⊙(dP −∆), where cancellation amplifies mismatch between quantized dP = dO V ⊤and ∆,
+the agent computes ∆i = P
+c ˆ
+dOicOic/µc directly from the quantized ˆ
+dO and forward output O produced
+with the same quantized ˆV (µc =
+p
+maxt|Vtc|). For dQ = dS K, keys are mean centered as K −¯K before
+int8 quantization, exact because P
+j dSij = 0, cutting runtime by 4.0 % overall and 11 % on long sequences.
+Active vocabulary head updates and input gradient asymmetry. Over a 152k vocabulary, dense head updates are
+costly while freezing the head harms adaptation to new tokens. Per token tile, the agent collects active rows
+Vact = {v : maxt|pt(v) −1v=yt| ≥10−4}, which comprise 1.3–3.4 % of rows yet carry nearly all gradient norm,
+and updates dWv on device without host synchronization, cutting feedback runtime by 4.1 %. Applying the
+same mask to input gradients dH = (P −Y )W degraded local validation loss despite 0.02–0.25 % aggregate
+norm error: confident tokens fall below 10−4, leaving a coherent bias ≈−εWyt, so the agent kept dH dense.
+15

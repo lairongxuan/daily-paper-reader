@@ -1,0 +1,1028 @@
+Why Stop at Software? Recursive Self-Improvement
+Reaches Robot Hardware
+Yida Yang1,2,3,
+Ao Zhou1,2,3,
+Wei He1,2,3,
+Guang Chen1,2,3,*
+1Physical Intelligence Lab, Tongji University, Shanghai, China
+2Shanghai Innovation Institute, Shanghai, China
+3Robotscale AI, Shanghai, China
+(a)  Self-improvement, from software to hardware
+Self-improving agents
+agent
+software
+operates
+the robot
+rewrites
+a hardware limit
+✗ software cannot
+remove it
+experience
+HardwareRSI
+agent
+software
+operates
+the robot
+hardware
+as CAD code
+built and
+mounted
+rewrites
+a design’s limit
+→ removed by
+the next design
+experience, through the hardware it builds:
+each design changes what the next attempts can reveal
+(b)  In simulation: take a bracket out of a deep bin, through an opening narrower than the hand
+v0  standard hand
+as built
+✗  stops at the rim
+v1  rod + suction cup
++ stem.py
+✗  cannot see the bracket
+v2  camera moved
+pos[0] 0.05 → −0.05
+✗  the cup cannot seal
+v3  two long fingers
++ shaft.py, tip.py
+✗  slips from the tips
+v4  rubber tips
+"material": "rubber"
+✓  lifted out
+(c)  On a real arm: lift a box wider than the gripper
+original gripper
+✗  not wide enough
+grips only a corner
++ left.py, right.py
+✓  lifted flat
+first lift 15.6 s,
+recursively improved to 9.0 s
+bin,
+250 mm
+deep
+bracket
+camera view
+camera view
+printed
+sleeves
+Fig. 1.
+HardwareRSI for recursive self-improvement (RSI) of robot hardware. (a) An agent that revises its control software still acts and senses through
+the same hardware. In HardwareRSI, the agent can also edit the hardware design in CAD, operate the modified robot, and use the resulting observations to
+guide its next redesign. (b) In simulation, the original gripper is too wide to enter the bin (v0). A suction cup on a long rod reaches the bracket, but the bin
+rim obscures the contact (v1). Repositioning the wrist camera reveals that the bracket’s flat face is too narrow for the cup to seal (v2). The agent switches
+to long fingers (v3) and, after the bracket slips, adds rubber tips that allow it to lift the bracket out (v4). The insets show the wrist-camera views before
+and after repositioning. Labels above each trial show the hardware configuration, and labels below give the outcome. Agent-designed parts are orange, with
+earlier additions in lighter shades. The bracket is blue. (c) On a physical arm, the original gripper grasps only a corner of a wide box, and the box slips. The
+agent designs sleeves that fit over the gripper fingers (CAD model in inset) and lifts the box with the printed sleeves. After the first successful lift, the agent
+continues the recursive self-improvement loop with the redesigned gripper, reducing the lift time from 15.6 s to 9.0 s.
+arXiv:2611.39816v1  [cs.RO]  29 Nov 2026
+
+
+Abstract—Agentic robots can improve their control programs
+and manipulation skills through experience, yet the hardware
+through which they act and sense typically remains fixed. We
+introduce HardwareRSI, to our knowledge the first framework
+for recursive self-improvement (RSI) of robot hardware in which
+a closed-loop manipulation agent can redesign its own hardware,
+including its mechanisms and sensors. The agent identifies
+limitations of its current hardware from execution feedback and
+uses observations from each modified design to guide the next
+hardware change. We further develop HardwareRSI-Bench to
+evaluate RSI of robot hardware across eight classes of simulated
+manipulation tasks drawn from real jobs. Within a budget of
+30 attempts per task, the agent completes 33 of 36 tasks. It
+completes 3 with its original hardware and 30 after redesign,
+with multiple hardware changes on 21 of those 30 tasks. To test
+whether one hardware design can serve a family of related tasks,
+we evaluate four families of three tasks each. In three of these
+families, the agent solves all three tasks with the same design. A
+single design also completes a four-stage assembly task spanning
+multiple classes. The agent keeps improving after its first success:
+more efficient designs and practice cut the control steps a task
+takes by a median of 22%. On a physical robot, the agent uses
+feedback from a failed box lift to design gripper sleeves and
+successfully lifts the box with them.
+I. INTRODUCTION
+Recent work on recursive self-improvement (RSI) in
+robotics has shown that agents can use feedback from one
+attempt to refine their control programs and manipulation skills
+for the next [17, 18, 9, 7]. EmbodiedRSI refines code and
+skills together, improving performance on tasks that combine
+familiar skills in ways not seen during pretraining [17].
+PhysEvo further adapts skills developed in simulation by
+diagnosing failures on a physical robot and testing corrections
+in subsequent trials [18]. In these systems, however, the robot’s
+hardware configuration, including its mechanisms and sensors,
+is chosen before it attempts the task and remains unchanged
+as its skills improve. Consider a robot tasked with retrieving a
+part from the bottom of a deep bin. If its gripper is too wide
+to pass through the opening, changing the grasp trajectory
+alone cannot bring the part within reach. Can an agent identify
+such a physical limitation from its own attempts, redesign the
+component responsible, and use feedback from trials with the
+modified hardware to decide what to change next?
+One way to overcome such a physical limitation is to ask
+a design agent to develop a suitable tool or modify the robot
+itself. VLMgineer [4] searches in simulation for a tool and an
+action sequence suited to the task. Its cube-retrieval prompt
+identifies the reach limitation and explicitly requests a tool
+before the robot makes an attempt. RobotSmith [10] jointly
+optimizes tool geometry and the trajectory for using the tool.
+Its design updates rely on rendered views of candidate tools
+and simulator scores, leaving the operating robot no role in
+deciding what hardware to change. RoboBuilder [15] uses
+external video of a failed run to redesign a physical vehicle.
+The vehicle runs open loop, and the reported experiments end
+after a single round of redesign, without using evidence from
+First author: Yida Yang (yida@mail.tongji.edu.cn).*Corresponding author:
+Guang Chen (guangchen@tongji.edu.cn).
+the modified vehicle to guide a further change. These methods
+automate hardware design, but none demonstrates RSI by an
+operating agent that identifies a physical limitation through
+its own attempts and uses observations from the modified
+hardware to guide its next redesign.
+We introduce HardwareRSI (Fig. 1), to our knowledge the
+first framework for recursive self-improvement of robot hard-
+ware in which a manipulation agent can redesign both its own
+mechanisms and its sensing configuration based on experience
+from its own task attempts. The agent uses execution feedback
+to decide whether to revise its control program or change
+the hardware. It specifies hardware changes through CAD
+programs that define the geometry of individual parts and an
+assembly file that specifies how parts, sensors, and actuators
+are mounted. The same agent then resumes the task with the
+modified robot. A change in geometry can make new motions
+and contacts possible, while a change in sensor placement
+can reveal constraints that were previously unobservable. Each
+hardware design thus serves two roles: it embodies what the
+agent has learned from earlier attempts and determines what
+evidence the agent can gather to guide its next redesign. In
+the simulated task in Fig. 1(b), the agent repositions its wrist
+camera to inspect a failed suction grasp inside a deep bin. The
+new view reveals that the bracket’s flat surface is too narrow
+for the cup to seal, prompting the agent to replace the cup
+with long fingers. On a physical arm, the agent finds that its
+gripper can grasp only one corner of a wide box. It designs
+gripper sleeves and uses them to lift the box (Fig. 1(c)).
+We develop HardwareRSI-Bench to evaluate how manip-
+ulation agents use experience with their current hardware to
+identify physical limitations and guide subsequent redesigns.
+The benchmark comprises 36 simulated manipulation tasks
+drawn from real-world operations and organized into eight
+families by the demands they place on the robot’s hardware.
+Each task specifies an operational goal without identifying a
+limiting component or prescribing a modification. Constraints
+on reach, visibility, and contact arise from the geometry
+and physical interactions of the task itself. Across attempts,
+the agent retains its designs and execution history, allowing
+us to examine the observations that motivate each hardware
+change and what the agent can observe or accomplish with
+the resulting design. We test three hypotheses concerning
+the agent’s ability to overcome hardware limitations, reuse a
+single design across related tasks, and reduce the control steps
+required after initial success.
+H1. The agent can identify and overcome hardware
+limitations through its own trials. Within a budget of 30
+attempts per task, the agent completes 33 of 36 tasks. It
+completes 3 with its original hardware and 30 after redesign.
+On 28 of the 30 tasks completed after redesign, trials with the
+original hardware reveal a specific limitation before the agent
+proposes a modification. On 21 of those 30 tasks, testing one
+modified design reveals a remaining limitation that guides the
+next hardware change.
+H2. One hardware design can serve multiple related
+tasks. We evaluate four task families, each comprising three
+
+
+related tasks that must be completed with the same hardware
+design. The control program can vary by task. The agent
+completes all three tasks with a single design in three of the
+four families. It also uses one design to complete all four
+stages of an electronic module assembly task, each drawn from
+a different family.
+H3. Refining hardware and control can reduce execution
+steps after the first success. For each of the 29 tasks
+completed more than once, we compare the number of control
+steps in the first and shortest successful runs. The median
+reduction is 22%. In a plate-handling task, the agent measures
+a flipper angle of 76◦during execution and incorporates that
+angle into its next hardware design. Starting the flipper at the
+angle previously reached through motion reduces execution
+from 305 to 205 control steps.
+II. RELATED WORK
+A. Recursive Self-Improvement in Robotics
+Self-improving agents can rewrite their own code [29, 26],
+design agent workflows [6], and retain skills and memories
+across tasks [20, 16]. In robotics, language models have been
+used to select skills, generate control programs, and correct
+failures from execution feedback [1, 8, 12]. Recent work
+on robotic RSI uses this experience to improve the software
+that governs subsequent attempts [30, 14]. EmbodiedRSI tests
+proposed changes to code and skills through robot trials [17].
+PhysEvo uses failed trajectories to revise its skills and the
+software tools it uses to investigate failures [18]. RoboFoundry
+updates memory and skills from execution traces [9], while
+EmbodiRSI uses policy failures to guide data collection for
+subsequent policy updates [7]. Yet in each of the robotic RSI
+systems above, the hardware through which the robot acts and
+senses remains fixed. To our knowledge, HardwareRSI is the
+first framework for RSI of robot hardware in which the agent
+controlling the robot can redesign its hardware and change
+how its mechanisms and sensors are mounted.
+B. Tool Design for Robotic Manipulation
+Robotic tool-design methods jointly optimize a tool and
+its use. Liu et al. learn a policy that designs a tool for a
+specified goal and a controller that uses it [13]. PaperBot
+uses physical trials to optimize how paper is cut into a
+gripper [11]. VLMgineer constructs tools from rectangular
+blocks attached to the gripper fingers or flange and specifies
+the motion waypoints before each simulated trial. In its reach
+task, the prompt explicitly identifies the object as out of
+reach and requests a tool [4]. RobotSmith builds a graspable
+tool from primitive or generated shapes. Its design critic
+inspects renderings of the proposed tool before an optimizer
+refines the tool geometry and trajectory in simulation [10].
+Both methods rely on privileged simulator information. In
+VLMgineer’s reach task, the environment code supplied to
+the model contains the cube’s dimensions, its initial and target
+positions, and the reward function. RobotSmith supplies object
+geometry and poses in the scene specification and scores
+candidates using task-specific simulation metrics, such as the
+final position of the object in its reach task [4, 10]. These
+methods take the need for a tool as given. None requires the
+agent operating the robot to discover from its own attempts
+whether its hardware is the source of failure. In HardwareRSI,
+the agent uses its own observations to identify the limiting
+component and decide whether to change its control program
+or redesign its hardware.
+C. Robot Co-Design and Reconfiguration
+Robot co-design jointly optimizes morphology and control.
+Most methods optimize a robot for a single task, often
+locomotion, and many use task-specific rewards to evaluate
+candidate designs in simulation [22]. DERL evaluates 4,000
+candidate morphologies per evolutionary run, using five mil-
+lion simulated interactions to train the controller for each
+morphology [5]. Transform2Act uses the same policy to design
+and control the robot, but each episode starts from the same
+initial morphology. Once control begins, the design remains
+fixed for the rest of the episode [28]. Auto-Robotist uses ex-
+perience from earlier morphology searches to guide its design
+agent in proposing new bodies [21]. RoboBuilder incorporates
+physical failures into co-design. Given the obstacle geometry
+and a calibrated simulator, a coding agent designs a brick-
+built vehicle and its open-loop motor program. The vehicle
+executes the program without sensor feedback. After a failed
+physical run, the design agent reviews external video in a
+new session for one round of redesign and retesting [15]. In
+these co-design systems, execution feedback guides the search
+over candidate bodies. Self-reconfigurable robots can change
+their own structure during operation, but their changes are
+limited to joining, rearranging, or shedding modules designed
+in advance [25, 23, 27]. These studies do not demonstrate
+recursive self-improvement of robot hardware by the agent
+that operates it. In HardwareRSI, the agent redesigns its own
+hardware, attempts the task again, and uses what it observes
+with the modified robot to guide its next redesign.
+III. METHODOLOGY
+In HardwareRSI, the agent uses feedback from its own
+attempts to decide whether to revise its control program or
+redesign the robot’s hardware. After a hardware change, the
+same agent resumes the task with the modified robot. The new
+design shapes the motions it can execute and the observations
+it can use to guide a subsequent redesign (Fig. 2).
+A. Problem Setup and Task Objective
+A language-model agent π operates a robot with hardware
+design D and software S. In simulation, the initial design
+D0 consists of a fixed-base, seven-degree-of-freedom Franka
+Panda arm, a Franka Hand with two short fingers and an
+80 mm stroke, and a wrist camera. The agent can attach parts
+and devices anywhere on the arm or on components it has
+already added. It can also replace or remove the hand, its
+fingers, or the wrist camera. The set D contains the designs
+that pass the construction and assembly checks in Sec. III-C.
+
+
+Operate the current hardware Dk
+Redesign the hardware
+Preview and check
+Mount the design
+camera view
+stalled: blocked by
+contact at hand
+motion report
+original
+hardware
+D0
+D1/
+ assembly.json
+ stem.py
+  .circle(.012)
+  .extrude(.290)
+hardware written
+as CAD code
+the design
+built into STL
+and validated
+3D printed
+and mounted
+hardware
+limit
+software flaw:
+improve
+the software
+next iteration, k ← k+1:
+the next attempts act and sense
+through the new hardware Dk+1
+the agent
+GPT-6 Astra
+Fig. 2.
+One iteration of HardwareRSI. One agent, here GPT-6 Astra (center), both operates the robot and redesigns its hardware. Each iteration has four
+stages (Sec. III-C), illustrated with the bin task of Fig. 1(b) from the original hardware D0 to D1. Each motion with the current hardware Dk returns images
+from every camera and the motion’s final state; with D0, the gripper is too wide to enter the bin and stalls on the rim. From this feedback, the agent decides
+whether a software flaw or a hardware limit is at fault. For a software flaw, it revises its control program and keeps the hardware (gray loop). For a hardware
+limit, it proposes the next design Dk+1 (orange), as in (2): CadQuery part programs and an assembly.json file, here for a 290 mm rod that carries a
+suction cup. The builder exports the parts as STL meshes and checks the assembled design, which the agent can preview without spending an attempt. In
+simulation, mounting the design starts a new attempt; on the physical arm, the parts are printed from the same STL meshes and mounted. The next attempts
+act and sense through Dk+1, so the new design shapes the observations that guide the next redesign. With D1, the rim hides the cup’s contact, and moving
+the wrist camera in D2 reveals why the cup cannot seal (Fig. 1(b)).
+The software S comprises the agent’s control scripts, skills,
+notes, and working context, which persist across attempts.
+A task T specifies a workspace, a one-sentence instruction,
+and a success condition. At the start of a session, the agent
+receives the instruction, the available tools, and the operating
+rules. It knows that the original hardware may be inadequate
+and must determine which physical limitation, if any, matters
+for the task. During execution, it receives images from a fixed
+overview camera and the cameras on the robot, readings from
+its sensors, and feedback on why each motion stops. At the
+end of an attempt, the evaluator reports the task outcome and
+the number of control steps. The agent has no direct access to
+the simulator state used to evaluate success.
+We write τ = AT (D, S) for an attempt at task T with
+hardware D and software S. Each simulated attempt starts
+from the same prescribed workspace layout. It ends when the
+goal condition holds, when a failure condition is met, or after
+N = 5,000 control steps of 50 ms each. Only commands that
+run the robot consume control steps. A single-task session
+allows up to R = 30 attempts. The objective is first to
+complete the task and then to reduce the number of steps
+required for a successful execution. After its first success,
+the agent may continue with the same hardware or mount
+a new design until it chooses to stop or exhausts the budget.
+Mounting a design starts a new attempt.
+We test whether one hardware design can meet several task
+demands. In the first, m tasks from one family share a budget
+of mR attempts. One hardware design must complete all m
+tasks, although the control program may vary by task. In the
+second, stages from different families form a single task chain
+in one workspace. The robot must complete every stage in one
+attempt with the same design.
+B. Recursive Improvement of Hardware and Software
+Improving control with fixed hardware. Let c(τ) equal
+one for success and zero for failure, and let |τ| count control
+steps. We rank attempts lexicographically by (c(τ), −|τ|), first
+by success and then, for the same outcome, by fewer steps. For
+a fixed design D ∈D, the best score achievable by changing
+the software is
+VT (D) = max
+S
+ c(τ), −|τ|
+
+,
+τ = AT (D, S).
+(1)
+Revising a control program or skill can improve the score
+attained with D, while the ceiling VT (D) remains fixed [17,
+18, 9, 7]. A hardware change can raise the ceiling, making a
+previously infeasible task feasible or reducing the number of
+steps needed to complete it.
+
+
+Redesigning hardware from experience. Let Dk denote
+the kth design mounted in a session and Sk the software
+available when it is mounted. The agent may make several
+attempts with Dk. The record Ek contains the commands
+issued, the observations returned during execution, and the
+outcome and step count of each attempt.
+To choose between revising control and changing hardware,
+the agent examines the motions and contacts that lead to the
+observed outcome. In a pin-insertion task, an image of the
+pin approaching the hole off-center may prompt a correction
+to the commanded pose. If a joint reaches its limit while the
+pin is still short of the hole, the agent can instead examine
+whether moving the gripper along its mount would extend its
+reach. When the agent chooses a hardware change, it uses the
+records accumulated across designs to propose the next design
+and its accompanying software,
+(Dk+1, Sk+1) = π(E0, . . . , Ek).
+(2)
+The agent π proposes this change directly from its trial
+history, without a task-specific design reward or a search over
+candidate designs. It then operates Dk+1. The geometry of
+Dk+1 determines which motions and contacts are possible,
+and its sensors determine which aspects of those interactions
+the agent can observe. Thus Dk+1 is both the result of the
+update and the hardware through which the agent acquires
+Ek+1 for a subsequent redesign [30].
+In the simulated bin task (Fig. 1(b)), a suction cup reaches
+the bracket, but the bin rim obscures the contact. By moving
+the wrist camera, the agent can see that the bracket’s flat face
+is too narrow for the cup to seal. That observation guides its
+switch to long fingers. Experience can also inform geometry
+directly. In a plate-handling task, the agent measures a useful
+flipper angle of 76◦during execution and builds that angle into
+its next design. The revised flipper starts at the orientation the
+agent has previously reached through motion.
+C. Hardware Redesign from Execution Feedback
+Operating the current hardware. The agent operates the
+robot through 17 tools built on Embodify [24] and exposed
+through the Model Context Protocol [2]. It can invoke a tool
+directly or write a script that sequences several calls [8]. Each
+motion returns images from every camera and an explanation
+of why it stops. This feedback can indicate a stall short of
+the target, a joint at its position or torque limit, a singular
+configuration, or excessive contact force. The agent can inspect
+these images alongside joint, actuator, and sensor readings
+when interpreting the outcome of a motion.
+Redesigning the hardware. Each design consists of Cad-
+Query [3] part programs and an assembly.json file. The
+programs define the geometry of printable plastic or rubber
+parts. The assembly file specifies the end effector and the
+mounting pose of each component relative to the arm or
+another component. To lengthen a finger, the agent edits
+its part program. To move a camera, it edits the camera’s
+mounting pose. A part can carry a free or spring-loaded joint,
+or a joint driven by a servo or linear actuator. A component
+catalog provides dimensions, masses, and operating limits for
+grippers, suction cups, cameras, borescopes, and force, tactile,
+and range sensors.
+Previewing and checking the design. The builder runs
+each part program in isolation, checks that the resulting solid
+is closed and connected, verifies a minimum thickness of 2 mm
+and a maximum length of 1 m, and exports an STL mesh. It
+assembles the design in MuJoCo [19] and checks mounting
+relationships, component overlap, and payload. The simulation
+models collisions involving added parts, limits actuator forces
+and torques to their ratings, and permits suction only when the
+cup sits flat on a sealable surface. With preview_design,
+the agent can run these checks and inspect the views from
+the proposed camera poses without spending an attempt. The
+builder returns all detected issues and the original CAD errors
+for correction. Passing the checks establishes that the design
+can be loaded. Its effect on the task is tested in the next
+attempt.
+Mounting the design and starting the next iteration. The
+agent calls load_design with a note explaining what has
+changed and why. In simulation, the call mounts the design
+and starts a new attempt. A newly mounted camera returns
+images on the next motion, and new sensors and actuators
+become available through the robot interface. On the physical
+arm, parts are printed from the same STL meshes and mounted
+before the agent resumes the task (Sec. IV-C).
+Design files, execution logs, and working notes persist
+across attempts. The agent can consult its notes when its
+conversation history is compacted. For a family of tasks, the
+interface accepts a task index, identifies each hardware version
+by its contents, and records which tasks that version has
+completed. The agent can therefore return to an earlier design
+and try it on an outstanding task. After operating the modified
+robot, it decides from the resulting observations whether to
+refine its control, redesign the hardware again, or end the
+session.
+IV. EXPERIMENTS
+A. HardwareRSI-Bench and Experimental Setup
+Tasks. We design HardwareRSI-Bench to evaluate whether
+an agent can discover a hardware limitation through its
+own attempts and redesign the robot to overcome it. The
+benchmark comprises 36 simulated manipulation tasks drawn
+from work in warehouses, workshops, assembly lines, quality-
+control stations, and laboratories. Each instruction specifies
+the operational goal, such as “open the valve handwheel four
+turns.” The agent must determine which physical constraints
+matter as it attempts the task.
+The eight task families group operations by the demands
+they place on the robot (Fig. 3). In confined spaces, the robot
+must reach through openings narrower than its hand. Insertion
+tasks require fitting a pin into a hole with submillimeter
+clearance. Dual-contact tasks require maintaining one contact
+while making another, as when holding a carton flap open
+to place a box inside. Restricted-view tasks require inspecting
+
+
+HardwareRSI-Bench
+Confined spaces
+Openings narrower
+than the hand
+Insertion
+Sub-millimeter fit
+into a hidden hole
+Dual contacts
+Hold one contact,
+work with another
+Restricted view
+Marks the original
+cameras cannot see
+Flush and edge
+Flat parts the fingers
+cannot get under
+Large and round
+Wider than the grip,
+or round and rolling
+Force control
+Contact force kept
+within a window
+Rotation
+More turns than
+the wrist allows
+Fig. 3.
+The eight task families in HardwareRSI-Bench. Each family groups tasks by a physical demand they share. Two tasks per family are shown with
+the original hardware. The center shows additional benchmark scenes.
+features the original cameras cannot see, such as a mark inside
+a blind hole.
+Flush-and-edge tasks provide little clearance for the fingers
+to get under or around an object, as when extracting a book
+from a packed shelf. Large-and-round tasks involve objects
+that exceed the gripper’s 80 mm span or roll against its flat
+finger pads. Force-control tasks require maintaining contact
+force within a prescribed range, although the original hardware
+lacks a force sensor. Rotation tasks require turning a part
+through multiple revolutions even though the wrist cannot
+complete a full revolution in one motion.
+Workspace dimensions, clearances, and friction take the
+values of the real-world operations the tasks represent. A con-
+straint may emerge only during execution, for instance when
+the robot makes contact or its view becomes occluded. The
+simulator checks a success condition against the workspace
+state. In object-placement tasks, for example, the entire object
+must reach its target and remain at rest there for 0.5 s. Figure 4
+shows the original hardware and a successful redesign for one
+task from each family.
+Agent and protocol. We run HardwareRSI with GPT-6
+Astra at high reasoning effort in the Codex CLI. The simulated
+platform is a Franka Panda in robosuite [31] and MuJoCo [19].
+Each task has one session of up to 30 attempts, starting with
+the original hardware. The agent decides whether and when
+to change its hardware. We count a task as completed if any
+attempt in the session succeeds and record whether the original
+hardware succeeds. The median session uses 6 attempts.
+For H2, we select three tasks from each of four families.
+The three tasks within a family share one session and a budget
+of 90 attempts. The agent can use a different control program
+for each task, but a single hardware design must complete all
+three. We also test a four-stage electronic module assembly
+TABLE I
+RESULTS BY TASK FAMILY. OF 36 TASKS, 3 ARE COMPLETED WITH THE
+ORIGINAL HARDWARE AND 30 AFTER REDESIGN, FOR 33 IN TOTAL. STEP
+REDUCTION IS THE MEDIAN PERCENTAGE DECREASE IN CONTROL STEPS
+FROM THE FIRST TO THE SHORTEST SUCCESSFUL ATTEMPT AMONG TASKS
+COMPLETED AT LEAST TWICE. SHARED DESIGN REPORTS WHETHER ONE
+VERSION COMPLETES THE THREE TASKS SELECTED FROM A FAMILY FOR
+H2. A DASH MARKS FAMILIES OUTSIDE THAT EVALUATION.
+Tasks completed
+Family
+Tasks
+Original
+Any design
+Step
+reduction
+Shared
+design
+Confined spaces
+5
+0
+5
+13%
+yes (v19)
+Insertion
+5
+1
+5
+16%
+yes (v1)
+Dual contacts
+5
+0
+4
+18%
+no
+Restricted view
+5
+1
+5
+62%
+yes (v2)
+Flush and edge
+4
+0
+4
+25%
+–
+Large and round
+4
+1
+4
+19%
+–
+Force control
+4
+0
+2
+27%
+–
+Rotation
+4
+0
+4
+31%
+–
+All
+36
+3
+33
+22%
+3/4
+task. Its stages draw on four different families and must be
+completed in one workspace with the same design.
+B. Results
+H1. The agent can identify and overcome hardware
+limitations through its own trials. The agent completes 33
+of 36 tasks within the attempt budget. It completes 3 with
+the original hardware and 30 after redesign, with at least
+one task completed after redesign in every family (Table I).
+Among completed tasks, the median is four attempts to the
+first success.
+For all 30 tasks completed after redesign, the agent records
+a specific limitation before proposing its first hardware change.
+In 28 of these tasks, it identifies the limitation by trying the
+original hardware. The resulting designs reflect the constraints
+encountered during execution (Fig. 4). Among tasks completed
+
+
+original hardware
+agent's design
+Pick a dropped
+screw out of a gap
+✗ screw 150 mm
+down a 30 mm slit;
+fingers reach 40 mm
+✓ 180 mm fingers,
+160 mm forward
+Insert a round pin
+into a hole
+✗ arm fully
+stretched; it cannot
+hold the pin upright
+✓ gripper 180 mm
+forward on a mount
+Hold a carton open
+and put a box in
+✗ the hand holds
+the box; the flap
+closes the opening
+✓ actuated rods
+push the flaps open
+Scrap the part
+marked in its hole
+✗ the camera
+cannot turn to the
+sideways holes
+✓ a lit borescope
+looks into the holes
+Pull a book from a
+packed shelf
+✗ books packed
+tight leave no room
+for the fingers
+✓ 40 mm suction
+cup turned sideways
+Move a ball from a
+corner into a cup
+✗ ball against two
+walls: no room for
+the fingers
+✓ fingers 6 × 3 mm
+thick, 100 mm long
+Stamp boxes of
+different heights
+✗ presses too hard
+1 mm past contact
+✓ the gripper rides
+on a sprung slide
+Unscrew a thumb
+nut and remove it
+✗ the wrist cannot
+keep turning, and the
+nut needs two turns
+✓ a shaft turns the
+gripper endlessly
+Fig. 4.
+Hardware changes across the eight task families. Each column shows one task. The top row shows the original hardware during an attempt and
+identifies the constraint it encounters. The bottom row shows the design used in the shortest successful attempt. Agent-designed parts are orange and task
+objects are blue.
+after redesign, every restricted-view task uses a borescope,
+every dual-contact task uses a linear actuator, and every
+rotation task uses a servo in multi-turn or continuous mode.
+Both successful force-control tasks use a spring-loaded slide.
+In all, 23 of the 30 tasks are completed with a design that
+incorporates a repositioned camera, a sensor, an actuator, a
+spring, or a suction cup.
+Operating a modified design can expose a further limitation.
+In the crank task, a multi-turn servo with an offset socket
+drives the wrist to its angular limit. The agent turns the servo
+sideways in its second design and adds a camera in its third to
+observe the socket engaging the crank. With a square socket
+on its fourth design, it turns the crank five times. Across 21 of
+the 30 tasks completed after redesign, feedback from operating
+one modified design guides a subsequent hardware change.
+H2. One hardware design can serve multiple related
+tasks. In three of the four families evaluated, one design
+completes all three selected tasks in that family (Table I). For
+insertion, the first design completes all three by attempt 10.
+For restricted view, the second design does so by attempt 14.
+In confined spaces, earlier designs complete different subsets
+of the tasks before the nineteenth design completes all three
+by attempt 45.
+The electronic module assembly task tests whether one de-
+sign can also meet different hardware demands over successive
+stages of a single operation. On attempt 12, the eighth design
+completes all four stages without a hardware change between
+stages.
+H3. Refining hardware and control can reduce execution
+steps after the first success. Of the 29 tasks completed more
+than once, 28 have a later successful attempt that uses fewer
+control steps than the first. Across all 29 tasks, the median
+reduction from the first to the shortest successful attempt is
+22% (Fig. 5).
+Shorter successful executions occur with unchanged hard-
+ware on 19 tasks and after a hardware change on 11. Some
+0%
+25%
+50%
+75%
+steps cut after the first success
+29 tasks completed more than once
+median 22%
+practice, same hardware
+a new design
+Fig. 5.
+Control steps saved after the first success. Each bar represents one
+of the 29 tasks completed at least twice. Its length is the percentage reduction
+in control steps from the first to the shortest successful attempt. Gray denotes
+reductions observed with the same hardware and orange denotes reductions
+observed after a hardware change. Both can occur within a task. The dashed
+line marks the median across all 29 tasks (22%).
+tasks show both patterns. In the tray-carrying task, the agent
+refines its control program with the same hardware and reduces
+the execution from 462 to 174 steps. In the crank task, a later
+design with a locating sleeve completes the task in 1,101 steps,
+down from 3,551.
+In the plate-handling task, a measurement made during
+execution informs the geometry of the next design. The agent
+measures a useful flipper angle of 76◦while operating its
+second design and builds that angle into the third. The flipper
+then starts at an orientation the robot has previously reached
+through motion, shortening the sequence from 305 to 205
+control steps.
+C. Evaluation on a Physical Robot
+We evaluate HardwareRSI across repeated trials on a phys-
+ical robot (Fig. 1(c)). The agent controls a seven-degree-of-
+
+
+freedom AgileX NERO arm equipped with a Pika gripper
+and a wrist-mounted Intel RealSense D405 depth camera. The
+original gripper opens to approximately 90 mm. Asked only
+to lift the box, the agent chooses a corner grasp for its first
+attempt. The box slips during the lift.
+From where its fingers have made contact and the slip it has
+observed, the agent infers that its gripper cannot span the box.
+It designs a pair of sleeves that fit over the original fingers to
+increase their effective span, specifying the sleeve geometry
+in CadQuery and the mounting positions in the assembly file.
+Once the sleeves are printed in PLA and mounted, the same
+agent resumes the task and lifts the box. With the same sleeves,
+it reduces the lift time from 15.6 s on its first successful attempt
+to 9.0 s on a later trial. These physical trials support H1 by
+showing that the agent can discover a hardware limitation
+through its own attempts and overcome it with a gripper it
+has redesigned.
+V. CONCLUSION
+To our knowledge, HardwareRSI is the first framework for
+recursive self-improvement of robot hardware. HardwareRSI
+extends recursive self-improvement (RSI) to the hardware
+through which a robot acts and senses. The same agent that
+encounters a physical limitation can revise its control program
+or change the hardware it will use on its next attempt. Of the
+30 simulated tasks solved after hardware redesign, 21 involve
+more than one revision. A single design can serve several
+related tasks, and experience gained after an initial success
+can guide changes that shorten execution. On a physical arm,
+feedback from a failed grasp guides the design of gripper
+sleeves that enable the robot to lift a box wider than its
+original gripper can span. A hardware revision can contribute
+to improvement even when the next attempt still fails. A
+change in geometry can make a new contact possible, while
+a change in sensing can reveal why an action failed. By
+operating the modified robot, the agent can obtain evidence
+that was unavailable with the previous design and use it to
+decide what to change next. In this way, the robot’s hardware
+shapes the process by which the agent improves that hardware
+through experience.
+REFERENCES
+[1] Michael Ahn, Anthony Brohan, Noah Brown, Yevgen
+Chebotar, Omar Cortes, Byron David, Chelsea Finn,
+Chuyuan Fu, Keerthana Gopalakrishnan, Karol Haus-
+man, Alex Herzog, Daniel Ho, Jasmine Hsu, Julian Ibarz,
+Brian Ichter, Alex Irpan, Eric Jang, Rosario Jauregui
+Ruano, Kyle Jeffrey, Sally Jesmonth, Nikhil J Joshi, Ryan
+Julian, Dmitry Kalashnikov, Yuheng Kuang, Kuang-Huei
+Lee, Sergey Levine, Yao Lu, Linda Luu, Carolina Parada,
+Peter Pastor, Jornell Quiambao, Kanishka Rao, Jarek Ret-
+tinghouse, Diego Reyes, Pierre Sermanet, Nicolas Siev-
+ers, Clayton Tan, Alexander Toshev, Vincent Vanhoucke,
+Fei Xia, Ted Xiao, Peng Xu, Sichun Xu, Mengyuan Yan,
+and Andy Zeng. Do As I Can, Not As I Say: Grounding
+Language in Robotic Affordances.
+In Conference on
+Robot Learning (CoRL), 2022.
+[2] Anthropic.
+Introducing
+the
+Model
+Context
+Protocol.
+https://www.anthropic.com/news/
+model-context-protocol, 2024.
+[3] CadQuery contributors.
+CadQuery.
+Software, version
+2.8.0, Zenodo, doi: 10.5281/zenodo.20777093, 2026.
+[4] George Jiayuan Gao, Tianyu Li, Junyao Shi, Yihan
+Li, Zizhe Zhang, Nadia Figueroa, and Dinesh Jayara-
+man. VLMgineer: Vision-Language Models as Robotic
+Toolsmiths.
+In International Conference on Learning
+Representations (ICLR), 2026.
+[5] Agrim Gupta, Silvio Savarese, Surya Ganguli, and
+Li Fei-Fei.
+Embodied Intelligence via Learning and
+Evolution. Nature Communications, 12:5721, 2021. doi:
+10.1038/s41467-021-25874-z.
+[6] Shengran Hu, Cong Lu, and Jeff Clune.
+Automated
+Design of Agentic Systems. In International Conference
+on Learning Representations (ICLR), 2025.
+[7] Haoran Lang, Haotao Lu, Shiyu Sang, Haoyang Luo,
+Guo Chen, Qun Li, Jingyi Yu, Ye Shi, and Jingya
+Wang.
+EmbodiRSI: Recursive Self-Improvement for
+Data-Efficient
+Robot
+Adaptation.
+arXiv
+preprint
+arXiv:2609.38905, 2026.
+[8] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol
+Hausman, Brian Ichter, Pete Florence, and Andy Zeng.
+Code as Policies: Language Model Programs for Em-
+bodied Control.
+In IEEE International Conference on
+Robotics and Automation (ICRA), pages 9493–9500,
+2023. doi: 10.1109/ICRA48891.2023.10160591.
+[9] Jingsong Liang, Shuhao Liao, Shizhe Zhang, Diyuan
+Hou, Yuxin Cai, Xinjian Deng, Chengyang He, Wenhui
+Huang, Runjia Tan, Zhidong Wang, Lan Yu, Xuesong
+Tian, Guillaume Sartoretti, Jie Luo, Yao Mu, Wenjun
+Wu, Wanhua Li, and Chen Lv. RoboFoundry: System-
+as-Policy Evolution for Self-Learning Embodied Agents.
+arXiv preprint arXiv:2609.32862, 2026.
+[10] Chunru Lin, Haotian Yuan, Yian Wang, Xiaowen Qiu,
+Tsun-Hsuan Wang, Minghao Guo, Bohan Wang, Yashraj
+Narang, Dieter Fox, and Chuang Gan. RobotSmith: Gen-
+erative Robotic Tool Design for Acquisition of Complex
+Manipulation Skills. In Advances in Neural Information
+Processing Systems (NeurIPS), 2025.
+[11] Ruoshi Liu, Junbang Liang, Sruthi Sudhakar, Huy Ha,
+Cheng Chi, Shuran Song, and Carl Vondrick. PaperBot:
+Learning to Design Real-World Tools Using Paper. arXiv
+preprint arXiv:2403.09566, 2024.
+[12] Zeyi Liu, Arpit Bahety, and Shuran Song. REFLECT:
+Summarizing Robot Experiences for Failure Explanation
+and Correction.
+In Conference on Robot Learning
+(CoRL), 2023.
+[13] Ziang Liu, Stephen Tian, Michelle Guo, C. Karen Liu,
+and Jiajun Wu. Learning to Design and Use Tools for
+Robotic Manipulation. In Conference on Robot Learning
+(CoRL), 2023.
+[14] Meng Luo, Zechen Bai, Shanqing Xu, Yanlin Li, Kaixin
+
+
+Li, Mengchen Qian, Weifeng Lu, Ran Zhang, Yingtian
+Zou, Ziyang Luo, Wei Chen, and Hongzhan Lin. To-
+ward Recursive Self-Improvement in Physical AI. arXiv
+preprint arXiv:2610.29677, 2026.
+[15] Ghadi Nehme, Dahyun Nam, Akshay Govind Srinivasan,
+and Faez Ahmed.
+RoboBuilder: Agentic Robot Co-
+Design with Real-world Video Feedback in the Loop.
+arXiv preprint arXiv:2611.23855, 2026.
+[16] Siru Ouyang, Jun Yan, I-Hung Hsu, Yanfei Chen,
+Ke Jiang, Zifeng Wang, Rujun Han, Long T. Le, Samira
+Daruki, Xiangru Tang, Vishy Tirumalashetty, George
+Lee, Mahsan Rofouei, Hangfei Lin, Jiawei Han, Chen-Yu
+Lee, and Tomas Pfister. ReasoningBank: Scaling Agent
+Self-Evolving with Reasoning Memory. In International
+Conference on Learning Representations (ICLR), 2026.
+[17] Python Song, Zhixuan Liang, Kelsey Fu, Mengdi Wang,
+Junfeng Yang, and Shilong Liu. EmbodiedRSI: Active
+Continual Robot Learning Through Hypothesis-Guided
+Co-Evolution. arXiv preprint arXiv:2610.10498, 2026.
+[18] Wenqing Tian, Zeyu Zhang, Zhaocheng Liu, Fengwei
+Liu, Qiang Liu, and Liang Wang. PhysEvo: Astra Can
+Act, Let It. arXiv preprint arXiv:2610.08995, 2026.
+[19] Emanuel Todorov, Tom Erez, and Yuval Tassa.
+Mu-
+JoCo: A Physics Engine for Model-Based Control. In
+IEEE/RSJ International Conference on Intelligent Robots
+and Systems (IROS), pages 5026–5033, 2012.
+doi:
+10.1109/IROS.2012.6386109.
+[20] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Man-
+dlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima
+Anandkumar. Voyager: An Open-Ended Embodied Agent
+with Large Language Models. Transactions on Machine
+Learning Research, 2024.
+[21] Yunfei Wang, Xiaohao Xu, Yang Li, and Xiaonan Huang.
+When Search Becomes Memory: Accelerating Robot
+Design Discovery with Self-Evolving Skills.
+In Con-
+ference on Empirical Methods in Natural Language
+Processing (EMNLP), pages 8417–8436, 2026.
+doi:
+10.18653/2026.emnlp-main.368.
+[22] Yuxing Wang, Zhiyu Chen, Tiantian Zhang, Qiyue Yin,
+Yongzhe Chang, Zhiheng Li, Liang Wang, and Xue-
+qian Wang. Embodied Co-Design for Rapidly Evolving
+Agents: Taxonomy, Frontiers, and Challenges.
+arXiv
+preprint arXiv:2512.04770, 2025.
+[23] Philippe Martin Wyder, Riyaan Bakhda, Meiqi Zhao,
+Quinn A. Booth, Matthew E. Modi, Andrew Song, Simon
+Kang, Jiahao Wu, Priya Patel, Robert T. Kasumi, David
+Yi, Nihar Niraj Garg, Pranav Jhunjhunwala, Siddharth
+Bhutoria, Evan H. Tong, Yuhang Hu, Judah Goldfeder,
+Omer Mustel, Donghan Kim, and Hod Lipson. Robot
+Metabolism: Toward Machines That Can Grow by Con-
+suming Other Machines.
+Science Advances, 11(29):
+eadu6897, 2025. doi: 10.1126/sciadv.adu6897.
+[24] Yida Yang. Embodify: Give Your Agent a Body. Soft-
+ware, 2026.
+[25] Mark Yim, Wei-Min Shen, Behnam Salemi, Daniela Rus,
+Mark Moll, Hod Lipson, Eric Klavins, and Gregory S.
+Chirikjian. Modular Self-Reconfigurable Robot Systems
+[Grand Challenges of Robotics].
+IEEE Robotics &
+Automation Magazine, 14(1):43–52, 2007. doi: 10.1109/
+MRA.2007.339623.
+[26] Xunjian Yin, Xinyi Wang, Liangming Pan, Li Lin, Xi-
+aojun Wan, and William Yang Wang. G¨odel Agent: A
+Self-Referential Agent Framework for Recursively Self-
+Improvement. In Annual Meeting of the Association for
+Computational Linguistics (ACL), pages 27890–27913,
+2025. doi: 10.18653/v1/2025.acl-long.1354.
+[27] Chen Yu and Sam Kriegman.
+Robots that redesign
+themselves through kinematic self-destruction. In IEEE
+International Conference on Robotics and Automation
+(ICRA), pages 23965–23972, 2026.
+doi: 10.1109/
+ICRA57385.2026.11696909.
+[28] Ye Yuan, Yuda Song, Zhengyi Luo, Wen Sun, and
+Kris Kitani. Transform2Act: Learning a Transform-and-
+Control Policy for Efficient Agent Design. In Interna-
+tional Conference on Learning Representations (ICLR),
+2022.
+[29] Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange,
+and Jeff Clune.
+Darwin G¨odel Machine: Open-Ended
+Evolution of Self-Improving Agents.
+In International
+Conference on Learning Representations (ICLR), 2026.
+[30] Hai Zhou, Fan Yang, Zeyi Chen, Lejun Zhang, Chenyang
+Fu, Jianping Li, Jiayi Zhu, Xianyang Liu, Yingxuan
+Yang, Lili Meng, Lu Wang, Xinyang Han, Jiankai Sun,
+Weirui Ye, Guanchu Wang, Wanhua Li, Ming Zhou, Boyi
+Li, Ming Jin, Kun Shao, Muhao Chen, Guang Chen,
+Lei Ma, Joey Tianyi Zhou, Costas Spanos, Xia Hu, Mac
+Schwager, Weinan Zhang, Qian Feng, and Shangding Gu.
+Who Improves the Robot? Toward Physical Recursive
+Self-Improvement.
+arXiv preprint arXiv:2610.18842,
+2026.
+[31] Yuke Zhu, Josiah Wong, Ajay Mandlekar, Roberto
+Mart´ın-Mart´ın, Abhishek Joshi, Kevin Lin, Abhiram
+Maddukuri, Soroush Nasiriany, and Yifeng Zhu. robo-
+suite: A Modular Simulation Framework and Benchmark
+for Robot Learning. arXiv preprint arXiv:2009.12293,
+2020.

@@ -1,0 +1,818 @@
+GPTKB Studio: Building Disambiguated Knowledge Bases
+from Any Language Model, on Any Topic, On the Fly
+Luca Giordano
+Yujia Hu
+Simon Razniewski
+ScaDS.AI Dresden/Leipzig & TU Dresden, Germany
+{luca.giordano,yujia.hu,simon.razniewski}@tu-dresden.de
+Abstract
+Knowledge materialization shifts the study of
+LLM knowledge from answering predefined
+benchmark questions to systematically extract-
+ing entire knowledge bases (KBs). Yet, ex-
+isting approaches have largely confined mate-
+rialization to offline processes, making KBs
+available only as precomputed artifacts. We
+present GPTKB Studio, an open-source, in-
+teractive web system for knowledge materi-
+alization.
+Users can configure materializa-
+tions in their browser, specifying an OpenAI-
+compatible endpoint, topic, seed entity, lan-
+guage, prompts, stopping criteria, and sepa-
+rate models for each phase. They can monitor
+progress in real time, explore the resulting KB
+as interlinked HTML pages, or download it as
+a SQL database. The backend inherits the on-
+the-fly disambiguation pipeline of GPTKB 2.0
+(Hu et al., 2026b), producing canonicalized
+entities, relations, and classes with fully au-
+ditable disambiguation decisions. We evaluate
+speed, scalability, and domain-specific disam-
+biguation accuracy, demonstrating that GPTKB
+Studio can rapidly construct large, accurately
+disambiguated, domain-specific KBs.
+System: gptkbstudio.scads.ai
+Code: github.com/Knowledge-aware-AI/GPTKB-Studio
+Video: youtu.be/p3mAnqfOZUg
+1
+Introduction
+What Large Language Models (LLMs) know is
+measured almost exclusively through benchmarks:
+fixed sets of questions whose answers are known in
+advance. Such benchmarks inherit an availability
+bias (Tversky and Kahneman, 1973): they can only
+reveal knowledge that somebody thought to ask
+about (Bean et al., 2025; Hu et al., 2025). A model
+may hold a million facts about topics no bench-
+mark designer ever considered, and no amount of
+benchmarking will surface them.
+Knowledge materialization takes the opposite
+approach.
+Starting from a single seed entity,
+the model is asked to state everything it knows
+A knowledge base from one seed
+One entity, many names
+One name, several entities
+Interactive graph visualization
+Figure 1: Excerpts from the report of a materialization
+on California seeded with San Francisco (Gemma 4):
+five names the model used for BART were merged into
+one entity; two entities named Adobe (the software com-
+pany and the building material) were kept apart.
+about that entity as subject-predicate-object triples;
+named entities appearing among the objects be-
+come new subjects; the process recurses (Cohen
+et al., 2023; Hu et al., 2025). The most recent im-
+plementations of this approach include real-time
+entity and relation disambiguation at inference time
+(Hu et al., 2026b). What comes out is a disam-
+biguated knowledge base of the model’s beliefs
+that can be browsed, queried, and analyzed with
+ordinary database technology. Razniewski et al.
+1
+arXiv:2611.36191v1  [cs.CL]  26 Nov 2026
+
+
+(2026) argue that such epistemic twins should even-
+tually ship alongside models as a standard auditing
+artifact, much like model cards (Mitchell et al.,
+2019).
+However, so far the research community met
+this paradigm only through public code repositories
+and its outputs (Hu et al., 2026a,c). Three large
+materializations cost $3.5k, more than $14k and
+$7k respectively (Hu et al., 2025, 2026a,b), and
+each was executed once, with one model, from one
+seed, in one language.
+This work presents GPTKB Studio, an open-
+source, interactive tool for on-the-fly knowledge
+materialization from LLMs. Its contributions are:
+1. From artifact to factory. Existing demos in
+this line let users browse a knowledge base
+that somebody else built (Hu et al., 2026a,c).
+GPTKB Studio lets anyone build one, for any
+topic, from any OpenAI-compatible endpoint,
+from any model, in any language.
+2. An observable, steerable materialization.
+GPTKB Studio streams metrics and logs as
+the materialization runs, and allows interac-
+tively pausing, resuming, stopping, with hard
+budget caps on entities, depth, runtime and
+cost. Phenomena previously reported as ex-
+perimental observations (e.g. non-termination,
+synonym explosion, degenerate entity loops;
+Giordano and Razniewski, 2026b) become di-
+rectly visible.
+3. Disambiguated by construction, and au-
+ditable end to end. The backend inherits
+the context-guided disambiguation pipeline of
+GPTKB 2.0 (Hu et al., 2026b), with separate,
+user-selectable models for the three phases of
+elicitation, named entity recognition and dis-
+ambiguation, and a user-controlled trade-off
+between merging and splitting. Every merge
+decision it makes, with the candidates and
+context the model saw, can be inspected.
+4. Results
+that
+are
+immediately
+usable.
+Each materialization produces an interlinked
+HTML collection (statistics, an interactive
+graph, one page per entity) that can be opened
+and shared as-is, plus an SQL database for
+downstream use.
+We describe the system and its implementation
+(§2); the demonstration (§3); the evaluation (§4);
+and related work (§5).
+2
+System Overview
+2.1
+Configuring a materialization
+A GPTKB Studio session consists of four steps.
+The user (i) configures a materialization in a single
+form (Part 1 in Figure 2), (ii) watches and steers
+it while metrics and a log update live (Part 2 in
+Figure 2), (iii) explores the result in a generated
+HTML collection (Part 3 in Figure 2), and (iv)
+downloads it as database (Part 4 in Figure 2). All
+materializations are archived and inspectable in a
+run explorer.
+Models.
+Any OpenAI-compatible endpoint can
+be used: presets cover OpenAI, OpenRouter and
+our local ScaDS.AI endpoint, and a custom URL
+allows for self-hosted deployments (e.g. vLLM).
+Following GPTKB 2.0, the user picks one model,
+or, under the advanced options, a different model
+for each of three tasks: for elicitation, for named
+entity recognition (NER), and for named entity dis-
+ambiguation (NED), the latter also covering rela-
+tions, classes and description generation. NER and
+NED models can come from a different endpoint
+than the elicitation model, so that, e.g., a commer-
+cial model’s knowledge can be materialized while
+the many short NER and NED calls run on local
+open-weight models.
+Knowledge graph, prompt and budget.
+The
+topic confines the materialization to a specific re-
+gion of the model’s knowledge; the seed entity is
+where it starts (see Part 1 in Figure 2). Eleven
+prompt languages are offered pre-packaged, with
+the prompt already translated; the user can still
+choose to write the elicitation prompt themselves
+in any language desired. A three-step slider (few,
+medium, many) scales the facts requested per en-
+tity. The assembled prompt is editable and stored
+with the run, and three schema modes are available:
+open, example-driven and fixed ontology. Four caps
+(entities, BFS depth, runtime, cost) can be com-
+bined; entity and depth caps stop the exploration
+but let the materialization finish disambiguating
+what it has elicited, so a capped run still yields a
+consistent knowledge base. Additional advanced
+options include the number of parallel requests,
+maximum requests per minute, and the number of
+candidates shown to the model during NED.
+2.2
+Disambiguation
+Materializations that identify entities solely by their
+surface strings conflate homonyms (Paris the city
+2
+
+
+Figure 2: The four steps of a GPTKB Studio session, on a materialization of California seeded with San Francisco
+(for illustrative purposes only, capped before organic termination). (1) Configure: endpoint, API key, model, topic,
+seed entity, language and the number of facts requested per entity. (2) Watch and steer: live metrics (elapsed time,
+explored entities, triples, objects still to process, failures, literals, cost), the current pipeline step, controls to pause
+and stop, and the streaming log. (3) Explore: the run explorer lists all materializations in folders, including a
+read-only showcase; each materialization opens as an HTML report (here, the California materialization’s overview
+page). (4) Download: the archive contains the HTML collection and a SQL database.
+and Paris the Trojan prince) and fragment syn-
+onyms (Marduk Temple, Temple of Marduk); Gior-
+dano and Razniewski (2026b) found the latter to
+underlie low lexical reproducibility and, in some
+languages, non-termination. GPTKB Studio there-
+fore implements the pipeline of GPTKB 2.0 (Hu
+et al., 2026b), in which every entity, relation and
+class has an identifier, a label, a description and
+aliases1.
+Pipeline.
+The pipeline proceeds in rounds, each
+running every step on the items ready for it. Elicita-
+tion gives the model the entity’s description along
+with its label, so that homonyms are elicited as the
+entity they denote. NER classifies each triple’s ob-
+ject as entity or literal. Triple-context NED shows
+the model the object, its triple, and the most similar
+1GPTKB 2.0 GitHub repository.
+existing entities (by label embedding) with their
+descriptions; the model matches one, declares the
+object new, or abstains. New objects get a gener-
+ated description and a second, description-context
+NED pass. Relations and classes go through the
+same steps. Caching and guarded parallelization
+(similar pending labels are disambiguated one per
+round, so that two mentions of a new entity cannot
+race into two entities) follow GPTKB 2.0 as well.
+GPTKB Studio adapts the pipeline to topic-specific
+materializations by only exploring entities relevant
+to the topic and by generating descriptions with the
+topic as context (Appendix A).
+Controlling merging.
+Merging and splitting are
+the two directions in which disambiguation can err
+(Hu et al., 2026b). GPTKB Studio implements a
+new entity merging slider in its advanced options
+(Appendix A): at the standard setting, the NED
+3
+
+
+model sees the most similar existing entities and
+decides; towards cautious, an entity is offered as a
+match only if it has at least a given similarity to the
+mention (e.g. 90%), so fewer but safer merges are
+made, at the cost of more duplicates.
+2.3
+Running on shared, rate-limited endpoints
+Disambiguation multiplies the number of model
+calls, and endpoints might limit requests. As a new
+feature for the pipeline (Appendix A), GPTKB Stu-
+dio’s backend reads each model’s limits from the
+endpoint’s rate-limit headers and paces its requests
+just below them.
+2.4
+Watching and steering a materialization
+The dashboard (Part 2 in Figure 2) shows elapsed
+time, explored entities, triples, objects to process,
+literals, failures and cost, the current step and a
+log. Materializations can be paused, stopped and
+resumed, possibly with other models or a larger
+budget. Termination (Giordano and Razniewski,
+2026b) can be observed live: a healthy material-
+ization’s queue rises and drains; a degenerate one
+keeps growing indefinitely, with a log full of near-
+duplicate names.
+2.5
+Output
+Every materialization yields a self-contained
+HTML collection: statistics, configuration and
+prompt, a disambiguation section, an interactive
+graph visualization, distributions, and one page per
+entity with its triples, aliases, namesakes and dis-
+ambiguation trace (every mention resolved to it,
+with the candidates the model saw), plus a SQLite
+database for analyses such as those of Ghosh et al.
+(2026).
+2.6
+Architecture
+GPTKB Studio is a Python (FastAPI) backend
+serving a dependency-light browser application.2
+Each materialization runs in its own worker process
+and streams progress to the browser as server-sent
+events.
+The state of a materialization lives in a per-run
+SQLite database that is both its working memory
+and its export: entities, relations and classes with
+identifiers, labels, descriptions and aliases; triples;
+every disambiguation decision with its candidates;
+and failures. Because every step commits to this
+database, a materialization survives a server restart,
+2Plain JavaScript, plus vis-network for graph rendering;
+no build step.
+can be resumed where it stopped, and can be down-
+loaded at any time.
+Candidate retrieval for entity disambiguation
+(see Section 2.2) uses label embeddings (Qwen3-
+Embedding-4B, as in GPTKB 2.0) from an infer-
+ence API hosted on local hardware; the server
+needs no GPU or database server, and runs as a
+hosted instance as well as on a laptop.
+API keys entered by users are only kept in mem-
+ory for the duration of a materialization and used
+only for requests to the endpoint they were en-
+tered for; they are never written to disk, logged, or
+included in exports. All traffic is encrypted with
+HTTPS. We recommend using a dedicated key with
+a spending limit.
+3
+Demonstration Experience
+The conference demonstration consists of three
+parts. Here is a screen recording showcasing and
+describing the system in use.
+A. Building a custom KB.
+Visitors will use GP-
+TKB Studio to generate KBs on the spot, e.g. about
+San Francisco or NAACL. Leaving advanced set-
+tings as default, together with the visitor we will
+choose a model, a topic, a seed, and start the mate-
+rialization. We will then explain the streaming log
+that shows how the KB grows in real time. The vis-
+itors will then explore the result via the generated
+HTML report, looking at the main information e.g.
+count of entities and facts, the graph visualization,
+and top classes and relations. Then, we will navi-
+gate the actual triples, focusing on how the recur-
+sion progressed from the seed entity (e.g., “Golden
+Gate Bridge” to “Alcatraz” to “Al Capone”).
+B. Explore and compare pre-built KBs.
+Visi-
+tors will find high-quality, pre-built, curated KBs in
+GPTKB Studio’s Run Explorer: a KB on Germany
+built by Gemma 4 26B, a KB on AI Hardware
+built by GPT-OSS-120B, and three KBs on San
+Francisco, two of which built by Gemma 4 26B
+in English and Spanish respectively, the third built
+by GPT-6-Luna with a budget of 30$. These KBs
+will engage visitors on a treasure hunt looking for
+e.g. the most verbose model (“Does Gemma 4 26B
+know more facts about San Francisco than GPT-
+6-Luna?”), errors (e.g. GPT-6-Luna believes that
+the Transamerica Pyramid, a renowned building
+in San Francisco, has two wings near its base in-
+4
+
+
+Baseline: without disambiguation
+GPTKB Studio
+Triples
+Entities T/E Calls/T
+Time
+Triples
+Labels Entities T/E Calls/T
+Time
+Babylon en†
+9,533±1,379 1,561±220
+6.1
+0.27
+42m 5,191±197 1,195±39 662±22
+7.8
+2.32
+4h27
+Babylon de
+5,382
+860
+6.3
+0.29
+30m
+3,054
+756
+428
+7.1
+2.47
+2h54
+Babylon it
+7,263
+1,155
+6.3
+0.28
+38m
+2,146
+467
+284
+7.6
+2.46
+1h56
+Babylon en, gpt-oss
+53,136∗
+7,129∗‡ 24.4
+0.07 6h00∗
+18,669∗
+745∗
+568∗32.9
+0.58 6h00∗
+TBBT en†
+351±21
+56±6
+6.3
+0.28
+1m 1,256±222
+207±34 171±34
+7.4
+2.42
+53m
+DAX 40 en
+3,154
+633
+5.0
+0.32
+12m
+481
+79
+62
+7.8
+2.31
+18m
+Radebeul en
+21
+6
+3.5
+0.48
+11s
+41
+15
+14
+2.9
+3.46
+2m
+Babylon en, cautious
+8,723
+1,729
+1,104
+7.9
+2.04
+–
+Table 1: Evaluation results (elicitation: Llama-3.3-70B unless noted; NER: gemma-4-26B; NED: Qwen3.8-27B).
+Labels: names merged into the entities; T/E: triples per explored entity; Calls/T: model calls per triple. †Mean ± sd
+over three runs. ∗Stopped by the 6-hour cap. ‡2,175 explored.
+stead of at its top3), or differences across languages
+within the same topic and model combination (e.g.
+Gemma 4 26B generated 63.9K facts about San
+Francisco in Spanish while only 51.2K in English).
+Furthermore, visitors will engage in a deeper analy-
+sis of the results report and the generated KBs, e.g.
+by investigating the fully auditable disambiguation
+decisions, observing the ones that the model got
+right or wrong, and judging themselves on ambigu-
+ous ones (e.g. does Soraya Taheri, a character in
+Khaled Hosseini’s The Kite Runner, appear in the
+2003 novel or in its 2007 film adaptation? GPT-6-
+Luna could not decide between the two candidate
+entities).
+C. Diving in-depth into advanced configura-
+tion settings.
+In the third part, visitors will dive
+into GPTKB Studio’s advanced configuration set-
+tings, changing the models for the three differ-
+ent pipeline phases (elicitation, NER, NED), the
+reasoning switch or effort for reasoning models,
+the amount of desired triples per entity, different
+pre-packaged elicitation prompt templates (rang-
+ing from precision-oriented, schema-constrained
+prompts to recall-oriented, open-ended ones), pa-
+rameters related to performance such as number of
+parallel requests and maximum requests per minute,
+or parameters related to disambiguation, such as the
+amount of candidates shown to the model during
+NED or the slider that tweaks NED conservative-
+ness or aggressiveness.
+4
+Evaluation
+Earlier work showed that topic-restricted material-
+izations terminate, are stable in yield and robust to
+the seed (Giordano and Razniewski, 2026b), and
+3(Transamerica Pyramid,
+hasArchitecturalFeature, "Two wings near
+the base")
+evaluated the accuracy of what such elicitation pro-
+duces (Giordano and Razniewski, 2026b,a); the
+disambiguation pipeline was evaluated at scale (Hu
+et al., 2026b). Here we evaluate GPTKB Studio’s
+speed, scalability and domain-specific disambigua-
+tion accuracy.
+Setup.
+We materialize the three topics analyzed
+in (Giordano and Razniewski, 2026b), Babylon,
+The Big Bang Theory, DAX 40, plus a long-tail
+one (Radebeul), Babylon also in German and Ital-
+ian, with GPT-OSS-120b, and once with cautious
+merging, on our local LLM endpoint, with a 6-hour
+cap (see Table 1). Each configuration ran both
+with disambiguation and without it, i.e. with the
+string-based pipeline of Giordano and Razniewski
+(2026b); Babylon and The Big Bang Theory ran
+three times each. For accuracy, one author anno-
+tated a sample of 541 items, presented blindly (de-
+cision, pipeline and model hidden): 184 NED deci-
+sions, stratified by type (merge under another or the
+same name, new entity, relation, class); 140 NER
+decisions; and 217 pairs of similarly named entities
+(by label-embedding similarity) or equally named
+ones. Brackets give 95% confidence intervals.
+Speed.
+GPTKB Studio itself is not the bottleneck:
+a run waits for model answers, so its speed is set by
+the endpoint’s rate limits and the model’s latency.
+On our locally hosted ScaDS.AI endpoint, both
+pipelines issued model calls at a similar rate (e.g.
+45 vs. 61 per minute for Babylon); disambiguation
+is slower mainly because it needs about eight times
+more calls per triple (Table 1). Within these limits,
+results appear quickly: the first triples typically
+arrive within half a minute of the start, and the first
+disambiguation decisions came within 6-11 s in all
+runs of Table 1; after ten minutes, the Germany
+materialization (described below) had 420 triples
+5
+
+
+about 16 entities. Pacing makes the most of a rate-
+limited endpoint: on a materialization of The Big
+Bang Theory capped at 60 entities, it avoided all
+58 rate-limit errors that occurred without it, and
+finished 11% sooner.
+Scalability.
+Our largest materialization, Ger-
+many seeded with Berlin (Gemma-4-26B for all
+three tasks), terminated after 6.3 days, with 29,423
+entities and 223,237 triples, all disambiguated
+(7,907 aliases, 3,217 relations, 2,482 classes). Its
+throughput increased with KB size (about 1,070
+triples per hour in the first 20 hours, and 2,430
+in the last 20). Each run is a separate process
+that keeps the knowledge base in SQLite on disk
+(408 MB for Germany) and only its vector index
+in memory: on a virtual machine with 8 vCPUs
+and 8 GB of RAM, four materializations ran side
+by side with 140-210 MB of memory each (under
+1 GB including the server) and the CPU almost idle.
+Domain-specific disambiguation accuracy.
+KB
+sizes in Table 1 are not directly comparable: facts
+per explored entity are preserved (T/E), but GP-
+TKB Studio does not re-explore merged names.
+Disambiguation consolidates 1.1-1.8 surface labels
+into each entity (e.g. 1,195 into 662 for Babylon),
+where the pipeline without it keeps variants apart
+(Allianz, Allianz SE, Allianz Group). Pooled over
+all configurations (strata weighted by size), 78%
+[66-89] of merges into an existing entity were cor-
+rect (n=61), and 82% [69-95] of entities declared
+new had no match among the candidates (n=55).
+Errors mostly merge related but distinct things
+(Sonnengott, ‘sun god’, into Shamash). Among
+the most similar entity names (cosine ≥0.8), none
+of 69 sampled pairs were duplicates with dis-
+ambiguation, against 4 of 68 without, and all 5
+pairs of equally named entities were correctly kept
+apart. NER was correct for 85% [75-95] of objects
+(n=68), against 70% [50-90] (n=70) for the entity
+classification of the original pipeline. The cautious
+merging setting made merges more precise (87%
+vs. 73%) at the cost of more duplicates (1,104 vs.
+662 entities for Babylon).
+5
+Related Work
+Cohen et al. (2023) first presented the idea of mate-
+rializing an LLM’s internal knowledge graph; Hu
+et al. (2025) developed this idea into the scalable
+GPTKB methodology, introducing entity-centric
+expansion through LLM-based named entity recog-
+nition, and reducing the number of prompts per
+entity. GPTKB v1.5 (Hu et al., 2026a) repeated
+the process with the GPT-4.1 frontier LLM and
+served the result through a browsing and SPARQL
+interface. GPTKB 2.0 (Hu et al., 2026b) replaced
+surface strings with real entity identifiers, resolving
+synonymy and homonymy on the fly during con-
+struction. Ghosh et al. (2026) used the resulting
+100M-belief resource to analyze GPT-4.1’s topical
+coverage, gender and geographic biases, hallucina-
+tion modes, symmetry violations and knowledge
+cutoff. Related extraction schemes include list-
+based polling (Hao et al., 2023), schema-guided
+domain graphs (Parovi´c et al., 2025), ontology in-
+duction (Funk et al., 2023), and text-shaped materi-
+alization (Saeed and Razniewski, 2026).
+Domain-restricted materializations.
+Giordano
+and Razniewski (2026b) introduced miniGPTKBs,
+domain-restricted materializations, and answered
+the methodological questions that the large ma-
+terializations had left open: materializations do
+terminate (for most models and languages), yield
+is highly reproducible while surface forms are not,
+and robustness is high against seed and temperature
+but low against language and model choice.
+Positioning.
+LLM-based knowledge graph con-
+struction tools typically extract knowledge from
+text (Zhang and Soh, 2024; Bai et al., 2026); GP-
+TKB Studio extracts it from the model itself. Its dis-
+ambiguation is a form of entity matching (K¨opcke
+and Rahm, 2010), which LLMs now perform di-
+rectly (Peeters et al., 2025); here it runs during
+construction rather than as a separate step. Unlike
+the GPTKB demos (Hu et al., 2026a,c), which ex-
+pose one pre-built knowledge base, GPTKB Studio
+exposes the construction process, parameterized
+and repeatable.
+6
+Conclusion
+Knowledge materialization shows that a language
+model’s factual beliefs can be extracted, inspected
+and queried. GPTKB Studio makes this possible
+for anyone: a disambiguated, browsable and au-
+ditable KB from any model, on any topic, in any
+language. We hope GPTKB Studio helps turn epis-
+temic twinning from a demonstration of principle
+into everyday practice.
+6
+
+
+Limitations
+GPTKB Studio inherits the limitations of the
+methodology it implements. Materialized knowl-
+edge is a lower bound on what a model holds:
+prompt formulation can affect what is surfaced
+(Petroni et al., 2019; Hu et al., 2025), and the
+definition of LLM knowledge remains a debated
+topic (Fierro et al., 2024; Herrmann and Levinstein,
+2025).
+We also emphasize that triple correctness is not
+guaranteed in the tool: The tool is intended as
+an inspection tool for LLM beliefs, on purpose
+including true as well as false beliefs. Validating
+correctness requires additional external evidence
+like used in VeriFactScore (Liu et al., 2025) or
+BeQu (Giordano and Razniewski, 2026a).
+References
+Jiaxin Bai, Wei Fan, Qi Hu, Qing Zong, Chunyang
+Li, Hong Ting Tsang, Hongyu Luo, Yauwai Yim,
+Haoyu Huang, Xiao Zhou, Feng Qin, Tianshi Zheng,
+Xi Peng, Xin Yao, Huiwen Yang, Leijie Wu, JI Yi,
+Gong Zhang, Renhai Chen, and Yangqiu Song. 2026.
+AutoSchemaKG: Autonomous Knowledge Graph
+Construction through Dynamic Schema Induction
+from Web-Scale Corpora. In ACL.
+Andrew M. Bean, Ryan Othniel Kearns, Angelika Ro-
+manou, Franziska Sofia Hafner, Harry Mayne, Jan
+Batzner, Negar Foroutan Eghlidi, Chris Schmitz,
+Karolina Korgul, Hunar Batra, Oishi Deb, Emma Be-
+harry, Cornelius Emde, Thomas Foster, Anna Gausen,
+Mar´ıa Grandury, Sophia Han, Valentin Hofmann, Lu-
+jain Ibrahim, and 23 others. 2025. Measuring what
+matters: Construct validity in large language model
+benchmarks. In NeurIPS.
+Roi Cohen, Mor Geva, Jonathan Berant, and Amir
+Globerson. 2023. Crawling The Internal Knowledge-
+Base of Language Models. In Findings of EACL.
+Constanza Fierro, Ruchira Dhar, Filippos Stamatiou,
+Nicolas Garneau, and Anders Søgaard. 2024. Defin-
+ing knowledge: Bridging epistemology and large
+language models. In EMNLP.
+Maurice Funk, Simon Hosemann, Jean Christoph Jung,
+and Carsten Lutz. 2023. Towards Ontology Construc-
+tion with Language Models. In KBC-LM@ISWC.
+Shrestha Ghosh, Luca Giordano, Yujia Hu, Tuan-Phong
+Nguyen, and Simon Razniewski. 2026. Auditing
+a KB Elicitation of Frontier LLM Knowledge: A
+Multi-dimensional Analysis of GPTKB v1.5.
+In
+AKBC@EMNLP.
+Luca Giordano and Simon Razniewski. 2026a.
+Be-
+yond Questions: Evaluating the Stated Knowledge of
+LLMs. arXiv preprint arXiv:2605.26937.
+Luca Giordano and Simon Razniewski. 2026b. Foun-
+dations of LLM Knowledge Materialization: Termi-
+nation, Reproducibility, Robustness. In Findings of
+EACL.
+Shibo Hao, Bowen Tan, Kaiwen Tang, Bin Ni, Xiyan
+Shao, Hengzhe Zhang, Eric Xing, and Zhiting Hu.
+2023. BertNet: Harvesting knowledge graphs with
+arbitrary relations from pretrained language models.
+In Findings of ACL.
+Daniel A. Herrmann and Benjamin A. Levinstein. 2025.
+Standards for belief representations in LLMs. Minds
+and Machines.
+Yujia Hu, Tuan-Phong Nguyen, Shrestha Ghosh, Moritz
+M¨uller, and Simon Razniewski. 2026a. GPTKB v1.5:
+A Massive Knowledge Base for Exploring Factual
+LLM Knowledge. In AAAI Demonstrations.
+Yujia Hu, Tuan-Phong Nguyen, Shrestha Ghosh, and
+Simon Razniewski. 2025. Enabling LLM knowledge
+analysis via extensive materialization. In ACL.
+Yujia Hu, Tuan-Phong Nguyen, and Simon Razniewski.
+2026b.
+Constructing Disambiguated Knowledge
+Bases from Large Language Models at Scale. In
+AACL.
+Yujia Hu, Tuan-Phong Nguyen, and Simon Razniewski.
+2026c. GPTKB 2.0: Browsing, Querying, and Audit-
+ing a Disambiguated LLM-Derived Knowledge Base.
+In EMNLP system demonstrations.
+Hanna K¨opcke and Erhard Rahm. 2010. Frameworks
+for entity matching: A comparison. Data & Knowl-
+edge Engineering.
+Xin Liu, Lechen Zhang, Sheza Munir, Yiyang Gu, and
+Lu Wang. 2025. VERIFACT: Enhancing long-form
+factuality evaluation with refined fact extraction and
+reference facts. In EMNLP.
+Margaret Mitchell, Simone Wu, Andrew Zaldivar,
+Parker Barnes, Lucy Vasserman, Ben Hutchinson,
+Elena Spitzer, Inioluwa Deborah Raji, and Timnit
+Gebru. 2019. Model Cards for Model Reporting. In
+FAT*.
+Marinela Parovi´c, Ze Li, and Jinhua Du. 2025. Generat-
+ing Domain-Specific Knowledge Graphs from Large
+Language Models. In Findings of ACL.
+Ralph Peeters, Aaron Steiner, and Christian Bizer. 2025.
+Entity Matching using Large Language Models. In
+EDBT.
+Fabio Petroni, Tim Rockt¨aschel, Sebastian Riedel,
+Patrick Lewis, Anton Bakhtin, Yuxiang Wu, and
+Alexander Miller. 2019. Language Models as Knowl-
+edge Bases? In EMNLP-IJCNLP.
+Simon Razniewski, Shrestha Ghosh, Luca Giordano,
+Yujia Hu, Josua Kowalzik, and Tuan-Phong Nguyen.
+2026.
+Epistemic Twins:
+Enabling a Symbolic
+Science of Language Model Knowledge.
+In
+AKBC@EMNLP.
+7
+
+
+Muhammed Saeed and Simon Razniewski. 2026. LLM-
+pedia: A Transparent Framework to Materialize
+an LLM’s Encyclopedic Knowledge at Scale. In
+EMNLP.
+Amos Tversky and Daniel Kahneman. 1973. Availabil-
+ity: A Heuristic for Judging Frequency and Probabil-
+ity. Cognitive Psychology.
+Bowen Zhang and Harold Soh. 2024. Extract, Define,
+Canonicalize: An LLM-based Framework for Knowl-
+edge Graph Construction. In EMNLP.
+A
+Adaptations of the GPTKB 2.0 pipeline
+GPTKB Studio keeps the prompts and stage or-
+der of GPTKB 2.0 and adapts it to topic-specific
+materializations in the following ways.
+• Elicitation prompt: the topic-scoped, multi-
+lingual prompt of Giordano and Razniewski
+(2026b) is used, so an off-topic subject returns
+no facts.
+• Topic context: descriptions are generated
+with the materialization’s topic as context,
+since a single triple is often not enough to
+tell which namesake is meant, and wrong de-
+scriptions derail description-context NED.
+• Merging control: an optional similarity floor
+for candidates (§2.2); entities with exactly the
+mention’s name are always offered; the num-
+ber of candidates (five in GPTKB 2.0) is con-
+figurable.
+• Pacing: requests are paced per model below
+the endpoint’s rate limits (§2.3).
+B
+GPTKB Studio across different models
+Elicitation model
+Expl.
+T/E Ent. Failed Time
+Llama-3.3-70B
+14
+10.4
+59
+0
+11m
+gemma-4-26B
+17
+16.3
+93
+0
+20m
+gpt-oss-120b
+12
+52.9 179
+0
+40m
+Qwen3.8-27B
+14
+46.4 234
+3
+59m
+GLM-5.3
+26
+17.3
+49
+0
+1h∗
+GLM-5.3-Flash
+16
+57.4 104
+0
+1h∗
+MiniMax-M3
+17
+78.1 106
+0
+1h∗
+DeepSeek-V4.1-Flash
+13 106.4
+98
+0
+1h∗
+Table 2: Materializations of the ancient city of Babylon
+capped at 30 entities with different elicitation models
+(NER: gemma-4-26B, NED: Qwen3.8-27B). Expl.: ex-
+plored entities; T/E: triples per explored entity; Ent.:
+entities; Failed: entities given up after repeated failures
+(Qwen3.8: empty or repetitive answers). ∗Stopped by
+the 1-hour cap with facts still awaiting disambiguation
+(15 requests per minute on the endpoint).
+8

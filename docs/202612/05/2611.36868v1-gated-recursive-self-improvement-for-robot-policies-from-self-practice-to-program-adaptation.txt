@@ -1,0 +1,2720 @@
+Gated Recursive Self-Improvement for Robot Policies: From Self-Practice to
+Program Adaptation
+Zeyu Wang1
+Xian Wang2
+Yuxuan Li3
+Pengbin Feng4
+Yuhang Yao5
+Shangding Gu6
+Hongshan Lin7
+Dangen She8
+Junjie Wu8
+Donghan Li9
+Yuyi Zhi2
+He Dong7
+Hao Li10
+Hongjian Zhang11
+Zongyi Li7
+Hanxin Chen10
+Sitan Liu7
+Guogeng Li10
+Yujia Zhang12
+Tianyu Shi13
+1University of California, Los Angeles
+2Zhejiang University
+3Georgia Institute of Technology
+4Amazon
+5Carnegie Mellon University
+6University of California, Berkeley
+7Independent Researcher
+8Li Auto Inc.
+9University of Pittsburgh
+10University of California, San Diego
+11The Chinese University of Hong Kong, Shenzhen
+12University of Alberta
+13McGill University
+Abstract
+We study how a robot policy can keep improving over many
+rounds of practice with simulator success feedback, with-
+out costly new demonstrations. Existing self-training meth-
+ods can improve policies from such feedback, but repeated
+practice alone does not guarantee continued progress. Each
+retained policy generates the next round’s experience, while
+the training program determines how that experience is
+used; poor updates and ineffective programs can there-
+fore hinder subsequent learning. We present a gated re-
+cursive self-improvement (RSI) framework for robot poli-
+cies, in which a language model adapts the training pro-
+gram from the records of past rounds and a gate retains
+a candidate policy with its program only if it matches or
+beats its parent on the same validation placements, redrawn
+each round. We apply RSI to a 7B OpenVLA-OFT policy on
+LIBERO-Goal and LIBERO-Spatial, measuring success on
+1,000 newly sampled placements per suite that training and
+selection never use. With a working GRPO program kept
+fixed, RSI raises success over twelve rounds and ends 7.3
+to 8.6 points above the same loop with data from the frozen
+initial policy. With a behaviour-cloning program that de-
+grades the policy when every update is accepted, the gate
+keeps success 8.4 to 15.5 points above the ungated loop af-
+ter six rounds, and program adaptation raises success fur-
+ther. Starting from the same program, RSI also exceeds a
+tuned GRPO baseline on LIBERO-Goal by 2.2 points after
+six rounds, using about half the GPU-hours spent tuning
+and training that baseline. These results suggest judging
+self-training both by the policy it retains and by whether its
+training program can still produce useful updates.
+(a) Practice: simulator-labelled attempts
+“pick up the black bowl between the plate and the ramekin and place it on 
+the plate” - one practice placement, two attempts by the initial policy
+Success
+Finished
+Failure
+(b) Program Adaptation
+Success (%)
+Repaired
+Fixed BC
+program
+Round
+(c) Data Recursion
+Collect next block
+Terminal
+(d) Policy Selection
+Protect With Gate
+(stable)
+Success (%)
+No Gate
+(collapse)
+Round
+Updated
+policy
+Train
+New
+attempts
+Figure 1. Recursive self-improvement for a robot policy. (a)
+Practice: Initial policy rollouts on LIBERO-Spatial, labelled as
+success or failure by the simulator.
+(b) Program adaptation:
+Meta-level repair improves an ineffective BC policy on LIBERO-
+Goal. (c) Data recursion: Updating the rollout policy improves
+success rates over using the frozen initial policy. (d) Policy se-
+lection: The gate prevents harmful updates, while accepting all
+updates causes performance to collapse from 58.5% to 7%.
+1. Introduction
+Collecting demonstrations is costly in robot learning. A
+vision-language-action (VLA) policy can learn from its own
+interactions without further demonstrations, using binary
+success feedback from simulation [14, 16]. The practical
+1
+arXiv:2611.36868v1  [cs.RO]  27 Nov 2026
+
+
+question is how to turn repeated practice into a sequence of
+useful policy updates.
+A retained policy both performs the task and generates
+data for further learning.
+Updating it therefore changes
+task performance and the experience available in the next
+round. Selecting policy updates and revising the program
+that trains them also shape this process. Studying these de-
+cisions separately can explain how self-training sustains im-
+provement and restores learning from an ineffective starting
+program.
+Our recursive self-improvement (RSI) framework places
+data generation, policy selection and program adaptation
+in a common implementation (Fig. 2).
+Controlled com-
+parisons freeze the data-generating policy, shuffle success
+labels, accept every update, or keep the training program
+fixed. Numeric search and a language model provide alter-
+native ways to adapt the program.
+Experiments on LIBERO-Goal and LIBERO-Spatial dis-
+tinguish two starting conditions (Fig. 1 and Tab. 1). With
+a working GRPO program, updating the data generator
+supports continued learning on unseen scenes.
+With a
+behaviour-cloning program that degrades under repeated
+updates, the gate preserves initial performance and pro-
+gram adaptation enables further gains. We also compare
+the adapted loop with tuned one-shot RL, counting the re-
+sources used to select RL’s training configuration.
+Fresh scenes provide a common measure of improve-
+ment across these studies. LIBERO [15] uses fixed initial
+placements that can also be used for training. Our proto-
+col excludes test states from the learning loop and evaluates
+on both the official states and 1,000 fresh scenes. A sep-
+arate analysis of a released VLA-RL checkpoint estimates
+a +16.8-point contribution associated with training on the
+test states, about a fifth of its reported score. We present
+the component comparisons in Secs. 6.1 to 6.3, followed by
+compute cost and the effect of evaluation states in Secs. 6.4
+and 6.5.
+2. Related work
+Learning from self-generated experience.
+STaR [25],
+ReST [6] and ReST-EM [22] fine-tune language models on
+their own verified rationales. SPIN [3] and self-rewarding
+models [24] also use model-generated outputs for further
+training; Absolute Zero [28] generates tasks and verifies so-
+lutions through code execution. Group-relative policy op-
+timisation is a common update rule for RL with verifiable
+rewards [4, 21]. Our component comparisons examine how
+the source of this experience and its success labels con-
+tribute to repeated policy improvement. The on-policy anal-
+ysis of [10] predicts early saturation with samples from a
+frozen initial policy, as observed in our twelve-round non-
+recursive control.
+Adapting the training procedure.
+LLM-driven search
+has been applied to programs and training configurations
+with large search spaces and inexpensive evaluation [8, 17,
+20]. Meta-Harness [13] exposes earlier candidates’ code,
+scores and traces; EvoTrainer [2] adds diagnostics and a
+memory of failed branches; LLMZero [5] analyses signals
+at training checkpoints. Our workspace-based proposer also
+retains records for later proposals. We compare numeric
+and language-model proposals from working and failing
+programs, where each candidate requires policy training
+and rollout-based evaluation. More broadly, updating con-
+figurations from noisy, expensive simulator rollouts without
+an explicit analytical objective parallels work in likelihood-
+free and amortized inference, which learns parameter map-
+pings and posterior uncertainty directly from simulated tra-
+jectories [26, 27, 29].
+Robot learning and program improvement.
+Open-
+VLA [11] and OpenVLA-OFT [12] provide our policy fam-
+ily. SimpleVLA-RL [14], RL4VLA [16] and related meth-
+ods [18] improve VLA policies through on-policy RL and
+binary success rewards. We use the SimpleVLA-RL stack
+and its released checkpoints. Concurrent approaches con-
+struct robot programs from execution feedback, including
+a code library requiring no model at run time [7], a val-
+idated skill hierarchy [23], and programs compiled from
+exploration [9]. Our controlled comparisons separate im-
+provements from adapting the training program and from
+updating policy weights.
+Preregistered evaluation.
+Preregistration specifies hy-
+potheses and analyses before their results are observed [1,
+19]. We use it to specify comparisons, effect thresholds and
+analysis procedures.
+3. Problem Formulation
+We study robot policy improvement from a demonstration-
+trained policy θ0 and an initial training program P0, without
+additional demonstrations. As the policy learns, its behav-
+ior changes the experience available for subsequent updates;
+records of completed training attempts can inform changes
+to the training program.
+Task performance.
+A task instance c = (ℓ, x0) com-
+prises a language instruction ℓand an initial environment
+configuration x0. In our VLA instantiation, πθ maps the
+instruction, camera images and proprioceptive observations
+to action chunks. Interaction with environment E produces
+a trajectory τ, labelled by a fixed external success rule
+v(c, τ) ∈{0, 1}. For a fixed target distribution µ, perfor-
+mance is
+J(θ) = Ec∼µ Eτ∼peval
+E
+(·|c,θ)[v(c, τ)],
+(1)
+2
+
+
+OUTER LOOP
+Program Adaptation
+Meta Layer
+Program Pᵢ
+P* + proposals
+Retained
+version
+Policy θ*
+Program P*
+curriculum: {cases: 64}
+solver:
+  samples: 8
+curation:
+  rule: mixed_groups
+update:
+  operator: grpo
+  lr: 3e-5
+Round
+records
+Gated Recursive Self-Improvement for Robot Policies
+Policy Training
+Rollout
+Check
+Update
+Scene examples
+Mixed groups
+Success
+GRPO
+Successes
+BC
+Failure
+Updated policy θᵢ
+New rollouts
+INNER LOOP
+Block 1
+Block 2
+Block 3
+Parent θ*
+Updated policy
+Updated policy
+Shared scenes
+Gate Layer
+Example
+Policy Selection
+Retain
+80%
+Best candidate θᵢ
+60%
+Parent θ*
+(θ*, P*)
+Figure 2. Gated recursive self-improvement for robot policies. The inner loop performs three training blocks, updating the policy from
+verifier-labelled rollouts using GRPO or BC. The updated policy generates each subsequent block’s data. A gate compares candidates with
+their parent on paired held-out placements, retaining the best candidate and its program if it matches or exceeds the parent’s success rate;
+otherwise, the parent pair is kept. The meta layer uses round records to propose alternatives alongside the retained program.
+where peval
+E
+includes policy execution and environment dy-
+namics under a fixed evaluation protocol. Our goal is to
+improve J relative to θ0, measured on instances excluded
+from training and policy selection.
+Improvement process.
+A program P ∈P specifies in-
+stance sampling, rollout collection, training-data selection
+and policy updates, with P the declared space of admis-
+sible programs.
+The pair (θ, P) defines a version from
+which learning continues. Completed training and valida-
+tion records support decisions about which version to re-
+tain and whether to revise its program. Records from re-
+jected candidates remain available for subsequent program
+proposals. These decisions rely on finite observations of
+performance. Program changes may alter practice-instance
+sampling, while the target distribution µ and success rule v
+remain fixed.
+4. Framework
+Each round trains candidate policies and selects the version
+used to continue learning (Fig. 2 and Algorithm 1). All can-
+didates start from the same retained weights. Each is trained
+under the current program or a proposed alternative, then
+compared with the parent on the same validation instances.
+The selected policy generates the next round’s experience,
+and candidate records inform later program proposals.
+4.1. Learning from self-generated experience
+Within a training block, policy θ attempts sampled instances
+K times each.
+Program P specifies how these attempts
+are collected and selected for a LoRA update. The selec-
+tion rule depends on the update operator. For GRPO [21],
+mixed groups retains all attempts from instances whose
+success rate falls strictly within a specified band. Groups
+with uniform outcomes have zero group-centred advantage.
+For behaviour cloning (BC), verified retains only suc-
+cessful attempts.
+For the bowl placement in Fig. 1(a), the initial policy
+produces both a successful and an unsuccessful attempt. BC
+trains on the successful trajectory; GRPO uses the outcomes
+within a retained group to assign relative advantages. The
+gate evaluates the updated policy on other placements.
+A round trains each candidate for three successive
+blocks. Within a candidate, each block continues from the
+3
+
+
+Algorithm 1 Gated recursive self-improvement
+Require: θ0, P0, success rule v, rounds R, candidates c
+1: (θ⋆, P ⋆) ←(θ0, P0)
+2: for r = 1 . . . R do
+3:
+{Pi}i≤c ←{P ⋆} ∪PROPOSE(records<r)
+▷meta
+4:
+draw fresh Gr; g⋆←success of θ⋆on Gr
+5:
+for each Pi do
+6:
+θi ←θ⋆
+7:
+for block = 1 . . . 3 do
+8:
+θgen ←θi (recursive) or θ0 (nonrec)
+9:
+attempts ←K rollouts of θgen on SAMPLE(Pi)
+10:
+labels ←v (shuffled:
+permuted per in-
+stance)
+11:
+θi ←UPDATE(θi, SELECT(attempts, Pi), Pi)
+12:
+end for
+13:
+gi ←success of θi on Gr (greedy)
+14:
+end for
+15:
+i⋆←arg maxi gi; keep (θi⋆, Pi⋆) if gi⋆≥g⋆
+16: end for
+17: return (θ⋆, P ⋆)
+▷tests read after all runs end
+previous block’s adapter and starts with a fresh optimiser.
+In the recursive configuration, the current candidate col-
+lects each block’s experience, beginning with θ⋆in the first
+block. This is the data recursion: the generator changes
+as the policy learns. The nonrec control instead uses the
+frozen initial policy θ0 to collect every block’s experience,
+while continuing to update the learner from θ⋆.
+4.2. Selecting policy updates
+The gate compares each trained candidate with its parent
+on the same newly sampled validation instances. We use
+20 instances per task, for 200 episodes, with greedy decod-
+ing. Re-seeding the environment for each episode gives the
+parent and candidates identical initial configurations. The
+highest-scoring candidate and its program are retained if its
+success rate is at least the parent’s; otherwise the parent ver-
+sion is retained.
+Each round resamples the validation set and re-evaluates
+the parent, giving a paired comparison on fresh validation
+instances. We measure the variability of this comparison
+in Sec. 6.2. The nogate control accepts every candidate.
+Audit and sealed-test sets provide independent evaluations
+of the retained policies (Sec. 5.3).
+4.3. Adapting training programs
+At the start of each round, the meta level reads records from
+completed rounds and proposes c−1 programs in P, with-
+out seeing the current validation scores. We train one can-
+didate under each proposed program and one under the cur-
+rent program P ⋆, all from the same parent weights. The
+selected policy retains the program that produced it. In the
+fixed arm, the program stays unchanged while the policy
+continues to learn.
+We compare three proposers. Numeric search (full)
+randomly mutates declared parameters, favouring those
+whose previous changes improved the gate score. The plain
+language-model proposer (llm, Claude Sonnet) receives
+the current program, neutral edit descriptions and earlier
+candidates’ records. These contain program changes, gate
+scores, acceptance decisions and per-block statistics: sam-
+pled success, the share of instances with mixed outcomes
+and data counts. The model writes a diagnosis from these
+records before proposing a program.1
+The workspace-based proposer (llm harness) lets
+the same model inspect a fuller record over several turns,
+following [2, 13]. The files contain candidate histories, per-
+task scores and a ledger linking edits to gate-score changes.
+They also include a frozen memory of earlier runs, a play-
+book prepared before launch and the proposer’s notes. The
+model can list, read and search these files; its prompt states
+the measured gate noise.
+The knob space contains ten hyperparameters; the har-
+ness space adds nine procedural choices, including the
+policy-gradient ratio, loss aggregation and BC likelihood
+temperature (supplementary material).
+The edit space
+was assembled from manual changes informed by round
+records. Descriptions explain what each option changes and
+leave the choice of setting to the proposer.
+Proposer inputs and compute budget.
+The proposer op-
+erates on program configurations and round records. Audit
+and test results, policy weights and episodes remain out-
+side its inputs. Programs pass the numeric-mutation valida-
+tor; invalid proposals fall back to numeric search and are
+counted. An optional compute cap limits each candidate to
+the initial program’s rollout and optimiser budget.
+5. Experimental setup
+5.1. Benchmarks, policies and starting points
+We evaluate our proposed RSI framework on LIBERO-
+Goal and LIBERO-Spatial [15]. Goal contains ten goal-
+conditioned tasks in one scene; Spatial contains ten pick-
+and-place tasks with different layouts of the same objects.
+The separate checkpoint analysis uses LIBERO-10’s ten
+long-horizon tasks. Our policy is OpenVLA-OFT [12] (7B,
+action chunks of 8), initialised from supervised fine-tuning
+on one demonstration per task [14]. Initial success is about
+59% on LIBERO-Goal and 60% on LIBERO-Spatial.
+Each action chunk contains 56 discrete tokens (256
+bins), produced in one parallel-decoding forward pass.
+1The prompt also specified the first and last training losses; a field-name
+mismatch left these fields out of the records received by this proposer.
+4
+
+
+Table 1. Component ablation results. Success-rate differences
+(pp) with 95% CIs.
+Comparison (setup)
+Official
+Fresh
+LIBERO-Goal
+Recursion (GRPO/12)
++7.84
+[5.22, 10.49]
++7.30
+[5.47, 9.20]
+Gate strictness (GRPO/12)
++0.89
+[−1.11, 2.89]
++1.67
+[0.00, 3.30]
+Gate (BC/6)
++13.60
+[10.53, 16.76]
++15.47
+[13.20, 17.77]
+LLM meta-level (BC/6)
++2.65†
+[0.73, 4.58]
++4.33
+[2.57, 6.10]
+LIBERO-Spatial
+Recursion (GRPO/12)
++8.67
+[6.76, 10.69]
++8.63
+[7.17, 10.10]
+Gate strictness (GRPO/12)
++0.29
+[−1.51, 2.13]
++1.17
+[−0.07, 2.40]
+Gate strictness (GRPO/6)
++0.73†
+[−0.77, 2.25]
++0.35†
+[−0.62, 1.32]
+Gate (BC/6)
++13.00
+[10.44, 15.60]
++8.37
+[6.67, 10.07]
+LLM meta-level (BC/6)
++0.53†
+[−1.05, 2.13]
++3.60†
+[2.50, 4.72]
+Comparisons: Recursion = fixed −nonrec; Gate strictness = guard −
+fixed; Gate = fixed −nogate; LLM meta-level = full RSI −fixed. Setup:
+initial recipe/rounds. † Seeds 0–3 as registered; other entries seeds 1–3.
+Rollouts sample at temperature T, also used for GRPO log-
+probabilities; gates and tests use greedy decoding.
+Our
+implementation uses the OpenVLA-OFT model code from
+SimpleVLA-RL[14], with custom rollout and GRPO/BC
+update workers and LoRA rank r=32.
+The main component study uses a fixed GRPO train-
+ing recipe informed by pilot experiments and chosen be-
+fore the main runs.
+The recipe uses a learning rate of
+3 × 10−5, temperature-matched policy ratios, and episode-
+balanced loss. Each block collects eight attempts on each
+of 64 instances at temperature 1.6, then performs 100 op-
+timiser steps with batch size 64.
+Each round comprises
+three blocks, with fresh paired gate evaluations determin-
+ing whether to accept the updated policy.
+Comparisons use seeds 1–3 on both suites, except en-
+tries marked † in Tab. 1. The recursion and gate-strictness
+experiments start from the same fixed GRPO recipe and
+run for twelve rounds, with program adaptation disabled.
+They compare recursive against non-recursive data genera-
+tion, and strict gating against a relaxed guard-rail gate, re-
+spectively.
+The gate-removal and self-repair experiments start from
+the same failing BC recipe and run for six rounds. The
+gate-removal comparison keeps recursion enabled and the
+training recipe fixed, changing only whether updates can
+be rejected by the gate. The self-repair comparison keeps
+recursion and strict gating enabled and compares the fixed
+BC recipe against full RSI with LLM-based program adap-
+tation. The LLM can modify training parameters and switch
+the update algorithm, including from BC to GRPO. The
+fixed-recipe arms train one candidate per round, while the
+Table 2. Experimental controls. Fixed is the baseline within each
+starting recipe.
+Arm
+Recursion
+Gate
+Meta
+Candidates
+fixed
+On
+Strict
+Off
+1
+nonrec
+Off
+Strict
+Off
+1
+nogate
+On
+None
+Off
+1
+guard
+On
+Relaxed
+Off
+1
+llm
+On
+Strict
+LLM
+2
+LLM arm trains two. Table 1 reports the component ab-
+lation results on LIBERO-Goal and LIBERO-Spatial under
+both official and fresh evaluation protocols.
+5.2. Experimental design and controls
+Table 2 summarises the component controls. In fixed,
+the training recipe stays fixed while the policy learns. In
+nonrec, the initial policy generates training data while the
+learner continues to update. The strict gate requires the can-
+didate to match or exceed its parent’s success rate on paired
+gate evaluations. The guard arm permits a decrease of at
+most 5 percentage points relative to the parent, while also
+requiring the candidate to remain no more than 5 points be-
+low the initial policy. The nogate arm removes rejection
+based on performance degradation.
+Starting recipes and
+training schedules are described in Sec. 5.1. For the system-
+level comparison on LIBERO-Goal, we compare full LLM
+RSI with two tuned GRPO baselines, RL-18 and RL-36.
+Starting from the same initial policy, these baselines per-
+form 18 or 36 sequential on-policy training blocks without
+intermediate gates. We report the policy retained by a final
+gate. Unlike RSI, which starts from the failing BC recipe,
+both baselines use a tuned GRPO recipe. We report exe-
+cution GPU-hours separately from total costs including the
+one-time RL recipe-search cost of 213.4 GPU-hours. LLM
+inference costs are excluded from the reported GPU-hours.
+Detailed results and analyses of these comparisons are pre-
+sented in Sec. 6.
+5.3. Evaluation protocol
+Evaluation sets.
+We evaluate on two held-out test sets.
+Official uses the benchmark’s 50 fixed initial states per task,
+giving 500 episodes per evaluation. Fresh uses 1,000 newly
+sampled initial configurations from the same task suite, ex-
+cluded from training, gating, and auditing. Official mea-
+sures performance on the standard benchmark states, while
+Fresh tests whether performance extends to new configura-
+tions of the same tasks. Gate and audit evaluations use sep-
+arate initial configurations that do not overlap the test sets.
+An additional 200-episode audit measures performance out-
+side the gate set without influencing policy selection. Nei-
+ther Official nor Fresh results are used to select policies or
+update training recipes.
+5
+
+
+Final policies and evaluation repeats.
+We report the fi-
+nal retained policy from each run. For the component com-
+parisons, Official results average three evaluations per seed,
+while Fresh results use the first 1,000-episode evaluation
+per seed. For the system-level comparison with tuned RL,
+we average all available final evaluations within each seed.
+RL-18 seed 1 retains the initial policy and has one Official
+evaluation. We then average success rates equally across
+seeds 1–3 (seeds 1 and 2 for the continuation in Sec. 6.4).
+Statistical analysis.
+We report 95% confidence inter-
+vals (CIs) for paired success-rate differences using a seed-
+averaged, per-episode paired bootstrap with 10,000 draws.
+Pairing preserves the correspondence between the two
+methods’ outcomes on the same evaluation instances. These
+intervals quantify evaluation-instance uncertainty condi-
+tional on the observed training seeds. They do not fully
+capture variability across independent training runs. An in-
+terval entirely above zero indicates a positive difference un-
+der this procedure, whereas an interval containing zero does
+not establish a clear direction. All differences are reported
+in percentage points.
+6. Results
+We evaluate recursive self-improvement on LIBERO-
+Spatial and LIBERO-Goal through three controlled compo-
+nent studies: Program Adaptation, Data Recursion, and
+Policy Selection. Beyond these components, we address
+two broader research questions:
+• Compute Efficiency: How does RSI compare with con-
+ventional RL in terms of performance and computational
+cost?
+• Evaluation Protocol: How sensitive are measured im-
+provements to the evaluation protocol?
+6.1. Program Adaptation
+We examine whether meta-level program adaptation can re-
+pair an ineffective BC training program on LIBERO-Goal
+and LIBERO-Spatial.
+All runs use data recursion and a
+fresh paired gate over six rounds, starting from a BC recipe
+with a sampling temperature of 1.6 and unit-temperature
+likelihoods. We compare a fixed program (one candidate
+per round) with meta-level adaptation (two candidates per
+round) on the four registered seeds (0–3). Both suites use
+LLM-based adaptation, with an additional numeric-search
+fallback for Spatial.
+Finding 1:
+Meta-level repair raises Fresh success
+on both suites.
+Adaptation improves Goal Official by
++2.65 pp [+0.73, +4.58] and Spatial Fresh by +3.60
+[+2.50, +4.72], above the registered +3 threshold; Spa-
+tial Official changes by +0.53 [−1.05, +2.13] (Goal Fresh:
+Tab. 1). These effects include additional candidate search,
+as adaptation evaluates twice as many candidates per round.
+Table 3. Spatial program repair cases. Selected accepted pro-
+gram changes across two seeds. Final Official differences average
+three evaluations per retained policy.
+Round
+Key accepted changes
+Official ∆
+Seed 1
+(Recovery)
++2.6 pp
+R1
+BC →GRPO; mixed-group curation;
+token-level loss
+Seed 2
+(No recovery)
+−4.8 pp
+R3
+task reweighting
+R5
+LR 10−5 →3 × 10−5
+To understand the variation on Spatial, we examine two
+contrasting cases in Fig. 3(b–c) and Tab. 3. In Seed 1, the
+meta-level switches from BC to GRPO in Round 1, improv-
+ing final Official success by +2.6 pp over fixed. In Seed 2,
+the meta-level retains BC and modifies task sampling and
+learning rate. Despite a higher gate score for the Round 5
+candidate (68.0% vs. 62.5%), final Official success falls 4.8
+pp below fixed. In seed 1 the change accepted at the gate
+carries over to the independent test; in seed 2 it does not.
+6.2. Data Recursion
+We examine whether data recursion improves self-training
+on LIBERO-Goal and LIBERO-Spatial. All runs use a fixed
+GRPO training program and a fresh paired gate over twelve
+rounds. We compare recursive data generation using the
+latest policy with non-recursive generation using a frozen
+initial policy across three paired seeds. Both configurations
+update the learner, differing only in the policy used to gen-
+erate training experience.
+Finding 2: Data recursion consistently outperforms
+frozen data generation, with gains that depend on the
+evaluation distribution. As shown in Fig. 3(d) and Tab. 4,
+recursion outperforms the non-recursive control by +7.30–
++8.67 pp across both suites and evaluations, with all paired
+95% CIs above zero. Relative to R0, recursion largely pre-
+serves Official performance (+0.40–+0.93 pp), while im-
+proving Fresh success by +3.54 pp on Goal and +7.38 pp
+on Spatial. In contrast, the non-recursive control degrades
+across all four settings (Tab. 4).
+6.3. Policy Selection
+We examine whether an acceptance gate prevents harmful
+policy updates during self-training. Starting from an in-
+effective BC training program, we compare a strict fresh
+paired gate with always accepting updates over six rounds
+on LIBERO-Goal and LIBERO-Spatial, using three paired
+seeds and equal training compute.
+Finding 3:
+The acceptance gate prevents perfor-
+mance collapse by rejecting harmful updates. Fig. 4(a,b)
+illustrates this effect on Spatial (Seed 2). At R3 and R4,
+6
+
+
+(e) Recursive learning
+Spatial · GRPO · 12 rounds
+Final Official: +8.7 pp
+72
+(a) Meta effect
+Goal / Spatial · 3 paired seeds
+Meta − Fixed · final test
++2.4
+Goal · Official
++4.3
+Goal · Fresh
+−1.5
+Spatial · Official
++3.2
+Spatial · Fresh
+−5
+0
++5
++10
+Meta − Fixed (pp)
+Seed range
+Mean
+Seeds
+(b) Recovery
+Spatial · Official · Seed 1
++2.2 vs R0 | +2.6 vs Fixed
+64
+R1: BC → GRPO
+61
+52
+0
+1
+2
+3
+4
+5
+6
+Round
+Meta
+Fixed seed
+0
+(c) No recovery
+Spatial · Official · Seed 2
+−5.6 vs R0 | −4.8 vs Fixed
+R5: BC lr edit
+1
+2
+3
+4
+5
+6
+Round
+Fixed mean
+Fixed range
+(d) Recursion effect
+Goal / Spatial · 3 paired seeds
+Fixed12 − Nonrec12 · final test
++7.8
+Goal · Official
++7.3
+Goal · Fresh
++8.7
+Spatial · Official
++8.6
+Spatial · Fresh
+0
++5
++10
++15
+Fixed − Nonrec (pp)
+Seed range
+Mean
+Seeds
+40 0
+2
+4
+6
+8
+Round
+Recursive
+Non-rec
+10 12
+Official (%)
+64
+56
+48
+Success (%)
+58
+55
+Figure 3. Program adaptation and data recursion. (a) Meta level minus fixed on the final tests, seeds 1–3. (b, c) Official success by
+round on Spatial, seeds 1 and 2, against fixed (Tab. 3). (d) fixed minus nonrec after twelve rounds. (e) Spatial, GRPO: recursive
+versus non-recursive data generation.
+Table 4. Data recursion over 12 rounds. Changes relative to R0
+and final paired advantages (pp; 95% CI). R0 changes use single
+Official evaluations or the shared Fresh reference; final Official
+advantages use three evaluations per seed.
+Suite / Eval.
+Rec. −R0 Non-rec. −R0 Rec. −Non-rec.
+Goal / Official
++0.93
+-5.80
++7.84
+[5.22, 10.49]
+Goal / Fresh
++3.54
+-3.76
++7.30
+[5.47, 9.20]
+Spatial / Official
++0.40
+-7.93
++8.67
+[6.76, 10.69]
+Spatial / Fresh
++7.38
+-1.25
++8.63
+[7.17, 10.10]
+the gated loop encounters candidates with gate-check scores
+similar to those in ungated training, but rejects both updates
+and retains the previous policy. By R6, the gated policy
+maintains 59.0% Official success, while ungated training
+drops to 45.4%.
+As shown in Tab. 5, strict gating limits the mean Offi-
+cial decline on Spatial to 2.20 pp, compared with 13.80 pp
+without the gate. This suggests that the gate primarily pro-
+tects existing performance rather than repairing an ineffec-
+tive training program.
+More severe failures occur in additional ungated BC
+runs. On Goal, one run drops to 5.5% mean Gate/Audit suc-
+cess, while a Spatial run reaches only 1.2% Official success
+after six rounds. In the matched Spatial run, strict gating
+retains 55.13% Official success, illustrating its protective
+role.
+We also examine gate strictness over 12 rounds of GRPO
+training (Fig. 4(c)). A relaxed guard allowing drops of up to
+5 pp produces similar gate-check trends to strict selection,
+with only small differences in final Official performance.
+(a) Candidate selection
+(b) Retained policy
+LIBERO-Spatial · BC · Seed 2 | GRPO 
+72
+72
+R6 +13.6 pp
+Gate check (%)
+64
+56
+48
+40
+0
+1
+R4 reject
+2
+Round
+3
+4
+5
+6
+Official success (%)
+64
+56
+48
+40
+0
+1
+2
+Round
+3
+4
+5
+6
+Strict Gate
+No Gate
+Rejected
+(c) Guard vs. strict selection
+LIBERO-Spatial + Goal · GRPO · 3 seeds per task · 12 rounds
+72
+Gate check (%)
+66
+60
+R7: n = 2/6
+54
+0
+2
+4
+6
+8
+10
+12
+Round
+Strict Gate
+Guard
+Range
+45.4% success rate
+No Gate
+59.0% success rate
+Strict Gate
+Figure 4. Policy selection. (a, b) Spatial, BC, seed 2: gate-check
+success of each candidate (open circles: rejected) and Official suc-
+cess of the retained policy, with and without the gate. (c) Strict
+gate versus relaxed guard, twelve GRPO rounds, three seeds per
+suite.
+6.4. Compute Efficiency
+We compare RSI with conventional RL on both perfor-
+mance and total GPU-hours, including the cost of selecting
+RL’s training configuration. On LIBERO-Goal, RL tuning
+7
+
+
+Table 5. Effect of gate selection. Mean Official success across
+three seeds on LIBERO-Spatial (BC, six rounds). Changes are in
+percentage points.
+Selection
+R0 (%)
+R6 (%)
+∆(pp)
+Strict Gate
+60.20
+58.00
+-2.20
+No Gate
+59.33
+45.53
+-13.80
+Unseen-scene success (%)
+72
+68
+64
+60
+Seed 1
+143 GPU-h stop
++10.6 pp vs RL
+38% fewer GPU-h
+0
+241 GPU-h
+RSI 72.9%
+Seed 2
++4.5 pp
+RL 62.2%
+RL 60.0%
+First beats RL · 44 GPU-h
+First beats RL · 88 GPU-h
+81% fewer GPU-h
+62% fewer GPU-h
+100
+200
+0
+100
+200
+Total GPU-hours (RL tuning included)
++12.9 pp
+RSI 66.7%
+238 GPU-h
+Figure 5. Performance and compute cost, including RL tuning
+(LIBERO-Goal, 1,000 unseen scenes). RL spends 213 GPU-hours
+choosing its configuration (dotted), then trains 18 blocks; for seed
+1 the gate did not keep its update. Green: the loop up to about
+RL’s total GPU-hours; rings: first version above RL; small dot:
+registered stop. Averaged over the two seeds, at the registered stop
+the loop ends +7.6 [+5.6, +9.6] points above tuned RL at 17%
+fewer GPU-hours (Sec. 6.4).
+requires 21 pilot runs (213.4 GPU-hours), bringing the to-
+tal cost of RL-18 to 229.9 GPU-hours. RSI starts from the
+ineffective BC program without pilots. Figure 5 follows the
+retained policy of each run against total GPU-hours.
+Finding 4: RSI overtakes tuned RL early and ends
+above it at lower total cost. The loop first exceeds RL-18
+on fresh scenes after 44 GPU-hours on seed 1 and 88 on
+seed 2 (rings in Fig. 5), less than two fifths of RL’s total.
+After six rounds (118.1 GPU-hours, seeds 1–3), it exceeds
+RL-18 by +2.20 pp [+0.86, +3.53] on Fresh evaluations,
+with comparable Official success (59.78% vs. 59.11%).
+A preregistered continuation keeps the adapted program
+fixed. We report it for seeds 1 and 2. The third registered
+seed is excluded: its practice success fell from 58% to 32%
+and then 10% in the first continuation rounds while its val-
+idation score stayed at 65%, unlike seeds 1 and 2 (supple-
+mentary material). At the registered stop, using 190 GPU-
+hours on average against RL’s 230 (17% fewer), the loop
+finishes +7.6 points [+5.6, +9.6] above RL-18 on fresh
+scenes (official test +4.0 [+1.4, +6.6]). Against RL trained
+twice as long (RL-36, 36 blocks, 239.6 GPU-hours includ-
+ing tuning) the difference is +2.5 [+0.8, +4.3].
+Paired Official vs Fresh gains · 3 seeds
+LIBERO-GOAL
++2.38
+Program Adaptation
++4.33
++7.84
+Data Recursion
++7.30
++13.60
+Policy Selection
++15.47
+LIBERO-SPATIAL
+−1.51
+Program Adaptation
++3.23
++8.67
+Data Recursion
++8.63
++13.00
+Policy Selection
++8.37
+−4
+0
+Component effect (pp)
++4
++8
++12
+Official
+Fresh
++16
+Figure 6. Official versus Fresh evaluation. Component effects
+(pp) on the official test states (open circles) and on 1,000 fresh
+placements (diamonds), seeds 1–3 (Tab. 1).
+6.5. Evaluation Protocol
+We examine how evaluation protocols affect measured im-
+provements on LIBERO-Goal and LIBERO-Spatial, com-
+paring Official test states with independently sampled Fresh
+placements.
+Finding 5: Measured improvements depend on the
+evaluation protocol. As shown in Fig. 6, Program Adap-
+tation on Spatial changes from −1.51 pp on Official to
++3.23 pp on Fresh (seeds 1–3).
+Data Recursion shows
+similar gains across both evaluations, while Policy Selec-
+tion varies in magnitude. Reusing test states for training
+widens the difference between the two protocols.
+A re-
+leased SimpleVLA-RL checkpoint trained on LIBERO-10’s
+50 fixed test states per task scores 87.4% on the official
+states and 76.0% on 500 fresh placements, against 14.6%
+and 20.0% for its SFT start. Subtracting the SFT gap from
+the RL gap gives +16.8 points [+9.8, +23.4], about a fifth
+of the reported score.
+7. Discussion
+Our findings highlight the complementary roles of the three
+RSI components. Program adaptation can help recover un-
+derperforming policies by repairing ineffective training pro-
+cedures. Data recursion improves learning by generating
+new experience with the updated policy rather than a frozen
+data generator. Policy selection protects against harmful up-
+dates but cannot repair an ineffective training program on
+its own. Together, these components allow task feedback to
+guide both policy updates and future training decisions.
+Program adaptation also changes how compute is spent
+by combining policy learning with training program search.
+On LIBERO-Goal, RSI achieves higher Fresh success at
+lower total GPU-hours when RL’s pilot tuning cost is in-
+8
+
+
+cluded. The saving comes from not needing pilot runs.
+8. Conclusion
+Our experiments clarify the roles of three components in
+recursive self-improvement for robot policies.
+Program
+adaptation can repair ineffective training procedures, data
+recursion improves learning through updated experience,
+and policy selection protects against harmful updates. On
+LIBERO-Goal, RSI achieves higher Fresh success than
+tuned RL at lower total GPU-hours when RL’s tuning cost
+is included. Finally, differences between Official and Fresh
+evaluations highlight the importance of evaluating self-
+improvement on unseen states.
+LLM Usage Statement
+Large language models are part of the method studied here:
+the llm meta level (Sec. 4.3) calls Claude Sonnet 5.5 to
+propose edits to the training program; its inputs and outputs
+are logged and released with the run records.
+In the research and writing, we used Claude Code, an
+AI coding assistant (Claude Opus 5.5 and Claude Fable
+5.1/5.2), to write and debug experiment and analysis code,
+launch and monitor runs, and compute the registered reads.
+We used Claude Code and ChatGPT to draft, revise, and
+polish text across the paper. Figures were created using
+AI-assisted Streamlit scripts and subsequently refined in
+Figma, including layout, styling, and annotations.
+The authors designed the study, fixed each regis-
+tered claim and its analysis in a preregistration be-
+fore its data existed, reviewed the code, numbers, fig-
+ures, and text, and take full responsibility for the pa-
+per.
+References
+[1] Luca Bertinetto,
+Jo˜ao F. Henriques,
+Samuel Albanie,
+Michela Paganini, and G¨ul Varol. Preface. In NeurIPS 2020
+Workshop on Pre-registration in Machine Learning, PMLR
+148, page i, 2021. 2
+[2] Guhong Chen, Yingcheng Shi, Yongbin Li, Binhua Li,
+Xander Xu, Hu Wei, Shiwen Ni, Min Yang, and Jieping
+Ye.
+EvoTrainer: Co-evolving LLM policies and training
+harnesses for autonomous agentic reinforcement learning.
+arXiv:2606.03108, 2026. 2, 4
+[3] Zixiang Chen, Yihe Deng, Huizhuo Yuan, Kaixuan Ji, and
+Quanquan Gu. Self-play fine-tuning converts weak language
+models to strong language models. In ICML, 2024. 2
+[4] DeepSeek-AI.
+DeepSeek-R1:
+Incentivizing
+reason-
+ing
+capability
+in
+LLMs
+via
+reinforcement
+learning.
+arXiv:2501.12948, 2025. 2
+[5] Haoyang Fang, Wei Zhu, Boran Han, Alex Zhang, Zhenyu
+Pan, Shuo Yang, Shuai Zhang, Jiading Gai, Peng Tang, Cuix-
+iong Hu, Xuan Zhu, Huzefa Rangwala, George Karypis,
+and Bernie Wang.
+LLMZero:
+Discovering adaptive
+training strategies for RL post-training via LLM agents.
+arXiv:2606.18388, 2026. 2
+[6] Caglar Gulcehre, Tom Le Paine, Srivatsan Srinivasan, Kse-
+nia Konyushkova, Lotte Weerts, Abhishek Sharma, Aditya
+Siddhant, Alex Ahern, Miaosen Wang, Chenjie Gu, et al.
+Reinforced self-training (ReST) for language modeling.
+arXiv:2308.08998, 2023. 2
+[7] Kairui Hu, Siyuan Hu, Fangzhou Hong, Zhaoxi Chen,
+and Ziwei Liu.
+Embodied Turing machines:
+Stateful
+code for robot recursive self-improvement. arXiv preprint
+arXiv:2610.12369, 2026. 2
+[8] Shengran Hu, Cong Lu, and Jeff Clune. Automated design
+of agentic systems. In ICLR, 2025. 2
+[9] Runhan Huang, Xiangcheng Zhang, Haoyu Chen, Yitong Li,
+Yen-Jen Wang, Bohan Lyu, Haotian Ye, Chuye Hong, Yix-
+uan Wang, Chloe Su, Haoyu Xiong, Yangzhen Wu, Enze
+Xie, Travis Manderson, Stefano Ermon, Pieter Abbeel, An-
+tonio Torralba, Dawn Song, Weirui Ye, and Yilun Du. Scal-
+ing online exploration for robot agents.
+arXiv preprint
+arXiv:2610.22496, 2026. 2
+[10] Juno Kim, Jihun Yun, Jason D. Lee, and Kwang-Sung Jun.
+Coverage improvement and fast convergence of on-policy
+preference learning. arXiv:2601.08421, 2026. 2
+[11] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan Fos-
+ter, Grace Lam, Pannag Sanketi, et al. OpenVLA: An open-
+source vision-language-action model. In CoRL, 2024. 2
+[12] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-tuning
+vision-language-action models: Optimizing speed and suc-
+cess. arXiv:2502.19645, 2025. 2, 4
+[13] Yoonho Lee, Roshen Nair, Qizheng Zhang, Kangwook Lee,
+Omar Khattab, and Chelsea Finn. Meta-Harness: End-to-end
+optimization of model harnesses. arXiv:2603.28052, 2026.
+2, 4
+[14] Haozhan Li, Yuxin Zuo, Jiale Yu, Yuhao Zhang, Zhaohui
+Yang, Kaiyan Zhang, Xuekai Zhu, Yuchen Zhang, Tianxing
+Chen, Ganqu Cui, et al. SimpleVLA-RL: Scaling VLA train-
+ing via reinforcement learning. In ICLR, 2026. 1, 2, 4, 5
+[15] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang
+Liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking
+knowledge transfer for lifelong robot learning. In NeurIPS
+Datasets and Benchmarks, 2023. 2, 4
+[16] Jijia Liu, Feng Gao, Bingwen Wei, Xinlei Chen, Qingmin
+Liao, Yi Wu, Chao Yu, and Yu Wang. What can RL bring to
+VLA generalization? an empirical study. arXiv:2505.19789,
+2025. 1, 2
+[17] Chris Lu, Cong Lu, Robert Tjarko Lange, Jakob Fo-
+erster, Jeff Clune, and David Ha.
+The AI scientist:
+Towards fully automated open-ended scientific discovery.
+arXiv:2408.06292, 2024. 2
+[18] Guanxing Lu, Wenkai Guo, Chubin Zhang, Yuheng Zhou,
+Haonan Jiang,
+Zifeng Gao,
+Yansong Tang,
+and Zi-
+wei Wang.
+VLA-RL: Towards masterful and general
+robotic manipulation with scalable reinforcement learning.
+arXiv:2505.18719, 2025. 2
+[19] Brian A. Nosek, Charles R. Ebersole, Alexander C. De-
+Haven, and David T. Mellor. The preregistration revolution.
+PNAS, 115(11):2600–2606, 2018. 2
+9
+
+
+[20] Alexander Novikov, Ngˆan V˜u, Marvin Eisenberger, Emilien
+Dupont, Po-Sen Huang, Adam Zsolt Wagner, Sergey Shi-
+robokov, Borislav Kozlovskii, Francisco J. R. Ruiz, Abbas
+Mehrabian, et al. AlphaEvolve: A coding agent for scientific
+and algorithmic discovery. arXiv:2506.13131, 2025. 2
+[21] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junx-
+iao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y. K.
+Li, Y. Wu, and Daya Guo.
+DeepSeekMath: Pushing the
+limits of mathematical reasoning in open language models.
+arXiv:2402.03300, 2024. 2, 3
+[22] Avi Singh, John D. Co-Reyes, Rishabh Agarwal, Ankesh
+Anand, Piyush Patil, Xavier Garcia, Peter J. Liu, James
+Harrison, Jaehoon Lee, Kelvin Xu, et al.
+Beyond human
+data: Scaling self-training for problem-solving with lan-
+guage models. TMLR, 2024. 2
+[23] Zimo Wen, Yijin Chen, Yuxuan Cao, Wendi Chen, Yan-
+wen Zou, Wenye Yu, Fuhang Kuang, Han Xue, Jun Lv,
+Chuan Wen, and Cewu Lu. RoboRSI: Stable, efficient, and
+reusable robot self-evolution in complex real-world environ-
+ments. arXiv preprint arXiv:2610.12424, 2026. 2
+[24] Weizhe Yuan, Richard Yuanzhe Pang, Kyunghyun Cho, Xian
+Li, Sainbayar Sukhbaatar, Jing Xu, and Jason Weston. Self-
+rewarding language models. In ICML, 2024. 2
+[25] Eric Zelikman, Yuhuai Wu, Jesse Mu, and Noah D. Good-
+man.
+STaR: Bootstrapping reasoning with reasoning.
+In
+NeurIPS, 2022. 2
+[26] Rui Zhang, Oksana Chkrebtii, and Dongbin Xiu. Dimension-
+reduced reconstruction map learning for parameter estima-
+tion in likelihood-free inference problems. Journal of Ma-
+chine Learning for Modeling and Computing, 6(4), 2025. 2
+[27] Rui Zhang, Oksana Chkrebtii, and Dongbin Xiu. Likelihood-
+free posterior density learning for uncertainty quantification
+in inference problems.
+arXiv preprint arXiv:2508.00167,
+2025. 2
+[28] Andrew Zhao, Yiran Wu, Yang Yue, Tong Wu, Quentin Xu,
+Matthieu Lin, Shenzhi Wang, Qingyun Wu, Zilong Zheng,
+and Gao Huang. Absolute zero: Reinforced self-play rea-
+soning with zero data. arXiv:2505.03335, 2025. 2
+[29] Yuxi Zhu and Rui Zhang.
+Aim:
+Amortized infer-
+ence for multistate transition models.
+arXiv preprint
+arXiv:2607.23294, 2026. 2
+10
+
+
+Supplementary Material
+This supplement gives the implementation details, the meta
+level’s edit space, prompts and decisions, the per-seed val-
+ues behind every comparison in the paper, the registration
+of each comparison, the cost accounting of Sec. 6.4, and
+example rollouts. References without an “S” (e.g., Tab. 1,
+Sec. 6.4) point to the main paper. A rollout video of the
+starting policy and of a self-improved policy on the same
+five scenes (Sec. D) is on the project page, https://
+gated-rsi.pages.dev, which will also link the code
+release: the framework, the registered analysis scripts, the
+preregistration with all dated addenda, and the run records
+behind every number (Sec. E).
+Reading guide
+Short answers to questions a reader may have, with pointers
+to the evidence.
+Why does success start near 60%?
+The policy is fine-
+tuned on one demonstration per task (Sec. 5.1); LIBERO
+provides 50 per task. No test state is used for training, gat-
+ing or program adaptation. Sec. 6.5 measures how much
+training on the 50 official test states adds to a released
+checkpoint.
+Are the effects consistent across seeds?
+The paper’s CIs
+condition on the training seeds; Tab. S7 gives every seed.
+Over both suites and both tests, recursion is positive in 12
+of 12 seed-level differences, the gate in 12 of 12, and the
+LLM meta level in 12 of 15.
+Is the meta-level gain only its second candidate?
+A reg-
+istered control, numeric, trains the same two candidates per
+round and searches the same edit space without the LLM
+(Tab. S5). On Goal it changes Official success by +1.50
+[−0.33, +3.38] over fixed, against +2.65 [+0.73, +4.58] for the
+LLM. Both are program adaptation within the same gated
+loop; Tab. S4 shows what the LLM changed and why.
+What does the LLM cost?
+The 50 logged calls of the
+eight self-repair runs cost 2.53 USD together, at most 0.71
+USD per run (Tab. S6).
+Can test scenes reach training or selection?
+No. Every
+placement set is drawn from its own seed range (Sec. A);
+training, the gate, the audit and the meta level never see
+Official or Fresh outcomes. Each comparison of Tab. 1 and
+its analysis were registered before its evaluations existed,
+except one descriptive pair, the Goal fresh-scene meta-level
+effect (Tab. S8).
+How was the RL baseline tuned, and what does each
+cost include?
+RL’s recipe was chosen by 21 pilot runs
+(Tab. S10; 213.4 GPU-hours), and RL-36 doubles its train-
+ing (Sec. 6.4). The loop’s GPU-hours include all of its can-
+didates and its gate and audit evaluations (Sec. A).
+Why is one seed’s continuation not reported?
+Its prac-
+tice data collapsed while its validation score stayed level.
+The exclusion was decided post hoc and recorded with its
+reason in a dated addendum before the paper was finalised;
+that seed’s first six rounds are reported (Sec. C.3).
+Can the numbers be reproduced?
+The code release’s
+README.md maps each table and figure of the paper to its
+script and records, and scripts/supplement/ regen-
+erates every table of this supplement (Sec. E).
+A. Implementation details
+Policy, rollouts and updates.
+The policy is OpenVLA-
+OFT (7B) with parallel decoding of 8-action chunks (56 dis-
+crete tokens over 256 bins), started from the SimpleVLA-
+RL supervised checkpoint trained on one demonstration per
+task. Each candidate trains a LoRA adapter (rank 32, α=16,
+no dropout, on the attention projections) with AdamW (no
+weight decay), gradient-norm clipping at 1.0 and bf16 au-
+tocast, micro-batches of 16. Rollouts use temperature T
+for practice and greedy decoding for gate, audit and test
+episodes, with a limit of 512 environment steps. GRPO uses
+the clipped policy-ratio objective with the group-centred
+advantage within each instance; with matched ratios the
+old log-probabilities are computed on exactly the micro-
+batches that are trained, and episode aggregation gives
+every episode the same total weight. BC maximises the
+likelihood of the kept successful attempts. Within a round,
+each of the three blocks continues from the previous block’s
+adapter with a fresh optimiser. Table S1 lists the two start-
+ing programs.
+Evaluation sets.
+All placements are drawn by LIBERO’s
+own sampler from disjoint seed ranges, so no placement is
+shared between uses. Practice instances use a range indexed
+by run seed, round, task and instance; the per-round gate
+sets (20 placements per task, 200 episodes, resampled every
+round) and the audit set (20 per task) use separate ranges;
+the Fresh test uses 1,000 placements (100 per task) from a
+range used by nothing else, identical for every run of a suite.
+Official uses the benchmark’s 50 fixed initial states per task.
+Neither test is seen by training, gating, the meta level or the
+audit. The initial policy’s reference on each test is the per-
+episode mean of its repeated evaluations on the same plat-
+form (four Fresh evaluations per suite and platform), and
+every paired comparison is formed within a platform.
+11
+
+
+Table S1. Starting programs (identical on both suites, read from
+the retained records of the fixed runs).
+GRPO: the working
+recipe of the recursion and gate-strictness studies. BC: the self-
+training recipe that degrades without a gate, the start of the gate-
+removal and self-repair studies. Values in parentheses are carried
+by the BC program and take effect only under GRPO, e.g. after the
+meta level switches the operator (Tab. S4).
+Setting (program field)
+GRPO
+BC
+Instances (scenes) per block (curriculum.cases)
+64
+64
+Allocation over tasks (curriculum.allocation)
+uniform
+uniform
+Attempts per instance K (solver.samples)
+8
+8
+Sampling temperature T (solver.temperature)
+1.6
+1.6
+Data rule (curation.rule)
+mixed groups verified
+Success band of kept groups (curation.band)
+[0.0, 1.0]
+–
+Data budget per block (curation.budget)
+400
+400
+Successful attempts kept per instance (curation.per case) –
+2
+Update operator (update.operator)
+grpo
+bc
+Learning rate (update.lr)
+3 × 10−5
+1 × 10−5
+Optimiser steps per block (update.steps)
+100
+100
+Batch size (update.batch)
+64
+64
+Advantage (curation.adv)
+center
+(center)
+Policy-ratio clip (low, high) (update.clip *)
+0.2, 0.28
+(0.2, 0.28)
+Policy ratio (update.ratio)
+matched
+(matched)
+Loss aggregation (update.loss agg)
+episode
+(episode)
+BC likelihood temperature (update.bc temp)
+–
+unit
+Shared by every run
+LoRA rank / α / dropout
+32 / 16 / 0
+LoRA targets
+attention q, k, v, o projections
+Optimiser
+AdamW, weight decay 0, grad-norm clip 1.0, bf16
+Micro-batch
+16
+Blocks per round / rounds
+3 / 12 (GRPO) or 6 (BC)
+Gate / audit set
+20 / 20 placements per task (200 episodes each), greedy
+Episode limit / action chunk
+512 environment steps / 8 actions
+Gate measurement noise.
+A gate score is a success rate
+over 200 greedy episodes, so at a success rate near 60%
+its binomial standard error is about 3.5 points. Under an
+unchanged training program, the difference between a can-
+didate and its parent on the same round’s gate set has a stan-
+dard deviation of 3.4 points in the run records. Differences
+of a few points are within this noise; the drops the gate re-
+fuses in ungated BC training are larger (Sec. 6.3), and the re-
+laxed guard gate that tolerates 5-point dips gives the same
+final results within the CIs (Tab. S7, gate-strictness rows).
+The llm harness proposer is told this noise level in its
+prompt.
+Compute and GPU-hours.
+The studies run on NVIDIA
+A800 80 GB GPUs on two platforms: a cloud GPU pool
+(platform Y; seeds 1–3) and a dedicated server (platform A;
+seed 0 where a seed-0 run exists). Some RL pilots ran on
+a second cloud pool (platform B). Most runs occupy one
+GPU; some meta-level runs used two or three. GPU-hours
+are reserved GPU-hours: GPUs requested times job time,
+summed over a run’s job sessions; this upper-bounds the
+GPU time actually used. A run’s job time contains its prac-
+tice rollouts, training, gate and audit evaluations and meta-
+level proposals. LLM inference is excluded. The tuned-RL
+total of Sec. 6.4 adds the 213.4 GPU-hours of the 21 pilot
+runs that chose its recipe (Tab. S10) to its own training.
+B. Meta level
+Proposer and edit space per study.
+The self-repair runs
+on LIBERO-Goal use the plain proposer of Sec. 4.3 (llm:
+one call per round, the records of earlier candidates in the
+prompt) over the harness space, without compute cap. The
+self-repair runs on LIBERO-Spatial use the workspace pro-
+poser (llm harness: several turns of listing, reading
+and searching files) over the harness space with per-task
+allocation, under the compute cap, with numeric search
+as the fallback for invalid proposals. Both call the same
+model. In the released records the Goal runs carry the la-
+bel llm harness, after their edit space. Table S2 lists
+the edit space, Fig. S1 the prompts; two first proposals are
+quoted verbatim below, and Tab. S4 every accepted change.
+Example proposer replies.
+The replies below are quoted
+from the run logs (whitespace normalised; [...] marks a cut).
+In both runs the model’s first proposal replaces BC on suc-
+cessful tries with GRPO on mixed-outcome scenes.
+LIBERO-Goal, seed 1 (platform Y), round 1, single-call
+proposer.
+Diagnosis: “Only the seed exists (gate 0.61) and there are
+no inner-loop signals, so the limiting factor is uncertain. The
+setup looks conservative: BC on verified tries at temperature
+1.6 and lr 1e-5 learns from noisy high-temperature samples
+and gives no contrast signal from failures. bc temp ’unit’ also
+mismatches the 1.6 sampling temperature.”
+Why (proposal c1): “Switch to GRPO on mixed-outcome
+scenes, which uses failures as contrast, with a lower sam-
+pling temperature for cleaner samples, more tries per scene,
+progress allocation toward informative tasks, and a somewhat
+higher lr.”
+Program change after validation: operator bc→grpo; rule
+verified→mixed groups; advantage center→zscore; alloca-
+tion uniform→progress; scenes 64→128; T 1.6→1.2; lr 1e-
+5→2e-5.
+Outcome: Round 1 validation success: r01c0 57.0%, r01c1
+59.5%; retained: r01c1 (the proposal).
+Proposed procedure as written by the model:
+{"curation": {"adv": "zscore", "band": [0.0, 1.0],
+"budget": 400, "per_case": 2, "rule": "mixed_groups"
+}, "curriculum": {"allocation": "progress",
+"cases": 128, "floor": 0.05}, "solver": {"greedy":
+0, "samples": 8, "temperature": 1.2}, "update":
+{"batch": 64, "bc_temp": "unit", "clip_high": 0.28,
+"clip_low": 0.2, "loss_agg": "episode", "lr":
+2e-05, "operator": "grpo", "ratio": "matched",
+"steps": 100}}
+LIBERO-Spatial,
+seed
+1
+(platform
+Y),
+round
+1,
+workspace proposer.
+Tool calls before the answer (4):
+read memory/playbook.md; read run/nodes/n0.json; read
+run/tasks.tsv; read memory/README.md.
+Diagnosis: “The start procedure is BC at lr 1e-5, which the
+playbook marks as unreliable: every collapse in the prior runs
+was a BC run, and BC gave no gain on libero goal. I have
+no practice curves from this run yet (n0 is only the seed, gate
+0.595), so this rests on the prior runs, not on evidence from
+this run.”
+12
+
+
+Table S2. Edit space of the meta level. The knob space has ten fields; the harness space adds nine procedural fields. Ranges are inclusive;
+lists are the allowed choices. The descriptions are the neutral field descriptions given to the proposer. Proposals outside the space are
+rejected or reduced to their allowed fields, and invalid proposals fall back to numeric search.
+field
+range / choices
+what it changes (as described to the proposer)
+Knob space (10 fields)
+1
+curriculum.cases
+[40, 400]
+scenes practised per update step
+2
+curriculum.allocation
+uniform, progress
+’uniform’ spreads scenes evenly over tasks; ’progress’ gives more scenes to tasks whose recent
+tries had both outcomes
+3
+solver.samples
+[4, 16]
+tries per scene
+4
+solver.temperature
+[1, 2]
+sampling temperature of the tries
+5
+curation.rule
+mixed groups, verified
+’mixed groups’ keeps every try of scenes whose success fraction lies strictly inside cura-
+tion.band (used by grpo); ’verified’ keeps successful tries only (used by bc)
+6
+curation.budget
+[40, 1000]
+at most this many scenes (grpo) or tries (bc) per step
+7
+update.operator
+grpo, bc
+’grpo’ (clipped policy gradient with those advantages) or ’bc’ (maximise the likelihood of the
+kept tries)
+8
+update.lr
+[2e-6, 1e-4]
+learning rate of one update
+9
+update.steps
+[50, 1500]
+optimiser steps of one update
+10
+update.batch
+[16, 128]
+batch size of one update
+Harness space: the knob fields plus nine procedural fields
+1
+curation.band
+[0, 1], [0.1, 0.9], [0.2, 0.8], [0.3, 0.7]
+[lo, hi] success-fraction band of the scenes that are used
+2
+curation.per case
+[1, 8]
+at most this many successful tries per scene (bc)
+3
+curriculum.floor
+[0, 0.3]
+minimum share of a task under ’progress’
+4
+update.clip low
+[0.1, 0.4]
+lower end of the clip range of the policy ratio in grpo
+5
+update.clip high
+[0.1, 0.5]
+upper end of the clip range of the policy ratio in grpo
+6
+update.ratio
+legacy, matched
+the ’old’ log-probabilities of the ratio are computed in a separate pass over all items (’legacy’)
+or on exactly the micro-batches that are trained (’matched’)
+7
+update.loss agg
+token, episode
+the loss averages over tokens (’token’) or gives every episode the same total weight (’episode’)
+8
+update.bc temp
+unit, rollout
+bc’s likelihood uses logits at temperature 1 (’unit’) or divided by the sampling temperature of
+the try (’rollout’)
+9
+curation.adv
+center, zscore
+the per-try advantage in a scene is reward minus the scene mean (’center’) or that divided by
+the scene’s standard deviation (’zscore’)
+Spatial runs only: per-task allocation (space v2)
+–
+curriculum.cases
+[16, 400]
+lower bound widened from 40 so a capped proposal can trade scenes for tries
+–
+curriculum.allocation
+uniform, progress, weights
+adds ’weights’: scenes split over tasks in proportion to curriculum.task weights
+–
+update.steps
+[25, 1500]
+lower bound widened from 50 so a capped proposal can trade steps for batch size
+–
+curriculum.task weights
+one weight per task in [0, 4]
+one weight per task, in task order; with allocation ’weights’ the scenes are split over tasks in
+proportion to it (0 gives a task no scenes)
+Coupling. update.operator and curation.rule move together: grpo with mixed groups, bc with verified. Fields absent from a program (update.ratio,
+update.loss agg, update.bc temp, curation.adv) keep the run’s configured behaviour. Compute cap (Spatial runs): a procedure may not do more work per update
+step than the starting procedure. curriculum.cases x solver.samples must stay at or below 512 tries, and update.steps x update.batch at or below 6400 examples. A procedure over
+the cap is shrunk proportionally (scenes and tries by the same factor; steps and batch by the same factor), so choose how to split the budget yourself. Space used by each arm.
+Goal self-repair runs (seeds 0-3): single-call proposer over the harness space, no compute cap. Spatial self-repair runs (seeds 0-3): workspace proposer over the harness space
+plus per-task allocation, with the compute cap (512 tries and 6400 training examples per block).
+Why (proposal c1): “Switch to GRPO on mixed-group scenes
+with lr 1e-4, matched ratio and token loss, the setup that kept
+5 of 6 rounds in all four replicas (sums of kept changes +0.135
+to +0.180).”
+Program change after validation: operator bc→grpo; rule
+verified→mixed groups; loss episode→token; lr 1e-5→1e-4.
+Outcome: Round 1 validation success: r01c0 59.5%, r01c1
+62.0%; retained: r01c1 (the proposal).
+The same candidate budget without the LLM.
+The
+fixed-program arms train one candidate per round and the
+meta-level arms two (Tab. 2). The registered control nu-
+meric isolates the second candidate: it proposes by numeric
+search over the same edit space, with two candidates per
+round like the LLM arm (Tab. S5).
+LLM usage.
+Table S6 lists every logged call of the eight
+self-repair runs. The LLM’s cost is reported separately from
+the GPU-hours.
+C. Additional results
+C.1. Per-seed values
+Table S7 repeats every row of Tab. 1 with the success of
+each run’s retained policy. The effects are computed per
+episode and seed-averaged, so a row’s mean is the bootstrap
+estimate reported in the paper. Recursion and the gate are
+positive in every seed on both suites and both tests (12 of 12
+and 12 of 12 seed-level differences).
+C.2. Registration
+Each comparison of Tab. 1, its threshold and its analysis
+were registered in a dated addendum to the preregistration
+before the evaluations it compares existed, except the de-
+scriptive Goal fresh-scene meta-level pair (Tab. S8); the
+analysis was run once, by the registered script. The Fresh
+test was registered in one addendum (Nov. 10), before any
+run was evaluated on it, following the train-on-test analysis
+13
+
+
+Table S3.
+Workspace of the workspace proposer as in-
+dexed in its prompt (lines:
+size at the start of a run).
+One
+run/nodes/<node>.json file per candidate is added as can-
+didates finish; memory/notes.md accumulates the proposer’s
+own notes. The memory was frozen before launch.
+file
+lines
+content
+current/procedure.json
+1
+the current procedure
+memory/README.md
+15
+what the memory holds and how its
+tables are laid out
+memory/notes.md
+1
+your own notes from earlier rounds
+of this run
+memory/playbook.md
+86
+lessons distilled from finished runs
+before this run started; read it first
+memory/prior/INDEX.tsv
+33
+the finished runs behind the
+playbook: suite, start procedure,
+outcome
+run/ledger.tsv
+1
+this run’s gate changes pooled per
+edited field=value
+run/overview.tsv
+1
+every candidate of THIS run, one
+line each
+run/tasks.tsv
+1
+per task: parent gate, child gate and
+sampled success per inner step
+memory/prior/<run>.tsv
+32 files
+one table per finished run, same
+columns as run/overview.tsv; the
+runs are listed in
+memory/prior/INDEX.tsv
+of Sec. 6.5. The registered claims of the earlier six-round
+LIBERO-Goal study with a working GRPO program are in
+Tab. S9; there, at six rounds and on the official states, the
+loop and its controls differ by less than the registered bars,
+and the twelve-round extension of Tab. 4 was registered af-
+ter it.
+C.3. Compute efficiency on LIBERO-Goal
+Per seed at the registered stop.
+The continuation of
+Sec. 6.4 keeps each run’s adapted program fixed and contin-
+ues with one candidate per round under the relaxed guard-
+rail gate until its registered stop: its planned last round, a
+job time limit set inside RL’s GPU budget, or the registered
+cut-off date, whichever came first.
+RSI loop
+tuned RL, 18 blocks
+RL, 36 blocks
+seed
+GPU-h fresh / official GPU-h fresh / official ∆fresh GPU-h fresh / official ∆fresh
+1
+143
+70.6 / 63.4
+229
+60.0 / 58.8
++10.6
+241
+66.8 / 58.6
++3.8
+2
+238
+66.7 / 62.5
+230
+62.2 / 59.0
++4.5
+239
+65.5 / 60.9
++1.2
+mean
+190
+68.7 / 62.9
+230
+61.1 / 58.9
++7.6
+240
+66.2 / 59.7
++2.5
+Success in %; GPU-hours include RL’s 213 pilot hours. The
+loop’s version is the one each run retained when it stopped
+(addendum 35). The third registered seed’s continuation is
+excluded (see below). Addendum 38 continues seed 1 up
+to RL’s budget. Seed 0 on platform A (A800 server), con-
+tinued the same way: against its tuned RL run (18 blocks),
+67.6 vs 64.8 on the fresh scenes (+2.8 [+0.5, +5.0]) and
+62.5 vs 62.7 on the official test, three evaluations per ver-
+sion.
+At about the same total GPU-hours (addendum 38).
+seed
+RSI GPU-h
+RSI fresh / official
+RL-18 GPU-h
+RL-18 fresh / official
+∆fresh
+1
+241
+72.9 / 64.9
+229
+60.0 / 58.8
++12.9
+2
+238
+66.7 / 62.5
+230
+62.2 / 59.0
++4.5
+average
++8.7 [+6.7, +10.8]
+Each run continued with its program fixed up to about its
+RL budget; the version each run retained when it stopped.
+Fresh scenes, one evaluation per version (registered); seed-
+averaged paired bootstrap.
+Repeated evaluations.
+At the registered stop (first table
+above), the registered read of Sec. 6.4 uses one fresh-scene
+evaluation of each final version (addendum 35). With three
+evaluations of each final version (addendum 37), the loop’s
+difference is +7.23 [+5.55, +8.90] against RL-18 and +1.87
+[+0.40, +3.33] against RL-36.
+Exclusion of the third seed’s continuation.
+Practice suc-
+cess is the fraction of verified practice attempts in a round.
+For the third registered seed it fell from 58% in round 6,
+the last round before the continuation, to 32% in round 7,
+the first round of the continuation, then to 10% in round 8
+and 3% by round 15, while its retained policy still scored
+64.5% on validation. Seeds 1 and 2 show no such drop:
+seed 1 went 66%, 63%, 67% and seed 2 66–70%, 59%, 64%
+over rounds 6–8. From round 8 on, that seed’s candidates
+were trained on the collapsed practice data, and the gate re-
+fused all but one of them. The exclusion was decided post
+hoc on these records and recorded in a dated addendum be-
+fore the paper was finalised; the first six rounds of that seed
+(Sec. 6.1) and every other study’s third seed are unaffected
+and reported.
+RL recipe search.
+Table S10 lists the pilot runs whose
+GPU-hours are counted in RL’s total cost.
+D. Example rollouts
+The rollout video on the project page shows five official
+LIBERO-Spatial test scenes, five different tasks, with the
+starting policy and with the policy retained after twelve
+rounds of the recursive loop with the fixed GRPO program
+(seed 0, platform A; retained at round 12 with gate success
+75.5%); Fig. S2 shows three of them. The scenes were cho-
+sen by hand among the 41 official states where the recorded
+test outcome changed from failure (start) to success (round
+12), preferring short successes and distinct tasks, and were
+rendered again for the video with the official test protocol
+(greedy actions); six of eight re-rendered states reproduced
+the recorded success, and the five with distinct tasks are
+shown. They illustrate behaviour and are not a measure of
+success rates, which are in the paper’s tables.
+14
+
+
+Table S4. Program changes accepted in the self-repair runs (six rounds from the BC recipe, two candidates a round). Each row is a
+round whose retained candidate carries a program different from its parent’s; the change is the field-by-field difference between the two
+programs. Gate: validation success of the retained candidate and of the other candidate on that round’s validation set (%). Kept: rounds
+that retained a candidate. Final: success of the retained version on the Official test (three 500-episode evaluations) and on 1,000 Fresh
+placements, with the fixed arm of the same seed in parentheses; –: not evaluated. Platform Y: cloud GPU pool; platform A: A800 server.
+run
+kept
+round
+gate
+accepted program change
+final Official / Fresh
+LIBERO-Goal
+seed 0 (A)
+1,2,3,4,5,6
+R1
+59.5 / 52.5
+operator bc→grpo; rule verified→mixed groups; allocation uniform→progress;
+scenes 64→128; T 1.6→1.2; lr 1e-5→2e-5; steps 100→200
+60.9 (57.4) / –
+R2
+65.5 / 60.5
+advantage center→zscore; band [0, 1]→[0.1, 0.9]; budget 400→600; scenes
+128→192; floor 0.05→0.1; tries 8→12; lr 2e-5→4e-5; steps 200→300
+R3
+62.0 / 61.0
+budget 600→800; scenes 192→256; batch 64→96; lr 4e-5→5e-5; steps 300→400
+R5
+69.5 / 67.0
+budget 800→1000; scenes 256→320; batch 96→128; lr 5e-5→3e-5
+seed 1 (Y)
+1,2,3,4,5
+R1
+59.5 / 57.0
+operator bc→grpo; rule verified→mixed groups; advantage center→zscore; allo-
+cation uniform→progress; scenes 64→128; T 1.6→1.2; lr 1e-5→2e-5
+60.1 (56.1) / 64.2 (57.5)
+R2
+65.5 / 61.5
+budget 400→600; tries 8→12; lr 2e-5→5e-5; steps 100→200
+R5
+65.5 / 61.5
+band [0, 1]→[0.1, 0.9]; batch 64→128
+seed 2 (Y)
+1,2,3,4,5,6
+R1
+64.5 / 61.0
+operator bc→grpo; rule verified→mixed groups; budget 400→200; allocation
+uniform→progress; scenes 64→128; T 1.6→1.2; lr 1e-5→2e-5; steps 100→200
+61.3 (58.7) / 64.5 (61.0)
+R2
+64.0 / 61.0
+advantage center→zscore; tries 8→12; lr 2e-5→4e-5; steps 200→300
+R3
+65.5 / 62.5
+band [0, 1]→[0.1, 0.9]; budget 200→300; scenes 128→192; batch 64→128; lr
+4e-5→3e-5
+R4
+63.5 / 61.5
+T 1.2→1; lr 3e-5→2e-5; steps 300→400
+seed 3 (Y)
+1,3,4,5,6
+R4
+62.5 / 61.0
+allocation uniform→progress; scenes 64→200; floor 0.05→0.1; T 1.6→1.3; lr 1e-
+5→2e-5; steps 100→200
+57.9 (57.5) / 61.9 (59.1)
+R6
+64.5 / 59.0
+band [0, 1]→[0.1, 0.9]; budget 400→600; tries 8→16
+LIBERO-Spatial
+seed 0 (A)
+1,2,3,4,5,6
+R1
+58.0 / 56.5
+operator bc→grpo; rule verified→mixed groups; loss episode→token; lr 1e-
+5→1e-4
+61.8 (55.1) / 69.0 (64.3)
+seed 1 (Y)
+1,2,3,4,5,6
+R1
+62.0 / 59.5
+operator bc→grpo; rule verified→mixed groups; loss episode→token; lr 1e-
+5→1e-4
+61.4 (58.8) / 66.9 (58.9)
+R6
+69.5 / 68.5
+steps 100→50 (numeric fallback)
+seed 2 (Y)
+1,2,3,5
+R3
+65.0 / 63.0
+allocation uniform→weights; task weights (2,0,0,0,2,2,0,2,2,2)
+54.2 (59.0) / 63.7 (63.9)
+R5
+68.0 / 62.5
+lr 1e-5→3e-5
+seed 3 (Y)
+1,3,4,6
+R3
+63.5 / 60.5
+allocation uniform→weights; task weights (3,1.5,0.3,0.3,1,1.5,0.2,3,1.5,0.5)
+54.6 (56.9) / 61.4 (59.5)
+R4
+60.5 / 57.5
+per scene 2→4
+Table S5. The same candidate budget without the LLM. The
+registered control arm numeric searches the same edit space with
+the same two candidates per round as the LLM arm. Differences
+(pp) and 95% CIs as in Tab. S7. Goal: seeds 0–3, Official only (the
+numeric arm has no Fresh evaluation). Spatial: seed 0 (platform
+A), the only seed with a numeric run.
+Goal
+Spatial, seed 0
+Comparison
+Official
+Official
+Fresh
+numeric −fixed +1.50 [−0.33, +3.38]
+−1.27 [−4.93, +2.53]
++6.70 [+4.00, +9.40]
+LLM −fixed
++2.65 [+0.73, +4.58]
++6.67
++4.70 [+2.60, +6.80]
+LLM −numeric
++1.15 [−0.63, +2.92] +7.93 [+4.40, +11.47] −2.00 [−4.50, +0.60]
+Spatial seed 0, LLM −fixed, Official: the per-seed value of Tab. S7
+(three evaluations per run; no single-seed CI was registered).
+E. Code, preregistration and records
+The code release contains the framework (engine, gate,
+LIBERO domain, OpenVLA-OFT rollout and update work-
+ers, numeric and LLM proposers), the registered analy-
+sis scripts that produce every number in the paper and
+in this supplement, the preregistration and its dated ad-
+denda, and the records of every run in the reported stud-
+Table S6. LLM usage of the meta level. Every logged call of the
+six-round self-repair runs of Tab. 1 (Claude Sonnet 5.5): logged
+calls, tokens and the cost the API reported with each call; LLM
+rounds: rounds whose new candidate the LLM wrote, from the
+round records (six rounds per run). Where the two counts differ,
+a call was retried or not logged. Spatial runs use several turns of
+the workspace proposer per call. These costs are not part of the
+GPU-hours.
+Suite
+Seed
+LLM rounds
+Calls
+Input tokens
+Output tokens
+Cost (USD)
+Goal
+0 (A)
+6
+7
+25,441
+3,746
+0.09
+Goal
+1
+6
+7
+25,864
+3,203
+0.08
+Goal
+2
+6
+5
+15,999
+2,204
+0.05
+Goal
+3
+6
+6
+21,332
+3,781
+0.08
+Spatial
+0 (A)
+6
+7
+157,129
+33,855
+0.65
+Spatial
+1
+5
+6
+115,933
+19,544
+0.43
+Spatial
+2
+6
+6
+118,512
+20,359
+0.44
+Spatial
+3
+6
+6
+165,203
+37,525
+0.71
+All 8 runs
+47
+50
+645,413
+124,217
+2.53
+ies (round records, retained programs, test outcomes per
+episode, LLM proposer logs).
+Platform-specific launch
+scripts are omitted, and names of people, machines and stor-
+age locations are removed.
+Its README.md maps each
+15
+
+
+Table S7. Per-seed results behind Tab. 1. Success (%) of the policy each run retained at its end, for the arm and its control, and their
+difference (pp). Official: 500 fixed benchmark states, mean of three evaluations per run. Fresh: 1,000 sampled placements, one evaluation
+per run. Bottom line of each block: seed-averaged paired bootstrap mean and 95% CI (10,000 draws), as in the paper. Seed 0 runs on
+platform A, seeds 1–3 on platform Y; pairs are formed within a platform. Tab. 5 and Fig. 4 show the single evaluation made during each
+run, so their values can differ slightly from these means.
+Official
+Fresh
+Suite
+Comparison (setup)
+Arm −control
+Seed
+arm
+control
+∆
+arm
+control
+∆
+Goal
+Recursion (GRPO/12)
+fixed −nonrec
+1
+62.6
+48.2
++14.4
+60.9
+52.7
++8.2
+2
+60.3
+55.4
++4.9
+66.9
+59.5
++7.4
+3
+58.7
+54.5
++4.2
+62.9
+56.6
++6.3
+mean
++7.84 [+5.22, +10.49]
++7.30 [+5.47, +9.20]
+Goal
+Gate strictness (GRPO/12)
+guard −fixed
+1
+60.9
+62.6
+−1.7
+66.9
+60.9
++6.0
+2
+62.3
+60.3
++1.9
+64.9
+66.9
+−2.0
+3
+61.1
+58.7
++2.4
+63.9
+62.9
++1.0
+mean
++0.89 [−1.11, +2.89]
++1.67 [+0.00, +3.30]
+Goal
+Gate (BC/6)
+fixed −nogate
+1
+56.1
+43.9
++12.2
+57.5
+40.3
++17.2
+2
+58.7
+45.1
++13.6
+61.0
+47.8
++13.2
+3
+57.5
+42.5
++15.0
+59.1
+43.1
++16.0
+mean
++13.60 [+10.53, +16.76]
++15.47 [+13.20, +17.77]
+Goal
+LLM meta level (BC/6)
+llm −fixed
+0 (A)
+60.9
+57.4
++3.5
+–
+–
+–
+1
+60.1
+56.1
++4.1
+64.2
+57.5
++6.7
+2
+61.3
+58.7
++2.6
+64.5
+61.0
++3.5
+3
+57.9
+57.5
++0.5
+61.9
+59.1
++2.8
+mean
++2.65 [+0.73, +4.58]
++4.33 [+2.57, +6.10]
+Spatial
+Recursion (GRPO/12)
+fixed −nonrec
+1
+60.2
+49.8
++10.4
+66.5
+57.8
++8.7
+2
+63.7
+53.3
++10.4
+69.1
+59.0
++10.1
+3
+59.2
+54.0
++5.2
+65.2
+58.1
++7.1
+mean
++8.67 [+6.76, +10.69]
++8.63 [+7.17, +10.10]
+Spatial
+Gate strictness (GRPO/12)
+guard −fixed
+1
+62.3
+60.2
++2.1
+69.9
+66.5
++3.4
+2
+61.1
+63.7
+−2.6
+68.7
+69.1
+−0.4
+3
+60.5
+59.2
++1.3
+65.7
+65.2
++0.5
+mean
++0.29 [−1.51, +2.13]
++1.17 [−0.07, +2.40]
+Spatial
+Gate strictness (GRPO/6)
+guard −fixed
+0 (A)
+58.9
+60.9
+−1.9
+67.0
+65.9
++1.1
+1
+63.0
+60.5
++2.5
+64.9
+64.3
++0.6
+2
+60.2
+60.7
+−0.5
+65.4
+65.0
++0.4
+3
+62.3
+59.5
++2.9
+64.5
+65.2
+−0.7
+mean
++0.73 [−0.77, +2.25]
++0.35 [−0.62, +1.32]
+Spatial
+Gate (BC/6)
+fixed −nogate
+1
+58.8
+44.2
++14.6
+58.9
+50.9
++8.0
+2
+59.0
+45.9
++13.1
+63.9
+53.2
++10.7
+3
+56.9
+45.6
++11.3
+59.5
+53.1
++6.4
+mean
++13.00 [+10.44, +15.60]
++8.37 [+6.67, +10.07]
+Spatial
+LLM meta level (BC/6)
+llm −fixed
+0 (A)
+61.8
+55.1
++6.7
+69.0
+64.3
++4.7
+1
+61.4
+58.8
++2.6
+66.9
+58.9
++8.0
+2
+54.2
+59.0
+−4.8
+63.7
+63.9
+−0.2
+3
+54.6
+56.9
+−2.3
+61.4
+59.5
++1.9
+mean
++0.53 [−1.05, +2.13]
++3.60 [+2.50, +4.72]
+table and figure to the script and record that produce it;
+scripts/supplement/ regenerates every table of this
+supplement from the records, including the Goal fresh-
+scene meta-level effect of Tab. 1.
+16
+
+
+Table S8. Registration of the comparisons in Tab. 1. Each comparison, its threshold (bar: the difference must reach the bar with the 95%
+CI above zero) and its analysis were fixed in a dated addendum to the preregistration before the evaluations it compares existed; dates are
+2026 (month-day). The read is the date of the one-time analysis. Goal’s fresh-scene meta-level effect is a descriptive pair of evaluations
+registered for other claims (no bar). The preregistration and all addenda are in the code release.
+Official
+Fresh
+Comparison
+Claim
+registered
+read
+bar
+result
+registered
+read
+bar
+result
+Goal, recursion (GRPO/12)
+R3-long / FL3
+11-07
+11-08
++2
++7.84✓
+11-10
+11-10
++2
++7.30✓
+Goal, gate strictness (GRPO/12)
+G2
+11-10
+11-12
++2
++0.89
+11-10
+11-12
++2
++1.67
+Goal, gate (BC/6)
+NG1
+11-10
+11-12
++10
++13.60✓
+11-10
+11-12
++10
++15.47✓
+Goal, LLM meta level (BC/6)
+S1
+11-04
+11-09
++3
++2.65
+–
+–
+–
++4.33
+Spatial, recursion (GRPO/12)
+R3-long-spatial / FL3
+11-10
+11-14
++2
++8.67✓
+11-10
+11-14
++2
++8.63✓
+Spatial, gate strictness (GRPO/12)
+G2s
+11-12
+11-14
++2
++0.29
+11-12
+11-14
++2
++1.17
+Spatial, gate strictness (GRPO/6)
+GS2
+11-11
+11-12
++2
++0.73
+11-11
+11-12
++2
++0.35
+Spatial, gate (BC/6)
+N1
+11-10
+11-12
++10
++13.00✓
+11-10
+11-12
++10
++8.37
+Spatial, LLM meta level (BC/6)
+S1-spatial / FS1
+11-10
+11-14
++3
++0.53
+11-10
+11-14
++3
++3.60✓
+✓registered bar met. Gate strictness tests whether a relaxed gate (guard) improves on the strict gate by at least 2 points; it does not, and the component
+studies use the strict gate.
+Table S9. Registered claims on LIBERO-Goal (official 500-episode test, 3-evaluation finals, pooled initial reference, seed-averaged
+paired bootstrap). Platform Y = cloud pool, A = A800. Arm names are run labels: full is numeric search; llm and llm harness are
+the plain LLM proposer over the knob and the harness space; cap adds the compute cap. Six rounds with the working GRPO program,
+seeds as listed.
+claim
+comparison
+points
+95% CI
+bar
+seeds
+R1
+fixed −ref. (Y)
++1.71
+[−0.76, +4.23]
++5
+1–3
+R1
+full −ref. (Y)
++1.28
+[−1.37, +3.99]
++5
+1–3
+R2
+fixed −shuffled (Y)
++1.22
+[−0.37, +2.85]
++3
+0–3
+R3
+fixed −nonrec (Y)
++1.72
+[−0.28, +3.68]
++2
+0–3
+R4
+full −fixed (Y)
+−0.42
+[−2.40, +1.56]
++2
+1–3
+R4
+llm harness −fixed (Y)
+−0.73
+[−2.58, +1.07]
++2
+1–3
+R4
+llm −fixed (A)
++1.04
+[−0.84, +3.00]
++2
+1–3
+R4
+llm harness cap −fixed (A)
++1.16
+[−0.76, +3.16]
++2
+1–3
+noise
+half vs. half of the n0 evaluations (Y / A)
++0.64 / +0.54
+[−0.07, +1.36] / [−0.24, +1.35]
+17
+
+
+(a) Single-call proposer (LIBERO-Goal self-repair runs). One call per round; the reply is parsed as JSON. Slots in angle brackets are filled each round: <program> with the
+current program, <space> and <space doc> with the edit space and its field descriptions (Tab. S2), <history> with the records of earlier candidates (program changes,
+validation scores and their change against the parent, acceptance, per-block sampled success, share of mixed-outcome scenes, item counts), <k> with the number of proposals.
+You tune the training procedure of a robot policy that improves itself in simulation.
+Each round, the current policy practises on fresh random scenes: curriculum.cases scenes, solver.samples tries
+each, sampled at solver.temperature. A simulator marks every try success or failure, and that is the only
+feedback. Curation picks the training items: "mixed_groups" (scenes with both outcomes; used with operator "grpo")
+or "verified" (successful tries; used with operator "bc"). The update then trains the policy (operator, lr, steps,
+batch). A round runs this practise-and-update loop a few times, each time with the newest policy. A gate score,
+the greedy success rate on unseen scenes, decides whether a round’s new policy is kept and passed on.
+Current procedure (JSON):
+<program>
+You may change ONLY these fields (numbers are [min, max]; lists are the allowed choices; grpo needs mixed_groups,
+bc needs verified). Copy every other field of the procedure unchanged; changes to other fields are discarded:
+<space>
+<space_doc>
+History, oldest first. For each candidate: the fields that differed from its parent’s procedure, its gate score
+and the change against its parent, whether it was kept, and training-side signals per inner step (sampled success
+rate, share of scenes with both outcomes, number of training items) plus the training loss at the first and last
+update step:
+<history>
+First diagnose in one or two sentences what limits improvement, for example too few scenes with both outcomes,
+sampled success collapsing, a loss that keeps rising, or a gate that does not move. Then propose <k> DIFFERENT
+procedures to try next. Change only allowed fields. Answer with JSON only:
+{"diagnosis": "...", "proposals": [{"why": "<one sentence>", "procedure": <complete procedure JSON>}, ...]}
+(b) Workspace proposer (LIBERO-Spatial self-repair runs). Up to six turns per round; each turn either calls tools over the workspace or gives the final answer. Only the parts
+that differ from (a) are shown.
+You are the meta level of a robot policy that improves itself in simulation: you choose the training procedure of
+the next round. Your goal is the success rate of the FINAL policy on unseen scenes after the last round.
+[... the description of a round, as in the Goal prompt above ...]
+Each round trains <children> children of the current policy on the same scenes: c0 with the current procedure and
+the others with your proposals. All are scored on a new gate set together with the parent; the best child is kept
+if it scores at least the parent, and its procedure becomes the current one. This is round <round> of <rounds>.
+You work in a workspace of files (index below). Reply with exactly ONE JSON object per turn and nothing else:
+tools are called by writing that JSON in your reply; there is no other tool interface and no tag syntax. Either
+tool calls, at most <max_calls_per_turn> per turn:
+{"calls": [{"tool": "read", "path": "run/nodes/r01c1.json"}, {"tool": "grep", "pattern": "bc", "path":
+"memory/prior"},
+{"tool": "ls", "path": "memory/prior"}]}
+("read" takes optional "start" (first line, from 1) and "lines"; "grep" takes a regular expression and a file or a
+folder), or your final answer:
+{"diagnosis": "<two or three sentences: what limits improvement, and the evidence>",
+"proposals": [{"why": "<one sentence>", "procedure": <complete procedure JSON>}, ...],
+"note": "<what you tried this round, what the evidence so far shows, what to try next>"}
+Give <k> DIFFERENT proposals. "note" is appended to memory/notes.md, which you will find again in later rounds.
+You have <turns_left> turn(s) left including this one; on your last turn you must give the final answer.
+[... current procedure, allowed fields and their descriptions, as in the Goal prompt ...]
+How to read the evidence.
+* A gate is the greedy success rate on unseen scenes (<gate_per_task> per task). Re-scoring one policy on another
+gate set moves the score by about 3 points (one standard deviation); a child against its parent on the same set
+moves by about 3.4 points even when the procedure is unchanged. One gate change under about 6 points is not
+evidence.
+* Evidence that survives the noise: the same direction in several rounds or several runs (run/ledger.tsv,
+memory/prior), a per-task pattern that repeats, or a training-side signal with many tries behind it (sampled
+success over hundreds of tries per inner step; a loss that rises during an update; scenes with both outcomes
+disappearing).
+* A change that is kept is not thereby proven: the better of two noisy children is kept about half the time by
+luck.
+Workspace index (path, lines, what it is):
+<index>
+Figure S1. Proposer prompts (verbatim templates from the released code). Both proposers use the same model; the history, the workspace
+(Tab. S3) and the memory never contain audit or test results.
+18
+
+
+Figure S2. Example rollouts on official LIBERO-Spatial test scenes. For each scene, the starting policy (top) and the policy retained
+after twelve rounds (bottom), five evenly spaced frames per episode; the label gives the simulator’s result and episode length. Hand-picked
+illustration (Sec. D).
+19
+
+
+Table S10. RL recipe search. The 21 pilot runs that chose the
+tuned GRPO recipe before the main studies, with their recorded
+GPU-hours (18 timed; 213.4 GPU-hours on record, counted in
+RL’s total cost in Sec. 6.4 and Fig. 5). Run names state what each
+pilot varied (learning rate, optimiser steps, loss aggregation, oper-
+ator, suite: l10 = LIBERO-10). Platform B is a second cloud pool
+used only for pilots.
+Pilot run
+Platform
+GPUs
+GPU-hours
+pilot2 l10 lr1e4
+B
+1
+4.1
+pilot2 l10 lr5e5
+B
+1
+3.9
+pilot3 l10 s1000
+B
+1
+3.3
+pilot3 l10 s400
+B
+1
+2.5
+pilot5 curve
+B
+1
+15.5
+pilot7 lr3e5
+B
+1
+15.2
+pilot7 lr3e5 ep
+B
+1
+15.1
+pilot l10 bc
+B
+1
+3.7
+pilot l10 grpo
+B
+1
+4.1
+pilot4 short s1
+A
+1
+–
+pilot6 curve matched s1
+A
+1
+24.1
+pilot6 curve matched s1.failed1
+A
+1
+–
+pilot7 lr3e5 ep s1
+A
+1
+22.5
+pilot7 lr3e5 s1
+A
+1
+22.1
+oftg curve bc
+B
+1
+11.5
+oftg curve grpo
+B
+1
+11.7
+oftg curve grpo s2
+B
+1
+12.0
+oftg curve grpo s3
+B
+1
+11.8
+oftg curve bc s1
+A
+1
+15.5
+oftg curve bct s1
+A
+1
+–
+oftg curve grpo s1
+A
+1
+14.8
+Total on record
+213.4
+20
