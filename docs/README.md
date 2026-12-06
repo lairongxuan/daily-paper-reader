@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-05</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-06</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-05 01:34:26 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-06 01:11:24 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日筛出 19 篇 AI 论文，精读 7 篇，重点集中在智能体自我改进与机器人策略。</p>
-<p>最值得看的是两项 9.0 分工作：机器人策略的“门控递归自我改进”，以及跨项目、有人工把关的 LLM 智能体流水线递归自我改进；速读中 TIMA、LEAF 也值得顺带关注。</p>
-<p>普通读者可先读这两篇精读摘要，抓住“人类设限、模型迭代”这一主线，再按兴趣补看智能体记忆与失败自检方向。</p>
+<p>今日筛选19篇论文，精读7篇、速读12篇，聚焦智能体自我进化与测试时学习。最值得关注的是数学推理中智能体从自我纠错走向自我进化（9.0分），以及利用部署后的睡眠时间训练，让智能体持续改进。普通读者可优先看这两篇精读，再沿速读中的自我进化分支与多智能体工作流复用方向延伸了解。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -83,9 +81,9 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Gated Recursive Self-Improvement for Robot Policies: From Self-Practice to Program Adaptation">Gated Recursive Self-Improvement for Robot Policies: From Self-Practice to Program Adaptation</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Software Factory to Solution Factory: Bounded, Human-Gated Recursive Self-Improvement of an LLM Agent Pipeline Across Projects">From Software Factory to Solution Factory: Bounded, Human-Gated Recursive Self-Improvement of an LLM Agent Pipeline Across Projects</span></li><li><span class="dpr-home-dashboard-paper-title" title="Do Self-Improving Vision-Language Agents Really Learn to See? Diagnosing and Mitigating Evidence Drift">Do Self-Improving Vision-Language Agents Really Learn to See? Diagnosing and Mitigating Evidence Drift</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Self-Correction to Self-Evolution: Agentic Test-Time Learning for Mathematical Reasoning">From Self-Correction to Self-Evolution: Agentic Test-Time Learning for Mathematical Reasoning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Sleep-Time Training: From Deployment Experience to Persistent Agent Improvement">Sleep-Time Training: From Deployment Experience to Persistent Agent Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Code2RSI: Towards Recursive Self-Improvement for Real-to-Sim Code World Models">Code2RSI: Towards Recursive Self-Improvement for Real-to-Sim Code World Models</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>4</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -96,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A-Train: Agentic End-to-End Optimization for Efficient ML Training">A-Train: Agentic End-to-End Optimization for Efficient ML Training</span></li><li><span class="dpr-home-dashboard-paper-title" title="TIMA: Test-Time Internalization for Agentic Memory">TIMA: Test-Time Internalization for Agentic Memory</span></li><li><span class="dpr-home-dashboard-paper-title" title="LEAF: Do Agent-as-Policy Robots Notice and Fix Their Own Failures?">LEAF: Do Agent-as-Policy Robots Notice and Fix Their Own Failures?</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Vision in the Era of Agents: Toward Recursive Self-Improvement">Vision in the Era of Agents: Toward Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="ReBranch: Self-Evolving Agents through Retrospective Branching">ReBranch: Self-Evolving Agents through Retrospective Branching</span></li><li><span class="dpr-home-dashboard-paper-title" title="ReMAS: Cross-Scenario Reusable Workflow Design for Multi-Agent Systems">ReMAS: Cross-Scenario Reusable Workflow Design for Multi-Agent Systems</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>8</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span></div>
 </section>

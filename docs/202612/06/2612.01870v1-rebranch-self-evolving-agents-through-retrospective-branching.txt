@@ -1,0 +1,1420 @@
+ReBranch: Self-Evolving Agents
+through Retrospective Branching
+Jie Deng
+Institute of Software, Chinese
+Academy of Sciences
+University of Chinese Academy of
+Sciences
+dengjie242@mails.ucas.ac.cn
+Dan Liu
+Institute of Software, Chinese
+Academy of Sciences
+University of Chinese Academy of
+Sciences
+Libo Zhang∗
+Institute of Software, Chinese
+Academy of Sciences
+libo@iscas.ac.cn
+Abstract
+Failed interactions can reveal evidence for revisiting earlier deci-
+sions, yet a terminal reward does not specify where to intervene
+or what action to try. We introduce ReBranch, which turns the
+agent’s failures into revision tasks: given a completed history, the
+policy proposes a revision position and a replacement action. Ret-
+rospective branching evaluates each proposal through indepen-
+dent execution using the original task reward. Direct trajectories
+and revision proposals jointly train one policy; branch rewards
+update proposal tokens, with evaluation continuations excluded
+from revision loss. The updated policy collects fresh experience and
+supplies new failures, forming an online self-evolution loop with-
+out additional correction annotations during RL. Across WebShop,
+ALFWorld, and ScienceWorld, ReBranch with Qwen3-4B achieves
+average success rates of 78.1% under direct execution and 88.3%
+with one revision, exceeding GRPO by 1.7 and 8.7 percentage points,
+respectively. The larger advantage appears with revision, which
+reaches 90.6% success on WebShop and 74.3% on ScienceWorld.
+On 200 fixed failures, controlled interventions show that concrete
+replacement actions improve recovery beyond rerunning execution
+at the same positions. Online feedback analysis shows additional re-
+ward contrasts from failed experience; fixed-pool analysis identifies
+repeatable recoveries, persistent failures, and score regressions.
+CCS Concepts
+• Computing methodologies →Intelligent agents; Reinforce-
+ment learning.
+Keywords
+Web agents, retrospective branching, online reinforcement learning,
+self-evolving agents
+1
+Introduction
+Large language models (LLMs) enable agents to pursue goals
+through actions and observations [39, 52]. In interactive tasks, an
+agent acts before it can fully judge a decision’s consequences. Later
+observations can expose unsuitable choices or unmet prerequisites,
+making unsuccessful attempts useful experience for learning. An
+unsuccessful trajectory may contain useful discoveries as well as
+mistakes: it can reveal which product lacks a required attribute,
+which experiment distinguishes competing hypotheses, or where
+a needed object is located. Learning to use these discoveries is
+∗Corresponding author.
+Learning to Revisit Earlier Decisions
+Earlier decision
+Later evidence
+Where to revisit?
+What to try?
+Branch feedback
+Policy update
+New experience
+Figure 1: Learning to revisit earlier decisions. A failed at-
+tempt can reveal evidence unavailable at an earlier choice.
+ReBranch learns where and what to revise, using branch
+outcomes as feedback. The updated policy collects fresh ex-
+perience for subsequent learning.
+particularly valuable when reaching them requires substantial
+interaction.
+This creates an information gap between acting and reviewing.
+At execution time, the policy sees a partial history; after failure,
+it can use later observations to reconsider earlier decisions. Such
+evidence matters in Web interaction, where navigation reveals
+information distributed across pages and interface states [15, 38, 53].
+Figure 1 illustrates the opportunity: a failed attempt can provide
+evidence for a better-informed decision at an earlier point.
+Agents reuse experience through reflection and memory [28, 49],
+refinement and self-training [2, 18, 21–23], and reinforcement learn-
+ing (RL) [12, 54]. We ask: where should the agent revisit, and what
+action should it try there? A terminal reward supplies neither cor-
+rection target. The two decisions are coupled: revisiting an earlier
+position creates more room to change the outcome but discards
+more progress, while a later intervention preserves work yet may
+leave an earlier mistake unresolved. A plausible correction can also
+fail when followed by further interaction. Proposals must there-
+fore specify both decisions and be evaluated through subsequent
+execution.
+We introduce ReBranch, which turns failed interactions
+into revision tasks learned alongside direct execution. Given a
+completed failed history, the policy outputs a revision position and
+one replacement action. This retrospective revision uses later
+1
+arXiv:2612.01870v1  [cs.AI]  1 Dec 2026
+
+
+Jie Deng, Dan Liu, and Libo Zhang
+evidence to propose a concrete change that can be tested in the
+environment. In the WebShop example, discovering that a product
+lacks the requested size motivates revisiting the product selection
+rather than continuing to change its color. The failed history sup-
+plies the evidence, and the position–action answer identifies how
+to act on it.
+Retrospective branching connects these decisions to execution
+feedback. For each proposal, the evaluator restores the selected
+prefix, executes the replacement, and generates a continuation
+within the original action horizon. Each candidate has its own
+restored state, and the original task reward scores its resulting
+branch. The ReBranch harness inserts the model-selected action;
+the continuation sees only the restored prefix and new observations.
+Branch reward trains the proposal tokens, with continuation tokens
+excluded from revision loss. Multiple proposals to the same failed
+history can produce different outcomes, including when the source
+direct rollouts all fail. The agent can thus learn from a comparison
+among executable alternatives without additional annotations of
+correction positions or replacement actions during online RL.
+One shared policy learns direct execution and revision through
+group-relative policy optimization [26]. Within each iteration, it
+collects direct interactions, constructs revision tasks from their
+failures, and combines the two tasks’ feedback in one update. The
+updated policy then collects fresh interactions. As its behavior
+changes, new failures supply the next revision contexts, keeping
+these additional learning tasks tied to the difficulties the policy
+currently encounters. We use self-evolution for this online loop of
+self-generated experience, executable revision, and shared policy
+updates. Acting uses the available prefix, and reviewing uses the
+completed attempt; both capabilities are learned within the same
+policy.
+We evaluate Qwen3-4B on WebShop, ALFWorld, and Science-
+World, covering Web shopping, household instruction following,
+and scientific experimentation. WebShop supplies Web interactions
+for both training and evaluation. We measure direct execution and
+execution with one revision. This distinguishes the resulting pol-
+icy’s initial task performance from the additional benefit of revising
+a failure. One revision adds 7.0 percentage points (pp) on WebShop
+and 23.7 pp on ScienceWorld; ALFWorld already reaches 100.0%
+direct success. A controlled study on 200 fixed failures holds the
+source histories and executor constant, showing that concrete re-
+placement actions improve recovery beyond rerunning execution
+at the same positions. We also report online task and branch feed-
+back as the failure distribution evolves; fixed-pool controls provide
+complementary comparisons on identical source histories.
+This links learning from failure to decisions that can be executed
+and evaluated. Our contributions are threefold.
+(1) Executable revision as a learning task. We formulate retro-
+spective revision as jointly selecting a position and a replacement
+action from a completed failed history, turning later observations
+into evidence for an earlier intervention.
+(2) Branch evaluation and shared online learning. We build
+the ReBranch harness to evaluate proposals through independent
+execution and train one policy on direct trajectories and proposal-
+only revision credit, with fresh failures supplying new revision
+tasks.
+(3) Performance and mechanism evidence. We achieve 78.1% av-
+erage success directly and 88.3% with one revision. Online feedback
+analysis identifies additional reward contrasts, while fixed-failure
+controls establish replacement value beyond rerunning at matched
+positions and support learned position selection.
+2
+Preliminaries
+2.1
+Task Definition
+Task and interaction. A task 𝑥= (𝑢𝑥, M𝑥, 𝐻𝑥, 𝑅𝑥) specifies an
+instruction, an environment with its initial conditions and action
+interface, an action horizon, and an outcome function. A language-
+model agent solves it by choosing action messages 𝑎𝑘∼𝜋𝜃(· | ℎ𝑘)
+through the environment interface [39]. The public context ℎ𝑘
+contains the instruction and preceding actions and observations
+available to the agent. An action changes environment state 𝑒𝑘and
+returns 𝑜𝑘+1, extending the next context.
+A completed interaction is 𝜏= (ℎ0,𝑎0,𝑜1, . . . ,𝑎𝑇−1,𝑜𝑇), with
+𝑇≤𝐻𝑥actions and outcome 𝑅𝑥(𝜏). We call this process direct
+execution. At position 𝑘, the agent sees only the corresponding
+prefix; after the attempt, it can also inspect observations acquired
+later. We use 𝑘for action positions and 𝑡for training iterations.
+A common training interface. A training task 𝑞= (𝑐𝑞, Y𝑞, E𝑞)
+consists of a context, an answer space, and an execution evaluator.
+For a direct task 𝑞D
+𝑥, the context begins with the goal and initial
+observation, the answer comprises the agent’s action messages, and
+the evaluator executes them and returns the original task reward.
+Observations extend the context as the answer is generated.
+From failure to revision task. From an unsuccessful direct tra-
+jectory collected in the current iteration, we derive 𝑞R
+𝑥,𝜏. Its context
+is the fixed public record 𝑔(𝑥,𝜏) containing the goal, observations,
+action messages, and step indices. Its revision proposal 𝑦= (𝑘, e𝑎)
+specifies a revision position and a replacement action. Its evaluator
+applies retrospective branching at that position using the original
+environment, horizon, and outcome function. The original goal is
+preserved; the completed history supplies evidence for choosing
+a new action to try. Private evaluator state and reference answers
+are outside 𝑔.
+2.2
+Group Relative Policy Optimization
+Relative feedback. Group Relative Policy Optimization (GRPO)
+[26] samples 𝐺𝑞answers to a task using behavior policy 𝜋𝜃𝑡. Each
+answer receives a standardized advantage,
+𝐴𝑞,𝑖= 𝑟𝑞,𝑖−¯𝑟𝑞
+𝑠𝑞+ 𝜖,
+¯𝑟𝑞= 1
+𝐺𝑞
+𝐺𝑞
+∑︁
+𝑖=1
+𝑟𝑞,𝑖,
+(1)
+where 𝑠𝑞is the population standard deviation and 𝜖> 0 stabilizes
+the denominator. A clipped policy-ratio objective [25] trains the
+generated tokens, with KL regularization to a fixed reference. Direct
+answers to the same task form one group; revision proposals to the
+same fixed history form another. Equal-reward groups have zero
+task advantage.
+3
+ReBranch
+ReBranch turns the current policy’s failed interactions into ad-
+ditional learning tasks. Figure 2 links three operations: construct
+2
+
+
+ReBranch: Retrospective Branching
+Review & revise
+Goal
+Evidence
+Revision proposal
+Where to revise
+What to change
+Branch execution
+Replay
+Replace
+Continue
+& score
+Within the original task budget
+Original attempt
+step 0
+step 1
+step 2
+step 3
+step 4
+Later
+evidence
+Failure · 0
+Independent revisions
+Step 2 · A
+A
+1
+Step 2 · B
+B
+0
+Step 4 · C
+C
+1
+Direct-action
+feedback
+Policy update
+Next attempt
+Revision feedback
+A
+1
+B
+0
+C
+1
+trains
+proposals
+Figure 2: ReBranch: from failed experience to revision tasks and shared policy updates. A failed attempt becomes a position–
+action revision task. Independent branches restore the prefix, replace one action, and continue within the original action
+horizon. Direct and branch outcomes train action outputs and proposal answers, respectively. The updated policy collects fresh
+experience, closing the online self-evolution loop. Candidates and outcomes are schematic.
+revision proposals, evaluate them through branching, and jointly
+update direct execution and revision. Fresh experience under the
+updated policy closes the self-evolution loop.
+3.1
+From Failures to Revision Proposals
+For an unsuccessful trajectory𝜏of task 𝑥, collected by 𝜋𝜃𝑡, construct
+𝑞R
+𝑥,𝜏=  𝑔(𝑥,𝜏), YR
+𝑥,𝜏, ER
+𝑥,𝜏,𝑡
+.
+(2)
+The policy samples 𝐺R proposals 𝑦𝑖= (𝑘𝑖, e𝑎𝑖) independently from
+this fixed context. Each specifies a revision position and one replace-
+ment action in the environment interface. The ReBranch harness
+exposes stable step indices and the action interface; the model itself
+selects both outputs. The harness validates and executes proposals
+without supplying correction labels. Candidates do not see one
+another’s answers or outcomes.
+Why learn a position–action answer? Later observations may
+reveal an unsuitable product, an unmet prerequisite, or an unpro-
+ductive action. The position determines the preserved prefix and
+intervention state; the replacement determines the departure from
+it. The objective is a useful intervention, which need not coincide
+with the earliest erroneous action. The failed history supplies con-
+text; the position and action are learned outputs, rewarded through
+execution without annotated online correction targets.
+3.2
+Retrospective Branching
+Let 𝑝𝑘be the interaction prefix immediately before action𝑎𝑘, ending
+at restorable state 𝑧𝑘= (𝑒𝑘,ℎ𝑘). The evaluator restores that state
+through a snapshot or validated replay, executes e𝑎𝑖, and samples a
+continuation under the same collection policy:
+𝑐𝑖∼Rollout𝜃𝑡(e𝑧𝑘𝑖+1;𝐻𝑥−𝑘𝑖−1),
+e𝜏𝑖= 𝑝𝑘𝑖⊕(e𝑎𝑖,e𝑜𝑘𝑖+1) ⊕𝑐𝑖,
+𝑟R
+𝑖= 𝑅𝑥(e𝜏𝑖).
+(3)
+Each candidate receives its own restored state. Replay, replacement,
+and continuation share the original horizon. The proposer sees the
+complete failed history, including observations after 𝑘𝑖. The con-
+tinuation sees only the restored causal context, the inserted action,
+and new observations. Thus later evidence can inform the inter-
+vention without exposing the old suffix or rationale to subsequent
+execution. Task-ending actions are evaluated immediately.
+One intervention, evaluated through renewed interaction.
+Earlier positions allow longer continuations; later positions pre-
+serve more progress. Independent restoration keeps candidates
+separate, and additional inference and branch interaction are ac-
+counted separately.
+The reward evaluates the proposal with its continuation under
+one fixed policy. All completed candidates, including failures, en-
+ter the history’s comparison group. Invalid proposals receive zero
+reward; training groups with unavailable feedback are omitted.
+3.3
+Shared Policy Optimization
+Let QD
+𝑡and QR
+𝑡contain valid direct and revision task groups. Equa-
+tion 1 is applied separately to every task. For answer 𝑖, let I𝑞,𝑖
+contain trainable token positions and ℓ𝑞,𝑖,𝑢(𝜃) be the clipped GRPO
+token loss with KL regularization. The task loss and shared objective
+are
+L𝑞(𝜃) = 1
+𝐺𝑞
+𝐺𝑞
+∑︁
+𝑖=1
+1
+|I𝑞,𝑖|
+∑︁
+𝑢∈I𝑞,𝑖
+ℓ𝑞,𝑖,𝑢(𝜃),
+(4)
+3
+
+
+Jie Deng, Dan Liu, and Libo Zhang
+Table 1: Task performance under direct execution and one revision. Both settings report overall success rate (SR, %). WebShop
+scores are multiplied by 100; ScienceWorld scores retain their original scale. Avg. SR weights the three environments equally.
+Bold marks the best values within each setting.
+Direct execution
+Execution + one revision
+WebShop
+ScienceWorld
+ALFWorld
+Avg.
+WebShop
+ScienceWorld
+ALFWorld
+Avg.
+Method
+SR
+Score
+SR
+Score
+SR
+SR
+SR
+Score
+SR
+Score
+SR
+SR
+Base model
+Qwen3-4B
+7.4
+17.4
+2.4
+-6.3
+33.6
+14.5
+13.0
+22.4
+13.1
+5.4
+38.1
+21.4
+Prompting and memory methods
+Mem0
+1.6
+14.6
+5.6
+1.6
+48.5
+18.6
+6.6
+18.9
+20.7
+17.3
+51.5
+26.3
+ExpeL
+10.8
+22.5
+10.5
+14.0
+58.2
+26.5
+23.2
+33.3
+15.9
+19.2
+65.7
+34.9
+MemP
+6.0
+16.2
+8.3
+8.6
+54.5
+22.9
+13.6
+23.0
+20.2
+20.5
+59.0
+30.9
+SimpleMem
+8.2
+25.0
+6.1
+2.9
+45.5
+19.9
+18.2
+33.2
+14.6
+11.6
+53.7
+28.8
+SFT checkpoints
+SFTdirect
+50.0
+59.2
+26.3
+43.8
+91.0
+55.8
+58.0
+65.7
+32.2
+48.3
+92.5
+60.9
+SFTjoint
+47.4
+56.2
+26.4
+45.3
+94.0
+55.9
+53.8
+61.5
+38.2
+54.1
+94.0
+62.0
+RL-based methods
+MemRL
+48.2
+58.0
+27.8
+46.2
+94.8
+56.9
+51.8
+60.9
+40.8
+55.9
+94.8
+62.5
+EvolveR
+52.6
+65.8
+33.1
+49.8
+96.3
+60.7
+61.2
+72.0
+37.1
+52.8
+97.0
+65.1
+RLOO
+78.4
+88.3
+47.7
+59.7
+98.5
+74.9
+82.2
+90.4
+57.6
+67.4
+99.3
+79.7
+GRPO
+79.0
+89.2
+50.8
+59.5
+99.3
+76.4
+83.2
+91.4
+55.7
+63.6
+100.0
+79.6
+SKILLRL
+82.2
+91.2
+51.4
+62.2
+99.3
+77.6
+84.2
+92.2
+59.2
+68.2
+100.0
+81.1
+ReBranch
+83.6
+92.2
+50.6
+58.0
+100.0
+78.1
+90.6
+95.5
+74.3
+78.2
+100.0
+88.3
+L(𝜃) =
+∑︁
+𝑞∈QD
+𝑡
+L𝑞(𝜃) +
+∑︁
+𝑞∈QR
+𝑡
+L𝑞(𝜃)
+|QD
+𝑡|
+.
+(5)
+Every retained task has the same coefficient. A full batch of 64
+direct and 16 revision tasks gives total loss weights of 1 and 0.25;
+an empty revision sum gives direct-only GRPO.
+Separate comparisons, shared parameters. Direct rollouts com-
+pete within their source task; revision proposals compete within
+one fixed failed history. Keeping these reward groups separate pre-
+serves the context of each comparison. Sharing parameters then
+lets both objectives update the same policy, which is invoked with
+a prefix for direct execution and a completed history for revision.
+For direct tasks, trainable tokens are the new action messages
+across the interaction. For revision tasks, they are the fresh proposal
+tokens, including the revision position and replacement action.
+Recorded history, replay, observations, action copies, and evaluation
+continuations are masked from revision policy loss and KL. Each
+direct trajectory retains its original outcome. The continuation is an
+execution evaluator for the proposal, not a revision training target.
+Its outcome supplies credit to the joint position–action answer; it
+does not relabel the original failed trajectory as successful.
+3.4
+Online Self-Evolution
+At iteration 𝑡, the policy first collects direct task groups, then selects
+at most one failed history per source task. The revision batch is
+capped at one quarter of the direct batch. The same policy 𝜋𝜃𝑡
+generates proposals and all evaluation continuations, staying fixed
+until collection finishes. Separate task advantages then enter one
+shared update. Only direct failures supply revision contexts; branch
+outcomes serve as proposal rewards.
+A task source that changes with the policy. Fresh direct in-
+teractions under the updated policy supply the next iteration, so
+revision tasks follow its current failures. The one-history-per-task
+rule and revision-batch cap bound this additional workload. Within
+an iteration, the policy remains fixed to collect comparable pro-
+posal outcomes; between iterations, both the policy and its failure
+distribution can change. A failed history can yield reward contrast
+among revisions even when its source direct group has none. This
+repeated task construction, execution feedback, and shared update
+constitutes the online self-evolution loop.
+4
+Experiments
+We report three complementary views: end-task performance, on-
+line feedback from evolving policy failures, and controlled recovery
+on a fixed failure pool. Online curves characterize the learning
+process; the fixed pool holds histories and the executor constant to
+examine revision mechanisms.
+4.1
+Experimental Setup
+Datasets. We use WebShop for shopping [38], ScienceWorld for
+scientific experimentation [31], and ALFWorld for household in-
+struction following [29]. Table 2 lists SFT, RL training, and evalua-
+tion sizes; validation contains 372 tasks in total. WebShop uses the
+1,000-product catalog.
+Baselines. Table 1 compares the original Qwen3-4B [24]; memory
+methods Mem0, ExpeL, MemP, and SimpleMem [6, 11, 19, 49]; two
+SFT checkpoints; and RL-based methods RLOO, GRPO, MemRL,
+4
+
+
+ReBranch: Retrospective Branching
+0
+25
+50
+75
+100
+Training step
+0.4
+0.6
+0.8
+1.0
+Task SR
+ReBranch
+GRPO
+(a) Task success during training
+0
+25
+50
+75
+100
+Training step
+0.2
+0.4
+0.6
+0.8
+Branch SR
+ReBranch
+(b) Branch success during training
+SFTjoint
+GRPO
+SKILLRL ReBranch
+0
+50
+100
+Avg. SR (%)
+62.0
+55.9
+79.6
+76.4
+81.1
+77.6
+88.3
+78.1
++10.2
+Direct
++1 revision
+(c) Average evaluation success
+Figure 3: Training curves and evaluation performance. (a,b) Online task and branch success on changing training batches;
+dark lines show EMA (span 11), and faint lines show recorded values. These track the evolving training distribution; Table 3
+complements them with controlled recovery on a fixed failure pool. (c) Measured average SR: solid bars show direct execution;
+lighter segments show the gain from one revision. ReBranch improves from 78.1% to 88.3% (+10.2 pp).
+Table 2: Dataset sizes and action horizons (𝐻). SFT counts
+sessions before upsampling; RL and evaluation count tasks.
+SFT
+Environment
+Direct
+Revision
+RL train
+Eval.
+𝐻
+WebShop
+3,646
+1,611
+4,599
+500
+30
+ScienceWorld
+1,912
+767
+1,402
+1,819
+30
+ALFWorld
+3,300
+415
+895
+134
+50
+EvolveR, and SKILLRL [1, 26, 33, 35, 46]. SFTdirect uses success-
+ful direct-execution demonstrations; SFTjoint additionally includes
+revision demonstrations. The fixed-failure study also compares
+single-round Reflexion [28].
+Training. We full-parameter train Qwen3-4B using 8,858 direct
+and 2,793 revision demonstrations from DeepSeek-V4-Flash [7],
+with fivefold revision upsampling in joint SFT. SFT uses learning
+rate 2 × 10−5. GRPO and ReBranch share the SFTjoint initialization
+and KL reference. RL uses 108 updates at 10−6, 64 direct tasks with
+eight rollouts each, and up to 16 revision tasks with eight proposals
+each. We use clip 0.2, KL coefficient 0.01, one optimization epoch,
+and 32K context. Training uses verl/FSDP and AdamW [20, 27, 51],
+with complete-task success rewards.
+Evaluation. We report complete-task SR, WebShop purchase score
+as a percentage, and ScienceWorld raw score, including negative
+values. Avg. SR weights environments equally. Direct execution
+permits one initial attempt; one-revision SR retains direct successes
+and adds one revision per failure. The replayed prefix, replacement,
+and continuation share horizon 𝐻. Fixed-failure recovery uses only
+the selected failures as its denominator.
+4.2
+Main Results
+Table 1 evaluates direct execution and execution with one revision.
+We first examine how supervised initialization and online RL con-
+tribute to the final performance, then characterize the additional
+benefit of revision.
+SFT establishes an execution foundation. Successful direct-
+execution demonstrations raise average SR from the base model’s
+14.5% to 55.8% for SFTdirect (+41.3 percentage points, pp). Gains
+span all three environments, establishing a stronger starting policy
+for subsequent learning from interaction.
+Revision demonstrations mainly benefit revision-enabled ex-
+ecution. Compared with SFTdirect, SFTjoint changes direct average
+SR only slightly, from 55.8% to 55.9%, while average SR with one
+revision rises from 60.9% to 62.0% (+1.1 pp). The latter gain is largest
+in ScienceWorld, at 6.0 pp. Thus the joint demonstrations provide
+an initial revision capability, while the nearly unchanged direct
+average shows that exposure to revision examples alone brings
+little additional direct benefit in this comparison. The subsequent
+RL stage learns from newly executed proposals and their outcomes.
+Online optimization develops both capabilities. Starting from
+SFTjoint, ReBranch raises direct average SR from 55.9% to 78.1%
+(+22.2 pp) and one-revision SR from 62.0% to 88.3% (+26.3 pp).
+GRPO shares this initialization and reaches 76.4%/79.6%, whereas
+ReBranch reaches 78.1%/88.3%. The revision gain within each pol-
+icy is 10.2 pp for ReBranch versus 3.2 pp for GRPO. The resulting
+7.0 pp difference in gains complements the direct-execution im-
+provement: the full online recipe develops a more effective use of
+the additional revision opportunity. Current-policy failures con-
+tinually supply new tasks, and branch outcomes evaluate which
+proposals succeed. This supports the recipe as a way to develop
+revision beyond SFT initialization; the comparison does not isolate
+task refresh from RL optimization or branch compute.
+Final performance across environments. ReBranch attains
+the highest displayed average SR in both settings. Under direct
+execution, WebShop and ALFWorld reach 83.6% and 100.0%; Sci-
+enceWorld reaches 50.6%, compared with SKILLRL’s 51.4%. Its direct
+average exceeds GRPO by 1.7 pp and SKILLRL by 0.5 pp. With one
+revision, the average margins widen to 8.7 and 7.2 pp. Table 1 re-
+ports point estimates; the direct margins should be read with the
+environment-specific results.
+Similar direct accuracy can yield different revised outcomes.
+ScienceWorld illustrates why the two settings are informative. Re-
+Branch and GRPO both start near 51% direct SR, yet one revision
+5
+
+
+Jie Deng, Dan Liu, and Libo Zhang
+0
+40
+80
+Recovery (%)
+Fashion
+Garden
+Other
+Friction
+Melting
+Genetics
+Other
+Conduct.
+Unk. cond.
+39.5
+76
+69.0
+14
+53.3
+10
+34.7
+25
+19.0
+7
+41.7
+8
+23.9
+39
+28.2
+13
+70.8
+8
+n
+WebShop
+ScienceWorld
+(a) Category recovery
+0
+1
+2
+3
+Successes in 3 attempts
+0
+20
+40
+60
+Tasks (%)
+43
+9
+18
+30
+58
+12
+6
+24
+WebShop
+ScienceWorld
+(b) Recovery consistency
+Lower
+Equal
+Higher
+Score vs. source failure
+0
+20
+40
+60
+Attempts (%)
+5.7
+43.3
+51.0
+20.3
+30.0
+49.7
+WebShop
+ScienceWorld
+(c) Changes in task score
+Figure 4: Recovery behavior on fixed failures. ReBranch revises 100 fixed SFT217 failures per environment with three seeds.
+(a) Category recovery and task counts 𝑛; small categories are pooled. Friction, melting, and genetics denote named-surface,
+known-substance, and unknown-plant tasks. (b) Tasks with zero to three successful attempts. (c) Scores relative to the source
+failure. These populations differ from the main-table policy’s own failures.
+Table 3: Ablations on fixed failures. Recovery (Rec., %) and
+mean task score on 100 failed tasks per environment, aver-
+aged over three seeds. All conditions use the same frozen ex-
+ecutor and 30-action budget. WebShop scores are percentages,
+matching Table 1; ScienceWorld scores retain their original
+scale. Bold marks each column’s best value.
+WebShop
+ScienceWorld
+Method
+Rec.
+Score
+Rec.
+Score
+Retry
+14.33
+29.35
+17.00
+33.99
+Reflexion
+28.67
+39.92
+17.00
+29.61
+ReBranch
+45.00
+55.99
+32.00
+29.18
+w/o action (select pos.)
+14.33
+27.31
+7.67
+28.19
+w/o action (resample)
+18.00
+30.94
+8.33
+31.77
+w/o action (keep)
+11.00
+25.03
+8.33
+30.16
+w/o position & action
+6.33
+19.95
+9.33
+32.46
+w/o position (random)
+24.00
+37.52
+23.33
+28.13
+w/o position (first)
+22.67
+37.85
+11.00
+25.92
+reaches 74.3% and 55.7%, respectively. The 18.6 pp separation after
+revision is therefore visible even where initial accuracy is similar.
+This identifies recovery as an important part of the observed ad-
+vantage; the fixed-failure study below examines the intervention
+on a common source population.
+Revision adds most where direct execution leaves room. One
+revision raises WebShop SR from 83.6% to 90.6% (+7.0 pp) and
+ScienceWorld SR from 50.6% to 74.3% (+23.7 pp). Their scores also
+rise, from 92.2 to 95.5 and from 58.0 to 78.2. ALFWorld is already at
+100.0% direct SR, so the overall 10.2 pp gain comes from the two
+environments with remaining failures.
+Online failures yield new reward contrasts. Figure 3(a,b) shows
+rising task and branch success trends during online training on
+changing batches. Of 1,506 complete revision groups, 648 contain
+mixed outcomes (43.0%). Among 532 complete pairs whose eight
+direct rollouts all fail, 109 revision groups (20.5%) nevertheless have
+mixed outcomes. By Eq. 1, these source groups have zero reward-
+based advantage, while their revision tasks provide nonzero pro-
+posal advantages. Thus the same failed experience can supply an
+additional optimization signal. These statistics exclude 207 incom-
+plete groups. The curves describe learning on refreshed failures;
+the fixed-pool study below measures recovery under a common
+source distribution. Together they characterize online feedback
+and intervention effectiveness, without isolating the effect of task
+refresh.
+4.3
+Revision Mechanism and Recovery
+4.3.1
+Ablation on a Fixed Failure Set. Alongside online feedback,
+we fix a common failure pool and freeze the executor to compare
+revision mechanisms without changing the source failures or exe-
+cution policy. Table 3 tests history-informed restart, replacement
+content at matched positions, and restrictions on position selection.
+A shared setting for recovery. We select 100 existing SFTjoint
+failures each from WebShop and ScienceWorld, stratified by eli-
+gible failure categories after identity and context-length checks.
+Selection precedes recovery evaluation; 20 development tasks per
+environment remain separate. The executor 𝐸is the source SFT217
+checkpoint, and controller 𝐶is the 108-update ReBranch check-
+point. Both use temperature 0.4, top-𝑝= 1, and remain frozen. Each
+attempt shares a 30-action horizon across replay, replacement, and
+continuation. The controller sees the complete failed history and
+generates at most 4,096 tokens; the executor receives only the re-
+placement and restored causal context. Three seeds across eleven
+conditions yield 6,600 attempts. Invalid decisions and exhausted
+replays count as failed recovery.
+Does an executable intervention improve recovery? To com-
+pare revision with restarting, Retry resets 𝐸without the old history.
+To test history-informed restart, single-round Reflexion [28] uses
+𝐶to produce a reflection before resetting 𝐸. ReBranch instead
+chooses a position and replacement, restores the prefix, and con-
+tinues with 𝐸. Recovery reaches 45.00% in WebShop and 32.00%
+in ScienceWorld, exceeding Retry by 30.67/15.00 pp and Reflexion
+by 16.33/15.00 pp, respectively. Because Reflexion also reviews the
+failed history, this comparison tests executable intervention beyond
+6
+
+
+ReBranch: Retrospective Branching
+WebShop
+ScienceWorld
+ALFWorld
+Black · 52×72 in · washable · <$30
+Original product
+Grommet · $28.99
+52×84 in
+Color options only
+No 52×72 size
+Changing color
+cannot fix size
+Revisit first product click
+27 actions · failed
+Initial search result
+PONY DANCE · $16.95
+Inspect before
+buying
+Step 1: switch product
+Branch
+checks
+52×72 in
+black
+machine
+washable
+7 actions · success
+Later: step 20 / step 23
+F
+D
+F: 3% down
+D: 6% down
+Goal: most friction
+Less sliding
+more friction
+F
+Step 18: test F
+focus F
+25 actions · failed
+19 actions · success
+Goal: clean pot, then place
+Action menu after step 45
+take pot 1
+from stoveburner 2
+Known location
+skip search
+Step 0
+go to stoveburner 2
+Take
+clean
+place
+50 actions · failed
+6 actions · success
+Figure 5: What a failed attempt reveals. Later evidence supports an earlier actionable change, whose outcome is verified by
+execution. Three recorded cases show the evidence, revision, and outcome; the two WebShop panels share one case. Step indices
+are zero-based.
+history-informed restart. The four primary comparisons remain
+significant after Holm correction (𝑝≤0.00064). Task-cluster in-
+tervals for gains over Retry are [23.33, 38.33] and [7.00, 23.33] pp,
+keeping the three seeds together within each task.
+Does the replacement add value at the same position? To sepa-
+rate the proposed action from where execution resumes, w/o action
+(resample) reuses each task–seed pair’s actual ReBranch position
+but lets 𝐸generate the action and continuation. w/o action (keep)
+retains the original action and reruns only the continuation. Both
+reuse the frozen position without selecting successful proposals.
+WebShop recovery falls from 45.00% to 18.00%/11.00%; ScienceWorld
+falls from 32.00% to 8.33%/8.33%. Concrete replacements thus add
+value beyond action resampling and continuation stochasticity at
+the same positions. Because the executor and source prefixes are
+held fixed, these gains show that the proposed intervention can
+make an existing execution policy more effective at recovering its
+own failures.
+Does choosing where to intervene matter? To restrict position
+selection while retaining controller-generated actions, w/o position
+(random/first) locks the proposal index to a random position or zero.
+The complete method exceeds locked-random editing by 21.00 pp
+in WebShop and 8.67 pp in ScienceWorld, with nominal intervals of
+[14.33, 28.00] and [3.33, 14.33] pp; gains over locked-first editing
+are 22.33/21.00 pp. To examine position selection without a supplied
+replacement, w/o action (select pos.) lets 𝐶choose the position and 𝐸
+act; w/o position & action uses a hash-selected position with 𝐸. Their
+differences are +8.00/−1.67 pp. Position selection alone is therefore
+insufficient to explain the gains across both environments; the con-
+trols support selecting where and what to change together. Locked
+controls still differ in action validity: locked-random WebShop edit-
+ing has 95 invalid decisions, and locked-first ScienceWorld editing
+has 93 unchanged actions, each out of 300.
+Recovery and task score. WebShop improves both recovery and
+mean purchase score: ReBranch reaches 55.99%, versus 29.35%
+for Retry and 39.92% for Reflexion. ScienceWorld gains concern
+complete-task recovery: its mean raw score is 29.18 versus Retry’s
+33.99. The outcome analysis below examines how recovery and
+partial progress coexist.
+Sensitivity and interpretation. On 86 ScienceWorld tasks with
+matching Retry reset prompts under all seeds, recovery remains
+30.23% for ReBranch, versus 17.05% for Retry and 16.67% for Reflex-
+ion. Both checkpoints inherit revision SFT, and 𝐶is familiar with
+the proposal format; the conclusions concern this frozen model
+pair. The same-position controls establish the replacement’s value
+beyond rerunning; locked-position controls support choosing the
+intervention location. These are inference-time mechanism con-
+trols, not ablations of the training loss. Full-history versus prefix-
+only proposal context is not varied here; the cases illustrate later
+evidence use without estimating its isolated benefit.
+4.3.2
+Recovery Outcomes and Interpretation. Figure 4 characterizes
+recovery on the ablation pool: 100 fixed failures per environment,
+each attempted under three seeds.
+7
+
+
+Jie Deng, Dan Liu, and Libo Zhang
+Recovery spans task categories. WebShop recovers 39.5% of
+fashion attempts (𝑛= 76 tasks) and 69.0% of garden attempts (𝑛=
+14). ScienceWorld recovery includes named-surface friction (34.7%,
+𝑛= 25), unknown-plant genetics (41.7%, 𝑛= 8), and unknown-
+substance conductivity (70.8%, 𝑛= 8). Recovery spans several cate-
+gories. Panel (a) pools categories below five tasks; unequal sample
+sizes make these rates descriptive.
+Many recovered tasks succeed repeatedly. In WebShop, 57 of
+100 tasks recover at least once, 48 at least twice, and 30 in all three
+attempts; ScienceWorld has 42, 30, and 24, respectively (panel b).
+Thus 84.2%/71.4% of tasks recovered at least once succeed repeat-
+edly. This distinguishes a repeatedly recoverable subset from tasks
+needing further improvement: 43/58 remain unsuccessful across all
+three attempts. The counts measure inference-seed consistency.
+Recovery also improves average progress. Relative to the source
+failures, WebShop’s mean purchase score rises from 18.86% to
+55.99%, and ScienceWorld’s raw score rises from 24.37 to 29.18.
+Scores improve in 51.0%/49.7% of attempts, exceeding the complete-
+recovery rates of 45.0%/32.0%; some revisions therefore improve
+partial progress without completing the task. Panel (c) also records
+lower scores in 5.7%/20.3% of attempts. Together, the outcomes
+characterize revision as a useful intervention with both complete
+and partial gains, while leaving room for better preservation of
+existing progress.
+4.3.3
+Case Studies. Figure 5 traces three revision proposals to
+evidence in failed histories and verifies their outcomes through exe-
+cution. WebShop and ScienceWorld are evaluation cases; ALFWorld
+is a training case.
+WebShop: reject, inspect, verify. The original curtain listing
+lacks the requested 52′′× 72′′ option. Revisiting the first product
+click avoids repeating color changes on an unsuitable product. The
+replacement opens another result; renewed interaction verifies
+its size, black color, washable feature, and price before purchase.
+The branch succeeds in seven actions versus the original 27-action
+failure.
+ScienceWorld: interpret measurements. Later observations
+show a steel block sliding less on F than D under the same mea-
+surement sequence. Replacing step 18 with a focus on F succeeds
+in 19 actions versus the original 25. The discriminating observa-
+tions follow the edited position, illustrating what the full-history
+proposer can use beyond a prefix-only decision.
+ALFWorld: reuse a discovered location. In this training case, a
+later pickup menu locates the pot on stoveburner 2. Revising the
+first visit to that location enables taking, cleaning, and placing it in
+six actions, versus a 50-action failure.
+Across these cases, the proposal converts a discovery from the
+failed attempt into one executable intervention. The continuation
+then verifies the new choice through interaction: checking product
+attributes, completing the selected experiment, or manipulating the
+located object. This separation connects retrospective evidence to a
+concrete action while leaving the remaining execution responsive
+to the restored environment.
+5
+Related Work
+5.1
+Language-Model and Self-Evolving Agents
+Language-model agents interact with Web, desktop, and software
+environments [15, 36, 37, 53] through reasoning, actions, and search
+[39, 41, 52]. Trajectory reuse and interaction-based RL improve
+their policies [2, 12, 22, 54]. Self-evolving agents make experience
+persist through memory, skills, programs, or parameters [10]. These
+approaches develop reusable context and memory [6, 11, 19, 32, 45,
+46, 49], skills [3, 30], or strategies and code [16, 43, 44, 47]. Others
+connect experience to policy learning [9, 33–35, 48], self-edits, or
+task proposal [50, 55]. ReBranch contributes a specific task within
+this broader agenda: learning executable revisions from current-
+policy failures.
+5.2
+Reflection and Retrospective Learning
+Refinement, reflection, and debugging reuse critiques or execution
+observations [5, 21, 28], although intrinsic correction can remain
+unreliable [17]. Corrections, repeated attempts, and retrospection
+provide learning signals [4, 8, 18, 23, 42].
+RetroAct jointly learns planning and verbal reflection for subse-
+quent trials [13], PivotRL learns local actions at informative turns
+selected from SFT trajectories [40], and PivoARL locates an erro-
+neous turn and uses reflection to guide local retry with pivotal credit
+assignment [14]. ReBranch jointly outputs a revision position and
+an executable replacement from a completed failure, evaluates this
+proposal through independent branching, and applies branch re-
+ward only to proposal tokens while excluding continuation tokens
+from revision loss.
+6
+Limitations
+ReBranch requires restorable environments, additional branch in-
+teraction, and histories that fit the context window. Branch rewards
+depend on both proposals and continuations. Training comparisons
+assess the full recipe without isolating task refresh, RL optimization,
+extra compute, or transfer between capabilities. Main results lack
+paired uncertainty estimates. Fixed-failure conclusions concern
+one controller/executor pair; format familiarity and action valid-
+ity affect comparisons. Higher recovery need not preserve partial
+progress or improve mean score. Prefix-only proposal ablations,
+broader checkpoint generalization, and irreversible environments
+remain open.
+7
+Conclusion
+ReBranch turns failed interactions into revision tasks whose an-
+swers are positions and replacement actions, evaluated through
+retrospective branching. Branch rewards train only proposal to-
+kens, while direct execution and fresh failures complete the shared
+online learning loop. Across three environments, the resulting pol-
+icy reaches 78.1% average SR directly and 88.3% with one revision,
+exceeding GRPO by 1.7 and 8.7 percentage points, respectively.
+Online failures supply additional reward contrasts, and fixed-pool
+controls establish replacement value beyond rerunning at matched
+positions and support position selection. Together, these analy-
+ses connect the learning signal to executable intervention, while
+isolating training-transfer effects remains future work.
+8
+
+
+ReBranch: Retrospective Branching
+References
+[1] Arash Ahmadian, Chris Cremer, Matthias Gallé, Marzieh Fadaee, Julia Kreutzer,
+Olivier Pietquin, Ahmet Üstün, and Sara Hooker. 2024. Back to Basics: Revisiting
+REINFORCE Style Optimization for Learning from Human Feedback in LLMs.
+arXiv:2402.14740 doi:10.48550/arXiv.2402.14740
+[2] Renat Aksitov, Sobhan Miryoosefi, Zonglin Li, Daliang Li, Sheila Babayan, Kavya
+Kopparapu, Zachary Fisher, Ruiqi Guo, Sushant Prakash, Pranesh Srinivasan,
+Manzil Zaheer, Felix Yu, and Sanjiv Kumar. 2024. ReST Meets ReAct: Self-
+Improvement for Multi-Step Reasoning LLM Agent. In ICLR 2024 Workshop
+on Large Language Model (LLM) Agents.
+https://openreview.net/forum?id=
+7xknRLr7QE
+[3] Salaheddin Alzubi, Noah Provenzano, Jaydon Bingham, Weiyuan Chen, and
+Tu Vu. 2026. EvoSkill: Automated Skill Discovery for Multi-Agent Systems.
+arXiv:2603.02766 doi:10.48550/arXiv.2603.02766
+[4] Shengnan An, Zexiong Ma, Zeqi Lin, Nanning Zheng, Jian-Guang Lou, and
+Weizhu Chen. 2023.
+Learning From Mistakes Makes LLM Better Reasoner.
+arXiv:2310.20689 doi:10.48550/arXiv.2310.20689
+[5] Xinyun Chen, Maxwell Lin, Nathanael Schärli, and Denny Zhou. 2024. Teaching
+Large Language Models to Self-Debug. In The Twelfth International Conference
+on Learning Representations. https://openreview.net/forum?id=KuPixIqPiq
+[6] Prateek Chhikara, Dev Khant, Saket Aryan, Taranjeet Singh, and Deshraj Yadav.
+2025. Mem0: Building Production-Ready AI Agents with Scalable Long-Term
+Memory. arXiv:2504.19413 doi:10.48550/arXiv.2504.19413
+[7] DeepSeek-AI. 2026. DeepSeek-V4-Flash. Model card. https://huggingface.co/
+deepseek-ai/DeepSeek-V4-Flash
+[8] Jie Deng, Kaichun Yao, and Libo Zhang. 2026. VisRefiner: Learning from Visual
+Differences for Screenshot-to-Code Generation. arXiv:2602.05998 doi:10.48550/
+arXiv.2602.05998
+[9] Zhiyuan Fan, Wenwei Jin, Feng Zhang, Bin Li, Yihong Dong, Yao Hu, and Jiawei Li.
+2026. Evolving-RL: End-to-End Optimization of Experience-Driven Self-Evolving
+Capability within Agents. arXiv:2605.10663 https://arxiv.org/abs/2605.10663
+[10] Jinyuan Fang, Yanwen Peng, Xi Zhang, Yingxu Wang, Xinhao Yi, Guibin Zhang,
+Yi Xu, Bin Wu, Siwei Liu, Zihao Li, Zhaochun Ren, Nikos Aletras, Xi Wang, Han
+Zhou, and Zaiqiao Meng. 2025. A Comprehensive Survey of Self-Evolving AI
+Agents: A New Paradigm Bridging Foundation Models and Lifelong Agentic
+Systems. arXiv:2508.07407 doi:10.48550/arXiv.2508.07407
+[11] Runnan Fang, Yuan Liang, Xiaobin Wang, Jialong Wu, Shuofei Qiao, Pengjun
+Xie, Fei Huang, Huajun Chen, and Ningyu Zhang. 2025. MemP: Exploring Agent
+Procedural Memory. arXiv:2508.06433 doi:10.48550/arXiv.2508.06433
+[12] Lang Feng, Zhenghai Xue, Tingcong Liu, and Bo An. 2025. Group-in-Group
+Policy Optimization for LLM Agent Training. arXiv:2505.10978 https://arxiv.
+org/abs/2505.10978
+[13] Xueyang Feng, Bo Lan, Quanyu Dai, Lei Wang, Jiakai Tang, Xu Chen, Zhen-
+hua Dong, and Ji-Rong Wen. 2025. Improving Retrospective Language Agents
+via Joint Policy Gradient Optimization. In Proceedings of the 2025 Conference of
+the Nations of the Americas Chapter of the Association for Computational Lin-
+guistics: Human Language Technologies (Volume 1: Long Papers). Association for
+Computational Linguistics, 112–141. https://aclanthology.org/2025.naacl-long.6/
+[14] Weiyang Guo, Zesheng Shi, Longhui Zhang, Zeen Zhu, Min Zhang, and Jing
+Li. 2026. Agent Reinforcement Learning via Pivotal-Aware Self-Feedback Retry.
+arXiv:2607.03702 doi:10.48550/arXiv.2607.03702
+[15] Hongliang He, Wenlin Yao, Kaixin Ma, Wenhao Yu, Yong Dai, Hongming Zhang,
+Zhenzhong Lan, and Dong Yu. 2024. WebVoyager: Building an End-to-End Web
+Agent with Large Multimodal Models. In Proceedings of the 62nd Annual Meeting
+of the Association for Computational Linguistics (Volume 1: Long Papers), Lun-Wei
+Ku, Andre Martins, and Vivek Srikumar (Eds.). Association for Computational
+Linguistics, Bangkok, Thailand, 6864–6890. doi:10.18653/v1/2024.acl-long.371
+[16] Shengran Hu, Cong Lu, and Jeff Clune. 2024. Automated Design of Agentic
+Systems. arXiv:2408.08435 doi:10.48550/arXiv.2408.08435
+[17] Jie Huang, Xinyun Chen, Swaroop Mishra, Huaixiu Steven Zheng, Adams Wei
+Yu, Xinying Song, and Denny Zhou. 2024. Large Language Models Cannot
+Self-Correct Reasoning Yet. In The Twelfth International Conference on Learning
+Representations. https://openreview.net/forum?id=IkmD3fKBPQ
+[18] Aviral Kumar, Vincent Zhuang, Rishabh Agarwal, Yi Su, John D. Co-Reyes, Avi
+Singh, Kate Baumli, Shariq Iqbal, Colton Bishop, Rebecca Roelofs, Lei M. Zhang,
+Kay McKinney, Disha Shrivastava, Cosmin Paduraru, George Tucker, Doina
+Precup, Feryal Behbahani, and Aleksandra Faust. 2024. Training Language
+Models to Self-Correct via Reinforcement Learning. arXiv:2409.12917 https:
+//arxiv.org/abs/2409.12917
+[19] Jiaqi Liu, Yaofeng Su, Peng Xia, Siwei Han, Zeyu Zheng, Cihang Xie, Mingyu
+Ding, and Huaxiu Yao. 2026. SimpleMem: Efficient Lifelong Memory for LLM
+Agents. arXiv:2601.02553 doi:10.48550/arXiv.2601.02553
+[20] Ilya Loshchilov and Frank Hutter. 2019. Decoupled Weight Decay Regularization.
+In International Conference on Learning Representations. https://openreview.net/
+forum?id=Bkg6RiCqY7
+[21] Aman Madaan, Niket Tandon, Prakhar Gupta, Skyler Hallinan, Luyu Gao, Sarah
+Wiegreffe, Uri Alon, Nouha Dziri, Shrimai Prabhumoye, Yiming Yang, Shashank
+Gupta, Bodhisattwa Prasad Majumder, Katherine Hermann, Sean Welleck, Amir
+Yazdanbakhsh, and Peter Clark. 2023. Self-Refine: Iterative Refinement with
+Self-Feedback. In Advances in Neural Information Processing Systems, A. Oh,
+T. Naumann, A. Globerson, K. Saenko, M. Hardt, and S. Levine (Eds.), Vol. 36.
+Curran Associates, Inc., 46534–46594. doi:10.52202/075280-2019
+[22] Pranav Putta, Edmund Mills, Naman Garg, Sumeet Motwani, Chelsea Finn,
+Divyansh Garg, and Rafael Rafailov. 2024. Agent Q: Advanced Reasoning and
+Learning for Autonomous AI Agents. arXiv:2408.07199 doi:10.48550/arXiv.2408.
+07199
+[23] Yuxiao Qu, Tianjun Zhang, Naman Garg, and Aviral Kumar. 2024.
+Recur-
+sive Introspection: Teaching Language Model Agents How to Self-Improve.
+arXiv:2407.18219 https://arxiv.org/abs/2407.18219
+[24] Qwen Team. 2025. Qwen3 Technical Report. arXiv:2505.09388 doi:10.48550/
+arXiv.2505.09388
+[25] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov.
+2017. Proximal Policy Optimization Algorithms. arXiv:1707.06347 https://arxiv.
+org/abs/1707.06347
+[26] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei
+Zhang, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. 2024. DeepSeek-
+Math: Pushing the Limits of Mathematical Reasoning in Open Language Models.
+arXiv:2402.03300 https://arxiv.org/abs/2402.03300
+[27] Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang,
+Yanghua Peng, Haibin Lin, and Chuan Wu. 2025. HybridFlow: A Flexible and
+Efficient RLHF Framework. In Proceedings of the Twentieth European Conference
+on Computer Systems. Association for Computing Machinery, New York, NY,
+USA, 19 pages. doi:10.1145/3689031.3696075
+[28] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and
+Shunyu Yao. 2023. Reflexion: Language Agents with Verbal Reinforcement
+Learning. In Advances in Neural Information Processing Systems, A. Oh, T. Nau-
+mann, A. Globerson, K. Saenko, M. Hardt, and S. Levine (Eds.), Vol. 36. Curran
+Associates, Inc., 8634–8652. doi:10.52202/075280-0377
+[29] Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté, Yonatan Bisk, Adam
+Trischler, and Matthew Hausknecht. 2021. ALFWorld: Aligning Text and Em-
+bodied Environments for Interactive Learning. In International Conference on
+Learning Representations. https://arxiv.org/abs/2010.03768
+[30] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu,
+Linxi Fan, and Anima Anandkumar. 2023. Voyager: An Open-Ended Embodied
+Agent with Large Language Models. arXiv:2305.16291 doi:10.48550/arXiv.2305.
+16291
+[31] Ruoyao Wang, Peter Jansen, Marc-Alexandre Côté, and Prithviraj Ammanabrolu.
+2022. ScienceWorld: Is your Agent Smarter than a 5th Grader?. In Proceed-
+ings of the 2022 Conference on Empirical Methods in Natural Language Process-
+ing, Yoav Goldberg, Zornitsa Kozareva, and Yue Zhang (Eds.). Association for
+Computational Linguistics, Abu Dhabi, United Arab Emirates, 11279–11298.
+doi:10.18653/v1/2022.emnlp-main.775
+[32] Zora Zhiruo Wang, Jiayuan Mao, Daniel Fried, and Graham Neubig. 2024. Agent
+Workflow Memory. arXiv:2409.07429 doi:10.48550/arXiv.2409.07429
+[33] Rong Wu, Xiaoman Wang, Jianbiao Mei, Pinlong Cai, Daocheng Fu, Cheng Yang,
+Licheng Wen, Xuemeng Yang, Yufan Shen, Yuxin Wang, and Botian Shi. 2025.
+EvolveR: Self-Evolving LLM Agents through an Experience-Driven Lifecycle.
+arXiv:2510.16079 doi:10.48550/arXiv.2510.16079
+[34] Zhiheng Xi, Yiwen Ding, Wenxiang Chen, Boyang Hong, Honglin Guo, Junzhe
+Wang, Dingwen Yang, Chenyang Liao, Xin Guo, Wei He, Songyang Gao, Lu
+Chen, Rui Zheng, Yicheng Zou, Tao Gui, Qi Zhang, Xipeng Qiu, Xuanjing Huang,
+Zuxuan Wu, and Yu-Gang Jiang. 2024. AgentGym: Evolving Large Language
+Model-based Agents across Diverse Environments. arXiv:2406.04151 doi:10.
+48550/arXiv.2406.04151
+[35] Peng Xia, Jianwen Chen, Hanyang Wang, Jiaqi Liu, Kaide Zeng, Yu Wang, Siwei
+Han, Yiyang Zhou, Xujiang Zhao, Haifeng Chen, Zeyu Zheng, Cihang Xie, and
+Huaxiu Yao. 2026. SkillRL: Evolving Agents via Recursive Skill-Augmented
+Reinforcement Learning. arXiv:2602.08234 doi:10.48550/arXiv.2602.08234
+[36] Tianbao Xie, Danyang Zhang, Jixuan Chen, Xiaochuan Li, Siheng Zhao, Ruisheng
+Cao, Toh Jing Hua, Zhoujun Cheng, Dongchan Shin, Fangyu Lei, Yitao Liu, Yiheng
+Xu, Shuyan Zhou, Silvio Savarese, Caiming Xiong, Victor Zhong, and Tao Yu.
+2024. OSWorld: Benchmarking Multimodal Agents for Open-Ended Tasks in Real
+Computer Environments. In Advances in Neural Information Processing Systems,
+A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang
+(Eds.), Vol. 37. Curran Associates, Inc., 52040–52094. doi:10.52202/079017-1650
+[37] John Yang, Carlos Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik
+Narasimhan, and Ofir Press. 2024. SWE-agent: Agent-Computer Interfaces
+Enable Automated Software Engineering. In Advances in Neural Information
+Processing Systems, A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Paquet,
+J. Tomczak, and C. Zhang (Eds.), Vol. 37. Curran Associates, Inc., 50528–50652.
+doi:10.52202/079017-1601
+[38] Shunyu Yao, Howard Chen, John Yang, and Karthik Narasimhan. 2022. WebShop:
+Towards Scalable Real-World Web Interaction with Grounded Language Agents.
+In Advances in Neural Information Processing Systems, S. Koyejo, S. Mohamed,
+A. Agarwal, D. Belgrave, K. Cho, and A. Oh (Eds.), Vol. 35. Curran Associates,
+9
+
+
+Jie Deng, Dan Liu, and Libo Zhang
+Inc., 20744–20757. doi:10.52202/068431-1508
+[39] Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan,
+and Yuan Cao. 2023. ReAct: Synergizing Reasoning and Acting in Language
+Models. In The Eleventh International Conference on Learning Representations.
+https://openreview.net/forum?id=WE_vluYUL-X
+[40] Junkeun Yi, Damon Mosk-Aoyama, Baihe Huang, Ritu Gala, Charles Wang,
+Sugam Dipak Devare, Khushi Bhardwaj, Abhibha Gupta, Oleksii Kuchaiev,
+Jiantao Jiao, Jian Zhang, and Venkat Srinivasan. 2026. PivotRL: High Accu-
+racy Agentic Post-Training at Low Compute Cost. arXiv:2603.21383 doi:10.
+48550/arXiv.2603.21383
+[41] Xiao Yu, Baolin Peng, Vineeth Vajipey, Hao Cheng, Michel Galley, Jianfeng Gao,
+and Zhou Yu. 2025. ExACT: Teaching AI Agents to Explore with Reflective-MCTS
+and Exploratory Learning. In The Thirteenth International Conference on Learning
+Representations. https://openreview.net/forum?id=GBIUbwW9D8
+[42] Haoxiang Zhang, Qinglin Chen, Hiroaki Hayashi, Zhuofeng Li, Siming Zhang,
+Jiaxin Zhang, Jixuan Chen, Fang Wu, Pan Lu, Silvio Savarese, Julian McAuley,
+and Chien-Sheng Wu. 2026. Self-Retrospection Distillation: Turning Post-hoc
+Experiences into Prior Foresight. arXiv:2610.08077 https://arxiv.org/abs/2610.
+08077
+[43] Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange, and Jeff Clune. 2025.
+Darwin Godel Machine: Open-Ended Evolution of Self-Improving Agents.
+arXiv:2505.22954 doi:10.48550/arXiv.2505.22954
+[44] Jiayi Zhang, Jinyu Xiang, Zhaoyang Yu, Fengwei Teng, Xionghui Chen, Jiaqi
+Chen, Mingchen Zhuge, Xin Cheng, Sirui Hong, Jinlin Wang, Bingnan Zheng,
+Bang Liu, Yuyu Luo, and Chenglin Wu. 2024. AFlow: Automating Agentic
+Workflow Generation. arXiv:2410.10762 doi:10.48550/arXiv.2410.10762
+[45] Qizheng Zhang, Changran Hu, Shubhangi Upasani, Boyuan Ma, Fenglu Hong,
+Vamsidhar Kamanuru, Jay Rainton, Chen Wu, Mengmeng Ji, Hanchen Li, Urmish
+Thakker, James Zou, and Kunle Olukotun. 2025. Agentic Context Engineering:
+Evolving Contexts for Self-Improving Language Models. arXiv:2510.04618 doi:10.
+48550/arXiv.2510.04618
+[46] Shengtao Zhang, Jiaqian Wang, Ruiwen Zhou, Junwei Liao, Yuchen Feng, Zhuo
+Li, Yujie Zheng, Weinan Zhang, Ying Wen, Zhiyu Li, Feiyu Xiong, Yutao Qi,
+Bo Tang, and Muning Wen. 2026. MemRL: Self-Evolving Agents via Runtime
+Reinforcement Learning on Episodic Memory. arXiv:2601.03192 doi:10.48550/
+arXiv.2601.03192
+[47] Wenqi Zhang, Ke Tang, Hai Wu, Mengna Wang, Yongliang Shen, Guiyang Hou,
+Zeqi Tan, Peng Li, Yueting Zhuang, and Weiming Lu. 2024. Agent-Pro: Learning
+to Evolve via Policy-Level Reflection and Optimization. arXiv:2402.17574 doi:10.
+48550/arXiv.2402.17574
+[48] Xiaoying Zhang, Zichen Liu, Yipeng Zhang, Xia Hu, and Wenqi Shao. 2026.
+RetroAgent: From Solving to Evolving via Retrospective Dual Intrinsic Feedback.
+arXiv:2603.08561 https://arxiv.org/abs/2603.08561
+[49] Andrew Zhao, Daniel Huang, Quentin Xu, Matthieu Lin, Yong-Jin Liu, and Gao
+Huang. 2023. ExpeL: LLM Agents Are Experiential Learners. arXiv:2308.10144
+doi:10.48550/arXiv.2308.10144
+[50] Andrew Zhao, Yiran Wu, Yang Yue, Tong Wu, Quentin Xu, Yang Yue, Matthieu
+Lin, Shenzhi Wang, Qingyun Wu, Zilong Zheng, and Gao Huang. 2025. Absolute
+Zero: Reinforced Self-play Reasoning with Zero Data. arXiv:2505.03335 doi:10.
+48550/arXiv.2505.03335
+[51] Yanli Zhao, Andrew Gu, Rohan Varma, Liang Luo, Chien-Chin Huang, Min
+Xu, Less Wright, Hamid Shojanazeri, Myle Ott, Sam Shleifer, Alban Desmaison,
+Can Balioglu, Pritam Damania, Bernard Nguyen, Geeta Chauhan, Yuchen Hao,
+Ajit Mathews, and Shen Li. 2023. PyTorch FSDP: Experiences on Scaling Fully
+Sharded Data Parallel. arXiv:2304.11277 https://arxiv.org/abs/2304.11277
+[52] Andy Zhou, Kai Yan, Michal Shlapentokh-Rothman, Haohan Wang, and Yu-
+Xiong Wang. 2024. Language Agent Tree Search Unifies Reasoning, Acting, and
+Planning in Language Models. In Proceedings of the 41st International Conference
+on Machine Learning. https://arxiv.org/abs/2310.04406
+[53] Shuyan Zhou, Frank F. Xu, Hao Zhu, Xuhui Zhou, Robert Lo, Abishek Sridhar,
+Xianyi Cheng, Tianyue Ou, Yonatan Bisk, Daniel Fried, Uri Alon, and Graham
+Neubig. 2024. WebArena: A Realistic Web Environment for Building Autonomous
+Agents. In The Twelfth International Conference on Learning Representations.
+https://openreview.net/forum?id=oKn9c6ytLx
+[54] Yifei Zhou, Andrea Zanette, Jiayi Pan, Sergey Levine, and Aviral Kumar. 2024.
+ArCHer: Training Language Model Agents via Hierarchical Multi-Turn RL. In
+Proceedings of the 41st International Conference on Machine Learning (Proceedings
+of Machine Learning Research, Vol. 235). PMLR, 62178–62209. https://proceedings.
+mlr.press/v235/zhou24t.html
+[55] Adam Zweiger, Jyothish Pari, Han Guo, Ekin Akyürek, Yoon Kim, and Pulkit
+Agrawal. 2025. Self-Adapting Language Models. arXiv:2506.10943 doi:10.48550/
+arXiv.2506.10943
+10
