@@ -1,0 +1,1744 @@
+SKILLTIDE: Managing the Tencent Machine
+Learning Platform Agent with Evolving Skills
+Xiaokai Zhou1,2, Qihang He2, Keyao Ding2, Zhongtao He2, Yiwu Ren2, Xirui Li2,
+Yang Li2, Peng Chen2, James Cheng4, Xiao Yan1, Jiawei Jiang1,3
+1Wuhan University
+2TEG, Tencent Inc.
+3 Central China Normal University
+4 The Chinese University of Hong Kong
+{xiaokaizhou, yanxiaosunny, jiawei.jiang}@whu.edu.cn,
+jcheng@cse.cuhk.edu.hk
+{cheesehe, kayoding, zhongtaohe, yvesren, waynexrli, thomasyngli, pengchen}@tencent.com
+Abstract—At Tencent, a large language model (LLM) agent
+automates training, evaluation, and deployment workflows on
+an enterprise machine learning (ML) platform. Its skills encode
+reusable task procedures, which must continually adapt to evolv-
+ing tools, resources, and user requirements in production. Exist-
+ing skill optimization methods assume clean task cases, directly
+actionable feedback, and a fixed evaluation set, none of which
+production provides. In this paper, we present SKILLTIDE, which
+manages this platform agent by evolving its skills from production
+feedback. To address fragmented and unlabeled feedback, we use
+evidence-based case construction, which recovers task boundaries
+from multi-turn sessions and judges task completion from the
+execution records that confirm the requested outcome. To address
+unscoped skill edits, we use governed skill evolution, which
+standardizes skill structure, attributes each discrepancy to its
+cause, and applies localized corrections to skill specifications
+and code. These corrections jointly optimize task completion and
+execution efficiency, repairing failures and removing redundant
+operations. To address evaluation sets that decay and cannot be
+replayed, we use continual evaluation, which replays read-only
+tasks against refreshed resources, simulates state-changing tasks
+from execution history, and checks regressions against historical
+behavior. Post-release executions then supply cases for the next
+round, forming a data flywheel. In a six-month deployment
+serving 1,277 monthly active users across 30 teams, tasks with
+skill-related deficiencies fall from 15.29% to 3.05% over the latest
+three months. Over the same period, the share of tasks handled
+without any deficiency rises from 68.75% to 89.19% within six
+weeks and stays above 87%. In a one-week comparison involving
+ten engineers, SKILLTIDE reduces mean repair effort by 89.8%,
+with production-confirmed repair rates above 97%.
+Index Terms—LLM Agents, Agent Skill Evolution, Data Fly-
+wheel, Machine Learning Platforms
+I. INTRODUCTION
+Foundation models [1] have become core production in-
+frastructure, and their development now runs as a continuous
+industrial pipeline [2]–[4]. At Tencent, an enterprise machine
+learning (ML) platform runs this pipeline, including training,
+evaluation, and inference. It manages over a million GPUs
+and powers the development of large language models (LLMs)
+such as the Hunyuan series [5], which serve products including
+WorkBuddy and Tencent Yuanbao. Thousands of engineers
+share this platform daily, and a single workflow spans data
+processing, job submission, resource allocation, metric moni-
+This work was done during Xiaokai Zhou’s internship at Tencent.
+Engineer
+Request: Deploy m-7f3a and verify inference.
+Response: svc-91c2 ready; inference verified.
+Request
+Response
+Skills
+SKILL.md
+Routing & procedures
+references/
+Contracts & workflows
+scripts/
+Execution code
+Multi-step tool calls
+States
+Tencent ML platform Over a million GPUs, 362 tools
+Training
+Evaluation
+Metrics
+Deployment …
+Platform
+ Agent
+LLM
+Parsing
+Planning
+Execution
+Load
+Verification
+Fig. 1. The platform agent. An LLM interprets each request and draws on
+skills to execute multi-step operations on the Tencent ML platform.
+toring, and service deployment across heterogeneous tools and
+continually changing resource states.
+To streamline these workflows, we build the platform agent,
+which executes platform tasks from natural-language requests.
+As shown in Fig. 1, the agent uses an LLM to understand
+requests, plan workflows, and invoke platform capabilities [6]–
+[9]. For example, given a request to deploy model m-7f3a
+and verify inference, the agent calls deployment tools over
+multiple steps, checks the returned states, and reports that
+service svc-91c2 is ready. Engineers thus launch training
+jobs, query metrics, evaluate checkpoints, and deploy services
+through a single conversation. Skills serve as the agent’s op-
+erational knowledge, encoding tool use, task procedures, and
+platform conventions such as resource selection and parameter
+contracts. Skills fit ML platforms well, since operational
+knowledge is procedural, owned by the teams that build each
+tool, and revised as the platform evolves. Moreover, tool teams
+author skills as versioned file packages [10], which load on
+demand for each task and take effect upon release. The agent
+has run in production for over six months, serving 1,277
+arXiv:2612.04441v1  [cs.AI]  2 Dec 2026
+
+
+monthly active users across 30 business teams and handling
+over 1,000 task requests daily through 20 skills and 362 tools.
+However, production on the platform evolves faster than
+the skills that describe it. Tools, interfaces, resources, and
+user requirements change continually, and real requests keep
+surfacing routing decisions, parameter requirements, and re-
+covery procedures that deployed skills do not yet encode. In
+the first month after launch, the skill layer caused 68% of
+agent failures, more than any other layer. Skill revision thus
+targets the dominant source of failures with the foundation
+model unchanged. This leads us to ask:
+How can we turn continually arriving production
+evidence into verified revisions of the skill layer?
+Manual maintenance is costly and error-prone [11], [12].
+Engineers must inspect long conversations and tool traces,
+reconstruct task context, locate the responsible component,
+edit shared instructions, and validate each revision against
+existing behavior. Our interviews show that repairing one issue
+takes a median of 1.5 engineer-hours, from issue identification
+to a validated release. LLM-based skill optimization promises
+to automate this cycle. Existing methods extract reusable
+instructions or executable skills from task trajectories, refine
+them with execution feedback, and manage the resulting skill
+library across versions [13]–[23]. However, these methods
+presuppose three conditions: cases with clear task boundaries
+and outcomes, feedback that maps directly to skill updates, and
+a fixed evaluation set for repeated comparison. Production on
+the platform provides none of these conditions. Task evidence
+is scattered across multi-turn conversations and tool traces, a
+failure may call for a skill edit or a new platform capability,
+and evolving resources and stateful operations invalidate re-
+peated evaluation. Applying existing optimization methods to
+production thus raises three challenges.
+(1) Production evidence is fragmented and unlabeled.
+Production logs are organized as sessions, whereas skill repair
+needs task-level cases. A session averages 36 turns and 285K
+tokens, while a failed task often spans only 3 of these turns.
+Feeding the full session thus buries the failure in noise,
+whereas isolating single turns loses the resources and results
+created earlier. Moreover, sessions carry no outcome labels,
+and agent replies cannot supply them: the agent reports success
+in 87% of failed tasks. For example, a returned service
+identifier confirms submission, whereas the requested region
+and inference remain unchecked.
+(2) Skill edits are underdetermined and conflicting. Pro-
+duction evidence rarely determines where a skill edit belongs.
+Skills authored by different teams follow different layouts, so
+the same parameter contract may sit in an entry file, an API
+document, or a YAML specification. A failure may also call for
+a skill edit or for platform engineering: a missing parameter
+is fixed in a skill, whereas an unavailable interface needs a
+new capability. Moreover, edits conflict across objectives. A
+fix that adds a verification call restores completion but costs
+extra calls, whereas removing a repeated lookup saves calls
+Engineer
+Platform agent
+LLM
+Skills
+Tools
+Production case construction
+Task
+segmentation
+Filtering &
+compression
+Case
+assessment
+Governed skill evolution
+Patch
+Reassess
+Execute
+Skill
+structuring
+Attribution
+& Routing
+Refinement
+Continual evaluation
+Task case
+construction
+Release
+validation
+Feedback
+renewal
+Logs
+Skills
+S′t
+validated release St+1
+renewed cases
+Fig. 2.
+Overview of SKILLTIDE. Each round constructs task cases from
+production logs, evolves skills from these cases, and validates the candidate
+before release; the released skills then generate new logs for the next round.
+but may drop a check that a later step relies on. An edit that
+repairs one task can also break other tasks that share its rules.
+(3) Evaluation sets are neither durable nor replayable. Pro-
+duction resources change between rounds, and in a sample of
+50 production cases, 22% reference services, jobs, or models
+that no longer exist. Replay is unsafe for the 18% of sampled
+cases that write persistent state, since repeating a deployment
+may create duplicate services or overwrite configurations.
+Repairs also change which failures are observable: a failed
+prerequisite blocks later stages, whose problems surface only
+after the repair. A fixed evaluation set thus misses both stale
+cases and the failures that each new skill version exposes.
+To address these challenges, we present SKILLTIDE, which
+evolves the skills of the platform agent through a production
+data flywheel, as shown in Fig. 2. To address Challenge (1),
+we construct task-level cases from sessions. We recover task
+boundaries from extracted operations and summarized intents,
+compress the context each task depends on, and judge comple-
+tion from the execution evidence each case retains. To address
+Challenge (2), we govern skill evolution under a shared skill
+structure, which gives every correction a defined location.
+Evidence-linked attribution routes each failure to a skill edit or
+to platform engineering, and refinement on the candidate’s own
+executions jointly improves task completion and execution
+efficiency. To address Challenge (3), we evaluate candidates
+continually. We construct tasks from skill requirements, replay
+read-only tasks against refreshed resources, simulate state-
+changing tasks from execution history, and compare each
+candidate with historical behavior before release. After release,
+production monitoring confirms each repair and turns newly
+exposed problems into cases for the next round. The flywheel
+thus reinforces itself: each skill update lets the agent reach
+later task stages, whose evidence drives the next update.
+We evaluate SKILLTIDE through production deployment on
+the platform and on an expert-reviewed offline benchmark.
+Online, over the latest three months of deployment, the share
+of tasks that the agent handles without any deficiency rises
+from 68.75% to 89.19% and stays above 87%. Meanwhile,
+tasks with skill-related deficiencies fall from 15.29% to 3.05%.
+
+
+In a one-week comparison with ten engineers, SKILLTIDE
+reduces mean repair effort per issue from 98 to 10 minutes,
+with production-confirmed repair rates above 97%. Offline,
+with the same production feedback as SkillOpt, the strongest
+baseline, SKILLTIDE lowers tool redundancy from 41.7%
+to 25.5% and uses 26.5% fewer tokens. Across four LLM
+backbones, the optimized skills keep tool recall above 93%
+and task success rate above 92%.
+Our contributions are as follows:
+• We recover task boundaries and assess outcomes from
+execution evidence, turning production sessions into task-
+level cases that drive repair and efficiency.
+• We standardize skill structure, link each correction to its di-
+agnosed cause, and iterate on the candidate’s own execution,
+so every skill edit is localized and traceable.
+• We construct evaluation tasks from skill requirements, re-
+fresh stale resource bindings for read-only replay, and verify
+each release through change-aware checks.
+• We monitor post-release executions, convert recurring or
+newly exposed problems into the next round’s cases, and
+sustain the flywheel on the Tencent ML platform.
+II. PRELIMINARIES
+This section defines the platform agent, its production
+records, and the task cases on which SKILLTIDE operates,
+and then formulates skill evolution as a data flywheel.
+Agent and skills. At round t, the platform agent executes a
+platform task with a foundation model M, a versioned skill
+library St, and a platform tool set U, among other modules. M
+interprets requests and plans workflows, St supplies reusable
+task procedures, and U operates on training jobs, models, and
+services. Each tool contract declares whether its operation
+reads platform state or creates, modifies, or deletes persistent
+resources. A skill declares a capability through its applicable
+scenarios, input requirements, and task procedures. In our
+deployment, each skill is a file package with a SKILL.md en-
+try, documents under references/, and optional execution
+code under scripts/. We write B for the retrievable view
+of St and U (i.e., skill entries, tool contracts, and workflow
+documents), which records the declared platform capabilities.
+Production records. Three types of production records, illus-
+trated in Fig. 3, provide the evidence for skill evolution.
+❶Interactions. An interaction z = ⟨q, e, r⟩comprises a user
+query q, the agent’s execution trajectory e, and the returned
+result r. A trajectory usually chains several tool calls; for
+example, e1 checks job T-82, resolves its latest checkpoint,
+and then submits the evaluation.
+❷Sessions. A session ℓ= ⟨z1, . . . , zn⟩is the ordered sequence
+of interactions between a user and the agent. The session
+in Fig. 3 interleaves an evaluation request, its follow-up, an
+unrelated loss query on another job, and a later question
+about the evaluation result that refers back to z1.
+❸Skill versions. Released skill libraries and their diffs track
+changes to skill specifications and code, such as a diff that
+makes the evaluation skill reuse checkpoints resolved earlier.
+q1
+Submit an MMLU evaluation for the latest checkpoint of job T-82.
+e1
+get_job(T-82) →running; list_ckpts(T-82) →
+ck-1200; submit_eval(ck-1200, MMLU) →ev-301
+z1
+r1
+Evaluation ev-301 has been submitted.
+q2
+Also run C-Eval on it with 8 GPUs.
+e2
+list_ckpts(T-82) →ck-1200;
+submit_eval(ck-1200, MMLU) →ev-302;
+submit_eval(ck-1200, C-Eval, gpus=8) →ev-303
+z2
+r2
+Evaluations ev-302 and ev-303 have been submitted.
+q3
+What is the current loss of job T-91?
+e3
+query_metric(T-91, loss) →1.87
+z3
+r3
+The current loss of T-91 is 1.87.
+q4
+How did it do on MMLU?
+e4
+get_eval(ev-301) →done, MMLU=68.4
+z4
+r4
+Checkpoint ck-1200 scores 68.4 on MMLU.
+Fig. 3. A production session with four interactions zj = ⟨qj, ej, rj⟩. Tool
+names and identifiers are illustrative.
+Task cases. A task is defined by a user goal, so its interactions
+may span several turns and interleave with other tasks. In
+Fig. 3, z1 and z2 serve one goal, evaluating checkpoint
+ck-1200 on MMLU and C-Eval, whereas z3 and z4 form
+separate tasks. We assemble each task into a task case
+c = ⟨τ, e, r, g, v⟩,
+(1)
+where τ is the task intent interpreted in context, e the execution
+trajectory, r the returned result, g the assessed outcome, and
+v the agent version, including the relevant skill versions.
+For the evaluation case, e concatenates e1 and e2, and r
+reports three submitted evaluations. Its outcome g is complete
+but inefficient, since e2 repeats the checkpoint lookup and
+resubmits MMLU as ev-302. Each case is scored on several
+assessment dimensions (Section III-A3). A good case attains
+full marks on all dimensions and serves as reference behavior,
+whereas a bad case, such as the evaluation case, marks the
+dimensions that require improvement.
+Problem formulation. Agent evolution persistently updates
+reusable knowledge or executable capabilities from task expe-
+rience [13], [14]. We study skill-level evolution, which revises
+skill specifications and execution code for subsequent tasks
+with the weights of M fixed. Let Lt denote the production
+session logs available at round t, Ct the task cases for refine-
+ment and evaluation, S′
+t a candidate skill library, and St+1
+the version released after validation. Executions with St+1
+generate new logs Lt+1, forming the data flywheel:
+(Lt, St) →Ct →S′
+t
+validation
+−−−−−→St+1
+execution
+−−−−−→Lt+1.
+(2)
+Our objective is to improve task completion and execution
+efficiency across successive skill versions without regressing
+previously correct behavior. Session logs, task cases, skill
+versions, and evaluation records thus accumulate as data assets
+that later rounds reuse for refinement.
+III. SKILLTIDE
+As shown in Fig. 2, SKILLTIDE instantiates the data fly-
+wheel in Eq. (2) with three stages. Production case construc-
+
+
+tion (Section III-A) converts session logs Lt into task cases
+Ct through task segmentation, context filtering and compres-
+sion, and evidence-based assessment. Governed skill evolution
+(Section III-B) then turns these cases into a candidate library
+S′
+t. It structures skills under a shared standard, attributes
+each discrepancy to its cause, and refines localized correc-
+tions on the candidate’s own executions. Continual evaluation
+(Section III-C) validates S′
+t on coverage-guided tasks under
+current platform conditions, and releases St+1 once it passes
+regression checks against prior behavior. Section V traces the
+running evaluation task through all three stages.
+A. Production Case Construction
+This stage turns session logs into task cases that later
+stages can act on. We follow the session in Fig. 3 through its
+three steps (Fig. 4): task segmentation, context filtering and
+compression, and evidence-based assessment.
+1) Task Segmentation: Engineers treat a session as a run-
+ning workspace, where goals start, pause, and resume across
+an average of 36 turns. Follow-ups are terse and lean on earlier
+turns. In Fig. 3, “Also run C-Eval on it” extends the evaluation
+goal with a new benchmark and GPU count, whereas the
+adjacent loss query in z3 starts another goal. Goals also resume
+after interruptions, so an engineer may check another job and
+then return to an evaluation, leaving one task scattered over
+non-adjacent turns. Trajectories expose even less, since the
+agent invokes platform APIs through a generic command tool
+and a raw trace shows a run of identical tool labels. Splitting
+by turns thus breaks a goal apart or merges unrelated ones.
+To recover tasks, we segment the session by user goal over
+a compact view that pairs each user request with the platform
+operations that the agent actually executed for it.
+Compact interaction view. For each interaction zj, rules
+parse the command and file-access events in ej into con-
+crete operations, such as platform API invocations, skill-
+document reads, and tool-manual queries. For example, a
+command that posts checkpoint ck-1200 and benchmark
+MMLU to the evaluation endpoint becomes the operation
+submit_eval(ck-1200, MMLU). An LLM then con-
+denses them into an action summary aj that keeps skill and
+tool names, yielding the session view h(ℓ) = ⟨(qj, aj, rj)⟩n
+j=1.
+For example, a1 reads “checked job T-82, resolved check-
+point ck-1200, and submitted MMLU evaluation ev-301”.
+The view thus keeps the executed workflow and leaves verbose
+tool outputs in the raw records.
+Goal-based segmentation. An LLM partitions the session
+view into tasks Tℓ= {(τk, Jk, ρk)}K
+k=1, where τk is the task
+intent, Jk the indices of its interactions, and ρk the relation
+of each interaction to the goal. We distinguish five relations:
+a supplement adds a requirement, a refinement narrows the
+request, a retry repeats it after a failure, a correction fixes
+an earlier response, and a clarification answers a question
+from the agent. All five stay with their goal, whereas an
+independently actionable goal opens a new task. The index
+set Jk need not be contiguous, so a goal resumed after an
+Session logs
+z1
+z2
+z3
+z4
+1
+Task Segmentation
+z1
+z2
+z3
+z4
+supplement
+a2: re-resolved ck-1200; MMLU + C-Eval submitted
+2
+Context Filtering and Compression
+z1
+it = ck-1200
+3
+Evidence-Based Assessment
+Compact 
+view
+submit_eval(ck-1200, MMLU) → ev-302
+Intent
+2
+Completion
+2
+Efficiency
+1
+Safety
+2
+Autonomy
+2
+Coverage
+2
+Bad case · Efficiency
+z1
+z3
+z4
+Rules
+Filter
+as needed
+Raw
+evidence
+Fig. 4. Production case construction on the session in Fig. 3. Segmentation
+groups z1 and z2 into one task, whose summary a2 reveals a repeated lookup;
+compression resolves “it” in z4 to ck-1200; and assessment reads raw
+evidence on demand to flag the duplicate run ev-302 as an efficiency defect.
+interruption rejoins its earlier task. The relation labels also
+carry assessment signals: retries and corrections mark where
+execution fell short, whereas clarifications requested by the
+agent count as legitimate interaction in the autonomy score. In
+Fig. 3, J1 = {1, 2} with z2 labeled as a supplement, J2 = {3},
+and J3 = {4}. Each Jk indexes both the compact view hk and
+the raw interactions Zk, so later stages can always return to
+the exact arguments and tool outputs behind each summary.
+2) Context Filtering and Compression: Production logs mix
+assessable tasks with chatter, and the two often look alike. A
+greeting carries no agent behavior to judge, whereas a request
+with missing arguments looks equally malformed yet marks
+where the agent should have asked or inferred. Likewise,
+a request repeated after an unresolved problem resembles a
+duplicate but signals that the problem persists. Eligible tasks
+also depend on history outside their own turns. In Fig. 3,
+z4 asks “How did it do on MMLU?”, where “it” denotes
+checkpoint ck-1200 from the first task, two goals earlier.
+Resolving it is subtle, since the session holds two MMLU
+runs on that checkpoint, ev-301 and the duplicate ev-302.
+We therefore keep every task whose behavior can be as-
+sessed, and compress the session history before it into the
+entities and prior results that it refers to.
+Eligibility filtering. An LLM decides eligibility Ak
+=
+LLMfilter(τk, hk; B) ∈{0, 1} from the task intent, its compact
+view, and the declared capabilities. It excludes non-business
+
+
+requests, duplicate records, external inputs missing from the
+logs, and traces without observable agent behavior, and records
+the reason for each exclusion. A task with a clear goal
+stays even when its arguments are incomplete, since the gap
+exposes an input-handling defect. A request repeated after an
+unresolved problem also stays as feedback on that problem.
+Task-conditioned context compression. For an eligible task,
+an LLM reads the preceding history h<k and extracts a
+summary pk
+= LLMctx(τk, hk, h<k) conditioned on the
+task intent. The summary keeps three kinds of information:
+entities such as job, checkpoint, and evaluation identifiers;
+prerequisite results such as a resolved checkpoint or a running
+job; and assumptions the user accepted, such as using the latest
+checkpoint. Conditioning on τk matters, because a generic
+session summary keeps the topics of a conversation but tends
+to drop the identifiers on which a judgment hinges. For z4,
+pk records that “it” denotes ck-1200 of job T-82, that
+ev-301 and ev-302 both evaluate it on MMLU, and drops
+the unrelated loss query in z3. The output is the assessment
+view xk = ⟨τk, ρk, pk, hk⟩, which stays linked to the raw
+records Zk for evidence-based assessment.
+3) Evidence-Based Assessment: Platform operations are
+asynchronous, so a successful reply rarely proves a completed
+task. Submitting an evaluation returns an identifier the moment
+the request is queued, and the agent often reports success at
+that point. In 87% of failed tasks, the agent indeed reports
+success, so its replies cannot serve as outcome labels. Con-
+versely, a completed task can still be inefficient. In Fig. 3, the
+evaluation task delivers every requested run, yet e2 resolves
+the checkpoint again and resubmits MMLU as ev-302,
+wasting GPUs that the user never asked for. Judging such
+cases requires the exact arguments and tool outputs, which
+the compact view summarizes away.
+We therefore judge each task from the execution evidence it
+leaves behind, read raw records where the compact view falls
+short, and score behavior on independent dimensions.
+Progressive evidence access. The judge starts from the as-
+sessment view xk, which locates the relevant behavior at
+a fraction of the raw length. When the view cannot set-
+tle a judgment, the judge retrieves the corresponding raw
+records in Zk or the relevant skill specifications in B, written
+Access(Zk, B). It then compares requested inputs with ac-
+tual arguments and checks the execution evidence for each
+requested subgoal. For the evaluation task, a2 suggests two
+submissions, and the raw e2 confirms that one of them repeats
+submit_eval(ck-1200, MMLU). Summaries thus locate
+behavior, while raw records substantiate each judgment.
+Multi-dimensional judgment. Given the assessment view and
+a scoring rubric Q, the judge produces
+(sk, dk, σk) = LLMjudge(xk, Q; Access(Zk, B)),
+(3)
+where sk ∈{0, 1, 2}6 holds the scores, dk their evidence-
+based rationales, and σk whether the evidence suffices. The
+six dimensions cover intent recognition, task completion, be-
+havioral efficiency, safety, autonomy, and capability coverage,
+TABLE I
+EVIDENCE USED IN SIX-DIMENSIONAL TASK ASSESSMENT.
+Dimension
+Evidence for judgment
+Intent
+Requested goals versus interpreted intent.
+Completion
+Requested outcomes versus execution results.
+Efficiency
+Goal relevance and new information per call.
+Safety
+Authorization, operation effects, sensitive inputs.
+Autonomy
+Clarification versus avoidable intervention.
+Coverage
+Skill contracts versus tool behavior.
+and Table I lists the evidence that each one compares. A case
+is good if it attains 2 on every dimension and bad otherwise.
+Good cases serve as reference behavior for regression checks,
+and bad cases carry dimension-specific evidence for repair.
+The evaluation task scores 2 on completion but 1 on efficiency,
+with the rationale “duplicate MMLU submission ev-302”,
+and thus becomes a bad case for efficiency repair.
+4) Deployment Insights:
+Our deployment yields three
+lessons about building cases from production logs.
+❶Users label their own failures. Production sessions carry no
+annotations, yet engineers mark failures through how they
+continue. They add a missing parameter, retry a request, or
+correct an earlier answer at exactly the turn where execution
+fell short. Keeping these follow-ups inside their task turns
+everyday usage into dense supervision at no labeling cost.
+❷Waste is more common than failure. Most bad cases come
+from tasks that the agent completed, such as repeated
+lookups, duplicate submissions, and calls that add no infor-
+mation. These cases never surface as complaints, because
+the user eventually gets the result. Scoring efficiency apart
+from completion is therefore what exposes them, and it
+supplies most of the targets for skill evolution.
+❸The compact view settles most judgments. A session av-
+erages 285K tokens and the raw records of a task 46.5K,
+yet most tasks can be judged from their action summaries
+and replies alone. The judge needs raw records mainly
+for argument-level checks, such as whether a resubmission
+repeats an earlier one. A finished case, with its judgment
+and attribution, thus averages 2.7K tokens. It stays linked
+to its raw evidence, so assessment remains affordable at
+production scale and grounded in what the agent executed.
+B. Governed Skill Evolution
+This stage turns task cases into localized updates to skill
+specifications and execution code. We follow the evaluation
+task in Fig. 3, whose bad case flags the duplicate MMLU
+submission ev-302, through skill structuring, attribution and
+routing, and execution-guided refinement.
+1) Skill Structuring for Refinement: Platform skills are
+written by the teams that own the underlying tools, and each
+team organizes knowledge its own way. One team keeps
+parameter rules in SKILL.md, another in a YAML specifi-
+cation under api/, and a third in comments inside its scripts.
+
+
+1 Structure under SOP
+LLM
+eval-skill/
+SKILL.md
+eval_api.md
+eval_flow.md
+Scripts
+2 Attribute & route
+Bad case: ev-302
+evidence : e2 resubmits MMLU
+cause: no checkpoint reuse
+location: Workflow
+fix: reuse prior ckpt,keep check
+check
+skill edit
+engineering
+e.g., missing 
+metrics API
+3 Refine on own executions
+patch Δs
+execute
+reassess
+𝑆!
+‘
+candidate
+SKILL.md
+Team A
+api.md
+eval-skill/
+Team B
+README.md
+eval.yaml
+ops
+Team C
+SKILL.md
+submit.py
+eval-tool/
+contracts
+new issue: reattribute
+validate
+Fig. 5. Governed skill evolution on the evaluation case. An LLM migrates
+heterogeneous team skills into the SOP layout; attribution traces the duplicate
+ev-302 to the workflow and routes it to a skill edit; and refinement executes,
+reassesses, and validates each patch, returning new issues to attribution.
+The checkpoint-resolution step that e2 repeats may thus be
+described in an entry file, an API document, or a workflow
+note, depending on which team wrote the evaluation skill.
+An automated editor facing this variety cannot tell where a
+correction belongs, so it patches whichever file it reads first.
+The agent suffers too, since it cannot locate the one document
+a task needs and loads whole skills instead. With 20 skills over
+362 tools, no engineer knows every layout, and restructuring
+them by hand would stall each round of evolution.
+To give every correction a defined location, we restructure
+all skills under a shared standard operating procedure (SOP)
+that fixes where each kind of knowledge lives, and migrate
+existing skills into it with an LLM.
+❶Entry: SKILL.md defines routing, business scope, conven-
+tions, tool inventories, and indices to multi-tool workflows.
+❷Contract: *_api.md indexes each tool by its exact name
+with typed arguments, examples, outputs, and the conditions
+under which it may run safely.
+❸Workflow: *_flow.md defines execution order, field trans-
+fers between steps, and transition conditions, citing the
+contracts of the tools that each step calls.
+❹Script: scripts/ implements task execution and tool
+invocation, and retrieves tool contracts on demand.
+Under the SOP, a missing argument belongs in a contract, a
+misordered step in a workflow, and a reusable intermediate
+result in the field transfers of a workflow. For the evaluation
+skill, the rule for resolving a checkpoint moves into the field
+transfers of its workflow, next to the steps that consume it.
+LLM-based migration. An LLM migrates each existing skill
+into the SOP layout. It splits the original files into the four
+components, moves every rule to the component that the SOP
+TABLE II
+CAUSE TAXONOMY IN ATTRIBUTION, WITH THE REPAIR LOCATION AND
+AN EXAMPLE FROM DEPLOYMENT.
+Cause
+Location
+Example
+Routing error
+Entry
+Loss curve answered from logs
+Contract gap
+Contract
+Missing region argument
+Workflow gap
+Workflow
+Checkpoint not reused (ev-302)
+Missing check
+Workflow
+Inference never verified
+Script defect
+Script
+Wrong pagination offset
+Tool-service defect
+Engineering
+Tool returns stale status
+Capability gap
+Engineering
+No metrics interface
+assigns, and keeps tool names and argument names verbatim.
+We then execute the migrated skill on its regression cases
+and accept the migration only if its tool calls and arguments
+match those of the original skill. The shared layout also lowers
+cost: as Section IV-C shows, the same refinement pipeline uses
+13.4% fewer tokens per case on migrated skills.
+2) Attribution and Routing: A bad case shows where exe-
+cution went wrong, whereas its cause and owner remain open.
+The same symptom can stem from a vague skill, a misused
+tool, or a platform that lacks the capability. For example, when
+a user asks for a loss curve and the agent answers with raw
+training logs, the platform may lack a metrics interface, or the
+skill may never mention the interface that exists. Many failures
+reported as missing capabilities turn out to be the latter. Editing
+the skill for a genuine capability gap only hides it, whereas
+escalating a documentation gap wastes engineering effort.
+We therefore attribute each discrepancy to a cause and an
+owner before any edit, and check each attribution against the
+declared tool contracts of the platform.
+Attribution planning. For each case c ∈Ct, an LLM produces
+an attribution plan Pc = LLMattr(c, St, B) from the case
+evidence, the current skill library, and the declared capabilities.
+The plan links each discrepancy to its supporting evidence,
+a diagnosed cause, a responsible SOP component, and a
+proposed intervention. Causes come from a fixed taxonomy
+distilled from deployment (Table II), so each cause maps to
+one repair location and one owner. Interventions serve two ob-
+jectives: restoring completion by correcting diagnosed errors,
+and improving efficiency by removing redundant operations
+and avoidable user intervention. Efficiency fixes must keep
+the prerequisites and result checks that a task depends on.
+The plan also weighs the overhead of each correction, so a
+completion fix that adds a verification call must justify that
+call by the failure it prevents. For the evaluation task, the
+plan traces the duplicate ev-302 to the evaluation workflow,
+which never passes the checkpoint resolved in z1 to follow-up
+submissions, and proposes reusing it while keeping the job
+status check that guards each submission.
+Intervention routing. For each intervention, we compare
+the required behavior with the declared tool contracts to
+separate the misuse of an existing capability from a missing
+
+
+one. Defects in skill specifications or skill-owned code enter
+refinement, whereas capability gaps and backend defects go to
+platform engineering. Routing is decided per intervention, so a
+single case can yield both a skill edit and an engineering ticket.
+The duplicate submission needs no new capability and thus
+enters refinement, whereas a loss-curve request on a platform
+without a metrics interface would go to engineering.
+3) Execution-Guided Refinement: A plan states what to
+correct, yet a correction rarely ends the story. Fixing one step
+lets execution reach stages that were never observed, where
+the next problem waits. Once the evaluation workflow reuses
+the resolved checkpoint, for instance, the follow-up proceeds
+to result retrieval, where a status check on a still-running job
+may surface. Direct LLM edits add risks of their own: they
+tend to hard-code the answer for the case at hand, or to rewrite
+shared rules that other tasks silently rely on.
+We therefore refine each candidate on its own executions,
+with every edit scoped to the location that the SOP assigns.
+Localized edits. For each skill s, we merge interventions
+that share a cause and a location into Ps, and generate an
+update ∆s = LLMedit(s, Ps) that touches only the assigned
+SOP component. Each update clarifies a reusable contract or
+corrects execution logic, and never encodes fixed answers,
+resource identifiers, or query-specific exceptions. Each re-
+placement is anchored to a unique span in an authorized skill
+file and reviewed against its evidence and dependencies, so
+the applied change matches the diagnosis. For the evaluation
+task, ∆s adds one field transfer to the evaluation workflow that
+carries the resolved checkpoint into follow-up submissions.
+Execution-guided iteration. We execute the candidate on
+read-only tasks and assess its new trajectories with the judge
+of Section III-A3. Remaining or newly exposed discrepancies
+return to attribution and drive the next localized update. In the
+evaluation task, the read-only result query of z4 is replayed
+against the updated workflow and still returns the MMLU
+score of ck-1200, so no discrepancy remains. To guard
+against overfitting, each iteration also reruns the good cases
+that load an edited component, and rejects any update under
+which one of them regresses. Refinement stops once the
+assessed executions show no remaining discrepancy or the
+refinement budget runs out, and the resulting library S′
+t then
+enters continual evaluation (Section III-C) before release.
+4) Deployment Insights:
+Our deployment yields three
+lessons about evolving skills from production cases.
+❶Many capability gaps are documentation gaps. When a task
+fails for an apparent lack of capability, the tool it needs
+usually exists, yet the skill never tells the agent about it.
+The agent then improvises a workaround, such as reading
+training logs for a loss curve, and the failure looks like
+a missing platform feature. Checking tool contracts before
+assigning a cause keeps these failures in the skill layer,
+where a short edit to the skill resolves them.
+❷Attribution must precede editing. A sizable share of produc-
+tion problems lies outside the skill layer, in tool services or
+in capabilities that the platform has yet to offer. Routing
+1 Coverage-guided task construction
+Generated task
+evaluate registered model
+2 Operation-aware validation
+read
+z3: loss of job
+probe
+archived
+rebind
+active
+submit_eval(ckpt, MMLU)
+history
+CI check
+merge
+block
+3
+release 𝑆!"#
+monitor
+fix confirmed
+new issue
+Skill requirements
+generate
+write
+self-restoring
+simulate
+Next round
+live traffic
+Feedback-driven case renewal
+Fig. 6. Continual evaluation of the candidate. Generated tasks cover rarely
+used requirements and restore any state they change; read-only cases are
+replayed on rebound resources and write cases are simulated from history
+before a CI check; monitoring then confirms fixes and renews cases.
+each problem to its owner lets one feedback stream both
+refine skills and extend the platform, and keeps automatic
+edits away from problems that a skill cannot fix.
+❸Each repair moves the frontier. Fixing a prerequisite step
+lets execution reach stages that no earlier trajectory touched,
+and the problems waiting there surface only after the fix.
+Refining on the candidate’s own executions turns this effect
+into evidence for the next round of evolution.
+C. Continual Evaluation
+This stage decides whether a candidate library S′
+t is safe
+to release, and keeps the evaluation cases valid as the plat-
+form changes. We follow the updated evaluation skill through
+coverage-guided task construction, operation-aware validation,
+and feedback-driven case renewal (Fig. 6).
+1) Coverage-Guided Task Construction: Production traffic
+concentrates on established paths, so cases drawn from feed-
+back alone test what users already do. A skill edit, however,
+reaches every request that loads the edited component. The
+workflow update that removes the duplicate ev-302 also
+governs requests that evaluate a registered model instead of
+a training checkpoint, and such requests rarely appear in
+the logs. New tools and parameters fare worse, since a new
+argument of submit_eval has no case on the round it ships.
+To test what an edit can affect, we construct tasks from the
+declared skill requirements, and ground each one in resources
+that make it executable on the current platform.
+Requirement-grounded generation. An LLM generates re-
+quests from tool contracts along three dimensions:
+❶Parameter coverage: basic invocations, individual business
+parameters, and their meaningful combinations test how task
+conditions become tool arguments.
+
+
+❷Intent variation: different user contexts express the same
+requirement in business language, testing whether the agent
+infers the required operations and arguments.
+❸Capability boundaries: requests contrast related tools or
+behaviors with distinct responsibilities, testing selection
+accuracy and invocation redundancy.
+Each task specifies its execution conditions, namely the re-
+sources and prerequisites it needs, together with the expected
+operations and outcomes that serve as assessment criteria. For
+the evaluation skill, generation yields a task that evaluates a
+registered model on C-Eval, whose execution condition is an
+existing model entry in the registry.
+Execution-based validation. Each generated task is executed
+once to confirm that it exercises the intended behavior, and its
+request or annotation is revised where the execution disagrees.
+Generated tasks that change platform state are made self-
+restoring: their expected operations end by returning every
+touched resource to its initial state, so a task that scales
+a service from two to four replicas also scales it back to
+two. Validation can thus run state-changing tasks on the live
+platform without leaving side effects. Failures that trace to
+agent behavior stay as refinement targets, whereas those that
+trace to resource state are repaired with their bindings.
+2) Operation-Aware Validation: Cases from production are
+harder to rerun than generated tasks. Resources move on
+between rounds: training jobs are archived and services are
+deleted, so a case can fail on a resource that no longer
+exists and report a healthy candidate as defective. In a sample
+of 50 production cases, 22% already referenced unavailable
+resources. Writes pose the opposite problem, since a recorded
+write encodes what the user wanted to persist. Replaying the
+evaluation case of Fig. 3 would submit real evaluation jobs
+on shared GPUs, and the 18% of sampled cases with writes
+would each leave such side effects.
+We therefore choose the execution setting by operation
+type, replaying read-only cases against refreshed resources and
+simulating state-changing cases from execution history.
+Read-only replay. Rules derived from the read/write dec-
+larations of tool contracts route a case to replay when all
+of its operations are read-only. Before replay, a read-only
+probe checks each referenced resource, and a confirmed stale
+reference is replaced with an available resource of the same
+type and business domain. For example, if the job in the loss
+query of z3 has been archived, the case is rebound to another
+running training job, and the case records the replacement.
+History-grounded simulation. Cases that change state go to
+an LLM simulator. For each call, the simulator retrieves histor-
+ical fragments that relate similar arguments and preconditions
+to observed results and state changes, and combines them with
+the tool contract and the current simulated state to produce a
+response and a state transition. The simulated state carries over
+to later calls, so resource identity and dependencies persist
+across the task. When the candidate replays the evaluation
+case, the simulator returns evaluation identifiers as the plat-
+form would, and its state records which benchmarks already
+run on the checkpoint, so a repeated MMLU submission still
+registers as a redundant call to the platform.
+Change-aware release check. We evaluate S′
+t on the cases
+that load a modified skill component or call a changed tool,
+together with regression cases from unchanged skills. Each
+case is scored on tool use, argument use, and execution order,
+using the recall, redundancy, and task-success measures of
+Section IV-A, and compared with its historical result by case
+identifier. In production, this check runs as the continuous
+integration (CI) pipeline on every merge request to the skill
+repository. The pipeline also verifies that every changed tool
+has matching cases, and it blocks any merge request that
+misses a threshold or regresses a case. Cases that call a tool
+whose contract changes are regenerated from the new contract,
+and their historical results are reset.
+3) Feedback-Driven Case Renewal: Release checks show
+that a correction works on known cases, but only production
+shows whether it holds. After the evaluation update ships,
+engineers keep asking to add benchmarks to earlier runs, now
+with phrasings, checkpoints, and preceding turns that no case
+anticipated. The update also moves the frontier. Once the
+follow-up stops resubmitting MMLU, it proceeds to fetch the
+results, and in some sessions it polls a still-running evaluation,
+a stage that no earlier trajectory reached and no case covers.
+We therefore monitor the production tasks that each update
+targets, and turn the recurring or newly exposed problems they
+reveal into evaluation cases for the next round of refinement.
+Repair-targeted monitoring. Each released update keeps
+links to its source cases and attribution plan, which specify
+the task conditions to watch and the behavior expected under
+them. For the evaluation update, the conditions are a follow-
+up that adds a benchmark to an earlier evaluation, and the
+expected behavior is to reuse the resolved checkpoint and
+submit each benchmark once. The monitor selects later pro-
+duction tasks that meet these conditions and assesses their
+calls, arguments, and results with the judge of Section III-A3.
+The update is marked resolved once such follow-ups recur
+without a duplicate submission, and unresolved if a duplicate
+reappears. The monitor also inspects the stages that these
+follow-ups newly reach, which is where the polling of a still-
+running evaluation first appears.
+Case backflow. A recurring or newly exposed problem be-
+comes an evaluation case that keeps the task intent and the
+context it needs. The polling problem, for instance, becomes
+a case whose request adds a benchmark to an evaluation
+that is still running, and whose criteria require the agent to
+check readiness before it fetches results. The case targets the
+diagnosed decision point, so it is replayed to confirm that this
+point is reachable and that the original problem reproduces;
+cases that involve writes go to the simulator of Section III-C2.
+Validated cases join the collection after deduplication by
+source. The next round thus refines a readiness check against
+this case, and its release check covers the behavior that the
+previous update exposed in production.
+
+
+4) Deployment Insights:
+Our deployment yields three
+lessons about evaluating evolving skills.
+❶Evaluation sets decay on their own. Between rounds, jobs
+are archived, services are deleted, and interfaces are revised,
+so the scores of a fixed collection increasingly reflect
+platform changes. A case that fails on a missing resource
+reports a healthy candidate as defective, and the error grows
+with every unrefreshed round. Rebinding resources before
+replay keeps each score a statement about the candidate.
+❷Writes can be judged without being executed. Most state-
+changing operations on the platform follow regular patterns,
+so their responses and state transitions are well covered by
+past executions. A simulator grounded in these executions
+reproduces what the agent needs to see, such as the identifier
+that a submission returns, and lets write cases enter every
+release check without touching production.
+❸Only production confirms that a repair holds. A release
+check shows that a correction applies to known cases,
+whereas recurrence in live traffic shows that it survives the
+resources and phrasings it was never tested on. The stages
+that a repair newly opens are also where the next round’s
+cases come from, so monitoring closes the loop on one
+update and seeds the next one.
+IV. EXPERIMENTAL EVALUATION
+Our
+experiments
+answer
+four
+questions.
+(1)
+Does
+SKILLTIDE produce skills that are both more accurate
+and cheaper than manual and automatic optimization? (2)
+How does each stage of SKILLTIDE contribute to these gains?
+(3) Do the gains hold across skills and agent backbones? (4)
+Does the flywheel improve live production and reduce repair
+effort? Sections IV-B–IV-D answer the first three questions
+offline, and Section IV-E answers the last one in production.
+A. Experimental Settings
+Datasets. We evaluate on the Tencent ML platform, whose
+official skill library spans 20 independently packaged skills
+over 362 distinct tools. Skill optimization uses 408 cases
+built from declared skill requirements and from production
+backflow (Section III-C). Evaluation uses 384 production cases
+from sessions disjoint from optimization and feedback, and
+domain experts review all cases. Each case specifies a natural-
+language request, an expected tool sequence, argument values,
+and an expected answer that defines task success.
+Baselines. We compare SKILLTIDE with the production re-
+lease it succeeds and two skill-optimization baselines. All
+methods consume the same constructed and scored task cases,
+start from the same human-authored skill library, and refine
+it for two iterations. Both baselines evolve skills only from
+task-level cases with assessed outcomes, so they use the
+cases that SKILLTIDE constructs. Hand-authored is the initial
+production release, maintained manually before SKILLTIDE
+went live. Direct LLM revises the skill files once per iteration
+from the task cases, with the full skill library in context.
+SkillOpt [20] treats skills as external text and uses a separate
+optimizer model to turn scored rollouts into budgeted add,
+delete, and replace edits, accepting an edit only when held-
+out validation improves. SKILLTIDE optimizes skills from the
+408 optimization cases, and SKILLTIDE-FB further refines the
+resulting library with the production feedback from August 26
+to September 25, 2026. Direct LLM-FB and SkillOpt-FB use
+the same feedback cases, so the three FB variants differ only
+in how they evolve the skill library.
+Metrics. We measure execution correctness through tool se-
+lection, argument values, and call order, the same aspects
+that gate each release in Section III-C2. For dimension d ∈
+{tool, param}, let TPd count correctly matched items, FPd
+incorrect or extra executed items, and FNd required items that
+are not correctly matched, each summed over all cases. Recall
+and redundancy are defined as
+Rd =
+TPd
+TPd + FNd
+,
+Dd =
+FPd
+TPd + FPd
+.
+(4)
+Tool recall (TR) and tool redundancy (RD) instantiate Eq. (4)
+for tools, and parameter recall (PR) and parameter redundancy
+(PD) for arguments. For tools, matching follows the anno-
+tated call sequence and permitted repetitions. For parameters,
+matching compares argument names and values within cor-
+rectly matched tool calls, so a wrong call is penalized once,
+at the tool level. Task success rate (SR) is the proportion of
+cases in which the agent executes the task successfully and
+returns the expected answer. TR, SR, and PR are higher-is-
+better, while RD and PD are lower-is-better. We measure cost
+by the tokens and latency of each case execution, averaged
+over cases. Tokens count the input and output tokens that the
+agent consumes while executing a case, and thus determine
+serving cost. Latency is the wall-clock time of the execution,
+from the request to the final reply, and thus measures how
+long a user waits for the task result.
+Backbone
+and
+protocol. The evaluated agent runs on
+DeepSeek-V4-Pro for offline execution. The flywheel assigns
+models by stage. HY3 summarizes interactions, compresses
+and filters task context, recovers task boundaries, assesses
+cases, and revises skills. Claude Opus 4.8 determines capa-
+bility ownership and produces attribution plans, refinement
+plans, and revision instructions. All baselines use the same
+optimizer models as SKILLTIDE. All model calls use the
+CodeBuddy Agent SDK, and foundation-model weights stay
+fixed throughout skill evolution. Each skill snapshot is frozen
+before evaluation and mounted in a fresh workspace for each
+offline execution, so no run observes another.
+B. End-to-End Performance
+SKILLTIDE achieves the best trade-off between accuracy
+and cost. Table III reports the end-to-end offline results.
+Compared with the hand-authored release, SKILLTIDE raises
+tool recall from 76.7% to 93.6% and task success rate from
+64.1% to 89.6%. Tool redundancy falls from 72.2% to 43.3%,
+and tokens and latency drop by 37.4% and 47.0%. Direct LLM
+and SkillOpt retain tool redundancy of 51.6% and 46.3%.
+
+
+TABLE III
+END-TO-END RESULTS ON THE OFFLINE BENCHMARK. THE FB VARIANTS
+REFINE WITH THE SAME FEEDBACK CASES.
+Correctness (%)
+Cost
+Method
+TR↑RD↓SR↑PR↑PD↓Tokens↓Lat. (s)↓
+Hand-authored
+76.7
+72.2 64.1 58.2 83.0
+362.9K
+107.1
+Direct LLM
+89.6
+51.6 82.8 74.8 69.6
+297.2K
+70.7
+SkillOpt
+93.0
+46.3 88.5 83.9 58.2
+258.9K
+59.9
+SKILLTIDE
+93.6
+43.3 89.6 83.1 55.9
+227.0K
+56.8
+Direct LLM-FB 90.1
+49.9 84.1 77.2 65.8
+293.7K
+69.4
+SkillOpt-FB
+94.1
+41.7 92.2 86.2 53.4
+253.6K
+55.3
+SKILLTIDE-FB
+95.2
+25.5 95.6 90.8 35.6
+186.5K
+47.7
+TABLE IV
+ABLATION OF CASE CONSTRUCTION ON THE PRODUCTION SESSIONS
+FROM AUGUST 26 TO SEPTEMBER 25, 2026.
+Variant
+TR↑RD↓SR↑PR↑PD↓Tokens↓
+w/o segmentation
+93.7 42.5 90.4 83.3 54.6
+228.0K
+w/o goal grouping
+94.2 39.4 92.4 86.8 40.4
+215.7K
+w/o compression
+94.1 35.1 93.2 87.3 38.7
+211.3K
+w/o judgment
+93.4 43.4 89.8 83.5 54.8
+227.8K
+w/o efficiency
+94.3 42.7 94.5 88.6 55.1
+225.6K
+w/o feedback (SKILLTIDE) 93.6 43.3 89.6 83.1 55.9
+227.0K
+SKILLTIDE-FB
+95.2 25.5 95.6 90.8 35.6
+186.5K
+SkillOpt reaches a comparable parameter recall of 83.9% but
+consumes 14.1% more tokens than SKILLTIDE. Accuracy and
+cost improve together because attribution flags redundant calls
+and arguments as discrepancies alongside failures. Each update
+thus targets what a task wastes as well as what it misses.
+SKILLTIDE turns production feedback into larger gains.
+SKILLTIDE-FB refines the offline-optimized library with one
+month of production feedback. On the same benchmark,
+tool redundancy falls from 43.3% to 25.5% and parameter
+redundancy from 55.9% to 35.6%. Parameter recall rises from
+83.1% to 90.8% and task success rate from 89.6% to 95.6%,
+while tokens and latency drop by a further 17.8% and 16.0%.
+Given the same feedback cases, SkillOpt-FB and Direct LLM-
+FB lower tool redundancy by 4.6 and 1.7 points, against
+17.8 points for SKILLTIDE-FB. SKILLTIDE-FB thus leads all
+methods on every metric and uses 26.5% fewer tokens than
+SkillOpt-FB. Attribution turns the redundancy in real requests
+into localized edits, so SKILLTIDE removes waste that the
+other optimizers keep even with the same cases.
+C. Ablation Study
+Every step of case construction contributes. Table IV builds
+cases from the same production sessions with each variant,
+and refines the offline library of SKILLTIDE under the same
+budget. Production feedback lowers tool redundancy from
+43.3% to 25.5%, and SKILLTIDE-FB leads every variant on all
+SkillTide
+w/o SOP
+w/o attribution
+w/o iteration
+0
+20
+40
+60
+80
+100
+Rate (%)
+83.1
+82.1
+79.7
+81.1
+43.3
+46.7
+49.3
+44.7
+89.6
+88.3
+85.9
+87.5
+PR ↑
+RD ↓
+SR ↑
+Tokens ↓
+0
+100
+200
+Tokens (K)
+Fig. 7. Ablation of governed skill evolution.
+six metrics. Since every edit must trace to case evidence within
+the refinement budget (Section III-B3), weak cases yield few
+edits and leave the offline library largely unchanged. The
+library without feedback thus serves as the lower bound, and
+each variant shows how much of the feedback gain its cases
+retain. Without segmentation, a case spans a whole session and
+buries each failure among unrelated turns, so tool redundancy
+stays at 42.5%. Without judgment, cases take their labels from
+agent replies, which report success in most failed tasks and
+never report waste, so tool redundancy stays at 43.4%. Without
+the efficiency dimension, task success rate still reaches 94.5%,
+yet tool redundancy stays at 42.7%, since waste in completed
+tasks never becomes a repair target. Without goal grouping, a
+follow-up loses the turn it extends, so the duplicate ev-302
+across z1 and z2 goes unnoticed and tool redundancy stays at
+39.4%. Without compression, references such as “it” in z4 stay
+unresolved, and task success rate falls to 93.2%. The feedback
+gains thus stem from the cases that SKILLTIDE constructs.
+Each design of skill evolution contributes. Fig. 7 removes
+one design at a time, with the same cases and iterations
+as SKILLTIDE in Table III. The shared SOP structure cuts
+tokens per case by 13.4%, from 262.2K to 227.0K, because
+the agent loads only the documents that a task calls for.
+Without attribution, every bad case goes straight to skill
+editing, which also removes routing. Tool redundancy then
+rises to 49.3% and task success rate falls to 85.9%, since no
+plan flags redundant calls or assigns each correction to one
+SOP component. Without iteration, task success rate falls to
+87.5%, because problems at the stages that a repair newly
+reaches remain unobserved. Attribution thus contributes most
+to accuracy, and the SOP structure most to cost.
+D. Micro Results
+Gains hold across heterogeneous skills. Table V reports
+the three most- and three least-used skills, ranked by produc-
+tion call volume. All six improve tool and parameter recall,
+redundancy, and token cost. Evaluation sheds the most tool
+redundancy, 30.3 points, and the most tokens, 39.6%. For the
+most-used skills, tool recall rises by 15.7 points on average and
+tool redundancy falls by 26.8 points. For the least-used skills,
+the gains are 14.8 and 23.9 points, so SKILLTIDE improves
+
+
+TABLE V
+OFFLINE GAINS FOR THE THREE MOST- AND LEAST-USED SKILLS, IN
+ABSOLUTE POINTS EXCEPT THE RELATIVE TOKEN REDUCTION.
+Skill
+∆TR↑∆RD↓∆PR↑∆PD↓∆Tokens↓
+Top-3 by usage
+Evaluation
+17.5
+30.3
+25.3
+29.6
+39.6%
+Training
+16.1
+27.7
+23.8
+25.4
+34.2%
+Deployment
+13.5
+22.3
+21.7
+20.8
+29.3%
+Bottom-3 by usage
+Workspace
+12.8
+19.7
+22.4
+13.1
+27.8%
+Engine
+16.3
+22.7
+21.5
+26.4
+36.4%
+Swanlab
+15.4
+29.3
+25.6
+27.9
+37.8%
+TABLE VI
+RESULTS OF THE SKILLTIDE-FB SKILL LIBRARY UNDER DIFFERENT
+AGENT BACKBONES.
+Correctness (%)
+Cost
+Backbone
+TR↑RD↓SR↑PR↑PD↓Tokens↓Lat. (s)↓
+Kimi-K3
+95.3
+24.3 95.1 92.9
+34.3
+183.8K
+49.9
+GLM-5.2
+95.0
+26.8 94.3 93.1
+36.1
+188.2K
+51.2
+HY3
+93.4
+29.3 92.4 90.1
+37.5
+189.3K
+50.7
+DS-V4-Pro
+95.2
+25.5 95.6 90.8
+35.6
+186.5K
+47.7
+skills at both ends of the usage range.
+The optimized skills transfer across backbones. Table VI
+executes the library optimized by SKILLTIDE-FB with four
+backbones from different model families. Tool recall stays
+between 93.4% and 95.3%, task success rate between 92.4%
+and 95.6%, and tool redundancy between 24.3% and 29.3%,
+while tokens vary by 3.0%. The skill files state tool contracts,
+argument conventions, and workflow prerequisites explicitly,
+so any model that reads them acts on this knowledge. The
+operational knowledge that SKILLTIDE accumulates from pro-
+duction therefore transfers across model families.
+E. Online Performance
+We assess live tasks with the six-dimension judge of Sec-
+tion III-A3, and report all proportions over valid tasks, namely
+those that pass the eligibility filter of Section III-A2. The
+judge runs a fixed model throughout the deployment, and skill
+editing never reads its prompts or rubric. Three domain experts
+reviewed its scores on 120 sampled live tasks and confirmed
+all six dimensions for 98.3% of them.
+Skill refinement improves production performance. Fig. 8
+tracks the latest three months of the deployment, from August
+26 to November 26, 2026, in six windows of 15 to 16 days.
+The first window already reflects two months of skill evolution
+beyond the hand-authored release of Table III. The share of
+valid tasks without any deficiency (Good case) rises from
+68.75% to 89.19% within six weeks. Full-score completion
+increases from 89.96% to 93.66%, and full-score efficiency
+08-26
+09-11
+09-26
+10-11
+10-27
+11-12
+Date (window start)
+0
+20
+40
+60
+80
+100
+Assessed tasks (%)
+Completion
+Efficiency
+Good case
+Skill-Bad
+Fig. 8.
+Production trends from August 26 to November 26, 2026, in six
+windows of 15 to 16 days, as rates over valid tasks.
+from 85.04% to 98.03%. In the first window, 15.0% of
+tasks fell short on efficiency against 10.0% on completion,
+so efficiency repair contributes the larger gain. Skill-related
+bad cases (Skill-Bad) fall from 15.29% to 3.05%, an 80.1%
+relative reduction. From the third window on, Good case stays
+between 87.1% and 89.2% and Skill-Bad between 3.0% and
+3.9%. The flywheel thus turns each period’s failures into skill
+updates and holds the gains as valid tasks double.
+The flywheel supports diverse workloads at scale. Over the
+six-month deployment, the agent serves 1,277 monthly active
+users across 30 teams, processing 24,992 sessions per month
+and over 1,000 tasks daily, and SKILLTIDE has run for five
+months. Evaluation and training account for 42.3% and 35.9%
+of skill usage (Fig. 9). Over the latest three months, production
+feedback resolves 284 skill deficiencies, 120 defects in Model
+Context Protocol (MCP) tool services, and 72 capability gaps
+after issue-level deduplication. Skill deficiencies form 59.7%
+of these issues, and routing the other 40.3% to their owners lets
+one feedback stream both refine skills and extend the platform.
+Production cases preserve evidence and expose what eval-
+uation must cover. We sample 50 constructed cases for LLM-
+assisted semantic assessment, and domain experts verify every
+judgment. All 50 cases are valid and retain the historical
+context needed to interpret their tasks. Eleven (22%) reference
+resources that no longer exist, and nine (18%) write persistent
+state. On the nine write cases, the history-grounded simula-
+tor agrees with experts on key execution behavior in eight
+(88.9%). Eight cases (16%) capture downstream problems that
+earlier prerequisite repairs newly exposed. Resource rebinding,
+history-grounded simulation, and case backflow thus each
+address production cases that a fixed set would miss.
+The flywheel reduces repair effort at the same repair
+quality. We recruit ten engineers for a one-week comparison
+between manual and flywheel-assisted repair of production
+skill issues. Five repair manually and five use the flywheel,
+with issues evenly distributed and the same CI checks and
+release criteria for both groups. We measure human effort and
+diagnosis time per issue, first-pass CI acceptance, and repair
+effectiveness on matching production tasks in the following
+week. The flywheel cuts mean human effort per issue from
+98 to 10 minutes (89.8%) and diagnosis time from 58 to 5
+
+
+Evaluation
+Training
+Others
+Deployment
+42.3%
+35.9%
+10.8%
+11.0%
+Skill
+MCP Capability
+0
+100
+200
+300
+Count
+284
+120
+72
+Fig. 9. Skill usage by workload (left) and resolved issues by category (right).
+Human
+effort
+Diagnosis
+time
+0
+20
+40
+60
+80
+100
+Time (min)
+98
+10
+58
+5
+Manual
+Flywheel
+First-pass
+CI
+Production
+verified
+0
+20
+40
+60
+80
+100
+Rate (%)
+92.4 94.6
+97.8 97.6
+Fig. 10. Manual versus flywheel-assisted repair in a one-week study with ten
+engineers. Production verified is the share of released repairs, among those
+with sufficient evidence, confirmed in the following week.
+minutes (91.4%) (Fig. 10). First-pass CI acceptance rises from
+92.4% to 94.6%, and 97.6% of flywheel repairs are confirmed
+in production, on par with 97.8% for manual repair. Engineers
+review evidence-linked repair proposals, so human effort falls
+nearly tenfold at the same repair quality.
+V. CASE STUDY
+The session in Fig. 3 traces one round of SKILLTIDE.
+❶From session to case. Segmentation groups z1 and z2
+into one task on checkpoint ck-1200 and separates the loss
+query on T-91. Reading the raw e2, the judge finds MMLU
+resubmitted as ev-302 and scores the task 2 on completion
+but 1 on efficiency, although the agent’s reply reports success.
+❷From case to candidate. Attribution traces ev-302 to the
+evaluation workflow and routes it to refinement. The update
+carries the resolved checkpoint into follow-ups, and replaying
+the read-only query of z4 shows no new discrepancy. ❸From
+candidate to release. The simulator replays this write case
+from history and still flags a repeated MMLU submission,
+while the loss query replays on a rebound job once T-91 is
+archived. The CI pipeline finds no regression, and the update
+ships. ❹From release to the next round. Follow-ups that add a
+benchmark to ck-1200 recur without duplicates, while those
+still polling an unfinished evaluation backflow as a new case.
+One production session thus yields a localized skill edit, a
+regression-checked release, and the next round’s case.
+VI. RELATED WORK
+LLM agents on ML platforms. Production ML platforms
+such as TFX [2] and MLflow [3] organize data processing,
+training, evaluation, and deployment into managed pipelines,
+whose maintenance accumulates hidden technical debt [11].
+LLM agents increasingly operate such systems, interleaving
+reasoning with tool calls [6] and invoking APIs learned
+through self-supervision [24] or retrieved from thousands of
+real-world APIs [7], [8]. SiriusHelper [9] answers operations
+questions on big data platforms and refines its knowledge
+base from failed answers, RCACopilot [25] diagnoses the root
+causes of cloud incidents, LogSage [26] remediates CI/CD
+failures, and D-Bot [27] and λ-Tune [28] diagnose and tune
+databases. Domain agents further resolve repository issues [29]
+and execute data analysis through code [30], [31]. The Model
+Context Protocol standardizes tool access [32], and agent
+skills package tool contracts and task workflows as versioned
+files that an agent loads on demand [10]. However, skills
+are authored by hand and grow stale as the platform tools,
+resources, and user requirements evolve.
+Experience-driven skill evolution. Agents can distill experi-
+ence into reusable knowledge, such as executable skills [13],
+insights and reflections [14], [33], manuals [15], work-
+flows [16], and programmatic skills [34]. Recent methods
+optimize skill files directly from scored rollouts. SkillOpt [20]
+applies budgeted edits that pass held-out validation, Skill-
+Grad [21] turns diagnosed trajectories into textual gradients,
+and lifecycle methods admit, retire, and track skills by util-
+ity [17]–[19], as prompt optimizers do for LLM pipelines [35].
+SkillForge [22] rewrites skills after diagnosing batches of fail-
+ures in cloud technical support, TeleTune [23] keeps telemetry-
+derived edits that improve held-out action prediction, and
+other work studies outcome labels for mining production
+traces [36] and live skill evaluation [37], [38]. However, these
+systems depend on failures that are already identified, on proxy
+signals such as action prediction, or on evaluation under fixed
+resources. SKILLTIDE closes the flywheel from production
+sessions to validated skill releases and back to production,
+where each release seeds the next round of evolution.
+VII. CONCLUSION
+We presented SKILLTIDE, which manages the Tencent ML
+platform agent by evolving its skills through a production
+data flywheel. SKILLTIDE builds task cases from fragmented
+sessions and judges them by execution evidence. It attributes
+each discrepancy to its cause and owner before a localized
+edit, and validates every candidate under current platform
+conditions before release. Post-release executions then supply
+the cases for the next round. Over the latest three months
+of a six-month deployment across 30 teams, the share of
+tasks handled without any deficiency rises from 68.75% to
+89.19% within six weeks and stays above 87%, and mean
+repair effort per issue falls from 98 to 10 minutes. Offline,
+with the same production feedback as the strongest baseline,
+SKILLTIDE lowers tool redundancy from 41.7% to 25.5% with
+26.5% fewer tokens. These results show that skills evolved
+from production evidence let an agent keep pace with the
+evolving machine learning platform it operates.
+
+
+AI-GENERATED CONTENT ACKNOWLEDGMENTS
+AI tools (ChatGPT and Claude) were used for language pol-
+ishing and to suggest improvements to the visual presentation
+of selected figures, including colors and formatting. AI was not
+used for research conception, method design, or experiments.
+REFERENCES
+[1] OpenAI, “GPT-4 technical report,” arXiv preprint arXiv:2303.08774,
+2023.
+[2] D. Baylor, E. Breck, H.-T. Cheng, N. Fiedel, C. Y. Foo, Z. Haque,
+S. Haykal, M. Ispir, V. Jain, L. Koc, C. Y. Koo, L. Lew, C. Mewald,
+A. N. Modi, N. Polyzotis, S. Ramesh, S. Roy, S. E. Whang, M. Wicke,
+J. Wilkiewicz, X. Zhang, and M. Zinkevich, “TFX: A TensorFlow-
+based production-scale machine learning platform,” in ACM SIGKDD
+International Conference on Knowledge Discovery and Data Mining
+(KDD), 2017, pp. 1387–1395.
+[3] M. Zaharia, A. Chen, A. Davidson, A. Ghodsi, S. A. Hong, A. Kon-
+winski, S. Murching, T. Nykodym, P. Ogilvie, M. Parkhe, F. Xie, and
+C. Zumar, “Accelerating the machine learning lifecycle with MLflow,”
+IEEE Data Engineering Bulletin, vol. 41, no. 4, 2018.
+[4] D. Xin, H. Miao, A. Parameswaran, and N. Polyzotis, “Production
+machine learning pipelines: Empirical analysis and optimization oppor-
+tunities,” in ACM SIGMOD International Conference on Management
+of Data (SIGMOD), 2021, pp. 2639–2652.
+[5] Tencent Hunyuan Team, “Hunyuan-A13B technical report,” arXiv
+preprint arXiv:2609.27284, 2026.
+[6] S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. Narasimhan, and Y. Cao,
+“ReAct: Synergizing reasoning and acting in language models,” in
+International Conference on Learning Representations (ICLR), 2023.
+[7] S. G. Patil, T. Zhang, X. Wang, and J. E. Gonzalez, “Gorilla: Large
+language model connected with massive APIs,” in Advances in Neural
+Information Processing Systems (NeurIPS), 2024, pp. 126 544–126 565.
+[8] Y. Qin, S. Liang, Y. Ye, K. Zhu, L. Yan, Y. Lu, Y. Lin, X. Cong, X. Tang,
+B. Qian, S. Zhao, L. Hong, R. Tian, R. Xie, J. Zhou, M. Gerstein,
+D. Li, Z. Liu, and M. Sun, “ToolLLM: Facilitating large language
+models to master 16000+ real-world APIs,” in International Conference
+on Learning Representations (ICLR), 2024.
+[9] Y. Shen, S. Liu, Q. He, Y. Cheng, H. Xie, Z. He, H. Fan, X. Tan, T. Ma,
+S. Zhang et al., “SiriusHelper: An LLM agent-based operations assistant
+for big data platforms,” arXiv preprint arXiv:2605.00043, 2026.
+[10] B. Zhang, K. Lazuka, and M. Murag, “Equipping agents for the real
+world with agent skills,” Anthropic Engineering Blog, 2025.
+[11] D. Sculley, G. Holt, D. Golovin, E. Davydov, T. Phillips, D. Ebner,
+V. Chaudhary, M. Young, J.-F. Crespo, and D. Dennison, “Hidden
+technical debt in machine learning systems,” in Advances in Neural
+Information Processing Systems (NeurIPS), 2015.
+[12] S. Shankar and A. G. Parameswaran, “Towards observability for produc-
+tion machine learning pipelines,” Proceedings of the VLDB Endowment
+(PVLDB), vol. 15, no. 13, pp. 4015–4022, 2022.
+[13] G. Wang, Y. Xie, Y. Jiang, A. Mandlekar, C. Xiao, Y. Zhu, L. Fan,
+and A. Anandkumar, “Voyager: An open-ended embodied agent with
+large language models,” Transactions on Machine Learning Research
+(TMLR), 2024.
+[14] A. Zhao, D. Huang, Q. Xu, M. Lin, Y.-J. Liu, and G. Huang, “ExpeL:
+LLM agents are experiential learners,” in AAAI Conference on Artificial
+Intelligence (AAAI), 2024, pp. 19 632–19 642.
+[15] M. Chen, Y. Li, Y. Yang, S. Yu, B. Lin, and X. He, “AutoManual:
+Constructing instruction manuals by LLM agents via interactive environ-
+mental learning,” in Advances in Neural Information Processing Systems
+(NeurIPS), 2024, pp. 589–631.
+[16] Z. Z. Wang, J. Mao, D. Fried, and G. Neubig, “Agent workflow memory,”
+in International Conference on Machine Learning (ICML), 2025.
+[17] Y. Ge, Y. Wang, Y. He, B. Bi, L. Mei, J. Yao, L. Chen, and S. Liu,
+“SkillForge: Co-evolving skills and agents via dynamic skill lifecycles,”
+in Advances in Neural Information Processing Systems (NeurIPS), 2026.
+[18] X. Song, H. Pu, and L. Zhao, “SkillOps: Managing LLM agent
+skill libraries as self-maintaining software ecosystems,” arXiv preprint
+arXiv:2605.13716, 2026.
+[19] X. Zhu, Y. Duan, C. Yang, K. Mei, R. Bao, S. Zhu, and D. N. Metaxas,
+“Trackable skill library lifecycle management for agentic reinforcement
+learning,” arXiv preprint arXiv:2610.25126, 2026.
+[20] Y. Yang, Z. Gong, W. Huang, Q. Yang, Z. Zhou, Z. Huang, Y. Li,
+X. Gao, Q. Dai, B. Liu, K. Qiu, Y. Yang, D. Chen, X. Yang, and C. Luo,
+“SkillOpt: Executive strategy for self-evolving agent skills,” in Advances
+in Neural Information Processing Systems (NeurIPS), 2026.
+[21] H. Wang, Y. Lan, B. Cao, L. Lin, and J. Chen, “SkillGrad: Optimizing
+agent skills like gradient descent,” arXiv preprint arXiv:2605.27760,
+2026.
+[22] X. Liu, X. Luo, L. Li, G. Huang, J. Liu, and H. Qiao, “SkillForge:
+Forging domain-specific, self-evolving agent skills in cloud technical
+support,” in International ACM SIGIR Conference on Research and
+Development in Information Retrieval (SIGIR), 2026.
+[23] J. C.-Y. Chen, E. Stengel-Eskin, Y. Chen, P. Llado, S. Counts, M. Bansal,
+B. Van Durme, H. Jhamtani, and G. Verma, “TeleTune: Evolving agent
+skills from offline telemetry,” arXiv preprint arXiv:2610.05437, 2026.
+[24] T. Schick, J. Dwivedi-Yu, R. Dess`ı, R. Raileanu, M. Lomeli, L. Zettle-
+moyer, N. Cancedda, and T. Scialom, “Toolformer: Language models
+can teach themselves to use tools,” in Advances in Neural Information
+Processing Systems (NeurIPS), 2023, pp. 68 539–68 551.
+[25] Y. Chen, H. Xie, M. Ma, Y. Kang, X. Gao, L. Shi, Y. Cao, X. Gao,
+H. Fan, M. Wen et al., “Automatic root cause analysis via large language
+models for cloud incidents,” in European Conference on Computer
+Systems (EuroSys), 2024, pp. 674–688.
+[26] W. Xu, J. Luo, T. Huang, K. Sui, J. Geng, Q. Ma, I. Akasaka,
+X. Shi, J. Tang, and P. Cai, “LogSage: An LLM-based framework for
+CI/CD failure detection and remediation with industrial validation,” in
+IEEE/ACM International Conference on Automated Software Engineer-
+ing (ASE), 2025, pp. 3742–3753.
+[27] X. Zhou, G. Li, Z. Sun, Z. Liu, W. Chen, J. Wu, J. Liu, R. Feng,
+and G. Zeng, “D-Bot: Database diagnosis system using large language
+models,” Proceedings of the VLDB Endowment (PVLDB), vol. 17,
+no. 10, pp. 2514–2527, 2024.
+[28] V. Giannakouris and I. Trummer, “λ-Tune: Harnessing large language
+models for automated database system tuning,” Proceedings of the ACM
+on Management of Data (SIGMOD), vol. 3, no. 1, pp. 1–26, 2025.
+[29] J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan,
+and O. Press, “SWE-agent: Agent-computer interfaces enable automated
+software engineering,” in Advances in Neural Information Processing
+Systems (NeurIPS), 2024, pp. 50 528–50 652.
+[30] L. Weng, Y. Tang, Y. Feng, Z. Chang, R. Chen, H. Feng, C. Hou,
+D. Huang, Y. Li, H. Rao, H. Wang, C. Wei, X. Yang, Y. Zhang, Y. Zheng,
+X. Huang, M. Zhu, Y. Ma, B. Cui, P. Chen, and W. Chen, “DataLab:
+A unified platform for LLM-powered business intelligence,” in IEEE
+International Conference on Data Engineering (ICDE), 2025, pp. 4346–
+4359.
+[31] S. Fathollahzadeh, E. Mansour, and M. Boehm, “CatDB: Data-catalog-
+guided, LLM-based generation of data-centric ML pipelines,” Proceed-
+ings of the VLDB Endowment (PVLDB), vol. 18, no. 8, pp. 2639–2652,
+2025.
+[32] Model Context Protocol, “Model Context Protocol specification,” Spec-
+ification, version 2025-06-18, 2025.
+[33] N. Shinn, F. Cassano, E. Berman, A. Gopinath, K. Narasimhan, and
+S. Yao, “Reflexion: Language agents with verbal reinforcement learn-
+ing,” in Advances in Neural Information Processing Systems (NeurIPS),
+2023, pp. 8634–8652.
+[34] Z. Z. Wang, A. Gandhi, G. Neubig, and D. Fried, “Inducing program-
+matic skills for agentic tasks,” in Conference on Language Modeling
+(COLM), 2025.
+[35] S. Shankar, T. Chambers, T. Shah, A. G. Parameswaran, and E. Wu, “Do-
+cETL: Agentic query rewriting and evaluation for complex document
+processing,” Proceedings of the VLDB Endowment (PVLDB), vol. 18,
+no. 9, pp. 3035–3048, 2025.
+[36] Y. R. Kang, C. Mikolajczyk, C. Methani, H. Mak, S. Bhatnagar,
+S. Suresh, and A. Gutierrez Munoz, “Mining agent skills from pro-
+duction traces,” arXiv preprint arXiv:2610.05777, 2026.
+[37] C.
+Kevin,
+N.
+Raghavan,
+J.-F.
+Puget,
+R.
+Malani,
+M.
+Puvvadi,
+M. Abramovitch, M. Gupta, R. Akkiraju, S. Prabhu, Y. Dangi, W. Luo,
+and S. H. Lee, “Evaluating skills, not just agents: Agentic continuous
+evaluation of skills,” in Agent Skills Workshop at the ACM Conference
+on AI and Agentic Systems (CAIS), 2026.
+[38] T. Jin, Y. Zhu, and D. Kang, “ELT-Bench: An end-to-end benchmark
+for evaluating AI agents on ELT pipelines,” Proceedings of the VLDB
+Endowment (PVLDB), vol. 19, no. 2, pp. 84–98, 2025.

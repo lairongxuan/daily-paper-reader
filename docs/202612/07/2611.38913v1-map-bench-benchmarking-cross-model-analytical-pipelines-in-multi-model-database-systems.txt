@@ -1,0 +1,2381 @@
+MAP-Bench: Benchmarking Cross-Model Analytical Pipelines in
+Multi-Model Database Systems
+Yuhan He
+Northeastern University
+Shenyang, China
+heyuhan.chn@foxmail.com
+Tiezheng Nie
+Northeastern University
+Shenyang, China
+nietiezheng@mail.neu.edu.cn
+Zihao Wen
+Northeastern University
+Shenyang, China
+wenzihao@mails.neu.edu.cn
+Zhenyu Gou
+Northeastern University
+Shenyang, China
+gouzy@mails.neu.edu.cn
+Derong Shen
+Northeastern University
+Shenyang, China
+shendr@mail.neu.edu.cn
+Yue Kou
+Northeastern University
+Shenyang, China
+kouyue@cse.neu.edu.cn
+Sheng Wang
+Wuhan University
+Wuhan, China
+swangcs@whu.edu.cn
+Jiaheng Lu
+University of Helsinki
+Helsinki, Finland
+Jiaheng.lu@helsinki.fi
+Abstract
+Multi-model database systems are evolving to natively support rela-
+tional, document, graph, and increasingly vector data. This trend is
+driven by applications like Retrieval-Augmented Generation (RAG),
+which require cross-model analytical pipelines. However, existing
+multi-model benchmarks lack vector integration, rely on synthetic
+data struggling to preserve cross-model semantic consistency, and
+organize workloads by application domains rather than execution
+characteristics. To bridge this gap, we present MAP-Bench, a bench-
+mark for cross-model analytical pipelines over these data models.
+Derived from OpenAlex, an open scholarly dataset, MAP-Bench
+offers a semantically consistent dataset where entities are coher-
+ently represented across models and linked via global identifiers.
+Its workload suite organizes queries into four execution patterns,
+including hybrid-lookup, attribute-aggregation, vector-similarity,
+and graph-traversal to reflect realistic analytical workflows. Be-
+yond latency, MAP-Bench also evaluates resource usage and query
+complexity. Results show that pattern-oriented workloads reveal
+distinct performance bottlenecks related to join strategies, paral-
+lelism, vector search placement, and graph traversal mechanisms.
+No single system dominates across all patterns, while polyglot or-
+chestration requires an estimated 2–4× the query-writing effort of
+unified multi-model query languages.
+Keywords
+multi-model databases, benchmark, cross-model query
+1
+Introduction
+Multi-model data management is rapidly evolving, shifting from
+“Polyglot Persistence” [17]—integrating specialized engines for
+distinct data models—toward native Multi-Model Databases
+(MMDBs) [31]. Unlike fragmented polyglot architectures, MMDBs
+natively support relational, document, graph, and increasingly
+vector data within a single unified kernel. The rise of Generative
+AI [50] accelerates this convergence, making vector embeddings
+essential for modern analytics [36]. Modern analytical workloads
+...
+1
+2020
+1
+...
+2
+2021
+30
+...
+...
+work_doc
+result
+w.year >= @year
+1
+work
+id year cited_by_count
+@topic_name in work_doc.topics[*].display_name
+ORDER BY w.cited_by_count DESC LIMIT 1 
+2
+MATCH
+(w:work_v)-[:ref]->{1,@depth}(w2:work_v)
+3
+ORDER BY (w.vec<->w2.vec) ASC
+LIMIT @top_n
+4
+id: 1
+topics 
+topic[0] 
+id: 1
+display_name: t1
+referenced_graph
+work_v/id:1
+work_v/id:2
+work_v/id:3
+work_v/id:4
+work_v/id:5
+work_v/id:6
+id: 1
+ref
+ref
+ref
+ref
+ref
+topic[1] 
+id: 2
+display_name: t2
+Figure 1: Execution pipeline of a representative Graph-RAG
+retrieval query (Query V1) in MAP-Bench.
+no longer operate in isolation; instead, they require joint execution
+across diverse data models to support advanced applications such
+as Retrieval-Augmented Generation (RAG) [29]. For instance, a
+typical “Graph-RAG” [15] query (Figure 1) can involve identifying
+a seed paper filtered by year (Relational) and topic (Document),
+traversing its citation network (Graph), and finally recommending
+semantically similar papers via embeddings (Vector). Such com-
+plex, cross-model analytical pipelines are increasingly prevalent
+in modern search systems [24] and enterprise analytics work-
+loads [23, 28, 55], demanding architectures capable of efficiently
+unifying structured, semi-structured, topological, and semantic
+data.
+This trend also changes how workloads are executed: they are
+often expressed as cross-model, multi-stage pipelines, where inter-
+mediate results flow across models. Yet, the benchmarking ecosys-
+tem has not kept pace. Existing benchmarks, such as UniBench [56]
+and M2Bench [26], have limitations that restrict their suitability
+for modern cross-model analytical pipelines:
+• Absence of Vector Integration. Existing multi-model bench-
+marks primarily focus on structured, semi-structured, and graph
+arXiv:2611.38913v1  [cs.DB]  28 Nov 2026
+
+
+Yuhan He, Tiezheng Nie, Zihao Wen, Zhenyu Gou, Derong Shen, Yue Kou, Sheng Wang, and Jiaheng Lu
+Table 1: Comparison of MAP-Bench with Representative Database Benchmarks.
+Benchmark
+Target Models
+Vector Integration
+Semantic Consistency
+Workload Focus / Organization
+Key Metrics
+Representative Single-Model Benchmarks
+TPC-H / DS [49]
+Rel
+✗
+N/A (Single Model)
+Analytical Queries
+Latency, Throughput
+YCSB [13]
+KV/Doc
+✗
+N/A (Single Model)
+Record-level CRUD
+Latency, Throughput
+LDBC SNB [16]
+Graph
+✗
+N/A (Single Model)
+Interactive Graph Traversal
+Latency, Throughput
+VectorDBBench [59]
+Vec
+✓(with scalar)
+N/A (Single Model)
+ANN & Hybrid Search
+Recall, Latency, Throughput
+Existing Multi-Model Benchmarks
+UniBench [56]
+Rel, Doc, Graph, KV
+✗
+Synthetic (Rule-based)
+MM Queries & Trans. (Business-level)
+Latency, Throughput
+MDBench [53]
+Doc, Graph
+✗
+Synthetic (Rule-based)
+Single/MM Ops (CRUD-categorized)
+Throughput, Res., Availability
+M2Bench [26]
+Rel, Doc, Graph, Array
+✗
+Synthetic (Foreign-keys)
+MM Analytics Tasks (Domain-specific)
+Latency
+MAP-Bench (Ours)
+Rel, Doc, Graph, Vec
+✓(with other models)
+Intrinsic (Real-world)
+Multi-Model Pipelines (Pattern-oriented)
+Latency, Res., Complexity
+data. While standalone vector benchmarks [5, 59] evaluate the
+performance of vector similarity search in isolation, they do not
+capture its role within cross-model analytical workflows. Conse-
+quently, they cannot adequately represent emerging workloads
+like Graph-RAG that combine semantic retrieval with structural
+traversals.
+• Lack of Cross-Model Semantic Consistency. Existing bench-
+marks lack a unified real-world multi-model dataset, and thus
+rely on synthetic mechanisms that struggle to preserve intrinsic
+cross-model semantic consistency, a key requirement for vector
+pipelines. UniBench derives other models unidirectionally from
+a pre-generated static graph, while M2Bench links independent
+datasets using synthetic foreign keys. These approaches do not
+fully capture the multi-model nature of real-world entities. For
+instance, a research paper naturally exists across multiple mod-
+els—as relational metadata, document content, a citation graph,
+and vector embeddings—all of which are inherently correlated.
+When such correlations are not preserved, cross-model queries
+(e.g., retrieving papers that are both semantically similar to a
+given paper and connected in its citation graph) may yield incon-
+sistent candidate sets, distorting intermediate result sizes and
+access patterns, and reducing workload realism.
+• Coarse-Grained Workload Organization. Current multi-
+model benchmarks organize queries as flat lists (e.g., Q1–Qxx) or
+by high-level application domains (e.g., e-commerce) rather than
+by execution characteristics. This grouping does not explicitly
+distinguish differences in access patterns—such as selective
+lookups, scan-heavy aggregations, or recursive graph traver-
+sals—which exhibit fundamentally different execution structures.
+This makes it difficult to trace bottlenecks to the underlying
+query processing mechanisms, limiting the benchmark’s utility
+for system tuning.
+• Single-Dimensional Evaluation Metrics. Finally, existing
+evaluations overemphasize end-to-end latency, neglecting di-
+mensions like resource consumption and query complexity. This
+narrow perspective obscures the true engineering cost, limiting
+a comprehensive assessment of both system efficiency and query
+development effort.
+To bridge this gap, we present MAP-Bench (Multi-model Analyt-
+ical Processing Benchmark), a benchmark for cross-model analytical
+pipelines over semantically consistent real-world data. It evaluates
+queries spanning relational (R), document (D), graph (G), and vector
+(V) models within a unified setting, capturing multi-stage analytical
+workflows across models. Built on OpenAlex [40], an open schol-
+arly dataset, MAP-Bench adopts a unified modeling strategy where
+each paper is consistently represented as structured metadata (R),
+nested content (D), citation topology (G), and semantic embeddings
+(V), linked by global identifiers to preserve cross-model semantic
+consistency important for realistic cross-model analytics. Table 1
+summarizes how MAP-Bench addresses these limitations compared
+to representative benchmarks.
+While real-world snapshots ensure semantic consistency, ETL-
+based partitioning yields datasets at coarse, discrete scales. To en-
+able fine-grained volume control, we offer an auxiliary simulation-
+based data generator driven by real OpenAlex statistics. By sim-
+ulating key scholarly processes (e.g., citation, collaboration), the
+generator incrementally extends the dataset while consistently up-
+dating all related data models. As a result, this approach preserves
+the cross-model correlations in the original dataset, which are diffi-
+cult to maintain with unidirectional or statically joined generation.
+To systematically evaluate the performance of cross-model
+queries, we propose the H-A-V-G workload suite. The workloads
+are designed around four dominant query patterns: Hybrid-Lookup
+(Interactive Lookup), Attribute-Aggregation (Analytical Grouping
+and Ranking), Vector-Similarity (Semantic Candidate Retrieval),
+and Graph-Traversal (Structural Path Exploration). Queries are
+implemented as multi-stage pipelines, where the output of one
+stage (e.g., vector search candidates) feeds into the next (e.g.,
+graph traversal), simulating real-world exploratory analytics and
+RAG workflows. Furthermore, it provides a direct comparison of
+architectural approaches: for MMDBs, it measures the efficiency of
+internal data locality and unified query processing; for Polyglot
+systems, it quantifies the cost of data serialization and network
+transfers required to coordinate separate engines.
+To move beyond single-dimensional metrics, we propose a holis-
+tic evaluation framework. In addition to latency, we evaluate Per-
+formance Robustness by comparing cold and hot executions,
+and measure Resource Efficiency (CPU time, peak memory, and
+average CPU cores) to capture runtime resource demand and paral-
+lelism utilization. Finally, we evaluate Query Complexity using
+Halstead metrics [22] to approximate the effort of writing cross-
+model queries. Beyond serving developers, query complexity also
+informs query language selection for emerging Text-to-Query au-
+tomation (e.g., Text2SQL [54]). This exposes trade-offs between
+performance, resource usage, and query development effort.
+In summary, this paper makes the following contributions:
+
+
+MAP-Bench: Benchmarking Cross-Model Analytical Pipelines in Multi-Model Database Systems
+• Real-World Unified Dataset: A native multi-model dataset
+derived from OpenAlex, with R/D/G/V models explicitly orga-
+nized and linked via global identifiers to preserve authentic cross-
+model correlations (Section 4).
+• Scalable Data Extension: An auxiliary, consistency-aware data
+generator for fine-grained scale control, driven by real OpenAlex
+statistics (Section 4.3).
+• H-A-V-G Workload: A workload suite organized by four exe-
+cution patterns (Hybrid-Lookup, Attribute-Aggregation, Vector-
+Similarity, and Graph-Traversal), implemented as multi-stage
+pipelines to reflect diverse analytical patterns (Section 5).
+• Holistic Evaluation Framework: Multi-dimensional evalu-
+ation covering performance, resources, and complexity (Sec-
+tion 5.4).
+Our evaluation reveals distinct performance characteristics
+across query patterns, reflecting differences in query execution
+strategies, parallelism, and cross-model processing capabilities. No
+single system dominates all workloads, while unified multi-model
+languages tend to have lower query complexity.
+2
+Related Work
+We categorize existing work as single-model benchmarks, multi-
+model evaluation suites, and adjacent domains.
+Single-Model Database Benchmarks. For relational databases,
+TPC-H [49] and TPC-DS [48] provide standardized analytical work-
+loads. YCSB [13] and its variants [37] focus on record-level through-
+put and latency in cloud serving systems. For semi-structured
+data, XMark [43] and XBench [52] evaluate complex XQuery pro-
+cessing, while NOBENCH [10] targets JSON attribute selection
+and aggregation, and DeepBench [7] focuses on nested operations
+such as array unnesting and nested traversals. For graph data,
+LinkBench [4] evaluates storage performance via node-edge re-
+trieval, LDBC-SNB [16] covers transactional and analytical graph
+queries, and GooDBye [33] examines scale-out bottlenecks using in-
+dustrial graph topologies. For vector search, ANN-Benchmarks [5]
+evaluates recall-latency trade-offs at the indexing-library level,
+whereas VectorDBBench [59] measures ingestion and query perfor-
+mance at the vector database level, covering ANN and hybrid search
+with scalar predicates. However, both benchmarks evaluate vector
+search largely in isolation, without integrating vector retrieval into
+cross-model, multi-stage analytical pipelines.
+Multi-Model Database Benchmarks. UniBench [56] pio-
+neered unified benchmarking by integrating relational, document
+(JSON/XML), graph, and key-value models in a social-commerce
+setting. Its unidirectional data generation derives other models
+from a static LDBC SNB [16] social graph, potentially limiting
+the representation of complex cross-model dependencies. Its
+workloads are organized by business levels (e.g., individual, com-
+munity), emphasizing cross-model joins and ACID transactions,
+while evaluation focuses mainly on execution latency. Another
+representative work, M2Bench [26], broadens the scenarios by
+incorporating the Array model for scientific tasks (e.g., linear
+algebra). It links independent datasets via synthetic identifiers but
+scales each model in isolation. This hinders the preservation of
+consistent joint distributions, compromising statistical realism.
+Similar to UniBench, it organizes tasks by application domains
+(e.g., healthcare, disaster) rather than execution characteristics.
+MDBench [53] extends UniBench to evaluate MMDB versus poly-
+glot architectures, introducing metrics for resource consumption
+and system availability. However, it primarily targets Document
+and Graph models and inherits UniBench’s rule-based generation,
+which limits intrinsic semantic consistency.
+Adjacent Benchmarking Domains. Other benchmarks ex-
+plore hybrid scenarios: TPC-DI [38] and BigBench [19] target het-
+erogeneous data integration and mixed-format big data analytics,
+respectively. Galli et al. [8] assess the impacts of logical modeling
+on multi-model warehouses, while FONT [45] provides a flexible
+visual evaluation platform for polystore systems. MMDBench [32]
+focuses on multimedia retrieval via property graphs. Finally, RAG
+benchmarks like RGB [11] and CRAG [51] assess LLM generation
+quality, distinct from our focus on database execution efficiency.
+Unlike prior benchmarks (Table 1), MAP-Bench integrates
+vector retrieval into pattern-oriented cross-model analytical
+pipelines over semantically consistent real-world data, enabling
+multi-dimensional evaluation.
+3
+MAP-Bench Overview
+Figure 2 illustrates the MAP-Bench architecture, comprising four
+modules organized around the execution lifecycle of cross-model
+analytical queries: data preparation, workload orchestration, system
+adaptation, and evaluation.
+The Data Preparation Module transforms a real-world Ope-
+nAlex snapshot into a unified multi-model dataset with global iden-
+tifiers across models. This real-world dataset derived via ETL serves
+as the primary evaluation data, while an auxiliary simulation-based
+generator supports incremental data extension while preserving
+cross-model semantic consistency. The Workload Driver Mod-
+ule consumes this data to define workloads as logical multi-stage
+pipelines following the H-A-V-G templates. These pipelines specify
+the data dependencies between stages at a logical level, independent
+of the underlying system architecture.
+The logical pipelines are implemented on the Systems Under
+Test (SUTs) via adapters handling data loading and physical query
+implementation. For MMDBs, a pipeline is expressed as a single
+query using constructs such as common table expressions (CTEs),
+enabling joint optimization and execution within one system. In
+contrast, polyglot architectures decompose the same pipeline into
+multiple queries coordinated by a client-side controller, incurring
+cross-engine data exchange. For fair comparison, workloads are
+implemented in each system’s native dialect, following official best
+practices and approximately equivalent indexing strategies. All
+scripts are publicly available and serve as the basis for complexity
+analysis. Finally, the Evaluation Module records execution traces
+and system-level statistics, including latency, resource usage, and
+query complexity, for systematic comparison across architectures.
+4
+The Unified Multi-Model Dataset
+Emerging analytical pipelines often involve joint execution of mul-
+tiple data models, where intermediate results from one model feed
+into subsequent stages in others. To support such workflows, a
+benchmark dataset should satisfy three design principles: (1) se-
+mantic consistency across models, ensuring real-world entities
+
+
+Yuhan He, Tiezheng Nie, Zihao Wen, Zhenyu Gou, Derong Shen, Yue Kou, Sheng Wang, and Jiaheng Lu
+Data Preparation Module
+OpenAlex
+Snapshot
+ETL Process
+Unified Schema
+Relational
+Document
+Graph
+Vector
+Multi-Model Dataset
+Global
+IDs
+Seed Data
+(Real Dataset)
+Author Team
+Sample
+Topic
+Assignment
+Citation
+Linking
+Content
+Generation
+Auxiliary Data Generator (Simulation-based)
+Attribute
+Sync
+Stats
+Statistics Feedback Loop
+Modeling
+Extend
+1
+Workload Driver Module
+Iterative Query Multi-stage Pipeline (e.g., Graph-RAG)
+1. Semantic
+Retrieval
+(Vector ANN)
+2. Structural
+Expansion
+(k-Hop Traversal)
+Context
+Subgraph
+3. Metadata
+Filtering / Sorting
+(Join/Aggr)
+Final
+Result
+H-A-V-G Templates
+(H)
+(A)
+(V)
+(G)
+Vector
+Distances
+Hybrid-Lookup
+Attribute-Aggregation
+Vector-Similarity
+Graph-Traversal
+Candidate
+IDs
+2
+E.g.
+Evaluation Module
+      Performance 
+ - Cold/Hot End-to-end Latency
+       Resource 
+ - CPU Time & Avg. Cores
+ - Peak RSS
+4
+       Complexity 
+ - Halstead Metrics
+Systems Under Test(SUT)
+Native / Integrated MMDB
+GredoDB 
+(Prototype)
+ArangoDB
+(Doc-Native)
+AgensGraph
+(Row MP/SP)
+DuckDB
+(Col+Ext MT/ST)
+Postgres
+(Rel)
+Mongo
+(Doc)
+Neo4j
+(Graph)
+Milvus
+(Vec)
+Polyglot Persistence
+Network / Serialization
+3
+Polyglot Coordinator
+(Client-side Orchestration)
+Figure 2: MAP-Bench Architecture. Modules: (1) Data Prep, (2) Workload Driver, (3) SUT Adapters, (4) Evaluation.
+are represented coherently across different data representations;
+(2) native support for multi-stage pipelines, allowing inter-
+mediate results to flow coherently through explicit, semantically
+grounded cross-model correlations; and (3) scalability, supporting
+dataset growth while preserving these correlations. MAP-Bench
+achieves these goals through an entity-centric design based on
+OpenAlex [40].
+4.1
+Unified Schema Design
+Guided by the above design objectives, MAP-Bench adopts an
+entity-centric modeling strategy described as “One Entity, Multi-
+View”. Real-world academic entities—primarily works, authors, and
+topics—are projected into four distinct data models anchored by
+“Global Identifiers (GIDs)”. As illustrated in Figure 3, identifiers such
+as work_id and author_id act as the primary join keys across the
+dataset, ensuring coherent cross-model representation and stable
+linkage for multi-stage pipelines (e.g., from vector search to graph
+traversal). The schema retains the structural features of each data
+model that are necessary for core operations.
+The Relational Model (R) captures structured metadata defin-
+ing core scholarly entities, characterized by compact schemas with
+frequently updated attribute values. Tables such as work and author
+store fundamental descriptors (e.g., title) alongside statistical met-
+rics (e.g., cited_by_count) that update with the scholarly record.
+These entities are linked via explicit foreign-key relationships (e.g.,
+institution_id), following conventional normalized relational
+design.
+The Document Model (D) targets cold, semi-structured content
+under a schema-on-read paradigm. Collections like work_doc
+store variable-length text (e.g., abstract) and sparse attributes
+(e.g., orc_id), avoiding the rigid constraints and null-storage
+overhead of relational tables. Crucially, this model preserves
+data locality for nested hierarchies, from simple arrays like
+display_name_alternatives to deep structures such as author-
+ships. It also preserves the native abs_inv_index from OpenAlex
+(mapping terms to positions), which tests the system’s efficiency in
+handling real-world schema-less patterns.
+The Graph Model (G) represents complex scholarly relation-
+ships as a Property Graph [2], supporting homogeneous and het-
+erogeneous topologies. Vertices (e.g., work_v, author_v, topic_v)
+retain filtering properties (e.g., display_name from R-Model) and
+are linked by typed edges. Specifically, the schema includes homoge-
+neous relations like the undirected collaborate_e (for community
+analysis) and the directed reference_e (citations), alongside het-
+erogeneous relations like work_topic_e which support multi-hop
+traversals across different entity types (i.e., meta-paths [46]). In ad-
+dition, collaborate_e is defined with nested properties, including
+a collaboration count and a list of co-authored works (annotated
+with year and id). This structure enables the evaluation of systems’
+handling of nested properties on graph edges.
+Finally, the Vector Model (V) stores high-dimensional semantic
+embeddings derived from paper abstracts and topic descriptions
+(e.g., work_vec). In production systems, embeddings are typically
+generated by offline machine learning pipelines and periodically
+refreshed, independent of transactional data. Large-scale architec-
+tures often deploy embedding storage as independent services, de-
+coupled from relational databases. MAP-Bench reflects this preva-
+lent pattern by modeling vectors as distinct entities linked via
+global identifiers, ensuring the benchmark accurately represents
+real-world data organization and access patterns.
+
+
+MAP-Bench: Benchmarking Cross-Model Analytical Pipelines in Multi-Model Database Systems
+ author
+ id                        <int64>
+ display_name    <str>
+ works_count    <int>
+ cited_by_count <int>
+…
+ institution_id    <str>
+ work
+ id
+   <int64>
+ title
+   <str>
+ publish_date    <time>
+…
+ cited_by_count  <int>
+ doi
+   <str>
+ topic
+ id                        <int64>
+…
+ display_name    <str>
+ subfield_name    <str>
+ field_name
+   <str>
+ institution
+ id                        <int64>
+…
+ display_name    <str>
+ country_code    <str>
+ author_doc
+ id                        
+   <int64>
+…
+ orc_id
+   
+   
+  <opt<str>>
+ display_name_alternatives <array<str>>
+ work_doc
+ id
+<int64> 
+ abstract
+<opt<str>>
+ authorships
+<array<doc>>
+        author_pos
+<str>
+        author
+<doc>
+        
+id
+<int64>
+        
+display_name  <str> 
+  topics
+<array<doc>>
+        id
+<int64>
+        display_name
+<str> 
+…
+ abs_inv_index  <map<str,array<int>>>
+  academic network
+author_v<Vertex>
+{id, props*}
+work_v<Vertex>
+{id, props*}
+work_author_e
+<Edge>{position:str}
+work_topic_e
+<Edge>{score:float}
+collaborate_e<Edge>
+{cnt:int, list:array<{year,id}>}
+ topic_vec
+ id     <int64>
+ vec   <vec[384]>
+Relation Document
+Graph
+Vector
+topic_v<Vertex>
+{id, props*}
+reference_e<Edge>{}
+ work_vec
+ id      <int64>
+ vec   <vec[384]>
+author_id
+work_id
+topic_id
+Global ID
+ domain_name    <str>
+ description
+   <str>
+Data Model
+ …
+ …
+Figure 3: MAP-Bench Schema. Entities are projected across
+four models linked by Global IDs. Only representative at-
+tributes are shown. In the Graph model, props* denotes ver-
+tex properties materialized for traversal filtering
+4.2
+Real-World Dataset
+MAP-Bench is entirely constructed from OpenAlex [40], a large-
+scale, open, CC0-licensed catalog of the global scholarly ecosystem,
+widely adopted in bibliometric/scientometric studies [1, 27, 47].
+Following the modeling strategy in Section 4.1, we extract four
+core entities (work, author, topic, and institution) from OpenAlex
+to form a coherent dataset and project them into globally linked
+R/D/G/V models. We provide three preconfigured dataset config-
+urations (Table 2) curated using consistent temporal and domain
+criteria, with larger scales supported by our auxiliary data genera-
+tor. For vectors, we generate 384-dimensional embeddings using
+all-MiniLM-L6-v2 [42] on titles/abstracts and topic descriptions.
+While grounded in academic data, MAP-Bench targets common
+system-level bottlenecks. Its power-law graph topology introduces
+realistic data skew, while nested documents impose non-trivial
+parsing and storage overheads. By composing fundamental oper-
+ations such as index lookups, graph traversals, and aggregations
+across models, MAP-Bench is built around workload patterns also
+Table 2: MAP-Bench Dataset Statistics. Unless noted, counts in
+Millions (M).
+Dataset
+Rel
+Doc
+Vec
+Nodes
+Edges
+Size (GB)
+MAP-S
+1.25
+1.21
+0.27
+1.22
+12.32
+5.11
+MAP-M
+5.15
+5.07
+1.65
+5.07
+35.47
+25.91
+MAP-L
+13.54
+13.28
+5.82
+13.28
+89.10
+95.24
+seen in modern multi-model analytical applications (e.g., RAG and
+recommendation), providing a basis for studying similar patterns
+beyond the specific dataset.
+4.3
+Scalable Data Extension
+MAP-Bench uses real-world datasets derived from OpenAlex for
+evaluation. However, these ETL-derived datasets typically have
+fixed sizes determined by the extraction pipeline, limiting arbitrary
+scaling. To address this limitation, MAP-Bench provides an auxil-
+iary data generator that preserves the attribute distributions and
+structural characteristics of the original data while maintaining
+semantic consistency across data models, as illustrated in Figure 4.
+The generator first characterizes the distributional properties
+of the seed dataset and constructs a topic corpus to train an n-
+gram model for text generation. Text generated by the n-gram
+model preserves a degree of semantic information while avoiding
+the substantial time overhead associated with LLM-based genera-
+tion. Meanwhile, as statistical characteristics such as research topic
+popularity may continuously change with scholarly activities, the
+generator introduces a periodic statistical feedback mechanism
+that re-estimates relevant characteristics based on the accumulated
+generated data to guide subsequent event simulations.
+We adopt an event-driven generation approach, defining each
+paper publication as a basic event and incrementally extending the
+dataset through multiple rounds of event simulation. Within each
+event, the generator defines author activity and selects an author
+team based on historical collaboration relationships. The research
+topics are jointly determined by the research areas of the team
+members, while references are sampled based on domain relevance,
+citation statistics, and temporal constraints, thereby establishing
+the entities involved in the event and their topological relationships.
+Entity metadata are sampled from the statistical distributions of the
+seed dataset, long-form text is generated using an n-gram model,
+and vector representations are constructed using MiniLM based on
+the generated text and topic information.
+Since the same entity may have different representations across
+data models, independently generating data for each model may
+compromise cross-model semantic consistency. Therefore, we orga-
+nize the data produced by each event into a unified “paper record”
+and then map it to the relational, document, graph, and vector
+models according to the unified MAP-Bench schema, thereby pre-
+serving the inherent relationships across models and maintaining
+cross-model data consistency.
+5
+The H-A-V-G Workload Suite
+In this section, we introduce the H-A-V-G workload suite, a
+collection of cross-model analytical queries structured around four
+dominant execution patterns.
+
+
+Yuhan He, Tiezheng Nie, Zihao Wen, Zhenyu Gou, Derong Shen, Yue Kou, Sheng Wang, and Jiaheng Lu
+Annual
+budget
+Plan
+Relational
+Documents
+Graph
+Vector
+MiniLM Topic Set
+∑+ε
+Paper
+embedding
+Title
+Abstract
+DOI
+10.XXXX/...
+Data
+YYYY-MM-DD
+Type
+Article
+Language
+en
+Metadata
+Authors
+encode
+Topics
+[1]
+[2]
+W1
+W2
+References
+Paper Record
+Project
+Seed Dataset
+Topic
+corpora
+N-Gram
+bank
+Train
+SF
+Growth Mode
+Statistical
+Profiles
+Extract
+Extract
+Re-profile
+Sample
+text
+gen
+Publication Events
+Allocate
+Match
+Synthesis
+Match
+Authors
+A1, A2, …
+Topics
+Tmain, Taux
+References
+W1, W2, …
+Text
+Title + abstract
+Vector
+Figure 4: Data Generator.
+5.1
+Workload Design
+The workload is designed to capture diverse system behaviors us-
+ing representative cross-model queries. Our design methodology
+is guided by three principles: (1) Execution Pattern Classifica-
+tion. Rather than grouping workloads by application domain, we
+organize them by dominant execution patterns (H-A-V-G). This de-
+couples workloads from business semantics and highlights distinct
+performance characteristics, such as index seek efficiency, analytical
+scan throughput, structural traversal latency, and high-dimensional
+similarity search.
+(2) Holistic Operator Coverage. Queries exercise represen-
+tative operators across all four data models: relational joins and
+window-based aggregation (R), nested JSON extraction and contain-
+ment predicates (D), multi-hop traversal and shortest-path search
+(G), and vector similarity computation with ANN search (V). This
+ensures that both single-model and cross-model behaviors are ade-
+quately evaluated (operator mapping detailed in the public artifact
+repository).
+(3) Multi-Stage Pipelining. To reflect realistic analytical work-
+flows and stress cross-model data movement in unified and polyglot
+architectures, queries are implemented as multi-stage pipelines,
+ranging from shallow chains to deeper pipelines with branching
+stage dependencies.
+5.2
+Workload Patterns
+To systematically evaluate cross-model analytical capabilities, MAP-
+Bench organizes workloads into four patterns: Hybrid-Lookup
+(H), Attribute-Aggregation (A), Vector-Similarity (V), and Graph-
+Traversal (G), whose representative queries are shown in Figure 5.
+These patterns are inspired by the LDBC SNB workload classes
+(IS/IC/BI) [16], as well as real-world academic search and recom-
+mendation scenarios [12, 14, 21, 25, 57]. While applying these con-
+cepts to multi-model environments that include cross-model and
+vector operations, each pattern is designed to emphasize a charac-
+teristic query objective and its associated execution behavior. This
+approach provides a practical way to ensure workload diversity
+while preserving realistic multi-model composition.
+The Hybrid-Lookup (H) pattern characterizes interactive,
+high-selectivity workloads, representative of real-time profile page
+rendering or entity detail retrieval. Queries typically start from a
+specific identifier (e.g., author name) to retrieve a small subgraph
+or nested document fields. This pattern is designed to stress ran-
+dom I/O latency and index efficiency, as the engine must efficiently
+coordinate access across heterogeneous data structures—such as
+combining inverted index lookups with graph adjacency traversals.
+For example, Query H1 first finds authors via a nested JSON search
+and then navigates their publication graph to fetch titles, challeng-
+ing the system’s ability to minimize random I/O overhead during
+cross-model data retrieval.
+The Attribute-Aggregation (A) pattern focuses on analytical
+reporting, such as trend analysis or business intelligence. These
+queries scan large volumes of multi-model data to flatten, group,
+and sort records. Performance in this pattern is often constrained by
+memory bandwidth and the CPU cost of schema-on-read parsing,
+especially when unnesting complex JSON structures. For example,
+Query A1 analyzes top research institutions by scanning millions
+of documents, unnesting authorship arrays, and ranking research
+fields using graph pattern matching and window functions. This
+query exposes the cost of aggregations and cross-model joins over
+heterogeneous data models.
+The Vector-Similarity (V) pattern integrates semantic re-
+trieval into multi-model analytical workflows. Queries typically
+employ vector similarity search to identify relevant candidates,
+combined with relational filters, graph traversals, and document
+lookups. Performance reflects the system’s ability to coordinate
+vector computations with other data models rather than standalone
+search efficiency. For example, Query V1 selects a seed paper
+via relational and document filters, explores its citation network,
+and recommends candidates by vector similarity. This workflow
+evaluates the engine’s efficiency in incorporating vector retrieval
+within a multi-stage, cross-model pipeline.
+The Graph-Traversal (G) pattern focuses on complex struc-
+tural exploration, matching topological patterns such as shortest
+paths or multi-hop subgraphs, and integrating cross-model data.
+Queries perform recursive navigation across multiple hops. This
+pattern highlights the effects of random memory access and tests
+the efficiency of path enumeration. For example, Query G1 explores
+potential collaborators within a 2–4 hop range in the co-authorship
+network, excluding direct connections, and ranks candidates us-
+ing vector distances. The workload evaluates the ability to handle
+variable-length paths and multi-model filtering during traversal.
+5.3
+Workload Summary
+Following the design principles above, the MAP-Bench workload
+suite comprises 19 read-only analytical queries. Derived from real-
+world academic search and recommendation scenarios [12, 14, 21,
+25, 57], these queries systematically vary operator combinations
+and data access paths across different data models to capture di-
+verse system behaviors. The query descriptions are summarized in
+Table 3, with technical dimensions detailed as follows:
+H-Pattern. This category focuses on selective interactive
+lookups spanning multiple data models. H1 combines JSON
+containment predicates with graph traversal, while H4 retrieves
+neighbors via graph navigation and extracts nested authorship ar-
+rays. H2 targets relational-graph joins, linking nodes to structured
+metadata. H3 retrieves candidate papers through graph lookup and
+ranks them using edge attributes and vector distances. Finally, H5
+
+
+MAP-Bench: Benchmarking Cross-Model Analytical Pipelines in Multi-Model Database Systems
+(a) H1: Hybrid-Lookup
+(b) A1: Attribute-Aggregation
+(c) V1: Vector-Similarity
+(d) G1: Graph-Traversal
+--- STAGE 1: JSON Filter (Doc)
+-- Find authors by old name
+WITH Authors AS (
+SELECT id FROM author_doc
+WHERE json_contains(
+display_name_alternatives ,
+@old_name)
+)
+--- STAGE 2: Context (Graph)
+-- 1-hop traversal
+SELECT a.id, a.display_name ,
+g.titles , g.cnt
+FROM (
+MATCH (au:author_v)
+<-[:work_author_e ]-(w)
+WHERE au.id IN Authors
+WITH au.id AS id,
+collect(w.title) AS titles ,
+count(w.title) AS cnt
+RETURN id, titles , cnt
+) g
+JOIN author a ON a.id = g.id;
+--- STAGE 1: Unwind & Agg (Rel+Doc)
+-- Count per institution
+WITH TopInst AS (
+SELECT ship.inst.id
+FROM work w
+JOIN work_doc wd ON ...
+CROSS JOIN UNNEST(
+wd.authorships) AS ship
+WHERE ship.inst.id IS NOT NULL
+AND w.year >= @year
+GROUP BY ship.inst.id
+ORDER BY count (1) DESC
+LIMIT @top_n
+),
+--- STAGE 2: Pattern Matching (Graph)
+-- Map inst to topics
+InstFields AS (
+SELECT g.i_id , g.t_id ,
+count (1) AS freq
+FROM (
+MATCH (au) <-[: work_author_e]
+-(w) -[: work_topic_e]
+->(t)
+WHERE au.inst_id IN TopInst
+AND w.year >= @year
+RETURN au.inst_id AS i_id ,
+t.id AS t_id
+) g
+GROUP BY g.i_id , g.t_id
+)
+--- STAGE 3: Window Rank (Rel)
+SELECT i.display_name , t.display_name ,
+k.freq , k.rank
+FROM (
+SELECT inf.i_id , inf.t_id , inf.freq ,
+row_number () OVER (
+PARTITION BY inf.i_id
+ORDER BY inf.freq DESC
+) AS rank
+FROM InstFields inf
+WHERE rank <= 3
+) k
+JOIN institution i ON ...
+JOIN topic t ON ...;
+--- STAGE 1: Meta Filter (Rel+Doc)
+-- Seed via scalar/JSON
+WITH TopCitedPaper AS (
+SELECT w.id AS wid
+FROM work w
+JOIN work_doc wd ON ...
+WHERE w.year >= @year
+AND @topic IN
+wd.topics [*]. display_name
+ORDER BY w.cited_by_count DESC
+LIMIT 1
+),
+--- STAGE 2: Context (Graph)
+-- Multi -hop citation net
+CiteNet AS (
+MATCH (p1:work_v)
+-[: reference_e *1.. @depth]
+->(p2)
+WHERE p1.id = TopCitedPaper.wid
+RETURN DISTINCT p2.id AS cid
+),
+--- STAGE 3: Semantic Rank (Vector)
+-- Rank by vector dist
+SimScore AS (
+SELECT id AS cid ,
+dist(vec ,
+(SELECT vec FROM work_vec
+WHERE id = TopCitedPaper.wid)
+) AS score
+FROM work_vec
+WHERE id IN CiteNet
+ORDER BY score ASC
+LIMIT @top_n
+)
+--- STAGE 4: Final Projection
+SELECT w.title , ss.score
+FROM SimScore ss
+JOIN work w ON ...
+ORDER BY ss.score ASC;
+--- STAGE 1: Topic lookup (Rel)
+-- Get topic vector
+WITH TopicInfo AS (
+SELECT t.id , tv.vec
+FROM topic t
+JOIN topic_vec tv ON ...
+WHERE t.display_name = @topic
+LIMIT 1
+),
+--- STAGE 2: Deep Path & Prune (Graph)
+-- 2-4 hops , exclude direct
+Potential AS (
+MATCH (me) -[: collaborate_e *2..4]
+-(cand)
+WHERE me.id = @author_id
+AND cand.cited_by_count >= @cnt
+AND NOT (me) -[: collaborate_e]
+->(cand)
+RETURN DISTINCT cand.id
+),
+--- STAGE 3: Hybrid Filter (Doc+Graph)
+-- Candidates in topic
+CandWork AS (
+SELECT t.aid , wd.id
+FROM (
+MATCH (au) <-[: work_author_e ]-(w)
+WHERE au.id IN Potential
+RETURN au.id AS aid , w.id
+) t
+JOIN work_doc wd ON ...
+WHERE TopicInfo.id IN
+wd.topics [*].id
+),
+--- STAGE 4: Recommendation (Rel+Vector
+)
+SELECT cw.aid ,
+sum (1.0 / (1.0 +
+dist(wv.vec , TopicInfo.vec))) AS
+score
+FROM CandWork cw
+JOIN work_vec wv ON ...
+GROUP BY cw.aid
+ORDER BY score DESC;
+Figure 5: SQL-Like Pseudocode Illustrating the Logic of Representative H-A-V-G Queries in MAP-Bench. Modeled as multi-stage
+pipelines, these queries target: (a) find papers by author name variants, (b) analyze topic distribution of top institutions,
+(c) recommend semantically similar papers within a citation graph, and (d) explore potential collaborators based on co-
+authorship and topic relevance.
+retrieves nodes along the shortest citation path, extracts nested
+JSON attributes, and computes vector distances.
+A-Pattern. The A-Pattern queries evaluate grouping, ranking,
+and aggregation over diverse multi-model access paths. A1 and A4
+first identify anchor entities by unnesting document arrays and ag-
+gregating (e.g., top institutions or hot topics), then expand through
+graph pattern matching to aggregate their related context. A2 tar-
+gets aggregation over properties embedded in graph edges (e.g.,
+co-authorship timelines). A3 and A6 evaluate aggregation perfor-
+mance over subsets filtered by upstream Graph (A3) or Vector (A6)
+operations. Finally, A5 targets multi-predicate filtering, intersecting
+results from a JSON containment query and a relational range scan
+before aggregation.
+V-Pattern. The V-Pattern queries explore different placements
+of vector search within cross-model pipelines. V1 and V4 follow a
+Structure-First (pre-filtering) strategy, pruning candidates through
+Graph reachability or Document predicates before vector scoring. In
+contrast, V2 and V3 follow Semantic-First (post-filtering) strategies:
+V3 performs a broader vector search before applying relational and
+document filters, while V2 adds an exclusion pattern, requiring
+vector search while explicitly excluding graph neighbors.
+G-Pattern. The G-Pattern queries explore different topological
+traversal strategies. G1 and G3 both involve multi-hop expansion,
+but differ in depth and purpose: G1 performs deeper traversal (2–4
+hops) with structural pruning and vector-based scoring, while G3
+focuses on shallower (0–2 hop) citation reachability with down-
+stream metadata retrieval. G2 emphasizes path-level analytics by
+computing an influence score along the shortest citation path. G4
+targets fixed-length pattern matching by identifying papers that
+bridge two topic sets.
+5.4
+Evaluation Framework
+MAP-Bench considers three complementary aspects of cross-model
+pipelines: performance, resource, and query-writing complexity.
+Performance & Resources. Performance is measured as the
+median end-to-end query execution latency across multiple runs
+under both cold and hot conditions. Cold runs restart the DBMS and
+clear system cache before each query to ensure consistent initial
+states, whereas hot runs execute all queries consecutively for mul-
+tiple rounds. To quantify resource usage, we record total CPU time
+(user + system) and peak resident memory usage (RSSpeak) during
+execution. Average CPU usage is approximated as timeCPU/latency,
+which reflects the average parallelism exploited during execution.
+We report this value as the average number of CPU cores utilized.
+Peak memory is obtained via periodic RSS sampling, and for multi-
+process systems, CPU time and memory usage are summed across
+all related processes.
+Complexity. We also consider the complexity faced when writ-
+ing cross-model queries. We approximate this developer-level com-
+plexity using Halstead metrics [22], which quantify program com-
+plexity based on the counts of distinct and total operators and
+operands, yielding composite indicators such as volume (informa-
+tion content) and effort (estimated cognitive cost). These metrics
+have been adopted in prior studies to evaluate the conciseness
+
+
+Yuhan He, Tiezheng Nie, Zihao Wen, Zhenyu Gou, Derong Shen, Yue Kou, Sheng Wang, and Jiaheng Lu
+Table 3: Summary of MAP-Bench Workload Queries. Models
+are listed in the order of first appearance across query stages.
+Query
+Description
+Models
+H1
+Find authors by name variants and list publica-
+tions
+D-G-R
+H2
+Find co-authors of a given author with their affili-
+ations
+G-R
+H3
+Find papers belonging to a given topic, ranked by
+structural and semantic relevance
+R-G-V
+H4
+Find references of a paper with authors
+G-D
+H5
+Find intermediate papers on the citation path be-
+tween two works, ranked by topic relevance
+G-D-V
+A1
+Analyze top publishing institutions and their pri-
+mary research fields
+R-D-G
+A2
+Analyze collaboration frequency for a given au-
+thor, grouped by year
+G-D-R
+A3
+Analyze topic distribution for researchers at a
+given institution
+R-G
+A4
+Analyze which institutions lead in the most active
+research topic
+R-D-G
+A5
+Analyze prolific authors in a given topic whose
+papers contain specific keywords
+R-D
+A6
+Analyze top papers across related areas
+V-G-R
+V1
+Recommend papers similar to a highly-cited seed
+paper within its citation network
+R-D-G-V
+V2
+Recommend novel papers beyond a paper’s exist-
+ing references
+V-G
+V3
+Recommend semantically similar papers, filtered
+by keywords and time range
+V-R-D
+V4
+Recommend papers similar to a given paper in a
+specified topic, with bibliographic details
+R-D-V
+G1
+Explore potential collaborators in a specific re-
+search field
+R-G-D-V
+G2
+Explore the influence of papers along the shortest
+citation path between two works
+G-R-D
+G3
+Explore the citation neighborhood of a paper with
+author details
+G-R-D
+G4
+Explore interdisciplinary papers bridging two re-
+search fields
+R-G-D
+and development effort of query languages in multi-model set-
+tings [18, 44], and provide an additional perspective on the engineer-
+ing cost of writing complex cross-model queries, complementing
+performance and resource evaluations.
+6
+Evaluation
+6.1
+Systems Under Test
+We selected several representative systems that support the
+R/D/G/V models through different architectural approaches.
+AgensGraph [9] is a PostgreSQL-based graph-relational data-
+base. Graph queries are expressed using Cypher syntax embedded in
+SQL. In our evaluation, document data are stored using the JSONB
+type and vector similarity search is enabled via pgvector extension.
+ArangoDB [3] is a native multi-model database supporting doc-
+ument and graph data within a unified engine. Queries are written
+in its native multi-model query language AQL, which provides inte-
+grated operators for document retrieval, graph traversal, and vector
+search. Relational data are represented using document collections.
+DuckDB [41] is an in-process analytical database that, in our
+evaluation, uses its built-in JSON type together with the DuckPGQ
+extension for SQL/PGQ graph pattern matching and the VSS exten-
+sion for vector similarity search.
+GredoDB [30] is a multi-model research prototype built on
+openGauss. Its query language extends SQL with SQL/JSON-style
+path expressions for nested documents and graph patterns in the
+FROM clause, whose bound variables can be referenced in subsequent
+SQL clauses, enabling cross-model queries within a single statement.
+The execution engine provides native graph operators, while vector
+search is supported through pgvector-based integration. GredoDB
+is under active development and remains an early-stage prototype.
+Polyglot Baseline. We construct a polyglot system from: Post-
+greSQL [39] (R), MongoDB [34] (D), Neo4j [35] (G), and Milvus [58]
+(V), coordinated by a client-side middleware. The middleware ap-
+plies two data-exchange strategies based on intermediate result
+size: (i) Application-layer semi-join—when intermediates are small,
+identifiers are embedded in IN predicates of downstream queries,
+with final joins completed in the middleware; (ii) Cross-system mate-
+rialization and pushdown—when intermediates are large or require
+operators unsupported by the source engine, they are materialized
+in the target engine to leverage native joins or aggregations. For
+multi-column intermediates, only join keys are forwarded. Both
+strategies aim to minimize cross-engine data transfer, providing a
+representative polyglot baseline.
+6.2
+Settings
+All experiments were conducted on a server with an Intel Xeon
+E7-8880 v4 CPU (176 cores), 1 TB memory, and 2 TB SSD storage,
+running CentOS 7. Each system was restricted to at most 16 CPU
+cores and 64 GB memory using system-level controls. For the Poly-
+glot baseline, the 64 GB memory budget was split according to their
+memory requirements: PostgreSQL (10 GB), MongoDB (10 GB),
+Neo4j (22 GB), and Milvus (14 GB), with the remainder assigned
+to the middleware; Neo4j uses more for JVM heap, and Milvus for
+in-memory HNSW. Indexes were created on the same attributes
+whenever supported, using each system’s native indexing mecha-
+nisms (e.g., varying support for indexing nested document fields
+and vector index types) to reflect practical multi-model capabilities.
+For vector search, index parameters were tuned to approximately
+recall@100 ≈0.95 to keep top-k results largely stable.
+Hot and cold executions follow Section 5.4; each hot-cache
+query was executed five times. To ensure result correctness and
+reproducibility, query parameters were kept identical across sys-
+tems, guaranteeing consistent outputs for deterministic operations
+(R/D/G); approximate vector search (V) yields a largely stable top-k
+under our recall setting. The parameter settings yield non-trivial
+work across multiple models and bring out the choke points
+described in Section 5. To facilitate reproducibility, system versions,
+indexing configurations, parameters, and scripts are available in
+our artifacts.
+
+
+MAP-Bench: Benchmarking Cross-Model Analytical Pipelines in Multi-Model Database Systems
+0.0
+0.2
+0.4
+0.6
+0.8
+Probability
+TVD: G=0.001 | R=0.752
+Work Type (Bar)
+article
+preprint
+review
+book-chap.
+dataset
+peer-rev.
+book
+letter
+101
+103
+105
+10−5
+10−3
+10−1
+Exceedance Probability
+Log-WS: G=0.439 | R=2.794
+Author Citation Count (CCDF)
+100
+101
+102
+103
+10−3
+10−1
+Exceedance Probability
+Log-WS: G=0.013 | R=1.203
+Abstract Length (CCDF)
+101
+103
+10−3
+10−1
+Exceedance Probability
+Log-WS: G=0.011 | R=1.303
+Authorship Count (CCDF)
+1
+2
+3
+0.0
+0.2
+0.4
+0.6
+0.8
+Probability
+TVD: G=0.003 | R=0.550
+Topics per Work (Bar)
+100
+101
+102
+10−4
+10−2
+100
+Exceedance Probability
+Log-WS: G=0.005 | R=0.900
+Citation Out-Degree (CCDF)
+100
+101
+102
+103
+10−5
+10−3
+10−1
+Exceedance Probability
+Log-WS: G=0.324 | R=2.064
+Co-authorship Degree (CCDF)
+0
+50
+100
+150
+200
+0.00
+0.01
+0.02
+0.03
+0.04
+Density
+WS: G=5.362 | R=84.358
+Vector LID (KDE)
+MAP-S
+Gen
+Rand
+0.00
+0.25
+0.50
+0.75
+1.00
+Cosine Similarity
+WS: G=0.091 | R=0.482
+Citation Consistency (Box+Strip)
+MAP-S
+Gen
+Rand
+0.00
+0.25
+0.50
+0.75
+1.00
+Cosine Similarity
+WS: G=0.041 | R=0.247
+Same-Topic Consistency (Box+Strip)
+H4
+A1
+V1
+G4
+Polyglot Persistent Latency (Bar)
+M
+G
+R
+208ms
+251ms
+112ms
+M
+G
+R
+183s
+170s
+84.7s
+M
+G
+R
+1.3s
+1.0s
+253ms
+M
+G
+R
+1.3s1.2s
+4.9s
+0%
+25%
+50%
+75%
+100%
+H4
+A1
+V1
+G4
+21%
+76%
+M
+18%
+79%
+G
+35%
+60%
+R
+88%
+M
+89%
+G
+71%
+25%
+R
+62%
+11%
+22%
+M
+57%
+24%
+15%
+G
+24%
+31%
+24%
+12%
+9%
+R
+94%
+M
+87%
+9%
+G
+99%
+R
+Polyglot Breakdown (Stacked Bar)
+(a)
+(b)
+(c)
+(d)
+(e)
+(f)
+(g)
+(h)
+(i)
+(j)
+(k)
+(l)
+MAP-S
+Generated
+Random
+MAP-M(M)
+MongoDB
+Neo4j
+PostgreSQL
+Milvus
+Middleware
+Figure 6: Quality Evaluation of Generated Data. (a)-(b) evaluate relational categorical and numerical distributions ; (c)-(e) evaluate
+document characteristics, including text length and nested-array cardinalities; (f)-(g) evaluate graph degree distributions;
+(h) evaluates vector-model LID; (i)-(j) evaluate cross-model semantic consistency; and (k)-(l) compare polyglot latency and
+per-model breakdown across datasets.
+6.3
+Quality Evaluation of Generated Data
+To validate the generation method, we evaluate both statistical dis-
+tributions and performance fidelity. We compare real-world datasets
+(MAP-S, the generation seed, for distributional statistics, and MAP-
+M for query performance) against their counterparts generated
+by our method and by a random baseline constructed using the
+same procedure but without real-data statistics. This design eval-
+uates overall generation fidelity and the role of real-data-driven
+statistics in preserving these properties. In our experiments, with
+a configured parallelism of 72, the generator uses approximately
+30 GiB of memory and generates about 12 papers per second. At
+the single-model level, we examine representative characteristics
+of each model (shown in Fig. 6); for the vector model, we addition-
+ally use local intrinsic dimensionality (LID) to characterize local
+structure [6]. At the cross-model level, we evaluate semantic con-
+sistency across models by comparing vector similarities of sampled
+citation-linked and same-topic paper pairs. For performance fidelity,
+we measure polyglot end-to-end latency and per-model execution
+ratios. To quantify distributional differences, we use total variation
+distance (TVD) [20] for discrete categorical distributions, the first
+Wasserstein distance (WS) [20] for continuous distributions, and
+log-transformed Wasserstein distance (Log-WS) for heavy-tailed
+data after a log(1 + 𝑥) transformation.
+Experimental results are summarized in Fig. 6. Overall, Gener-
+ated consistently outperforms Random and closely matches the
+Baseline. For single-model statistics (Fig. 6(a)-(h)), distributional
+distances (e.g., TVD and Wasserstein) are an order of magnitude
+lower than Random, indicating preserved structural and statistical
+properties. At the cross-model level, the WS values for citation and
+topic consistency (Fig. 6(i)-(j)) confirm that semantic relationships
+are also retained. Beyond statistical fidelity, we also evaluate per-
+formance consistency (Fig. 6(k)-(l)). End-to-end query latencies and
+per-model execution ratios on the generated data show comparable
+trends to the real-world baseline. In contrast, the random dataset,
+which lacks semantic alignment, exhibits noticeable performance
+deviations. This indicates that without semantic consistency, run-
+time execution patterns may vary significantly, potentially leading
+to inaccurate performance conclusions. Overall, these results sug-
+gest that the generated data provides a reasonable approximation
+of real-world data for multi-model database benchmarking.
+6.4
+Query Performance Analysis
+Figure 7 shows hot-cache query latencies across H-A-V-G patterns
+on MAP-L, while Figure 8 breaks down representative Polyglot
+executions into engine and middleware time. For AgensGraph, we
+report single-process (SP) and multi-process (MP) executions; for
+DuckDB, single-threaded (ST) and multi-threaded (MT) executions.
+Entries marked “×” denote executions that did not complete in
+practice, while bars marked with “*” denote results obtained under
+relaxed settings and shown for reference only to preserve fairness
+in the main comparison. Unlike prior flat or domain-oriented bench-
+marks where execution characteristics are implicit and performance
+trends are scattered, MAP-Bench organizes queries by execution
+patterns and executes them as multi-stage pipelines, enabling the
+following direct observations.
+H-Pattern: Join strategy drives performance differences.
+Hybrid-Lookup queries start from highly selective predicates and
+perform small cross-model fetches, making them sensitive to index
+usage and join selection. AgensGraph performs best, benefiting
+from PostgreSQL’s mature optimizer and diverse join strategies.
+GredoDB remains competitive through native graph navigation,
+while ArangoDB is slightly slower on index-driven lookups but
+faster on nested JSON extraction (H4); its plans are dominated by
+index nested-loop joins, which are effective for simple lookups but
+less flexible than PostgreSQL’s join strategies. In contrast, DuckDB
+is consistently much slower; its documentation notes that “ART
+indexes do not affect join performance,” and its use of hash joins
+requires scanning full tables to build hash tables, even for selec-
+tive queries. Additional overhead appears in shortest-path queries
+(H5), where the DuckPGQ constructs a full-graph CSR per query.
+For Polyglot, these lightweight queries are especially sensitive to
+middleware serialization and transfer overheads (Figure 8).
+A-Pattern: Parallelism dominates heavy aggregation. Ag-
+gregation queries are dominated by grouping and ranking over large
+inputs, making parallelism the key factor. AgensGraph-MP delivers
+
+
+Yuhan He, Tiezheng Nie, Zihao Wen, Zhenyu Gou, Derong Shen, Yue Kou, Sheng Wang, and Jiaheng Lu
+10
+100
+1K
+10K
+Latency (ms)
+H1
+1
+10
+100
+1K
+H2
+1K
+10K
+H3
+10
+100
+1K
+10K
+H4
+1
+10
+100
+1K
+10K
+100K
+H5
+1K
+10K
+Latency (ms)
+× ×
+V1
+100
+1K
+10K
+100K
+1M
+10M
+V2
+10
+100
+1K
+10K
+100K
+V3
+1K
+10K
+100K
+V4
+10K
+100K
+1M
+Latency (ms)
+*
+*
+A1
+1
+10
+100
+1K
+A2
+100
+1K
+10K
+A3
+10K
+100K
+1M
+*
+*
+A4
+10K
+100K
+1M
+A5
+100
+1K
+10K
+A6
+1K
+10K
+Latency (ms)
+*
+*
+× ×
+G1
+10
+100
+1K
+10K
+100K
+G2
+100
+1K
+10K
+100K
+1M
+× ×
+G3
+1K
+10K
+G4
+Hybrid-Lookup (H)
+Vector-Similarity (V)
+Attribute-Aggregation (A)
+Graph-Traversal (G)
+GredoDB
+ArangoDB
+AgensGraph (SP)
+AgensGraph (MP)
+DuckDB (ST)
+DuckDB (MT)
+Polyglot
+Figure 7: Query latency comparison under hot-cache execution.
+0%
+25%
+50%
+75%
+100%
+H1
+H3
+H5
+A1
+A3
+V1
+V2
+V3
+G1
+G2
+MongoDB 28%
+Neo4j 40%
+22%
+20%
+Middleware 68%
+Milvus 47%
+26%
+MongoDB 89%
+Neo4j 84%
+16%
+MongoDB 82%
+16%
+Milvus 99%
+23%
+Milvus 66%
+Neo4j 76%
+23%
+MongoDB 31%
+Neo4j 55%
+MongoDB
+Neo4j
+PostgreSQL
+Milvus
+Middleware
+Figure 8: Latency breakdown in Polyglot.
+the best performance on the heaviest queries (A1, A4), achieving
+6–9× speedups over its single-process counterpart. DuckDB-MT
+likewise benefits from parallel execution by rewriting cross-model
+operations into parallelizable joins and scans, leading on A3, A5,
+and A6, but OOMing on A1/A4; with more relaxed ∼70GB peak
+RSS, it achieves latency close to AgensGraph-MP on A1/A4, show-
+ing the value of resource evaluation. ArangoDB performs well on
+complex document predicates (A5) but falls behind on large-scale
+scans due to the lack of parallel aggregation. GredoDB performs
+well on lightweight queries (A2) but scales poorly overall due to the
+absence of parallelism and feature limitations, as chained graph pat-
+terns are matched separately and then joined. An anomaly appears
+on A5: AgensGraph-MP shows no speedup, as the plan exposes
+no parallelism under complex JSON predicates, while DuckDB-MT
+remains efficient. In contrast, AgensGraph gains little on A3 and A6,
+as its graph traversal and vector search stages rely on index-based
+scans that do not benefit from parallel execution. The Polyglot
+baseline performs worst on A1 and A4, where most time is spent
+in MongoDB joining and aggregating intermediate results from
+PostgreSQL. On A3, however, Polyglot performs best because only
+two models are involved and intermediates remain small.
+V-Pattern: Pipeline position determines the bottleneck.
+For vector-similarity queries, the position of vector search deter-
+mines the bottleneck. In pre-filtering scenarios (V1, V4), execution
+is dominated by upstream operations. ArangoDB performs best on
+V1 and V4 due to efficient document filtering and variable-length
+expansion (VLE) traversal, while AgensGraph is slowed by its VLE
+operator. In post-filtering scenarios (V2, V3), the bottleneck shifts
+to vector index quality: AgensGraph achieves the best V3 latency
+with HNSW, outperforming ArangoDB’s IVF-FLAT. GredoDB is
+moderate in pre-filtering but weak in post-filtering, as vector index
+scans incur high cost in their plans. DuckDB cannot complete V1
+due to limited VLE support; V4 is slowed by JSON extraction from
+string-based storage; and in V2–V3, its VSS extension requires a
+constant query vector and cannot accept subquery inputs, which
+limits cross-model pipelines and degrades to brute-force scanning.
+The Polyglot baseline performs well when vector search dominates
+but is penalized when upstream operations become the bottleneck, a
+shift dependent on vector placement that prior benchmarks without
+cross-model vector integration cannot capture.
+G-Pattern: Dynamic vs. static path execution drives per-
+formance. Graph-traversal queries exhibit the largest performance
+variation. On variable-length traversal (G1, G3), AgensGraph shows
+divergent behavior: it is orders of magnitude slower than GredoDB
+and ArangoDB on G3 due to inefficient variable-length expansion
+(VLE), while on G1 its native operator does not complete in practice.
+A fixed-length UNION rewrite runs in a few seconds, suggesting
+that the bottleneck lies in native dynamic path execution. DuckDB
+also struggles with variable-length queries (G1, G3), as DuckPGQ
+translates them into full-graph CSR construction and large iterative
+self-join chains, leading to plans that do not complete in practice;
+shortest-path queries (G2) are supported but slow for the same
+reason. On fixed-length pattern matching (G4), AgensGraph and
+DuckDB-MT are both competitive, indicating that the bottleneck
+lies in dynamic path execution rather than graph operations in gen-
+eral. GredoDB achieves the best performance on dynamic traversal
+
+
+MAP-Bench: Benchmarking Cross-Model Analytical Pipelines in Multi-Model Database Systems
+MAP-S MAP-M MAP-L
+101
+102
+103
+Latency (ms)
+H1
+MAP-S MAP-M MAP-L
+102
+103
+104
+H3
+MAP-S MAP-M MAP-L
+104
+105
+A1
+MAP-S MAP-M MAP-L
+103
+104
+105
+A5
+MAP-S MAP-M MAP-L
+102
+104
+Latency (ms)
+V3
+MAP-S MAP-M MAP-L
+102
+103
+104
+105
+V4
+MAP-S MAP-M MAP-L
+102
+104
+G3
+MAP-S MAP-M MAP-L
+102
+103
+104
+G4
+GredoDB
+ArangoDB
+AgensGraph (SP)
+AgensGraph (MP)
+DuckDB (ST)
+DuckDB (MT)
+Polyglot
+Figure 9: Scalability of representative H-A-V-G queries.
+queries (G1–G3), but is weaker on fixed-length matching (G4) due
+to prototype limitations. ArangoDB performs well on shortest-path
+queries but is slightly slower on fixed-length patterns. The Polyglot
+baseline performs consistently well on traversal queries, but incurs
+additional overhead on G2 due to document lookups after traversal.
+No single system dominates across all patterns. MAP-Bench
+shows that strengths are pattern-dependent: AgensGraph is strong
+on interactive lookups and some analytical queries; DuckDB-MT
+excels at parallel aggregation but struggles on traversal and interac-
+tive queries; ArangoDB performs best on multi-model pre-filtering
+vector and document-oriented workloads but lacks aggregation
+parallelism; GredoDB is strong on graph traversal but limited by its
+prototype implementation; and Polyglot is competitive when one
+engine dominates but incurs overhead on cross-model pipelines.
+Figure 9 shows scalability under MAP-Bench from MAP-S to
+MAP-L for representative H-A-V-G queries (with parameters ad-
+justed per scale to keep workloads non-trivial). Overall, varying
+dataset scale reinforces the bottlenecks identified in the main evalua-
+tion, while leaving the qualitative conclusions unchanged, although
+a small subset of queries shows ranking shifts with scale. In the H
+and V patterns, H1/H3 and V3/V4 largely preserve their relative
+ordering across MMDB systems, indicating stable dominant bottle-
+necks. In the aggregation pattern, A1 continues to favor parallel
+engines such as AgensGraph-MP and DuckDB-MT, whereas A5
+shows a different trend: DuckDB-MT is less competitive at small
+scale, where JSON parsing overhead is more visible, but improves
+at larger scales as parallel scan and aggregation amortize this cost.
+Polyglot shows a similar trend on H3, G3, and V3: end-to-end
+latency is more sensitive to the fixed cost of middleware round
+trips at small scale, while this cost accounts for a smaller share as
+engine-side execution grows. In the graph pattern, G3 and G4 sepa-
+rate dynamic traversal from fixed-length matching, with GredoDB
+stronger on dynamic traversal and AgensGraph more competitive
+on fixed-length graph patterns.
+Table 4 reports the geometric mean of cold-to-hot latency ratios
+per pattern. DuckDB-MT exhibits the most stable performance,
+owing to its in-process, analytical architecture, where query latency
+is largely independent of cache state. Both AgensGraph-MP and
+ArangoDB show moderate cold-to-hot ratios, with the H-pattern
+being the most affected due to its reliance on random index lookups
+Table 4: Geometric Mean Cold-To-Hot Speedup Ratios.
+System
+H
+A
+V
+G
+ALL
+AgensGraph(MP)
+4.8
+1.51
+1.91
+1.47
+2.14
+ArangoDB
+4.89
+2.21
+2.59
+4.21
+3.22
+DuckDB(MT)
+1.57
+1.35
+1.35
+1.24
+1.4
+GredoDB
+1034.34
+10.99
+1.84
+65.32
+36.31
+Polyglot
+78.91
+3.79
+10.58
+13.1
+13.58
+that benefit from hot caches. GredoDB shows the highest cold-to-
+hot ratios on the H and G patterns, as its prototype architecture
+requires loading the full graph topology from disk on the first graph
+query. The Polyglot baseline shows elevated cold-to-hot gaps, as its
+independent engines must warm up separately; the effect is most
+pronounced on H queries due to cross-engine round trips. Across
+all systems, the A-pattern is the least affected by cache state, as
+its scan-dominated execution relies on sequential I/O rather than
+cached index lookups.
+6.5
+Resource Analysis
+Table 5: Resource usage of representative queries. Each cell
+reports (avg CPU cores, peak RSS in GB).
+Q
+AgensGraph(MP) ArangoDB DuckDB(MT) GredoDB Polyglot
+H1
+(1.3, 0.02)
+(1.1, 1.02)
+(13.9, 1.10)
+(1.1, 9.89) (12.4, 27.4)
+H3
+(1.0, 0.69)
+(1.0, 1.88)
+(13.4, 13.5)
+(1.1, 5.47)
+(5.1, 29.1)
+H5
+(1.0, 0.01)
+(1.1, 1.09)
+(2.1, 46.8)
+(1.1, 4.04)
+(7.1, 29.0)
+A1
+(5.1, 32.7)
+(1.0, 27.9)
+OOM
+(1.2, 62.31) (1.5, 35.1)
+A4
+(5.2, 32.6)
+(1.0, 28.7)
+OOM
+(1.2, 58.28) (1.4, 35.0)
+A5
+(1.0, 15.2)
+(1.0, 23.0)
+(13.7, 28.3)
+(1.2, 5.40)
+(2.8, 33.1)
+V3
+(1.1, 0.03)
+(1.1, 1.12)
+(13.9, 40.2)
+(1.1, 1.73)
+(2.1, 27.2)
+V4
+(1.0, 0.63)
+(1.0, 2.04)
+(13.7, 38.8)
+(1.4, 1.71)
+(5.5, 31.6)
+G2
+(1.0, 0.08)
+(1.1, 0.96)
+(2.1, 46.8)
+(1.1, 3.98) (12.0, 27.4)
+G3
+(1.0, 2.89)
+(1.1, 1.00)
+–
+(1.1, 3.97) (12.7, 27.3)
+Table 5 reports resource usage measured by MAP-Bench on
+representative queries from each H-A-V-G pattern.
+CPU. The CPU results reinforce the observations in Section 6.4.
+DuckDB exploits the most parallelism, using 13–14 cores on most
+queries; only shortest-path queries (H5, G2) drop to about 2 cores
+due to DuckPGQ limitations. AgensGraph applies parallelism more
+selectively, reaching about 5 cores on the heavy aggregations A1/A4
+but remaining near single-core execution elsewhere. ArangoDB and
+GredoDB stay close to 1 core on nearly all queries, consistent with
+their limited intra-query parallelism. Polyglot also shows high CPU
+usage (5–13 cores), but this reflects the summed cost of multiple
+engines and middleware rather than a single parallel execution
+engine. On A1 and A4, however, utilization drops to about 1.5 cores
+because MongoDB aggregation becomes the bottleneck and the
+rest of the pipeline must wait for its output.
+Memory. From the resource data, AgensGraph and ArangoDB
+generally show the lowest RSS on most representative queries, with
+noticeable growth mainly on the heaviest aggregations. DuckDB
+shows the highest memory demand: even several non-aggregation
+queries require tens of GB, and A1/A4 further exceed the default
+
+
+Yuhan He, Tiezheng Nie, Zihao Wen, Zhenyu Gou, Derong Shen, Yue Kou, Sheng Wang, and Jiaheng Lu
+64 GB budget, consistent with its in-memory parallel execution
+model. GredoDB uses moderate memory on most queries, but shows
+elevated RSS on A1/A4, likely due to prototype-stage memory over-
+heads. Polyglot consistently shows high RSS across all queries,
+largely because Neo4j’s JVM heap remains resident after startup.
+6.6
+Query Complexity Analysis
+Table 6: Comparison of cross-model query writing complex-
+ity using Halstead metrics.
+System
+Volume
+Difficulty
+Effort
+Avg
+Max
+Std
+Avg Max Std
+Avg
+Max
+Std
+GredoDB
+978
+1,846
+378 33.2 51.7 8.1
+34,888
+95,479 21,323
+ArangoDB
+960 1,729 425 30.8 49.6 8.4 32,697 85,771 22,664
+AgensGraph 1,122 3,085
+596
+37.8 72.2 12.1 48,741 222,682 48,137
+DuckDB
+1,101 1,820
+435
+37.2 56.4 10.5 44,734 102,744 26,973
+Polyglot
+2,614 4,480 1,082 47.0 77.8 15.0 137,145 348,655 93,898
+Following Section 5.4, we compute Halstead metrics [22] over all
+queries as an approximate proxy for developer-facing cross-model
+query complexity. To improve comparability across heterogeneous
+query languages, we use a unified tokenizer that identifies opera-
+tors and operands while filtering comments and irrelevant literals.
+Table 6 summarizes the results.
+Unified multi-model languages. ArangoDB and GredoDB
+impose the lowest query-writing burden overall. ArangoDB has
+the lowest average effort, reflecting AQL’s uniform FOR–FILTER–
+RETURN structure across document, graph, and vector operations.
+GredoDB is close behind and shows the lowest variability, because
+graph patterns are embedded directly in the FROM clause and their
+variables can be referenced in standard SQL clauses without extra
+wrappers or projection layers. In both systems, developers can stay
+within a relatively uniform query model rather than repeatedly
+switching between different abstractions.
+Wrapper-based graph integration. AgensGraph and DuckDB
+require about 1.4× more effort than ArangoDB on average. In both
+systems, graph logic must first be expressed in a separate construct
+and then re-integrated into SQL for subsequent processing. This
+adds extra query boundaries, intermediate structure, and context
+switches, especially in multi-stage queries that combine traversal
+with relational aggregation.
+Polyglot orchestration. The Polyglot baseline imposes the
+highest query-writing burden, requiring over 4× the effort of
+ArangoDB on average and showing far greater variability. Here, the
+burden comes not only from longer query expressions, but from co-
+ordinating multiple query languages together with application-side
+orchestration code. As a result, part of the cross-model integration
+effort is shifted from the database engine to the developer.
+6.7
+Insights from Evaluation
+Our evaluation provides several insights into the design and opti-
+mization of multi-model database systems.
+Cross-model query optimization. Interactions among oper-
+ations across different data models in multi-stage pipelines can
+shift performance bottlenecks and affect end-to-end query per-
+formance. Beyond optimizing individual data models, query op-
+timization should also consider the entire cross-model pipeline,
+accounting for factors such as operator dependencies, intermediate
+result sizes, and data movement costs.
+Parallel execution. Parallelism significantly accelerates ana-
+lytical queries, but insufficient parallel support for certain multi-
+model operators limits its benefits. Improving parallel execution
+capabilities across different data models while controlling memory
+overhead remains an important direction.
+Unified Query Languages. Unified multi-model languages gen-
+erally require less estimated query-writing effort than Polyglot
+orchestration. Allowing heterogeneous operations to be expressed
+and composed within a unified query language can reduce explicit
+cross-model coordination and the cognitive burden of switching
+between different query languages.
+7
+Conclusion
+We presented MAP-Bench, a benchmark for cross-model analyt-
+ical workloads spanning relational, document, graph, and vector
+models. Built on a semantically consistent real-world dataset from
+OpenAlex, it organizes workloads by execution patterns (H-A-V-
+G) and evaluates systems across latency, resource consumption,
+and query complexity. By combining real-world semantic consis-
+tency with pattern-oriented cross-model pipelines, particularly the
+integration of vector semantic search missing from prior bench-
+marks, MAP-Bench enables systematic analysis of system behavior
+across query patterns. Our evaluation shows that no single system
+dominates across all patterns, revealing distinct performance bottle-
+necks and providing insights into cross-model query optimization,
+parallel execution, and query language design.
+Artifact Availability
+The MAP-Bench datasets, data generator, workload implementa-
+tions, system adapters, and scripts for reproducing the experiments
+are publicly available at https://github.com/user-kk/MAP-Bench.
+References
+[1] Juan Pablo Alperin, Jason Portenoy, Kyle Demes, Vincent Larivière, and Stefanie
+Haustein. 2024. An analysis of the suitability of OpenAlex for bibliometric
+analyses. CoRR abs/2404.17663 (2024). arXiv:2404.17663 doi:10.48550/ARXIV.2
+404.17663
+[2] Renzo Angles. 2018. The Property Graph Database Model. In Proceedings of the
+12th Alberto Mendelzon International Workshop on Foundations of Data Manage-
+ment, Cali, Colombia, May 21-25, 2018 (CEUR Workshop Proceedings, Vol. 2100),
+Dan Olteanu and Barbara Poblete (Eds.). CEUR-WS.org. https://ceur-ws.org/Vol-
+2100/paper26.pdf
+[3] ArangoDB GmbH. 2025. ArangoDB: The Most Complete and Scalable Graph
+Database for Real-World Use Cases. https://arangodb.com/. Accessed: 2026-03-09.
+[4] Timothy G. Armstrong, Vamsi Ponnekanti, Dhruba Borthakur, and Mark
+Callaghan. 2013. LinkBench: a database benchmark based on the Facebook
+social graph. In Proceedings of the ACM SIGMOD International Conference on
+Management of Data, SIGMOD 2013, New York, NY, USA, June 22-27, 2013, Ken-
+neth A. Ross, Divesh Srivastava, and Dimitris Papadias (Eds.). ACM, 1185–1196.
+doi:10.1145/2463676.2465296
+[5] Martin Aumüller, Erik Bernhardsson, and Alexander John Faithfull. 2020. ANN-
+Benchmarks: A benchmarking tool for approximate nearest neighbor algorithms.
+Inf. Syst. 87 (2020). doi:10.1016/J.IS.2019.02.006
+[6] Martin Aumüller and Matteo Ceccarello. 2019. The Role of Local Intrinsic
+Dimensionality in Benchmarking Nearest Neighbor Search. In Similarity Search
+and Applications, Giuseppe Amato, Claudio Gennaro, Vincent Oria, and Miloš
+Radovanović (Eds.). Springer International Publishing, Cham, 113–127.
+
+
+MAP-Bench: Benchmarking Cross-Model Analytical Pipelines in Multi-Model Database Systems
+[7] Stefano Belloni, Daniel Ritter, Marco Schröder, and Nils Rörup. 2022. DeepBench:
+Benchmarking JSON Document Stores. In DBTest@SIGMOD ’22: Proceedings of
+the 9th International Workshop of Testing Database Systems, Philadelphia, PA, USA,
+17 June 2022, Manuel Rigger and Pinar Tözün (Eds.). ACM, 1–9. doi:10.1145/35
+31348.3532176
+[8] Sandro Bimonte, Enrico Gallinucci, Patrick Marcel, and Stefano Rizzi. 2022. Data
+variety, come as you are in multi-model data warehouses. Inf. Syst. 104 (2022),
+101734. doi:10.1016/J.IS.2021.101734
+[9] Bitnine Global Inc. 2025. AgensGraph: Powerful Multi-Model Graph Database.
+https://github.com/skaiworldwide-oss/agensgraph. Accessed: 2026-03-09.
+[10] Craig Chasseur, Yinan Li, and Jignesh M. Patel. 2013. Enabling JSON Document
+Stores in Relational Systems. In Proceedings of the 16th International Workshop
+on the Web and Databases 2013, WebDB 2013, New York, NY, USA, June 23, 2013,
+Angela Bonifati and Cong Yu (Eds.). 1–6. http://webdb2013.lille.inria.fr/Paper%2
+010.pdf
+[11] Jiawei Chen, Hongyu Lin, Xianpei Han, and Le Sun. 2024. Benchmarking Large
+Language Models in Retrieval-Augmented Generation. In Thirty-Eighth AAAI
+Conference on Artificial Intelligence, AAAI 2024, Thirty-Sixth Conference on Inno-
+vative Applications of Artificial Intelligence, IAAI 2024, Fourteenth Symposium on
+Educational Advances in Artificial Intelligence, EAAI 2014, February 20-27, 2024,
+Vancouver, Canada, Michael J. Wooldridge, Jennifer G. Dy, and Sriraam Natarajan
+(Eds.). AAAI Press, 17754–17762. doi:10.1609/AAAI.V38I16.29728
+[12] Kenneth Church and Omar Alonso. 2026. Scholar API: Search and Recommenda-
+tions for Academic Search. In Proceedings of the Nineteenth ACM International
+Conference on Web Search and Data Mining, WSDM 2026, Boise, ID, USA, February
+22-26, 2026. ACM, 1315–1318. doi:10.1145/3773966.3779405
+[13] Brian F. Cooper, Adam Silberstein, Erwin Tam, Raghu Ramakrishnan, and Russell
+Sears. 2010. Benchmarking cloud serving systems with YCSB. In Proceedings of
+the 1st ACM Symposium on Cloud Computing, SoCC 2010, Indianapolis, Indiana,
+USA, June 10-11, 2010, Joseph M. Hellerstein, Surajit Chaudhuri, and Mendel
+Rosenblum (Eds.). ACM, 143–154. doi:10.1145/1807128.1807152
+[14] DBLP Team. [n. d.]. DBLP: Computer Science Bibliography. https://dblp.org/.
+Accessed: 2026-03-09.
+[15] Darren Edge, Ha Trinh, Newman Cheng, Joshua Bradley, Alex Chao, Apurva
+Mody, Steven Truitt, and Jonathan Larson. 2024. From Local to Global: A Graph
+RAG Approach to Query-Focused Summarization. CoRR abs/2404.16130 (2024).
+arXiv:2404.16130 doi:10.48550/ARXIV.2404.16130
+[16] Orri Erling, Alex Averbuch, Josep Lluís Larriba-Pey, Hassan Chafi, Andrey Gu-
+bichev, Arnau Prat-Pérez, Minh-Duc Pham, and Peter Boncz. 2015. The LDBC
+Social Network Benchmark: Interactive Workload. In Proceedings of the 2015
+ACM SIGMOD International Conference on Management of Data, Melbourne, Vic-
+toria, Australia, May 31 - June 4, 2015, Timos K. Sellis, Susan B. Davidson, and
+Zachary G. Ives (Eds.). ACM, 619–630. doi:10.1145/2723372.2742786
+[17] Vijay Gadepally, Peinan Chen, Jennie Duggan, Aaron J. Elmore, Brandon Haynes,
+Jeremy Kepner, Samuel Madden, Tim Mattson, and Michael Stonebraker. 2016.
+The BigDAWG polystore system and architecture. In 2016 IEEE High Performance
+Extreme Computing Conference, HPEC 2016, Waltham, MA, USA, September 13-15,
+2016. IEEE, 1–6. doi:10.1109/HPEC.2016.7761636
+[18] Glenn Galvizo and Michael J. Carey. 2024. Graphix: "One User’s JSON is Another
+User’s Graph". In 40th IEEE International Conference on Data Engineering, ICDE
+2024, Utrecht, The Netherlands, May 13-16, 2024. IEEE, 3070–3083. doi:10.1109/IC
+DE60146.2024.00238
+[19] Ahmad Ghazal, Tilmann Rabl, Minqing Hu, Francois Raab, Meikel Poess, Alain
+Crolotte, and Hans-Arno Jacobsen. 2013. BigBench: towards an industry standard
+benchmark for big data analytics. In Proceedings of the ACM SIGMOD International
+Conference on Management of Data, SIGMOD 2013, New York, NY, USA, June 22-27,
+2013, Kenneth A. Ross, Divesh Srivastava, and Dimitris Papadias (Eds.). ACM,
+1197–1208. doi:10.1145/2463676.2463712
+[20] Alison L. Gibbs and Francis Edward Su. 2002. On choosing and bounding probabil-
+ity metrics. arXiv:math/0209021 [math.PR] https://arxiv.org/abs/math/0209021
+[21] Google. [n. d.]. Google Scholar. https://scholar.google.com/.
+Accessed:
+2026-03-09.
+[22] Maurice H Halstead. 1977. Elements of Software Science (Operating and program-
+ming systems series). Elsevier Science Inc.
+[23] Hamdi Ben Hamadou, Enrico Gallinucci, and Matteo Golfarelli. 2019. Answer-
+ing GPSJ Queries in a Polystore: A Dataspace-Based Approach. In Conceptual
+Modeling - 38th International Conference, ER 2019, Salvador, Brazil, November 4-7,
+2019, Proceedings (Lecture Notes in Computer Science, Vol. 11788), Alberto H. F.
+Laender, Barbara Pernici, Ee-Peng Lim, and José Palazzo M. de Oliveira (Eds.).
+Springer, 189–203. doi:10.1007/978-3-030-33223-5_16
+[24] Jui-Ting Huang, Ashish Sharma, Shuying Sun, Li Xia, David Zhang, Philip Pronin,
+Janani Padmanabhan, Giuseppe Ottaviano, and Linjun Yang. 2020. Embedding-
+based Retrieval in Facebook Search. In KDD ’20: The 26th ACM SIGKDD Conference
+on Knowledge Discovery and Data Mining, Virtual Event, CA, USA, August 23-27,
+2020, Rajesh Gupta, Yan Liu, Jiliang Tang, and B. Aditya Prakash (Eds.). ACM,
+2553–2561. doi:10.1145/3394486.3403305
+[25] Li Ju, Jun Zhao, Mingxu Chai, Ziyu Shen, Xiangyang Wang, Yage Geng,
+Chunchun Ma, Hao Peng, Guangbin Li, Tao Li, Chengyong Liao, Fu Wang,
+Xiaolong Wang, Junshen Chen, Rui Gong, Shijia Liang, Feiyan Li, Ming Zhang,
+Kexin Tan, Jujie Ye, Zhiheng Xi, Shihan Dou, Tao Gui, Yuankai Ying, Yang Shi,
+Yue Zhang, and Qi Zhang. 2025. WisPaper: Your AI Scholar Search Engine. CoRR
+abs/2512.06879 (2025). arXiv:2512.06879 doi:10.48550/ARXIV.2512.06879
+[26] Bogyeong Kim, Kyoseung Koo, Undraa Enkhbat, Sohyun Kim, Juhun Kim, and
+Bongki Moon. 2022. M2Bench: A Database Benchmark for Multi-Model Analytic
+Workloads. Proc. VLDB Endow. 16, 4 (2022), 747–759. doi:10.14778/3574245.35742
+59
+[27] Prasanna Kumar Konch and Hirak Jyoti Hazarika. 2026. Scientometric Analysis
+of Adaptive Learning Literature: Insights from the OpenAlex Database. Educ.
+Inf. 42, 1 (2026), 25–40. doi:10.1177/01678329251364338
+[28] Hongyu Lei, Chunhua Li, Ke Zhou, Jianping Zhu, Kezhou Yan, Fen Xiao, Ming
+Xie, Jiang Wang, and Shiyu Di. 2024. X-Stor: A Cloud-native NoSQL Database
+Service with Multi-model Support. Proc. VLDB Endow. 17, 12 (2024), 4025–4037.
+doi:10.14778/3685800.3685824
+[29] Patrick Lewis, Ethan Perez, Aleksandra Piktus, Fabio Petroni, Vladimir
+Karpukhin, Naman Goyal, Heinrich Küttler, Mike Lewis, Wen-tau Yih, Tim
+Rocktäschel, Sebastian Riedel, and Douwe Kiela. 2020. Retrieval-Augmented
+Generation for Knowledge-Intensive NLP Tasks. In Advances in Neural Infor-
+mation Processing Systems 33: Annual Conference on Neural Information Process-
+ing Systems 2020, NeurIPS 2020, December 6-12, 2020, virtual, Hugo Larochelle,
+Marc’Aurelio Ranzato, Raia Hadsell, Maria-Florina Balcan, and Hsuan-Tien Lin
+(Eds.). https://proceedings.neurips.cc/paper/2020/hash/6b493230205f780e1bc26
+945df7481e5-Abstract.html
+[30] Zepeng Liu, Sheng Wang, Shixun Huang, Hailang Qiu, Yuwei Peng, Jiale
+Feng, Shunan Liao, Yushuai Ji, and Zhiyong Peng. 2026. Graph-centric Cross-
+model Data Integration and Analytics in a Unified Multi-model Database.
+arXiv:2603.01598 [cs.DB] https://arxiv.org/abs/2603.01598
+[31] Jiaheng Lu and Irena Holubová. 2019. Multi-model Databases: A New Journey
+to Handle the Variety of Data. ACM Comput. Surv. 52, 3 (2019), 55:1–55:38.
+doi:10.1145/3323214
+[32] Along Mao, Chuan Hu, Chong Li, Huajin Wang, Junjian Rao, Kainan Wang, and
+Zhihong Shen. 2023. MMDBench: A Benchmark for Hybrid Query in Multimodal
+Database. In Benchmarking, Measuring, and Optimizing - 15th BenchCouncil
+International Symposium, Bench 2023, Sanya, China, December 3-5, 2023, Revised
+Selected Papers (Lecture Notes in Computer Science, Vol. 14521), Sascha Hunold,
+Biwei Xie, and Kai Shu (Eds.). Springer, 87–103. doi:10.1007/978-981-97-0316-6_6
+[33] Piotr Matyjaszczyk, Przemyslaw Rosowski, and Robert Wrembel. 2020. GooDBye:
+a Good Graph Database Benchmark - an Industry Experience. In Proceedings of the
+Workshops of the EDBT/ICDT 2020 Joint Conference, Copenhagen, Denmark, March
+30, 2020 (CEUR Workshop Proceedings, Vol. 2578), Alexandra Poulovassilis, David
+Auber, Nikos Bikakis, Panos K. Chrysanthis, George Papastefanatos, Mohamed A.
+Sharaf, Nikos Pelekis, Chiara Renso, Yannis Theodoridis, Karine Zeitouni, Tania
+Cerquitelli, Silvia Chiusano, Genoveva Vargas-Solar, Behrooz Omidvar-Tehrani,
+Katharina Morik, Jean-Michel Renders, Donatella Firmani, Letizia Tanca, Davide
+Mottin, Matteo Lissandrini, and Yannis Velegrakis (Eds.). CEUR-WS.org. https:
+//ceur-ws.org/Vol-2578/DARLIAP13.pdf
+[34] MongoDB Inc. 2025. MongoDB. https://www.mongodb.com/.
+Accessed:
+2026-03-09.
+[35] Neo4j Inc. 2025. Neo4j Graph Database. https://neo4j.com/. Accessed: 2026-03-09.
+[36] James Jie Pan, Jianguo Wang, and Guoliang Li. 2024. Survey of vector database
+management systems. VLDB J. 33, 5 (2024), 1591–1615. doi:10.1007/S00778-024-
+00864-X
+[37] Swapnil Patil, Milo Polte, Kai Ren, Wittawat Tantisiriroj, Lin Xiao, Julio López,
+Garth Gibson, Adam Fuchs, and Billie Rinaldi. 2011. YCSB++: benchmarking
+and performance debugging advanced features in scalable table stores. In ACM
+Symposium on Cloud Computing in conjunction with SOSP 2011, SOCC ’11, Cascais,
+Portugal, October 26-28, 2011, Jeffrey S. Chase and Amr El Abbadi (Eds.). ACM, 9.
+doi:10.1145/2038916.2038925
+[38] Meikel Poess, Tilmann Rabl, Hans-Arno Jacobsen, and Brian Caufield. 2014.
+TPC-DI: The First Industry Benchmark for Data Integration. Proc. VLDB Endow.
+7, 13 (2014), 1367–1378. doi:10.14778/2733004.2733009
+[39] PostgreSQL Global Development Group. 2025. PostgreSQL: The World’s Most
+Advanced Open Source Relational Database. https://www.postgresql.org/.
+Accessed: 2026-03-09.
+[40] Jason Priem, Heather A. Piwowar, and Richard Orr. 2022. OpenAlex: A fully-
+open index of scholarly works, authors, venues, institutions, and concepts. CoRR
+abs/2205.01833 (2022). arXiv:2205.01833 doi:10.48550/ARXIV.2205.01833
+[41] Mark Raasveldt and Hannes Mühleisen. 2019. DuckDB: an Embeddable Analytical
+Database. In Proceedings of the 2019 International Conference on Management of
+Data, SIGMOD Conference 2019, Amsterdam, The Netherlands, June 30 - July 5,
+2019, Peter Boncz, Stefan Manegold, Anastasia Ailamaki, Amol Deshpande, and
+Tim Kraska (Eds.). ACM, 1981–1984. doi:10.1145/3299869.3320212
+[42] Nils Reimers and Iryna Gurevych. 2019. Sentence-BERT: Sentence Embeddings
+using Siamese BERT-Networks. In Proceedings of the 2019 Conference on Empirical
+Methods in Natural Language Processing and the 9th International Joint Confer-
+ence on Natural Language Processing, EMNLP-IJCNLP 2019, Hong Kong, China,
+November 3-7, 2019, Kentaro Inui, Jing Jiang, Vincent Ng, and Xiaojun Wan (Eds.).
+
+
+Yuhan He, Tiezheng Nie, Zihao Wen, Zhenyu Gou, Derong Shen, Yue Kou, Sheng Wang, and Jiaheng Lu
+Association for Computational Linguistics, 3980–3990. doi:10.18653/V1/D19-1410
+[43] Albrecht Schmidt, Florian Waas, Martin L. Kersten, Michael J. Carey, Ioana
+Manolescu, and Ralph Busse. 2002. XMark: A Benchmark for XML Data Man-
+agement. In Proceedings of 28th International Conference on Very Large Data
+Bases, VLDB 2002, Hong Kong, August 20-23, 2002. Morgan Kaufmann, 974–985.
+doi:10.1016/B978-155860869-6/50096-2
+[44] Gengyuan Shi, Chaokun Wang, and Yabin Liu. 2024. ECQL: Towards Succinct
+and Extensible Modeling of Multi-model Query Results. In Conceptual Modeling
+- 43rd International Conference, ER 2024, Pittsburgh, PA, USA, October 28-31, 2024,
+Proceedings (Lecture Notes in Computer Science, Vol. 15238), Wolfgang Maass,
+Hyoil Han, Hasan Yasar, and Nicholas J. Multari (Eds.). Springer, 112–130. doi:10
+.1007/978-3-031-75872-0_7
+[45] Gengyuan Shi, Chaokun Wang, Minghao Zhang, and Binbin Wang. 2024. FONT:
+A Flexible Polystore Evaluation Platform. In 40th IEEE International Conference
+on Data Engineering, ICDE 2024, Utrecht, The Netherlands, May 13-16, 2024. IEEE,
+5489–5492. doi:10.1109/ICDE60146.2024.00435
+[46] Yizhou Sun, Jiawei Han, Xifeng Yan, Philip S. Yu, and Tianyi Wu. 2011. PathSim:
+Meta Path-Based Top-K Similarity Search in Heterogeneous Information Net-
+works. Proc. VLDB Endow. 4, 11 (2011), 992–1003. http://www.vldb.org/pvldb/v
+ol4/p992-sun.pdf
+[47] Daniel Torres-Salinas and Wenceslao Arroyo-Machado. 2026. The ’Big Three’
+of Scientific Information: A comparative bibliometric review of Web of Science,
+Scopus, and OpenAlex. CoRR abs/2601.21908 (2026). arXiv:2601.21908 doi:10.485
+50/ARXIV.2601.21908
+[48] Transaction Processing Performance Council. 2024. TPC Benchmark DS (TPC-
+DS) Standard Specification. https://www.tpc.org/tpcds/. Accessed: 2026-03-09.
+[49] Transaction Processing Performance Council. 2024. TPC Benchmark H (Decision
+Support) Standard Specification. https://www.tpc.org/tpch/. Accessed: 2026-03-
+09.
+[50] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones,
+Aidan N. Gomez, Lukasz Kaiser, and Illia Polosukhin. 2017. Attention is All
+you Need. In Advances in Neural Information Processing Systems 30: Annual Con-
+ference on Neural Information Processing Systems 2017, December 4-9, 2017, Long
+Beach, CA, USA, Isabelle Guyon, Ulrike von Luxburg, Samy Bengio, Hanna M.
+Wallach, Rob Fergus, S. V. N. Vishwanathan, and Roman Garnett (Eds.). 5998–
+6008. https://proceedings.neurips.cc/paper/2017/hash/3f5ee243547dee91fbd05
+3c1c4a845aa-Abstract.html
+[51] Xiao Yang, Kai Sun, Hao Xin, Yushi Sun, Nikita Bhalla, Xiangsen Chen, Sajal
+Choudhary, Rongze Daniel Gui, Ziran Will Jiang, Ziyu Jiang, Lingkun Kong, Brian
+Moran, Jiaqi Wang, Yifan Xu, An Yan, Chenyu Yang, Eting Yuan, Hanwen Zha,
+Nan Tang, Lei Chen, Nicolas Scheffer, Yue Liu, Nirav Shah, Rakesh Wanga, Anuj
+Kumar, Scott Yih, and Xin Dong. 2024. CRAG - Comprehensive RAG Benchmark.
+In Advances in Neural Information Processing Systems 38: Annual Conference on
+Neural Information Processing Systems 2024, NeurIPS 2024, Vancouver, BC, Canada,
+December 10 - 15, 2024, Amir Globersons, Lester Mackey, Danielle Belgrave,
+Angela Fan, Ulrich Paquet, Jakub M. Tomczak, and Cheng Zhang (Eds.). http:
+//papers.nips.cc/paper_files/paper/2024/hash/1435d2d0fca85a84d83ddcb754f
+58c29-Abstract-Datasets_and_Benchmarks_Track.html
+[52] Benjamin Bin Yao, M. Tamer Özsu, and Nitin Khandelwal. 2004. XBench Bench-
+mark and Performance Testing of XML DBMSs. In Proceedings of the 20th Interna-
+tional Conference on Data Engineering, ICDE 2004, 30 March - 2 April 2004, Boston,
+MA, USA, Z. Meral Özsoyoglu and Stanley B. Zdonik (Eds.). IEEE Computer
+Society, 621–632. doi:10.1109/ICDE.2004.1320032
+[53] Feng Ye, Xinjun Sheng, Nadia Nedjah, Jun Sun, and Peng Zhang. 2023. A Bench-
+mark for Performance Evaluation of a Multi-Model Database vs. Polyglot Persis-
+tence. J. Database Manag. 34, 3 (2023), 1–20. doi:10.4018/JDM.321756
+[54] Tao Yu, Rui Zhang, Kai Yang, Michihiro Yasunaga, Dongxu Wang, Zifan Li,
+James Ma, Irene Li, Qingning Yao, Shanelle Roman, Zilin Zhang, and Dragomir R.
+Radev. 2018. Spider: A Large-Scale Human-Labeled Dataset for Complex and
+Cross-Domain Semantic Parsing and Text-to-SQL Task. In Proceedings of the
+2018 Conference on Empirical Methods in Natural Language Processing, Brussels,
+Belgium, October 31 - November 4, 2018, Ellen Riloff, David Chiang, Julia Hock-
+enmaier, and Jun’ichi Tsujii (Eds.). Association for Computational Linguistics,
+3911–3921. doi:10.18653/V1/D18-1425
+[55] Chaoqun Zhan, Maomeng Su, Chuangxian Wei, Xiaoqiang Peng, Liang Lin,
+Sheng Wang, Zhe Chen, Feifei Li, Yue Pan, Fang Zheng, and Chengliang Chai.
+2019. AnalyticDB: Real-time OLAP Database System at Alibaba Cloud. Proc.
+VLDB Endow. 12, 12 (2019), 2059–2070. doi:10.14778/3352063.3352124
+[56] Chao Zhang, Jiaheng Lu, Pengfei Xu, and Yuxing Chen. 2018. UniBench: A
+Benchmark for Multi-model Database Management Systems. In Performance
+Evaluation and Benchmarking for the Era of Artificial Intelligence - 10th TPC
+Technology Conference, TPCTC 2018, Rio de Janeiro, Brazil, August 27-31, 2018,
+Revised Selected Papers (Lecture Notes in Computer Science, Vol. 11135), Raghunath
+Nambiar and Meikel Poess (Eds.). Springer, 7–23. doi:10.1007/978-3-030-11404-
+6_2
+[57] Zitong Zhang, Braja Gopal Patra, Ashraf Yaseen, Jie Zhu, Rachit Sabharwal, Kirk
+Roberts, Tru Cao, and Hulin Wu. 2023. Scholarly recommendation systems: a
+literature survey. Knowl. Inf. Syst. 65, 11 (2023), 4433–4478. doi:10.1007/S10115-
+023-01901-X
+[58] Zilliz and the Milvus Community. 2025. Milvus: Open-Source Vector Database.
+https://milvus.io/. Accessed: 2026-03-09.
+[59] zilliztech. 2025. VectorDBBench: Benchmark for Vector Databases. https://github
+.com/zilliztech/VectorDBBench Accessed: 2026-03-09.

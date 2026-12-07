@@ -1,0 +1,1918 @@
+LoopEngine: Recursive Self-Improvement of
+Generalist Robot Policies from Deployment
+Rollouts
+Bofang Jia1†, Runxu He1, Xinyang Song1, Fengyin Ke1, Jingbo Gao1, Qi Zhang1,
+Wei Xiao2, Zhenyu Wu3, Haichao Liu1, Haoqian Wang1, Shizhe Zhang1, Jingsong Liang1,
+Yingqi Zheng1, Peizhi Tang1, Minghui Lin4, Yuquan Xue1, Xiaofeng Wang5, Zheng Zhu6,
+Wanhua Li1, Ziwei Wang1B
+1Nanyang Technological University, 2Fudan University,
+3Beijing University of Posts and Telecommunications, 4National University of Singapore,
+5Tsinghua University, 6GigaAI
+†Project lead, BCorresponding author
+Abstract
+A deployed generalist robot policy continually produces rollouts that can be used to improve its performance.
+The key question is how to train on these rollouts when they mix successes and failures. Imitating only the
+successful rollouts gives limited gain because they reflect behavior the policy already performs, whereas
+failed rollouts reveal where the policy still needs to improve. Existing post-training methods typically use
+the failures through learned value models or quality scores, yet these estimates are noisy and judge each
+rollout in isolation. We introduce LoopEngine, a recursive post-training framework that efficiently improves
+a generalist policy from both its successful and failed rollouts using only binary task results. LoopEngine
+first imitates successful rollouts and then learns from failed rollouts by comparing each task result with
+those of the other rollouts in its group. This comparison also includes the previous round, so it can still
+give feedback when all current results are identical. The updated policy is redeployed to collect the next
+round. We evaluate LoopEngine across simulation benchmarks and real-world settings, where it consistently
+improves policy performance and enables effective post-training across both single-task and multitask
+manipulation settings.
+Correspondence: jiabofang@outlook.com, ziwei.wang@ntu.edu.sg
+Code: https://github.com/BofangJia/LoopEngine
+Project Page: https://bofangjia.github.io/LoopEngine/
+Hugging Face: https://huggingface.co/collections/bofang1227/loopengine
+1 Introduction
+Deployment rollouts are a promising source of supervision for post-training generalist robot policies [1, 7,
+17, 24] because large-scale demonstrations cannot cover the full range of states that a policy visits during
+autonomous execution. These rollouts offer two practical benefits. First, they are on-policy samples of the
+deployment distribution and therefore cover exactly the states visited by the policy, including those where
+it fails. Second, every rollout has a binary task result that does not need annotation, and deployment keeps
+producing new rollouts, so the policy can be updated and redeployed round after round.
+However, the key question is how to train on these rollouts when they mix successes and failures. Early
+approaches [1, 15] imitate only the successful rollouts. This gives limited gain because these rollouts
+reflect behavior the policy already performs, whereas failed rollouts reveal where the policy still needs
+1
+arXiv:2612.06147v1  [cs.RO]  3 Dec 2026
+
+
+Rollouts
+Policy Update
+Self-Imitation
+Relative Policy
+Update
+Deployment
+Loop Iterations
+Demos
+LoopEngine
+Figure 1. LoopEngine recursively improves a generalist robot policy from its deployment rollouts. Each round
+applies self-imitation on successful rollouts and then learns from failed rollouts through relative feedback with a
+cross-round reference. The updated policy is redeployed to collect the next round.
+(a) Imitating Successes
+Imitation
+Policy
+(b) Value-Based Learning
+Value Model or Critic
+Policy
+(c) Score-Based Learning
+Quality Scorer or Annotator
+Policy
+(d) LoopEngine (Ours)
+Self-Imitation
+Relative Policy Update
+Policy
+Figure 2. Comparison of policy post-training from deployment rollouts. Existing approaches rely only on
+successful rollouts or use failed rollouts through an additional value model or quality scorer. LoopEngine combines
+direct supervision from successful rollouts with relative feedback computed from a cross-round reference and does
+not need an additional model. Dashed boxes denote additional models, and each stack is a group of repeated rollouts.
+to improve. Value-based methods [6, 17, 24] use the failures by learning a value model or a critic.
+Online reinforcement learning methods [2, 13, 26] also learn a critic and require extensive and typically
+task-specific interaction. Other methods [7, 9] rely on annotation or a quality scorer to assign each rollout a
+quality score and condition the policy on it. As summarized in Figure 2, these methods show that learning
+from failed rollouts improves the policy beyond imitating successes.
+Despite this progress, these methods all rely on an additional model that estimates rollout quality. This
+model must be trained from sparse binary task results, human annotation, or extensive interaction. Quality
+scores are also difficult to define. Discrete levels cannot describe how good a rollout is beyond its task
+result, and the same rollout receives different scores from different quality scorers or annotators. As
+a result, the estimates are noisy and judge each rollout in isolation. The model must also be retrained
+whenever the policy is updated, which makes every round of the closed loop less efficient.
+To address this limitation, we introduce LoopEngine, a recursive post-training framework that efficiently
+improves a generalist policy from both its successful and failed rollouts using only binary task results.
+Our key idea is to imitate successful rollouts and learn from failed rollouts by comparing task results
+instead of estimating rollout quality. Each round deploys the policy to collect groups of repeated rollouts
+and records only the task result of each rollout. We use the executed actions of successful rollouts as
+direct supervision through self-imitation, and we learn from failed rollouts through relative feedback
+from a group comparison [11, 20, 21] of task results. However, existing group comparisons use only the
+results of the current round and provide no feedback once all results in a group become identical. Our
+2
+
+
+comparison instead uses a cross-round reference pooled over the current and previous rounds. A group
+with identical current results therefore still receives feedback when these results differ from those of the
+previous round. As illustrated in Figure 1, the two forms of supervision are optimized in consecutive
+stages, and the updated policy is redeployed to collect the next round. In this way, LoopEngine learns
+from both successes and failures without additional models or learned estimates of rollout quality.
+We evaluate LoopEngine in simulation and on real robots and compare it with post-training methods
+based on imitation learning and reinforcement learning. We further examine how the policy improves
+over successive rounds and how each component of LoopEngine contributes. Our contributions are
+summarized below.
+• We introduce LoopEngine, a recursive post-training framework that efficiently improves a generalist
+robot policy from both its successful and failed rollouts using only binary task results and redeploys the
+updated policy in a closed loop.
+• We combine self-imitation on successful rollouts with relative feedback from a cross-round reference
+that can still give feedback when all current results in a group are identical, and we optimize the two in
+consecutive stages.
+• We show that LoopEngine consistently improves generalist policies in simulation and on real robots,
+including long-horizon manipulation and both single-task and multitask settings.
+2 Related Work
+2.1 Post-training Generalist Robot Policies
+Post-training of generalist robot policies has been explored through expert supervision and reinforcement
+learning. Both need a learning signal that tells the policy which actions to reinforce and which to
+correct. DAgger [19] collects expert actions for the states visited by the current policy and repeatedly
+updates the policy with this additional supervision. Reinforcement learning methods such as RECAP [17],
+HIL-SERL [13], RL Token [26], and ROVE [25] instead estimate this signal with a value model or a critic.
+Learning While Deploying [24] uses value learning to update the policy, whereas Q-Planning [6] keeps
+the original policy frozen and uses learned action values to guide deployment. These methods therefore
+depend on an expert or on a value model that must be trained from sparse binary task results and retrained
+whenever the policy is updated. LoopEngine does not need expert actions or a value model because it
+learns directly from the binary task results of its own deployment rollouts.
+2.2 Learning from Deployment Rollouts
+Policy-generated experience can support further policy improvement. The key question is how to train on
+this experience when it mixes successes and failures. Self-Imitation Learning [15] reinforces an agent’s
+past high-return decisions, while RoboCat [1] uses self-generated robotic experience in later training
+iterations. These works show that imitating successful rollouts is useful, but the gain is limited because
+they discard the failed rollouts, which reveal where the policy still needs to improve. Other methods learn
+from both successful and failed rollouts but rely on information beyond the task result. LoopWAM [7]
+and 𝜋0.7 [9] condition the policy on quality scores or annotated quality labels, and RISE [27] learns
+from imagined experience generated through predicted futures. Such information requires manual labels,
+scoring rules, or learned world models, and rollout quality beyond the task result is difficult to define
+consistently across tasks and annotators. LoopEngine instead relies only on binary task results that are
+defined for every task. It uses successful rollouts as direct supervision and learns from failed rollouts by
+comparing task results with a cross-round reference.
+2.3 Policy Learning from Grouped Rollouts
+A binary task result carries little information about a single rollout and becomes a learning signal
+through comparison with other rollouts. Group-relative methods [5, 16, 20, 22] update the policy by
+comparing sampled trajectories within a group instead of fitting a value baseline. RIPT-VLA [21] and
+3
+
+
+(a) Training Pipeline
+Initialization
+Demos
+Supervised Fine-Tuning
+Initial Policy  
+Nest dolls
+Fold towel
+Sort dolls
+Put balls
+Deployment
+Recursive Post-Training, Round 
+Rollouts 
+Rollouts 
+reference
+task results
+Group-Relative
+Advantage
+Stage 1
+Self-Imitation
+Stage 2
+Relative Policy Update
+successful rollouts
+EMA
+advantages 
+EMA
+next round  
+Rollout Groups 
+ per initial condition
+every initial
+condition
+Decisions 
+Task result 
+rollouts
+(b) Advantage and Update
+Group-Relative Advantage
+Initial condition 
+round 
+reference
+: mean over the other rollouts from 
+, rounds  and 
+Clipped Flow Policy Update
+:  “sorting dolls”
+Backbone
+Action Expert
+,  fixed
+Action Expert
+,  trained
+Stage 1   Self-Imitation
+Stage 2   Relative Policy Update
+action 
+first  executed
+Figure 3. LoopEngine training pipeline. (a) Supervised fine-tuning initializes 𝜋0. In round 𝑘, 𝜋𝑘is repeatedly
+deployed to collect rollout groups with binary task results. Stage 1 performs self-imitation on successful rollouts.
+Stage 2 starts from the resulting EMA policy 𝜋𝑘+1/2 and performs a relative policy update with advantages from a
+cross-round reference. The EMA policy after Stage 2 becomes 𝜋𝑘+1 and is redeployed. (b) Relative advantages and
+the clipped objective with the flow-matching ratio proxy b𝑟.
+SimpleVLA-RL [11] apply group comparison of binary task results to online reinforcement learning
+of VLA policies [2, 23] and discard rollout groups with identical results. Such groups become more
+frequent as the policy improves, so more and more of the collected rollouts are discarded. To alleviate this
+problem, Prism-GRPO [4] supplements such groups with a measure of rollout quality beyond the task
+result. However, this measure is again an estimate of rollout quality, which is difficult to define consistently
+across tasks and annotators. In contrast, LoopEngine can still learn from such groups without estimating
+rollout quality. Successful rollouts supervise the policy directly, and a cross-round reference compares
+each group with its results in the previous round.
+3 Method
+We study recursive post-training of a pretrained generalist robot policy from deployment rollouts. As
+illustrated in Figure 3, each round deploys the current policy to collect groups of repeated rollouts and
+records only the task result of each rollout. LoopEngine uses the successful rollouts as direct supervision
+and learns from the failed rollouts through relative feedback with a cross-round reference. It optimizes the
+two in consecutive stages and then redeploys the updated policy.
+3.1 Problem Formulation
+Let 𝜋𝑘(𝑎𝑡| 𝑜𝑡, 𝑔) denote the policy deployed in round 𝑘, where 𝑜𝑡is the visual observation together with
+the robot state at decision step 𝑡and 𝑔is the task instruction. An initial condition 𝑐𝑗= (𝑔𝑗, 𝑠𝑗,0) specifies
+a task instruction 𝑔𝑗and an initial scene configuration 𝑠𝑗,0. Executing a policy 𝜋from 𝑐𝑗produces a
+rollout 𝜏= (𝑜0, 𝑎0, . . . , 𝑜𝑇−1, 𝑎𝑇−1, 𝑜𝑇) with binary task result 𝑅(𝜏) ∈{0, 1}.
+We measure deployment performance over a set of 𝑁initial conditions by the expected task success rate
+𝐽dep(𝜋) = 1
+𝑁
+𝑁
+∑︁
+𝑗=1
+E𝜏∼𝑝𝜋(·|𝑐𝑗) [𝑅(𝜏)] ,
+(1)
+4
+
+
+where 𝑝𝜋(𝜏| 𝑐𝑗) is the distribution of rollouts when 𝜋is executed from 𝑐𝑗.
+The current policy 𝜋𝑘is deployed 𝐾≥2 times from each initial condition 𝑐𝑗in round 𝑘, and the resulting
+rollouts form the rollout group 𝐺𝑘, 𝑗= {𝜏(𝑖)
+𝑘, 𝑗}𝐾
+𝑖=1. We write 𝑅(𝑖)
+𝑘, 𝑗= 𝑅(𝜏(𝑖)
+𝑘, 𝑗) for the task result of each
+rollout and 𝐷𝑘= {𝐺𝑘, 𝑗}𝑁
+𝑗=1 for the rollouts collected in round 𝑘. All rollouts use the standard inference
+procedure of the policy without additional exploration noise.
+LoopEngine uses only the rollouts and their binary task results and trains no value model or quality scorer.
+The goal is to improve 𝐽dep over successive rounds.
+3.2 Direct Supervision and Relative Feedback
+We obtain two forms of supervision directly from the task results of the rollout groups collected in round
+𝑘. Let 𝑢= ( 𝑗, 𝑖, 𝑡) index a decision retained for policy optimization in rollout 𝜏(𝑖)
+𝑘, 𝑗, with observation 𝑜𝑢
+and action 𝑎𝑢.
+Direct supervision from successful rollouts. A successful rollout completes the task, so we use its
+executed actions as direct supervision. The decisions of all successful rollouts in round 𝑘form
+𝑆𝑘=
+n
+𝑢= ( 𝑗, 𝑖, 𝑡) : 𝑅(𝑖)
+𝑘, 𝑗= 1
+o
+.
+(2)
+We imitate every successful rollout even when all rollouts in its group succeed.
+Relative feedback from group comparison. Failed rollouts cannot be imitated, so we learn from them by
+comparing task results. We compare the task result of each rollout with a reference ¯𝑅(−𝑖)
+𝑘, 𝑗that averages the
+task results of other rollouts from 𝑐𝑗and define the relative advantage as
+𝐴(𝑖)
+𝑘, 𝑗= 𝑅(𝑖)
+𝑘, 𝑗−¯𝑅(−𝑖)
+𝑘, 𝑗.
+(3)
+Because the task results are binary, successful rollouts have nonnegative advantages, whereas failed
+rollouts have nonpositive advantages. Therefore, a positive advantage reinforces the actions of a rollout
+and a negative advantage corrects them without any estimate of rollout quality. All decisions in a rollout
+share its advantage, and we write 𝐴𝑢= 𝐴(𝑖)
+𝑘, 𝑗for decision 𝑢= ( 𝑗, 𝑖, 𝑡). The decisions with nonzero relative
+feedback form
+𝐶𝑘= {𝑢: 𝐴𝑢≠0} .
+(4)
+A successful rollout also receives relative feedback when its reference contains failures. A failed rollout
+receives only relative feedback.
+Cross-round reference. If the reference uses only the other current results [10], every advantage in a
+group with identical results is zero. Such groups become more frequent as the policy improves. We
+therefore also include the task results of the previous round, and the cross-round reference for 𝑘> 0 is
+¯𝑅(−𝑖)
+𝑘, 𝑗=
+Í
+𝑞≠𝑖𝑅(𝑞)
+𝑘, 𝑗+ Í𝐾
+𝑞=1 𝑅(𝑞)
+𝑘−1, 𝑗
+2𝐾−1
+.
+(5)
+The previous-round term is omitted for 𝑘= 0, and the reference then averages the remaining 𝐾−1 current
+results. We use only the task results of the previous round and do not replay its actions. The other current
+rollouts are sampled independently and the previous-round results are fixed before round 𝑘is collected, so
+the reference is independent of the rollout it evaluates and acts as a baseline that leaves the expected policy
+gradient unchanged. Let 𝑝𝑘, 𝑗=
+1
+𝐾
+Í𝐾
+𝑖=1 𝑅(𝑖)
+𝑘, 𝑗denote the empirical success rate of 𝐺𝑘, 𝑗. The relative
+advantage for 𝑘> 0 can be written as
+𝐴(𝑖)
+𝑘, 𝑗=
+2𝐾
+2𝐾−1
+ 𝑅(𝑖)
+𝑘, 𝑗−𝑝𝑘, 𝑗
+ +
+𝐾
+2𝐾−1
+ 𝑝𝑘, 𝑗−𝑝𝑘−1, 𝑗
+.
+(6)
+The first term compares a rollout with its current group. The second term is the same for all rollouts in
+the group. It is positive when the group succeeds more often than in the previous round and negative
+when it succeeds less often. A group with identical current results still receives relative feedback when
+5
+
+
+these results differ from those of the previous round. This feedback reinforces a group whose rollouts all
+succeed and suppresses a group whose rollouts all fail, and the expected update follows the gradient of the
+success probability from 𝑐𝑗in both cases. The cross-round reference averages 2𝐾−1 task results instead
+of 𝐾−1 and is therefore more accurate when the policy changes little between rounds. The supplementary
+material gives the derivation.
+3.3 Clipped Policy Update
+We optimize both forms of supervision with the same clipped objective on the executed actions.
+Flow-matching ratio proxy. The policy consists of a pretrained backbone and a flow-matching action
+expert. The action expert outputs an action 𝑎𝑢= (𝑎𝑢,1, . . . , 𝑎𝑢,𝐻) over 𝐻steps at each decision 𝑢, and
+the policy executes the first 𝐸𝑢≤𝐻steps before the next decision. Since exact action likelihoods are
+expensive to evaluate for flow-matching policies, we follow FPO [14] and construct a ratio proxy from
+conditional flow-matching losses on the executed steps. We draw 𝑀flow times and noise samples (𝑡𝑚, 𝜖𝑚)
+for decision 𝑢, form the noised actions 𝑥𝑚= 𝑡𝑚𝜖𝑚+ (1 −𝑡𝑚)𝑎𝑢, and define
+ℓ(𝜋; 𝑢) = 1
+𝑀
+𝑀
+∑︁
+𝑚=1
+𝐸𝑢
+∑︁
+ℎ=1
+𝑣(𝑚)
+𝜋,ℎ−(𝜖𝑚,ℎ−𝑎𝑢,ℎ)
+2,
+(7)
+where 𝑣(𝑚)
+𝜋,ℎis the velocity predicted by 𝜋for step ℎat noised action 𝑥𝑚and flow time 𝑡𝑚conditioned on
+𝑜𝑢and 𝑔𝑗. The flow-matching ratio proxy between a candidate policy 𝜋𝜃and the collecting policy 𝜋𝑘is
+b𝑟𝑢(𝜃) = exp  ℓ(𝜋𝑘; 𝑢) −ℓ(𝜋𝜃; 𝑢),
+(8)
+where both losses use the same draws of (𝑡𝑚, 𝜖𝑚). The proxy exceeds one when the candidate policy
+fits the executed action better than 𝜋𝑘and falls below one otherwise. The candidate policy 𝜋𝜃keeps the
+backbone of 𝜋𝑘frozen, and 𝜃denotes the parameters of its action expert.
+Clipped objective. We reuse the rollouts collected by 𝜋𝑘over many updates, so we limit how strongly
+each decision can drive the update. We use the per-decision clipped objective
+𝜑(b𝑟, 𝑧) = min  b𝑟𝑧, clip(b𝑟, 1 −𝜅, 1 + 𝜅)𝑧,
+(9)
+where 𝜅is the clipping range and 𝑧is the learning signal of the decision. Maximizing 𝜑raises the ratio of
+the executed action under a positive signal and lowers it under a negative signal, and the clipping removes
+this incentive once the ratio passes 1 + 𝜅or 1 −𝜅respectively. Direct supervision uses 𝑧= 1 for the
+decisions in 𝑆𝑘, and relative feedback uses 𝑧= 𝐴𝑢for the decisions in 𝐶𝑘.
+Trust region. However, the clipping acts on each decision separately and does not limit the overall change
+of the policy. Therefore, we add a trust region measured in velocity space, which requires no action
+likelihoods. We center the trust region of a stage on the policy 𝜋from which the stage starts and measure
+the distance between a candidate 𝜋𝜃and 𝜋as
+𝑑(𝜃; 𝜋) = E𝑢∼𝜈𝑘, 𝑚
+𝑣(𝑚)
+𝜃
+−𝑣(𝑚)
+𝜋
+2,
+(10)
+where both velocities are evaluated at a noised action 𝑥𝑚and flow time 𝑡𝑚drawn as for Eq. (7) and
+conditioned on 𝑜𝑢and 𝑔𝑗, and 𝜈𝑘samples a rollout uniformly from 𝐷𝑘and then one decision from that
+rollout. Here ∥· ∥2 denotes the mean squared difference over all elements of the predicted action, including
+the steps that are not executed. Because 𝜈𝑘covers all rollouts in 𝐷𝑘, the trust region also constrains
+the policy on decisions that are not optimized. Each update maximizes its clipped objective minus the
+normalized penalty 𝜆𝑑/𝛿, where 𝜆is the penalty weight and 𝛿is the trust-region radius. A stage ends
+once the average distance of its EMA policy over recent updates reaches 𝛿.
+6
+
+
+3.4 Two-Stage Optimization and Redeployment
+We optimize the two forms of supervision in two consecutive stages, and each stage has its own trust
+region.
+Two-stage optimization. A single stage would keep both forms of supervision inside one trust region
+centered on 𝜋𝑘. Two stages let the relative policy update start from the result of self-imitation instead of
+being pulled back toward 𝜋𝑘. Stage 1 starts from 𝜋𝑘and performs self-imitation on the decisions in 𝑆𝑘for
+at most one epoch, and its EMA policy defines the intermediate policy 𝜋𝑘+1/2. Stage 2 starts from 𝜋𝑘+1/2
+with a reinitialized optimizer and EMA policy and performs the relative policy update on the decisions in
+𝐶𝑘for at most a fixed number of epochs. We write 𝑑𝑘(𝜃) = 𝑑(𝜃; 𝜋𝑘) and 𝑑𝑘+1/2(𝜃) = 𝑑(𝜃; 𝜋𝑘+1/2), and
+the two stages maximize
+𝐽(1)
+𝑘
+(𝜃) = 𝑤bE𝑢∈𝑆𝑘
+
+𝜑(b𝑟𝑢(𝜃), 1)
+
+−𝜆
+𝛿𝑑𝑘(𝜃),
+𝐽(2)
+𝑘
+(𝜃) = bE𝑢∈𝐶𝑘
+
+𝜑(b𝑟𝑢(𝜃), 𝐴𝑢)
+
+−𝜆
+𝛿𝑑𝑘+1/2(𝜃),
+(11)
+where bE denotes a minibatch average over the indicated set and the weight 𝑤= |𝑆𝑘|/|𝐶𝑘| scales the
+contribution of each stage with the number of decisions it covers. The trust region is centered on 𝜋𝑘in
+Stage 1 and on 𝜋𝑘+1/2 in Stage 2, whereas the ratio proxy b𝑟𝑢(𝜃) remains relative to the collecting policy
+𝜋𝑘in both stages. If the ratio of a successful decision has already reached 1 + 𝜅in Stage 1, its objective
+cannot increase further in Stage 2. Stage 2 therefore focuses on the failed rollouts and on the successful
+decisions whose ratio is still below 1 + 𝜅.
+Recursive deployment. The EMA policy after Stage 2 defines 𝜋𝑘+1, which is redeployed to collect 𝐷𝑘+1.
+The task results in 𝐷𝑘are kept for the cross-round reference of round 𝑘+ 1 in Eq. (5). Round 𝑘+ 1 then
+applies the same two stages to 𝐷𝑘+1 and closes the loop. LoopEngine trains only the policy in every round
+and does not need an additional model that estimates rollout quality.
+4 Experiments
+In this section, we design experiments to address the following research questions (RQs):
+RQ1. Does LoopEngine improve a generalist policy over successive rounds, and how does it compare
+with other methods that learn from deployment rollouts?
+RQ2. How do direct supervision, relative feedback, and the cross-round reference each contribute to
+policy improvement?
+RQ3. How does two-stage optimization compare with applying both forms of supervision in a single
+stage?
+RQ4. Does redeploying the updated policy in every round improve it more than continued optimization
+on a fixed set of rollouts?
+RQ5. Does LoopEngine improve real-robot policies in single-task and multitask settings, and how does it
+compare with interactive imitation learning and reinforcement learning methods?
+4.1 Experimental Setup
+Benchmarks. We evaluate LoopEngine on LIBERO [12], RoboTwin 2.0 [3], and real-world manipulation
+tasks, and we post-train one policy jointly on all tasks of each simulation benchmark. LIBERO contains
+40 tasks in the Spatial, Object, Goal, and Long suites with 50 initial conditions per task, and each round
+deploys the policy from every initial condition. RoboTwin 2.0 contains 50 bimanual tasks under clean and
+randomized settings. Each round deploys the policy from a fixed set of 100 initial conditions per task and
+setting, whereas evaluation uses 100 different initial conditions with unseen textures and instructions.
+Real-world tasks. Real-world experiments use two platforms with 100 demonstrations per task. We use
+the AgileX PiPER platform in Figure 5 to examine whether recursive post-training scales from a single
+task to multiple tasks. The single-task setting post-trains a separate policy for each of four tasks, whereas
+the multitask setting post-trains one policy shared by all four tasks. We use the Franka platform in Figure 4
+to compare LoopEngine with interactive imitation learning and reinforcement learning methods on four
+7
+
+
+Table 1. Success rates (%) on LIBERO. Results of per-suite online reinforcement learning are taken from the
+original papers. Bold and underline mark the best and second-best results.
+Method
+Base Model
+Spatial Object Goal Long Avg.
+Imitation Learning
+SFT Policy
+𝜋0.5
+98.2
+99.4
+95.6
+89.2
+95.6
+Per-Suite Online Reinforcement Learning
+SimpleVLA-RL [11]
+OpenVLA-OFT
+99.4
+99.1
+99.2
+98.5
+99.1
+𝜋RL (Flow-SDE) [2]
+𝜋0.5
+99.6
+100.0
+98.8
+93.0
+97.9
+𝜋RL (Flow-Noise) [2]
+𝜋0.5
+99.6
+100.0
+99.6
+94.0
+98.3
+𝜋-StepNFT [23]
+𝜋0.5
+97.8
+100.0
+98.2
+79.8
+94.0
+𝜋-StepNFT (Critic) [23]
+𝜋0.5
+98.0
+99.3
+98.2
+88.4
+96.0
+Recursive Post-Training
+Success-Only
+𝜋0.5
+100.0
+99.8
+99.6
+95.6
+98.8
+Score-Based
+𝜋0.5
+99.8
+100.0
+99.4
+96.8
+99.0
+LoopEngine (Ours)
+𝜋0.5
+100.0
+100.0
+100.0
+98.8
+99.7
+further tasks. Each real-world initial condition is an object layout that the operator arranges by hand before
+every rollout, so the exact object poses vary across rollouts.
+Base models. We apply LoopEngine to the vision-language-action model 𝜋0.5 [18] and the world action
+model Long-WAM [8]. Both models generate actions with a flow-matching action expert. LIBERO and
+Franka experiments use 𝜋0.5, and RoboTwin 2.0 and PiPER experiments use both models. We fine-tune
+each base model on the demonstrations of each benchmark and use the resulting SFT policy as the initial
+policy 𝜋0.
+Baselines. The baselines cover the paradigms in Figure 2. The success-only baseline follows RoboCat [1]
+and imitates only the successful rollouts. The score-based baseline trains a quality scorer to assign each
+rollout a quality score, conditions the policy on this score as in LoopWAM [7] and 𝜋0.7 [9], trains on
+all rollouts, and is deployed with the highest score. Both baselines start from the same SFT policy as
+LoopEngine and are post-trained for the same number of rounds, where each round redeploys the updated
+policy to collect the same number of rollouts as LoopEngine. Table 1 additionally lists online reinforcement
+learning methods [2, 11, 23] with the results reported in their papers. The Franka comparisons include
+DAgger [19] with expert supervision, RL Token [26], and Q-Planning [6]. All Franka methods start from
+the same SFT policy and use the same total number of rollouts.
+Evaluation. We report the task success rate of the deployed policy after each round and take the final
+round as the primary result. Simulation collection draws new random seeds in every round, whereas
+evaluation uses one fixed seed that is shared across rounds and methods and differs from all collection seeds.
+Evaluation rollouts are never used for training. All real-world methods are evaluated under the same object
+layouts. PiPER policies are evaluated with 20 trials per task and additionally from out-of-distribution
+object placements. Franka results are averaged over three seeds with 50 trials per task for each seed.
+4.2 Recursive Improvement in Simulation
+Deployment rollouts improve a generalist policy. Table 1 shows that the policy improves on every suite
+and that the largest gain occurs on the Long suite. Figure 6(a) further shows that the success rate increases
+in every round. Direct supervision reinforces the behavior that already succeeds and raises the success rate
+on every suite. Relative feedback corrects the failures that imitation leaves unresolved. Most failures of the
+SFT policy occur in the Long suite, so the largest gain appears there without any task-specific weighting.
+Failed rollouts provide additional supervision. The success-only baseline discards failed rollouts and
+leaves the largest gap to LoopEngine on the Long suite because imitating successful rollouts cannot reveal
+which actions lead to failure. The score-based baseline also trains on the failed rollouts and achieves a
+higher average success rate than the success-only baseline on both benchmarks. However, it uses the
+failures through quality scores that are noisy and judge each rollout in isolation. LoopEngine instead uses
+8
+
+
+Table 2. Success rates (%) on RoboTwin 2.0. Results are averaged over 50 tasks under unseen textures and
+instructions. Arrows denote the improvement over the SFT policy with the same base model. Bold and underline
+mark the best and second-best results for each base model.
+Method
+Base Model
+Clean
+Randomized
+Avg.
+Imitation Learning
+SFT Policy
+𝜋0.5
+82.78
+84.52
+83.65
+SFT Policy
+Long-WAM
+94.70
+93.92
+94.31
+Recursive Post-Training
+Success-Only
+𝜋0.5
+84.72 (↑1.94)
+86.42 (↑1.90)
+85.57 (↑1.92)
+Score-Based
+𝜋0.5
+87.68 (↑4.90)
+88.50 (↑3.98)
+88.09 (↑4.44)
+LoopEngine (Ours)
+𝜋0.5
+88.72 (↑5.94)
+89.96 (↑5.44)
+89.34 (↑5.69)
+LoopEngine (Ours) Long-WAM 95.70 (↑1.00)
+94.86 (↑0.94)
+95.28 (↑0.97)
+Real-World Setup
+Franka
+RealSense
+D435i
+RealSense
+D405
+SpaceMouse
+Real-World Tasks
+Unload Toaster
+Grasp
+Pull out
+Place
+Second slice
+Insert Tube
+Grasp
+Pull out
+Align
+Insert
+Transfer Test Tubes
+Grasp
+Lift
+Place in rack
+Second tube
+Wipe Whiteboard
+Reach
+Grasp eraser
+Wipe
+Clean
+Figure 4. Real-world setup and tasks on the Franka platform.
+Real-World Setup
+AgileX PiPER
+Real-World Tasks
+Nest Dolls
+Start
+Grasp
+Insert
+Carry
+Nest
+Done
+Fold Towel
+Start
+Grasp
+Fold
+Regrasp
+Refold
+Done
+Sort Dolls
+Start
+Grasp
+Place
+Grasp
+Line up Add next
+Put Balls
+Start
+Pull in
+Drop in
+Grasp
+Carry
+All in
+Figure 5. Real-world setup and tasks on the AgileX PiPER platform.
+both successful and failed rollouts efficiently by comparing their task results with a cross-round reference,
+and it outperforms the score-based baseline without training a quality scorer.
+Comparison with online reinforcement learning. The online reinforcement learning methods in Table 1
+post-train a separate policy for each suite, whereas LoopEngine post-trains one policy on all 40 tasks and
+still achieves the highest success rate on every suite and on average. LoopEngine reaches this result with
+about 150 GPU hours on A100 GPUs, whereas these online reinforcement learning methods require more
+than a thousand GPU hours.
+Generality across base models and scenes. LoopEngine needs only binary task results and the flow-
+matching loss of the action expert, so we apply the same objective with the same hyperparameters to 𝜋0.5
+and Long-WAM without modification. Table 2 shows that the success rate of both models increases in the
+clean and randomized settings of RoboTwin 2.0, and LoopEngine with 𝜋0.5 outperforms both baselines.
+Evaluation uses unseen textures and instructions, so the improvement is not specific to the initial conditions
+used for collection. We post-train one policy on all tasks and both settings, which shows that LoopEngine
+9
+
+
+LoopEngine (Ours)
+w/o Relative Feedback
+Continued SFT
+Relative Feedback Only
+Single Stage
+Fixed Rollouts
+w/o Cross-Round
+w/o Direct Supervision
+95%
+96%
+97%
+98%
+99%
+100%
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Round
+Success Rate (%)
+Cross-Round Reference (Ours)
+Current-Round Reference
+Feedback Only via Cross-Round
+w/o Cross-Round (Own Rollouts)
+0%
+4%
+8%
+12%
+16%
+20%
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Round
+Groups with Feedback (%)
+Figure 6. Analysis of LoopEngine on LIBERO. (a) Success rate over rounds for LoopEngine and its variants. (b)
+Percentage of rollout groups with relative feedback.
+scales to a large and diverse task set without task-specific tuning.
+Summary. These results answer RQ1. LoopEngine improves a generalist policy on different benchmarks
+and with different base models, and it outperforms post-training methods that discard failed rollouts or
+condition the policy on quality scores.
+4.3 Analysis of LoopEngine
+We analyze the design of LoopEngine on LIBERO. Figure 6(a) compares it with variants that remove or
+change its components. Continued SFT trains on the demonstrations for as many samples as three rounds
+of LoopEngine and stays close to the SFT policy, so the gain comes from the deployment rollouts.
+Direct supervision and relative feedback are both needed. The variant without relative feedback
+cannot correct the failures that remain after imitation and improves little after the first few rounds. The
+variant without direct supervision learns only from the groups that receive relative feedback and stays
+below LoopEngine from the second round on. The variant with relative feedback only further replaces
+the cross-round reference with the current-round reference of existing group comparisons [11, 21] and
+ends with the lowest success rate of the three. LoopEngine uses both forms of supervision and achieves a
+higher success rate than these variants in every later round.
+The cross-round reference gives feedback to more groups. Figure 6(b) compares the cross-round
+reference with a current-round reference on the same rollouts. More rollout groups have identical results
+and lose relative feedback under the current-round reference as the policy improves, and the variant trained
+without the cross-round reference shows the same decline on its own rollouts. The cross-round reference
+gives relative feedback to about twice as many groups from the first round on, and it uses only the task
+results of the previous round without additional rollouts. LoopEngine matches or exceeds the variant
+without the cross-round reference in every round and ends with a higher success rate.
+Two stages outperform a single stage. Two-stage optimization achieves a higher success rate than the
+single-stage variant in every round. A single stage keeps both forms of supervision inside one trust region,
+whereas two stages let the relative policy update start from the result of self-imitation.
+Redeployment provides further improvement. The variant with fixed rollouts keeps training on the
+rollouts collected by 𝜋0, improves little after the third round, and falls behind LoopEngine. New rollouts
+show which failures remain after each update and provide new task results for the cross-round reference.
+Summary. These results answer RQ2, RQ3, and RQ4. Direct supervision, relative feedback, and
+redeployment each raise the success rate, two stages outperform a single stage, and the cross-round
+reference gives relative feedback to more groups.
+10
+
+
+Table 3. Success rates (%) on the Franka tasks. Results are the mean and standard deviation over three seeds
+with 50 trials per seed. Expert and Value indicate whether a method uses expert supervision or a value model. Bold
+and underline mark the best and second-best results.
+Method
+Expert Value Test Tubes Toaster Whiteboard
+Tube
+Avg.
+SFT Policy
+✗
+✗
+27.3 ±2.3
+86.0 ±2.0
+72.7 ±8.1
+6.7 ±3.1
+48.2 ±1.9
+DAgger [19]
+✓
+✗
+46.7 ±9.5
+32.7 ±7.6
+63.3 ±8.3
+0.7 ±1.2
+35.8 ±6.4
+RL Token [26]
+✗
+✓
+14.0 ±0.0
+50.0 ±5.3
+64.0 ±17.1
+4.7 ±1.2
+33.2 ±4.5
+Q-Planning [6]
+✗
+✓
+69.3 ±6.1
+78.0 ±9.2
+44.7 ±18.0
+39.3 ±15.1 57.8 ±5.3
+LoopEngine (Ours)
+✗
+✗
+74.0 ±7.2
+94.0 ±3.5
+80.7 ±8.1
+39.3 ±2.3
+72.0 ±1.0
+π0.5
+Long-WAM
++ LoopEngine (Ours)
+Standard
+0%
+25%
+50%
+75%
+100%
+Out-of-Distribution Placements
+0%
+25%
+50%
+75%
+100%
+Nest Dolls
+Fold Towel
+Sort Dolls
+Put Balls
+Multi-Task
+Average
+Success Rate (%)
+Figure 7. Real-world results on the AgileX PiPER platform. Each yellow bar shows the success rate after
+LoopEngine for the base model on its left. The bottom row evaluates out-of-distribution object placements.
+4.4 Real-World Experiments
+Improvement on real robots. Figure 7 reports the PiPER results of 𝜋0.5 and Long-WAM before and after
+LoopEngine. LoopEngine improves both base models in the single-task setting and also improves the
+multitask policy, which shows that it scales from a single task to multiple tasks. LoopEngine also improves
+the policies under out-of-distribution object placements, so the gains are not specific to the object layouts
+used for collection.
+Comparison with expert supervision and value-based methods. Table 3 compares LoopEngine with
+methods that rely on expert supervision or a value model. DAgger and Q-Planning improve some tasks,
+but all three methods lower the success rate on Toaster and Whiteboard, where the SFT policy already
+succeeds in most rollouts. A likely reason is that their updates depend on expert actions or on a value
+model learned from sparse task results, and errors in either can degrade tasks that the policy already solves.
+LoopEngine instead learns directly from the task results of its own successful and failed rollouts and
+improves all four tasks without expert supervision or a value model.
+Summary. These results answer RQ5 by showing that LoopEngine improves real-robot policies in both
+single-task and multitask settings without expert supervision or a value model.
+5 Conclusion
+We presented LoopEngine, a recursive post-training framework that efficiently improves a generalist policy
+from both its successful and failed rollouts using only binary task results. LoopEngine uses successful
+rollouts as direct supervision and learns from failed rollouts through relative feedback with a cross-round
+reference, so it does not need a value model or a quality scorer. Both forms of supervision are optimized
+in consecutive stages, and the updated policy is redeployed to collect the next round. Experiments in
+11
+
+
+simulation and on real robots show that LoopEngine consistently and efficiently improves generalist
+policies with different base models and scales to multiple tasks.
+References
+[1] Konstantinos Bousmalis, Giulia Vezzani, Dushyant Rao, Coline Devin, Alex X Lee, Maria Bauzá,
+Todor Davchev, Yuxiang Zhou, Agrim Gupta, Akhil Raju, et al. Robocat: A self-improving generalist
+agent for robotic manipulation. arXiv preprint arXiv:2306.11706, 2023.
+[2] Kang Chen, Zhihao Liu, Tonghe Zhang, Zhen Guo, Si Xu, Hao Lin, Hongzhi Zang, X Li, B Wei,
+J Zhou, et al. 𝜋RL: Online RL fine-tuning for flow-based vision-language-action models. arXiv
+preprint arXiv:2510.25889, 2025.
+[3] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin Liu, Zixuan Li, Qiwei Liang, Xianliang
+Lin, Yiheng Ge, Zhenyu Gu, et al. Robotwin 2.0: A scalable data generator and benchmark with strong
+domain randomization for robust bimanual robotic manipulation. arXiv preprint arXiv:2506.18088,
+2025.
+[4] Zeyun Deng, Yuzhe Lu, Yawei Wang, Linbo Liu, Qing Ping, Han Ding, Guande Wu, Panpan Xu,
+and Jun Huan. Prism-grpo: Faster vla policy optimization via splitting same-outcome groups. arXiv
+preprint arXiv:2608.17423, 2026.
+[5] Zirui Ge, Pengxiang Ding, Baohua Yin, Qishen Wang, Zhiyong Xie, Yemin Wang, Jinbo Wang,
+Hengtao Li, Runze Suo, Wenxuan Song, et al. Vampo: Policy optimization for improving visual
+dynamics in video action models. arXiv preprint arXiv:2603.19370, 2026.
+[6] Varun Giridhar, Anant Khandelwal, Jeremy A Collins, Ignat Georgiev, and Animesh Garg. Beyond
+imitation: Self-improving robot policies via off-policy q-planning. arXiv preprint arXiv:2608.21204,
+2026.
+[7] Wenxuan Guo, Yingping Liang, Zhaoguo Wang, Ziyuan Li, Angyuan Ma, Zhenyu Wu, Chengkun
+Wang, Bingyao Yu, Ze Chen, Borui Zhang, et al. Loopwam: Closed-loop generalist policy
+improvement from deployment rollouts. arXiv preprint arXiv:2610.18873, 2026.
+[8] Wei Huang, Bohan Zhang, Chenzhi Liu, Isabella Liu, Shuai Yang, Weian Mao, Luozhou Wang,
+Yicheng Xiao, Weifeng Lin, Qixin Hu, et al. Long-wam: Scaling the context of world-action models.
+arXiv preprint arXiv:2610.10528, 2026.
+[9] Physical Intelligence, Bo Ai, Ali Amin, R Aniceto, A Balakrishna, G Balke, K Black, G Bokinsky,
+S Cao, T Charbonnier, et al. 𝜋0.7: a steerable generalist robotic foundation model with emergent
+capabilities. arXiv preprint arXiv:2604.15483, 2026.
+[10] Wouter Kool, Herke van Hoof, and Max Welling. Buy 4 REINFORCE samples, get a baseline for
+free! In ICLR Workshop on Deep Reinforcement Learning Meets Structured Prediction, 2019.
+[11] Haozhan Li, Yuxin Zuo, Jiale Yu, Yuhao Zhang, Zhaohui Yang, Kaiyan Zhang, Xuekai Zhu, Yuchen
+Zhang, Tianxing Chen, Ganqu Cui, et al. SimpleVLA-RL: Scaling VLA training via reinforcement
+learning. In International Conference on Learning Representations, 2026.
+[12] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. Libero:
+Benchmarking knowledge transfer for lifelong robot learning. Advances in Neural Information
+Processing Systems, 36:44776–44791, 2023.
+[13] Jianlan Luo, Charles Xu, Jeffrey Wu, and Sergey Levine. Precise and dexterous robotic manipulation
+via human-in-the-loop reinforcement learning. Science Robotics, 10(105):eads5033, 2025.
+12
+
+
+[14] David McAllister, Songwei Ge, Brent Yi, Chung Min Kim, Ethan Weber, Hongsuk Choi, Haiwen
+Feng, and Angjoo Kanazawa. Flow matching policy gradients. In International Conference on
+Learning Representations, pages 36352–36372, 2026.
+[15] Junhyuk Oh, Yijie Guo, Satinder Singh, and Honglak Lee. Self-imitation learning. In International
+conference on machine learning, pages 3878–3887. PMLR, 2018.
+[16] Samuel Pfrommer, Yixiao Huang, and Somayeh Sojoudi. Reinforcement learning for flow-matching
+policies. arXiv preprint arXiv:2507.15073, 2025.
+[17] Physical Intelligence, Ali Amin, Raichelle Aniceto, Ashwin Balakrishna, Kevin Black, Ken Conley,
+Grace Connors, James Darpinian, Karan Dhabalia, Jared DiCarlo, et al. 𝜋∗
+0.6: a VLA That Learns
+From Experience. arXiv preprint arXiv:2511.14759, 2025.
+[18] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess,
+Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, et al. 𝜋0.5: a vision-language-action
+model with open-world generalization. arXiv preprint arXiv:2504.16054, 2025.
+[19] Stéphane Ross, Geoffrey Gordon, and Drew Bagnell. A reduction of imitation learning and structured
+prediction to no-regret online learning. In Proceedings of the fourteenth international conference on
+artificial intelligence and statistics, pages 627–635. JMLR Workshop and Conference Proceedings,
+2011.
+[20] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang,
+Mingchuan Zhang, YK Li, Yang Wu, et al. Deepseekmath: Pushing the limits of mathematical
+reasoning in open language models. arXiv preprint arXiv:2402.03300, 2024.
+[21] Shuhan Tan, Kairan Dou, Yue Zhao, and Philipp Krähenbühl. Interactive post-training for vision-
+language-action models. arXiv preprint arXiv:2505.17016, 2025.
+[22] Pengqin Wang, Qiming Zhang, Shaojie Shen, and Jun Ma. Gr2po: Group relative return policy
+optimization for continuous robot control. arXiv preprint arXiv:2609.19850, 2026.
+[23] Siting Wang, Xiaofeng Wang, Zheng Zhu, Minnan Pei, Xinyu Cui, Cheng Deng, Jian Zhao, Guan
+Huang, Haifeng Zhang, and Jun Wang. 𝜋-StepNFT: Wider space needs finer steps in online RL for
+flow-based VLAs. arXiv preprint arXiv:2603.02083, 2026.
+[24] Yi Wang, Xinchen Li, Pengwei Xie, Pu Yang, Buqing Nie, Yunuo Cai, Qinglin Zhang, Chendi Qu,
+Jeffrey Wu, Jianheng Song, et al. Learning while deploying: Fleet-scale reinforcement learning for
+generalist robot policies. arXiv preprint arXiv:2605.00416, 2026.
+[25] Wei Xiao, Weiliang Tang, Yuying Ge, Hui Zhou, Yao Mu, Li Zhang, and Yixiao Ge. Rove:
+Unlocking human interventions for humanoid manipulation via reinforcement learning. arXiv
+preprint arXiv:2606.17011, 2026.
+[26] Charles Xu, Jost Tobias Springenberg, Michael Equi, Ali Amin, Adnan Esmail, Sergey Levine, and
+Liyiming Ke. Rl token: Bootstrapping online rl with vision-language-action models. arXiv preprint
+arXiv:2604.23073, 2026.
+[27] Jiazhi Yang, Kunyang Lin, Jinwei Li, Wencong Zhang, Tianwei Lin, Longyan Wu, Zhizhong Su,
+Hao Zhao, Ya-Qin Zhang, Li Chen, et al. Rise: Self-improving robot policy with compositional
+world model. arXiv preprint arXiv:2602.11075, 2026.
+13
+
+
+Appendix
+A Implementation and Training Details
+This section gives the full procedure of LoopEngine, its hyperparameters, and the rollout budget of the
+simulation experiments.
+Full procedure. Algorithm 1 summarizes the full procedure of LoopEngine with the notation of Section 3.
+The reference of round 𝑘= 0 omits the previous-round term. When no decision receives relative feedback,
+the round runs only Stage 1 with 𝑤= 1, so the successful rollouts still supervise the policy.
+Algorithm 1 LoopEngine
+Input 𝜋0, conditions {𝑐𝑗}𝑁
+𝑗=1, group size 𝐾, rounds 𝐿
+Output Policies 𝜋1, . . . , 𝜋𝐿
+for 𝑘= 0, 1, . . . , 𝐿−1 do
+Collect 𝐷𝑘by deploying 𝜋𝑘𝐾times from each 𝑐𝑗
+Compute ¯𝑅(−𝑖)
+𝑘, 𝑗by Eq. (5) and 𝐴(𝑖)
+𝑘, 𝑗by Eq. (3)
+Form 𝑆𝑘by Eq. (2) and 𝐶𝑘by Eq. (4)
+Stage 1 Maximize 𝐽(1)
+𝑘
+in Eq. (11) from 𝜋𝑘
+𝜋𝑘+1/2 ←EMA policy of Stage 1
+if 𝐶𝑘= ∅then
+𝜋𝑘+1 ←𝜋𝑘+1/2
+else
+Stage 2 Maximize 𝐽(2)
+𝑘
+in Eq. (11) from 𝜋𝑘+1/2
+𝜋𝑘+1 ←EMA policy of Stage 2
+end if
+end for
+Trained parameters. LoopEngine keeps the pretrained backbone of the policy frozen and trains the
+flow-matching action expert in both stages. The frozen backbone of 𝜋0.5 consists of the SigLIP vision
+encoder and the Gemma language model of PaliGemma. Its trained parameters are the action expert with
+the action projections and the flow-time MLP, which have about 0.43B parameters in total. Long-WAM
+keeps the video expert, the VAE, the text encoder, and the proprioception encoder frozen and trains only
+the action expert. The backbone is frozen, so 𝜋𝑘and 𝜋𝜃condition on the same backbone features at
+every decision and differ only in the action expert. These features include the imagined future latents of
+Long-WAM.
+Table 4. Executed steps of the 𝜋0.5 SFT policy on RoboTwin 2.0. Success rates (%) are averaged over 50 tasks.
+Decisions and Time give the average number of decisions and the average time of one rollout. Bold marks the setting
+used for the SFT policy and all methods.
+𝐸𝑢
+Clean
+Randomized
+Avg.
+Decisions
+Time (s)
+50
+68.12
+69.96
+69.04
+6.9
+48
+32
+74.68
+76.54
+75.61
+9.9
+60
+25
+79.78
+81.04
+80.41
+11.6
+67
+16
+82.78
+84.52
+83.65
+17.2
+92
+10
+82.78
+85.30
+84.04
+27.1
+139
+SFT policies. The SFT policy of 𝜋0.5 is trained on the demonstrations for 5000 steps on LIBERO and for
+two epochs on RoboTwin 2.0. The SFT policy of Long-WAM is trained for four epochs on RoboTwin 2.0.
+Ratio proxy. We draw 𝑀= 2 flow times and noise samples for every decision and use the same samples
+for 𝜋𝑘and 𝜋𝜃in Eq. (8). New samples are drawn at every update. The flow times follow the training
+distribution of each base model, which is a Beta distribution for 𝜋0.5 and a shifted schedule for Long-WAM.
+14
+
+
+The loss of Long-WAM keeps the weighting of its training objective. Eq. (7) sums only over the action
+dimensions of the robot, so the padded dimensions of 𝜋0.5 do not enter the proxy. We clip the logarithm of
+b𝑟𝑢to [−5, 5] for numerical stability.
+Action horizon and executed steps. The action horizon 𝐻follows each base model. The 𝜋0.5 policy uses
+𝐻= 10 and 𝐸𝑢= 5 on LIBERO, and Long-WAM uses 𝐻= 32 and 𝐸𝑢= 24 on RoboTwin 2.0, which are
+their official deployment configurations. RoboTwin 2.0 has no official configuration for 𝜋0.5. We evaluate
+the SFT policy with 𝐻= 50 and different numbers of executed steps in Table 4. The success rate of the
+SFT policy drops as it executes more steps per decision. The policy needs more decisions per rollout
+when it executes fewer steps, so every rollout takes more time. Each round collects 40000 rollouts, so the
+time per rollout decides the cost of post-training. We use 𝐸𝑢= 16 for the SFT policy and all methods
+because it nearly reaches the success rate of 𝐸𝑢= 10 and takes about two thirds of its time per rollout.
+Relative advantage. We use 𝐴(𝑖)
+𝑘, 𝑗in Eq. (3) as a signed difference and do not divide it by the standard
+deviation of the results in the reference, so its magnitude shows how far the task result is from the reference.
+The advantage lies in [−1, 1] and is a multiple of 1/3 for 𝑘= 0 and of 1/7 for 𝑘> 0 in our simulation
+experiments with 𝐾= 4. Dividing by the standard deviation would amplify the advantages of the groups
+whose results are almost identical because their standard deviation is small, and it is not possible when all
+results are identical because the standard deviation is zero.
+Table 5. Hyperparameters of LoopEngine in simulation.
+Hyperparameter
+Value
+Objective
+Group size 𝐾
+4
+Clipping range 𝜅
+0.2
+Trust-region radius 𝛿
+2.5 × 10−4
+Penalty weight 𝜆
+0.1
+Flow samples per decision 𝑀
+2
+Training
+Optimizer
+AdamW
+AdamW 𝛽1 and 𝛽2
+0.9 and 0.95
+Learning rate on LIBERO
+1 × 10−5
+Learning rate on RoboTwin 2.0
+5 × 10−6
+Batch size
+64
+EMA decay
+0.999
+Maximum epochs of Stage 1
+1
+Maximum epochs of Stage 2
+4
+Updates averaged for early stopping
+50
+Optimization. Both stages train the action expert with AdamW and a batch size of 64. The learning
+rate is 1 × 10−5 on LIBERO and 5 × 10−6 on RoboTwin 2.0. Stage 1 runs for at most one epoch over
+𝑆𝑘. Stage 2 starts from 𝜋𝑘+1/2 with a reinitialized optimizer and EMA policy and runs for at most four
+epochs over 𝐶𝑘. A stage ends early once the average distance of its EMA policy over the last 50 updates
+reaches 𝛿. Table 5 lists all hyperparameters. Both base models use the same hyperparameters, and the two
+benchmarks differ only in the learning rate.
+Rollout budget. Each round in simulation deploys the policy 𝐾= 4 times from every initial condition and
+collects 8000 rollouts on LIBERO and 40000 rollouts on RoboTwin 2.0. We post-train 𝜋0.5 for 10 rounds
+on both benchmarks and Long-WAM for 5 rounds on RoboTwin 2.0. The success-only and score-based
+baselines use the same budget as LoopEngine.
+Variants in the analysis. Table 6 defines the variants of LoopEngine in Figure 6(a). Every variant starts
+from the same SFT policy 𝜋0 and uses the hyperparameters in Table 5. Every variant trains on the same
+rollouts 𝐷0 in round 𝑘= 0, and every variant that redeploys collects 8000 rollouts in each later round.
+Both references are identical in round 𝑘= 0, so the variant without the cross-round reference and the
+15
+
+
+Table 6. Variants of LoopEngine in Figure 6(a). Direct and Relative indicate direct supervision and relative
+feedback. Stages gives the number of optimization stages in a round. Redeploy indicates whether every round
+collects new rollouts. Round 𝑘= 0 has no previous round, so both references are identical in this round.
+Variant
+Direct Relative
+Reference
+Stages Redeploy
+LoopEngine
+✓
+✓
+Cross-round
+2
+✓
+w/o Relative Feedback
+✓
+✗
+–
+1
+✓
+w/o Direct Supervision
+✗
+✓
+Cross-round
+1
+✓
+Relative Feedback Only
+✗
+✓
+Current-round
+1
+✓
+w/o Cross-Round
+✓
+✓
+Current-round
+2
+✓
+Single Stage
+✓
+✓
+Cross-round
+1
+✓
+Fixed Rollouts
+✓
+✓
+Current-round
+2
+✗
+variant with fixed rollouts are identical to LoopEngine in this round and share its 𝜋1. The variant without
+relative feedback runs only Stage 1 and is the success-only baseline in Table 1. The variant without direct
+supervision and the variant with relative feedback only run only Stage 2, which starts from 𝜋𝑘and centers
+its trust region on 𝜋𝑘. These two variants differ only in the reference and are therefore also identical in
+round 𝑘= 0. The single-stage variant mixes the updates of one epoch over 𝑆𝑘and four epochs over 𝐶𝑘
+in one stage with one optimizer, one EMA policy, and one trust region centered on 𝜋𝑘, so its maximum
+number of updates equals that of LoopEngine. Section C compares this variant with a single stage that has
+a doubled radius. The variant with fixed rollouts collects rollouts only with 𝜋0 and runs both stages on
+them in every round. Its reference therefore contains only the task results of these rollouts, and its ratio
+proxy is relative to the policy at the start of each round as in LoopEngine. Continued SFT keeps training
+the whole SFT policy on the demonstrations with the same recipe, and Figure 6(a) shows its policies after
+10k, 15k, and 20k steps in total at rounds 1, 2, and 3.
+B Analysis of the Cross-Round Reference
+This section derives the three properties of the cross-round reference that Section 3.2 states. The reference
+leaves the expected update unchanged, the expected update of every group follows the gradient of its
+success probability, and the reference is more accurate than a current-round reference when the policy
+changes little between rounds. These properties hold for the policy gradient at 𝜋𝑘with the likelihood ratio
+in place of the ratio proxy. We also measure the accuracy of both references on the LIBERO rollouts of
+LoopEngine, where the mean squared advantage is 12.4% lower under the cross-round reference on average
+over the rounds. We analyze the policy gradient of the success probability from one initial condition 𝑐𝑗
+in round 𝑘and omit the index 𝑗. The policy 𝜋𝜃produces independent rollouts 𝜏(1), . . . , 𝜏(𝐾) with task
+results 𝑅(𝑖) ∈{0, 1}, and 𝜌(𝜃) = E[𝑅(𝜏)] denotes its success probability from 𝑐𝑗with 0 < 𝜌< 1. This
+probability is the term of 𝑐𝑗in Eq. (1), and the empirical success rate 𝑝𝑘of the group is its estimate from
+the 𝐾rollouts. All expectations are taken over the rollouts of round 𝑘given the policy and the task results
+of the previous round. The score of a rollout is 𝜓(𝑖) = ∇𝜃log 𝑝𝜋𝜃(𝜏(𝑖) | 𝑐𝑗) and satisfies E[𝜓(𝑖)] = 0 and
+E[𝑅(𝑖)𝜓(𝑖)] = ∇𝜃𝜌. Stage 2 maximizes the clipped objective in Eq. (9) with 𝑧= 𝐴𝑢. All decisions of a
+rollout share one advantage. The ratio equals one at 𝜋𝑘and the clipping is inactive there, so the gradient
+of this objective at 𝜋𝑘sums to 𝐴(𝑖)𝜓(𝑖) over the decisions of rollout 𝑖when the likelihood ratio replaces
+the ratio proxy in Eq. (8). The update of the group is therefore
+Δ =
+𝐾
+∑︁
+𝑖=1
+𝐴(𝑖)𝜓(𝑖),
+𝐴(𝑖) = 𝑅(𝑖) −¯𝑅(−𝑖).
+(12)
+The expected update is unchanged. The reference ¯𝑅(−𝑖) depends only on the other current rollouts
+and on the task results of the previous round, so it is independent of 𝜏(𝑖). This gives E[ ¯𝑅(−𝑖)𝜓(𝑖)] =
+16
+
+
+E[ ¯𝑅(−𝑖)] E[𝜓(𝑖)] = 0 and
+E[Δ] =
+𝐾
+∑︁
+𝑖=1
+E[𝑅(𝑖)𝜓(𝑖)] = 𝐾∇𝜃𝜌.
+(13)
+The cross-round reference and the current-round reference therefore give the same expected update.
+The expected update of every group follows the gradient of its success probability. The reference is an
+average of binary task results and lies in [0, 1], so 𝐴(𝑖) ≥0 when 𝑅(𝑖) = 1 and 𝐴(𝑖) ≤0 when 𝑅(𝑖) = 0.
+The score of a rollout with a given task result satisfies
+E[𝜓| 𝑅= 1] = ∇𝜃𝜌
+𝜌,
+E[𝜓| 𝑅= 0] = −∇𝜃𝜌
+1 −𝜌.
+(14)
+The rollouts are independent, so the expected update given the task results of the group is
+E
+
+Δ | 𝑅(1), . . . , 𝑅(𝐾)
+= 𝛽∇𝜃𝜌,
+𝛽= 1
+𝜌
+∑︁
+𝑖:𝑅(𝑖)=1
+𝐴(𝑖)
++
+1
+1 −𝜌
+∑︁
+𝑖:𝑅(𝑖)=0
+𝐴(𝑖).
+(15)
+The coefficient 𝛽is nonnegative for every reference, so the expected update follows the gradient of the
+success probability for every combination of task results. The two references differ only in 𝛽. The
+current-round reference gives 𝐴(𝑖) = 0 and 𝛽= 0 in every group with identical results. Let 𝑝𝑘−1
+denote the empirical success rate of the group in the previous round. The cross-round reference gives
+𝐴(𝑖) = 𝐾(1 −𝑝𝑘−1)/(2𝐾−1) when all rollouts succeed and 𝐴(𝑖) = −𝐾𝑝𝑘−1/(2𝐾−1) when all rollouts
+fail, so that
+𝛽=
+
+
+𝐾2 (1 −𝑝𝑘−1)
+(2𝐾−1) 𝜌
+if all rollouts succeed,
+𝐾2 𝑝𝑘−1
+(2𝐾−1) (1 −𝜌)
+if all rollouts fail.
+(16)
+A group with identical current results therefore contributes an expected update along ∇𝜃𝜌whenever these
+results differ from those of the previous round. Figure 6(b) reports the percentage of groups that receive
+relative feedback under each reference.
+Table 7. Mean squared advantage of the two references. Values are multiplied by 102 and computed on the
+LIBERO rollouts of LoopEngine. Reduction gives how much lower the value of the cross-round reference is. The
+last row averages each column over the rounds before rounding.
+Round 𝑘
+Current-round
+Cross-round
+Reduction (%)
+1
+3.62
+3.15
+13.0
+2
+2.72
+2.38
+12.7
+3
+2.24
+1.97
+11.8
+4
+1.62
+1.44
+11.2
+5
+1.49
+1.29
+13.5
+6
+1.02
+0.92
+9.8
+7
+0.94
+0.81
+14.2
+8
+0.62
+0.55
+12.3
+9
+0.64
+0.56
+12.6
+Average
+1.66
+1.45
+12.4
+The cross-round reference is more accurate when the policy changes little. For a baseline 𝑏that is
+17
+
+
+independent of the rollout, the second moment of one term of Eq. (12) is
+E
+
+(𝑅−𝑏)2∥𝜓∥2
+= E
+
+(𝑅−𝑏★)2∥𝜓∥2
++ E
+
+(𝑏−𝑏★)2
+E∥𝜓∥2,
+(17)
+where 𝑏★= E[𝑅∥𝜓∥2]/E∥𝜓∥2 is the optimal baseline. This second moment therefore grows with the
+mean squared error of the reference with respect to 𝑏★. The optimal baseline equals the success probability
+𝜌𝑘of the current policy when ∥𝜓∥2 does not depend on the task result, and we use 𝜌𝑘in its place. Let
+𝜌𝑘−1 denote the success probability of the previous policy and 𝜎2
+𝑘= 𝜌𝑘(1 −𝜌𝑘). We treat the task results
+of the previous round as 𝐾independent draws with success probability 𝜌𝑘−1, and the mean squared errors
+below also average over these draws. The current-round reference is unbiased with mean squared error
+𝜎2
+𝑘/(𝐾−1). The cross-round reference has bias 𝐾(𝜌𝑘−1 −𝜌𝑘)/(2𝐾−1) and mean squared error
+𝐾2(𝜌𝑘−𝜌𝑘−1)2 + (𝐾−1) 𝜎2
+𝑘+ 𝐾𝜎2
+𝑘−1
+(2𝐾−1)2
+.
+(18)
+This error equals 𝜎2
+𝑘/(2𝐾−1) when 𝜌𝑘−1 = 𝜌𝑘, which is (𝐾−1)/(2𝐾−1) times the error of the
+current-round reference. With 𝜎2
+𝑘−1 ≈𝜎2
+𝑘the cross-round reference has the lower mean squared error
+when
+|𝜌𝑘−𝜌𝑘−1| <
+√︄
+2𝐾−1
+𝐾(𝐾−1) 𝜌𝑘(1 −𝜌𝑘).
+(19)
+The bound equals 0.23 for 𝐾= 4 and 𝜌𝑘= 0.9.
+Measuring the accuracy of a reference. The mean squared error of a reference can be measured from the
+task results. Because the reference is independent of the rollout it evaluates, the mean squared advantage
+satisfies
+E
+
+(𝑅−𝑏)2
+= 𝜎2
+𝑘+ E
+
+(𝑏−𝜌𝑘)2
+.
+(20)
+The first term does not depend on the reference, so the reference with the lower mean squared advantage on
+the same rollouts has the lower mean squared error. Table 7 compares the two references on the LIBERO
+rollouts of LoopEngine in rounds 1 to 9. The mean squared advantage is lower under the cross-round
+reference in every round, and the reduction is 12.4% on average over the rounds. The reduction would be
+1/(2𝐾−1) if the success probability did not change between rounds, and this fraction is 14.3% for 𝐾= 4.
+The change of the policy between rounds therefore costs about two percentage points, and the cross-round
+reference is the more accurate reference in our experiments.
+C Two Stages and the Trust Region
+Each stage of LoopEngine has its own trust region in Eq. (11), whereas the single-stage variant in
+Section 4.3 keeps both forms of supervision inside one trust region centered on 𝜋𝑘. LoopEngine can
+therefore move the policy further in a round than the single-stage variant. This section shows on LIBERO
+that LoopEngine remains better than a single stage that moves the policy further in every round.
+Two stages move the policy further. No stage of LoopEngine or of the single-stage variant ends early,
+and the average distance of the EMA policy over the last 50 updates stays below 0.37 𝛿in every stage. The
+radius 𝛿therefore acts through the penalty 𝜆𝑑/𝛿in Eq. (11), and a larger radius gives a weaker penalty that
+lets the policy move further. Figure 8 shows the distance 𝑑(𝜋𝑘+1; 𝜋𝑘) of Eq. (10) that LoopEngine and
+its variants move in every round, measured on the same decisions from the rollouts 𝐷𝑘of LoopEngine.
+LoopEngine moves 19% to 30% further than the single-stage variant in rounds 0 to 2 and 4% to 10%
+further in the later rounds.
+A larger trust region does not replace two stages. We repeat the single-stage variant with the radius
+doubled to 2𝛿= 5 × 10−4, which halves its penalty, and keep all other settings. This variant visits
+every decision as often as LoopEngine does and makes 7501 updates in round 0, whereas LoopEngine
+18
+
+
+LoopEngine (Ours)
+Single Stage
+Single Stage (2δ)
+0.25
+0.30
+0.35
+0.40
+0.45
+0.50
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+Round
+Distance Moved / δ
+0
+300
+600
+900
+1200
+1500
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+Round
+Cumulative Failed Rollouts
+Figure 8. Two stages and the trust region on LIBERO. The left panel shows the distance 𝑑(𝜋𝑘+1; 𝜋𝑘) moved in
+round 𝑘in units of the original radius 𝛿. The right panel shows the failed rollouts collected from round 1 to round 𝑘.
+Table 8. Single stage with a doubled trust region on LIBERO. Success is the success rate (%) of 𝜋𝑘in evaluation,
+and Failures is the number of failed rollouts among the 8000 rollouts that 𝜋𝑘collects. Ours, Single, and 2𝛿denote
+LoopEngine, the single-stage variant, and the single stage with the doubled radius. The failures are counted for the
+rollouts that 𝜋1 to 𝜋9 collect.
+Success (%)
+Failures
+𝑘
+Ours
+Single
+2𝛿
+Ours
+Single
+2𝛿
+1
+96.65
+96.00
+96.45
+264
+315
+290
+2
+97.75
+96.55
+97.50
+200
+233
+234
+3
+98.05
+97.60
+98.05
+165
+199
+164
+4
+98.45
+97.70
+98.15
+120
+164
+158
+5
+98.70
+98.45
+98.70
+116
+153
+160
+6
+98.95
+98.65
+98.85
+80
+114
+107
+7
+99.35
+99.00
+99.10
+75
+113
+72
+8
+99.40
+98.85
+99.10
+56
+88
+75
+9
+99.55
+99.20
+99.05
+59
+83
+88
+10
+99.70
+99.35
+99.05
+–
+–
+–
+Total
+1135
+1462
+1348
+makes 7504. It moves the policy 7% to 25% further than LoopEngine in every round. Table 8 compares
+LoopEngine and the two variants by the success rate of 𝜋𝑘in evaluation and by the number of failed
+rollouts among the 8000 rollouts that 𝜋𝑘collects. LoopEngine fails in 1135 of the 72000 rollouts that 𝜋1 to
+𝜋9 collect, the single stage with the doubled radius fails in 1348, and the single-stage variant fails in 1462.
+The doubled radius therefore closes 35% of the gap between the single-stage variant and LoopEngine.
+About two thirds of this gap lies in the Long suite. On the Long suite the doubled radius removes 34 of the
+215 additional failures of the single-stage variant and still fails 181 times more than LoopEngine. On the
+other three suites it removes 80 of the 112 additional failures. In evaluation over 𝜋1 to 𝜋10 the single stage
+with the doubled radius succeeds in 53 more of the 20000 episodes than the single-stage variant and in 51
+fewer than LoopEngine. LoopEngine reaches 99.70% with its final policy 𝜋10, whereas the single stage
+reaches 99.35% with the original radius and 99.05% with the doubled radius.
+Summary. A larger trust region explains most of the advantage of two stages on the Spatial, Object, and
+Goal suites, whereas the advantage on the Long suite remains. LoopEngine still fails in fewer rollouts in
+total and reaches a higher final success rate than a single stage that moves the policy further in every round.
+A single stage is therefore less effective than the two stages of LoopEngine both when it moves the policy
+less and when it moves the policy further. This result supports the two-stage optimization of LoopEngine.
+19
+
+
+D Real-World Experiment Details
+Platforms. The Franka platform has one Franka arm with a gripper, a third-person RealSense D435i
+camera, and a wrist RealSense D405 camera. The AgileX PiPER platform has two PiPER arms with
+grippers, one third-person RealSense D435i camera, and two wrist RealSense D435i cameras. We
+collect 100 demonstrations per task with a SpaceMouse on the Franka platform and by leader-follower
+teleoperation on the PiPER platform. The policy runs at 10 Hz with 𝐻= 10 and 𝐸𝑢= 5 on the Franka
+platform and at 30 Hz with 𝐻= 50 and 𝐸𝑢= 50 on the PiPER platform.
+Tasks. Figure 9 and Figure 10 show one demonstration of each task with its instruction.
+Table 9. Success criteria of the real-world tasks.
+Task
+Success criterion
+Franka
+Transfer Test Tubes
+The two test tubes are moved one at a time, and both stand in their
+designated slots of the rack.
+Unload Toaster
+The two slices of bread are moved one at a time, and both lie on the
+plate.
+Wipe Whiteboard
+No writing remains on the whiteboard.
+Insert Tube
+The gray tube stands in the empty black holder.
+AgileX PiPER
+Nest Dolls
+All dolls are nested inside the largest doll.
+Fold Towel
+The towel is folded three times and lies flat.
+Sort Dolls
+The five dolls stand upright in a row from smallest to largest.
+Put Balls
+All four tennis balls are in the basket.
+Task results. Table 9 lists the success criterion of each task. The operator checks this criterion at the end
+of each rollout and records the binary task result. LoopEngine uses no other label.
+Post-training. LoopEngine runs for two rounds on both platforms. It collects 20 rollouts per task in total
+on the PiPER platform and 60 rollouts per task in total on the Franka platform. The multitask setting on
+the PiPER platform collects the same number of rollouts per task and post-trains one policy on the rollouts
+of all four tasks. Table 10 lists the hyperparameters of the real-world experiments, which use the learning
+rate of LIBERO and differ from the simulation experiments in the number of rounds and the group size.
+Both rounds use the same object layouts.
+Compared methods on the Franka platform. DAgger, RL Token, and Q-Planning start from the
+same SFT policy as LoopEngine, and every method collects 60 rollouts per task. For DAgger a human
+expert intervenes with the SpaceMouse when the policy is about to fail, and the policy is trained on the
+demonstrations and the corrected rollouts. Q-Planning keeps the SFT policy frozen and trains a value
+model on the demonstrations. Each executed action is the value-weighted average of several actions
+sampled from the policy. Each of its two rounds collects rollouts in this way and then updates the value
+model on the successful and failed rollouts. RL Token keeps the SFT policy frozen and trains a small
+actor and a value model online on the RL token of the policy. RL Token and Q-Planning use the binary
+task result as the reward.
+Evaluation. Each PiPER policy is evaluated with 20 trials per task under standard object placements and
+another 20 trials per task under out-of-distribution object placements. Each Franka policy is evaluated
+with 150 trials per task that are split evenly over three seeds.
+Figure 11 shows the standard and the out-of-distribution object placements of each task. The out-of-
+distribution placements change the positions of the objects, and Fold Towel uses a wrinkled and shifted
+towel in 10 trials and a rotated towel in the other 10 trials.
+PiPER results. Table 11 lists the success rates of Figure 7.
+20
+
+
+Unload Toaster: Pick up both slices of bread from the toaster and place them on the plate.
+Insert Tube: Insert the gray tube into the empty black holder.
+Transfer Test Tubes: Place the test tube into the test tube rack.
+Wipe Whiteboard: Erase the writing from the whiteboard.
+Figure 9. Demonstrations of the real-world tasks on the Franka platform.
+21
+
+
+Nest Dolls: Nest the Russian dolls from smallest to largest by placing each smaller doll
+inside the next larger one, repeating until all dolls are nested securely inside the largest doll.
+Fold Towel: With one gripper at each end of a long towel edge, lift and fold the towel in
+the short-edge, long-edge, then short-edge directions, and finally align and smooth it flat.
+Sort Dolls: Arrange the five Russian dolls upright in a row from smallest to largest, from left to right.
+Put Balls: Pick up the four tennis balls one at a time and place each into the green basket.
+Figure 10. Demonstrations of the real-world tasks on the AgileX PiPER platform.
+Nest Dolls
+Standard
+Out-of-distribution
+Fold Towel
+Standard
+Wrinkled & shifted (10 trials)
+Rotated left (5 trials)
+Rotated right (5 trials)
+Sort Dolls
+Standard
+Out-of-distribution
+Put Balls
+Standard
+Out-of-distribution
+Figure 11. Standard and out-of-distribution object placements of the PiPER tasks. We show one standard
+placement and the out-of-distribution placements of each task.
+22
+
+
+Table 10. Hyperparameters of LoopEngine in the real-world experiments.
+Hyperparameter
+Franka
+PiPER
+Rollouts
+Rounds
+2
+2
+Group size 𝐾
+5
+10
+Object layouts per task
+6
+1
+Rollouts per task in each round
+30
+10
+Objective
+Clipping range 𝜅
+0.2
+Trust-region radius 𝛿
+2.5 × 10−4
+Penalty weight 𝜆
+0.1
+Flow samples per decision 𝑀
+2
+Training
+Optimizer
+AdamW
+AdamW 𝛽1 and 𝛽2
+0.9 and 0.95
+Learning rate
+1 × 10−5
+Batch size
+64
+EMA decay
+0.999
+Maximum epochs of Stage 1
+1
+Maximum epochs of Stage 2
+4
+Updates averaged for early stopping
+50
+Table 11. Success rates (%) on the PiPER tasks. The table lists the values that Figure 7 plots and adds the result
+of the multitask policy on each task. Each result of a task is measured with 20 trials. The two average columns
+correspond to the Average and Multi-Task groups of Figure 7. The error bars in Figure 7 show the binomial standard
+error.
+Single-task policies
+Multitask policy
+Policy
+Nest Dolls
+Fold Towel
+Sort Dolls Put Balls Avg.
+Nest Dolls
+Fold Towel Sort Dolls Put Balls Avg.
+Standard placements
+𝜋0.5
+65.0
+80.0
+45.0
+90.0
+70.0
+65.0
+100.0
+95.0
+95.0
+88.8
++ LoopEngine
+95.0
+100.0
+90.0
+95.0
+95.0
+80.0
+100.0
+100.0
+100.0
+95.0
+Long-WAM
+55.0
+80.0
+100.0
+15.0
+62.5
+0.0
+80.0
+85.0
+70.0
+58.8
++ LoopEngine
+65.0
+100.0
+100.0
+45.0
+77.5
+0.0
+95.0
+100.0
+100.0
+73.8
+Out-of-distribution placements
+𝜋0.5
+20.0
+55.0
+30.0
+30.0
+33.8
+25.0
+55.0
+50.0
+90.0
+55.0
++ LoopEngine
+65.0
+95.0
+80.0
+80.0
+80.0
+45.0
+75.0
+70.0
+95.0
+71.3
+Long-WAM
+55.0
+45.0
+90.0
+5.0
+48.8
+0.0
+50.0
+65.0
+60.0
+43.8
++ LoopEngine
+65.0
+70.0
+100.0
+25.0
+65.0
+0.0
+60.0
+100.0
+70.0
+57.5
+E Effect of the Group Size
+The simulation experiments use a group size of 𝐾= 4, and this section repeats the post-training of 𝜋0.5 on
+LIBERO with 𝐾= 2 and 𝐾= 8 from the same SFT policy. Table 12 reports the success rate of 𝜋𝑘in
+every round. LoopEngine improves the SFT policy from 95.60% to at least 99.10% with all three group
+sizes. The group size 𝐾= 4 reaches the highest final success rate of 99.70%, and it is the highest or tied
+for the highest in every round after the first. The success rate increases in every round with 𝐾= 4 and
+𝐾= 8, whereas it decreases in three rounds with 𝐾= 2. The cross-round reference of a group with 𝐾= 2
+averages three task results, so the relative feedback of each group is less accurate, which is consistent with
+Eq. (18).
+23
+
+
+Table 12. Success rate (%) on LIBERO for different group sizes. Each column post-trains 𝜋0.5 with LoopEngine
+from the same SFT policy 𝜋0, and 𝐾= 4 is the group size of the simulation experiments.
+𝑘
+𝑲= 2
+𝑲= 4
+𝑲= 8
+0
+95.60
+95.60
+95.60
+1
+96.45
+96.65
+96.90
+2
+97.10
+97.75
+97.45
+3
+98.05
+98.05
+97.90
+4
+97.95
+98.45
+98.35
+5
+98.45
+98.70
+98.60
+6
+98.40
+98.95
+98.75
+7
+98.65
+99.35
+99.10
+8
+99.20
+99.40
+99.20
+9
+98.85
+99.55
+99.25
+10
+99.10
+99.70
+99.30
+F Comparison with RIPT-VLA
+RIPT-VLA [21] applies group comparison of binary task results to the online reinforcement learning of
+VLA policies. We post-train 𝜋0.5 with RIPT-VLA on RoboTwin 2.0 from the same SFT policy for 10
+rounds, and Table 13 compares it with LoopEngine in every round. RIPT-VLA reaches 88.92% after 10
+rounds and outperforms the success-only and score-based baselines in Table 2. LoopEngine combines
+group comparison with direct supervision from all successful rollouts and with the cross-round reference,
+and it has the higher success rate in every round and reaches 89.34%.
+Table 13. Comparison with RIPT-VLA on RoboTwin 2.0. Both methods post-train 𝜋0.5 from the same SFT policy
+𝜋0, and each value is the success rate (%) of 𝜋𝑘averaged over the clean and the randomized setting.
+𝑘
+RIPT-VLA [21]
+LoopEngine (Ours)
+0
+83.65
+83.65
+1
+84.32
+85.70
+2
+85.03
+85.79
+3
+85.84
+86.26
+4
+86.45
+87.50
+5
+86.32
+87.84
+6
+87.17
+88.43
+7
+87.49
+88.89
+8
+87.97
+88.78
+9
+88.43
+89.19
+10
+88.92
+89.34
+24
+
+
+G LoopEngine as a Data Engine
+The rollouts that LoopEngine collects are also training data for a new policy. We fine-tune 𝜋0.5 on 1693
+successful rollouts of the last round on LIBERO and compare it with the same model fine-tuned on the
+1693 demonstrations with the same recipe. We sample the successful rollouts at random so that every
+task has as many rollouts as demonstrations. Table 14 reports both policies at the same numbers of
+training steps. The policy trained on the rollouts has the higher average success rate at every number
+of steps and reaches 99.1% after 20k steps, whereas the policy trained on the demonstrations stays near
+96%. LoopEngine therefore works as a data engine that drives the training of new policies in addition to
+improving the deployed policy.
+Table 14. Success rates (%) on LIBERO for two sources of training data. Both policies are fine-tuned from the
+same 𝜋0.5 model with the same recipe and evaluated after the same numbers of steps.
+Training data
+Episodes
+Steps
+Spatial
+Object Goal
+Long
+Avg.
+Demonstrations
+1693
+5k
+98.2
+99.4
+95.6
+89.2
+95.6
+10k
+99.4
+99.8
+95.2
+90.6
+96.3
+15k
+98.2
+98.0
+97.0
+89.6
+95.7
+20k
+99.2
+97.8
+98.2
+88.8
+96.0
+Rollouts of the last round
+1693
+5k
+100.0
+98.2
+98.8
+89.8
+96.7
+10k
+100.0
+98.8
+99.0
+93.4
+97.8
+15k
+100.0
+99.2
+99.2
+96.8
+98.8
+20k
+99.8
+99.2
+99.6
+97.6
+99.1
+25

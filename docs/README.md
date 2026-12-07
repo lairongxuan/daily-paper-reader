@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-06</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-07</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-06 01:11:24 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-07 01:02:00 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日筛选19篇论文，精读7篇、速读12篇，聚焦智能体自我进化与测试时学习。最值得关注的是数学推理中智能体从自我纠错走向自我进化（9.0分），以及利用部署后的睡眠时间训练，让智能体持续改进。普通读者可优先看这两篇精读，再沿速读中的自我进化分支与多智能体工作流复用方向延伸了解。</p>
+<p>今天精选 19 篇前沿论文，精读 7 篇，聚焦 Agent 基准与具身智能自进化两条主线。</p>
+<p>最值得看的是《How to Create a Benchmark》（9.0/10）给出的 Agent 时代基准建设最佳实践，以及《EmbodiEvo》用持续经验演化让具身智能体自我提升的思路。</p>
+<p>普通读者可先从基准方法论入手建立评估视角，再顺着 E2Mem、EDGAR 等速读文章了解记忆与恢复机制如何落地。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,9 +83,9 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Self-Correction to Self-Evolution: Agentic Test-Time Learning for Mathematical Reasoning">From Self-Correction to Self-Evolution: Agentic Test-Time Learning for Mathematical Reasoning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Sleep-Time Training: From Deployment Experience to Persistent Agent Improvement">Sleep-Time Training: From Deployment Experience to Persistent Agent Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Code2RSI: Towards Recursive Self-Improvement for Real-to-Sim Code World Models">Code2RSI: Towards Recursive Self-Improvement for Real-to-Sim Code World Models</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="How to Create a Benchmark: Benchmark Best Practices in the Agentic Era">How to Create a Benchmark: Benchmark Best Practices in the Agentic Era</span></li><li><span class="dpr-home-dashboard-paper-title" title="EmbodiEvo: Continual Experience Evolution for Self-Improving Embodied Agents">EmbodiEvo: Continual Experience Evolution for Self-Improving Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="ReproBoundary: How Reliably Can Coding Agents Reproduce AI Research Papers?">ReproBoundary: How Reliably Can Coding Agents Reproduce AI Research Papers?</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>4</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,9 +96,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Vision in the Era of Agents: Toward Recursive Self-Improvement">Vision in the Era of Agents: Toward Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="ReBranch: Self-Evolving Agents through Retrospective Branching">ReBranch: Self-Evolving Agents through Retrospective Branching</span></li><li><span class="dpr-home-dashboard-paper-title" title="ReMAS: Cross-Scenario Reusable Workflow Design for Multi-Agent Systems">ReMAS: Cross-Scenario Reusable Workflow Design for Multi-Agent Systems</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SKILLTIDE: Managing the Tencent Machine Learning Platform Agent with Evolving Skills">SKILLTIDE: Managing the Tencent Machine Learning Platform Agent with Evolving Skills</span></li><li><span class="dpr-home-dashboard-paper-title" title="EDGAR: Experience- and Graph-Guided Recovery for Agentic Reasoning">EDGAR: Experience- and Graph-Guided Recovery for Agentic Reasoning</span></li><li><span class="dpr-home-dashboard-paper-title" title="E2Mem: Learning to Evolve Agentic Memory Efficiently via Reasoning within Semantic Boundaries">E2Mem: Learning to Evolve Agentic Memory Efficiently via Reasoning within Semantic Boundaries</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>8</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>6</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span></div>
 </section>
 </div>
 
