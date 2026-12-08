@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-07</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-08</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-07 01:02:00 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-08 07:17:48 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今天精选 19 篇前沿论文，精读 7 篇，聚焦 Agent 基准与具身智能自进化两条主线。</p>
-<p>最值得看的是《How to Create a Benchmark》（9.0/10）给出的 Agent 时代基准建设最佳实践，以及《EmbodiEvo》用持续经验演化让具身智能体自我提升的思路。</p>
-<p>普通读者可先从基准方法论入手建立评估视角，再顺着 E2Mem、EDGAR 等速读文章了解记忆与恢复机制如何落地。</p>
+<p>今日筛选19篇论文并精读7篇，重点聚焦智能体自我进化与协作框架。最值得关注CoEvo-RSI的递归自我改进框架（10.0分）和HARNESS-SHIFT在工作流变化下的智能体自修改机制（9.0分）。建议普通读者先了解“模型与工具协同进化”这一思路，再结合速读中机器人不从头开始、经验学习等8分论文拓展视野。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -83,9 +81,9 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="How to Create a Benchmark: Benchmark Best Practices in the Agentic Era">How to Create a Benchmark: Benchmark Best Practices in the Agentic Era</span></li><li><span class="dpr-home-dashboard-paper-title" title="EmbodiEvo: Continual Experience Evolution for Self-Improving Embodied Agents">EmbodiEvo: Continual Experience Evolution for Self-Improving Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="ReproBoundary: How Reliably Can Coding Agents Reproduce AI Research Papers?">ReproBoundary: How Reliably Can Coding Agents Reproduce AI Research Papers?</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="CoEvo-RSI: A Recursive Self-Improvement Framework for Long-Horizon Model--Harness Co-Evolution">CoEvo-RSI: A Recursive Self-Improvement Framework for Long-Horizon Model--Harness Co-Evolution</span></li><li><span class="dpr-home-dashboard-paper-title" title="HARNESS-SHIFT: Evidence-Guided Self-Modification of Agent Harnesses Under Workflow Shift">HARNESS-SHIFT: Evidence-Guided Self-Modification of Agent Harnesses Under Workflow Shift</span></li><li><span class="dpr-home-dashboard-paper-title" title="EvoFoundry: Turning Experience into Enterprise Agent Capability">EvoFoundry: Turning Experience into Enterprise Agent Capability</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>4</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -96,9 +94,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SKILLTIDE: Managing the Tencent Machine Learning Platform Agent with Evolving Skills">SKILLTIDE: Managing the Tencent Machine Learning Platform Agent with Evolving Skills</span></li><li><span class="dpr-home-dashboard-paper-title" title="EDGAR: Experience- and Graph-Guided Recovery for Agentic Reasoning">EDGAR: Experience- and Graph-Guided Recovery for Agentic Reasoning</span></li><li><span class="dpr-home-dashboard-paper-title" title="E2Mem: Learning to Evolve Agentic Memory Efficiently via Reasoning within Semantic Boundaries">E2Mem: Learning to Evolve Agentic Memory Efficiently via Reasoning within Semantic Boundaries</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Robots Should Not Start Over">Robots Should Not Start Over</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning to Learn Experiential Knowledge">Learning to Learn Experiential Knowledge</span></li><li><span class="dpr-home-dashboard-paper-title" title="Verified Experience and Shared Skills for Safe, Speedy, Self-Evolving Coding Agents">Verified Experience and Shared Skills for Safe, Speedy, Self-Evolving Coding Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>6</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>11</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
 </section>
 </div>
 

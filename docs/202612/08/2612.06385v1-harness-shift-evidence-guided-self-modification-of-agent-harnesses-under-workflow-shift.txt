@@ -1,0 +1,1354 @@
+HARNESS-SHIFT: Evidence-Guided
+Self-Modification of Agent Harnesses Under
+Workflow Shift
+Muralidhar Kurni
+Professor of CSE
+Anantha Lakshmi Institute of Technology & Sciences (Autonomous)
+Ananthapuramu, Andhra Pradesh, India
+muralidhar.kurni@gmail.com
+ORCID 0000-0002-3324-893X
+Ramesh Krishnamaneni
+Solutions Architect
+IBM, Dallas, Texas, USA
+ramesh.krishnamaneni@gmail.com
+ORCID 0009-0006-7771-1793
+Abstract—In self-evolving agents, edits to the scaffolding
+around a large language model (LLM) can pass the same regres-
+sion tests yet yield different decisions under distribution shift. We
+introduce HARNESS-SHIFT, a procedure for revising decision
+rules in LLM agents. It acquires outcomes where admissible edits
+disagree and saves their consensus with the original policy as a
+fallback. We characterize what diagnostic queries can identify
+and bound accuracy changes by the fraction of inputs on which
+an admissible edit can change a decision. Of 24 simulated
+episodes, 19 had a uniquely identifiable target. A symbolic
+decision tree recovered the target in all identifiable episodes
+using 54 labels in total. A local language model succeeded in
+13 episodes using 59 labels. In an offline reimbursement replay
+on 4,324 international test prefixes, the policy revised using six
+targeted labels corrected ten false negatives for Request Payment
+as the next activity. A source-only shortest-prefix rule matched
+the active predictions on the international test set. Active revision
+preserved all 9,576 domestic test predictions. Across six further
+tasks from loan and service-ticket logs, active selection improved
+on passive sampling by 3.99 and 0.33 percentage points on two
+ticket tasks. The 95% interval for the smaller gain included
+zero. An earlier-period selector matched both active accuracies.
+On the larger gain, random sampling among disagreement cases
+accounted for 207 of the 288 additional correct predictions over
+passive sampling. The loan mask fixed 99.84% of test predictions,
+and none changed under active revision. Together, the simulations
+and offline replays separate the benefits of choosing diagnostic
+cases from the effects of protection and the availability of earlier
+labels.
+Index Terms—active learning, agent harnesses, distribution
+shift, LLM agents, process monitoring, scaffolding, self-evolving
+agents, self-modification
+I. INTRODUCTION
+An agent’s harness is the executable layer that constructs
+context, calls tools, verifies results, and manages termination
+or recovery. Modifying this layer can change the behavior of
+subsequent tasks while keeping the model weights fixed [1]–
+[3]. A common acceptance test replays a triggering failure and
+a set of successful past tasks. Several edits can pass that replay
+while imposing different requirements on later inputs.
+Consider an agent that monitors reimbursement claims. A
+rule predicting a payment request after a supervisor’s final
+declaration approval can agree with a rule that predicts the
+same transition after final declaration approval by any role. A
+third rule can also predict a request after final permit approval.
+The rules agree when all final approvals concern declarations
+and come from supervisors. Director approvals and final
+permit approvals provide observations that can separate them.
+We use HARNESS-SHIFT to revise one persisted harness
+decision rule. In the inventory simulation, the model proposes
+local tool-use requirements and a fixed planner applies the ac-
+cepted edits. In the diagnostic studies, the competing edits are
+expressions in a supplied language. On historical workflows,
+the revised object is a predicate or lookup for next-activity
+prediction. The selector receives the observed trace prefix, and
+an evaluator releases the subsequent activity on selected cases.
+The saved artifact carries the surviving rules and the fallback.
+The same interpreter can apply them after reload.
+This study makes three contributions. First, it defines ev-
+idence acquisition for persistent harness revision as a finite
+behavioral identification problem. The formulation relates the
+diagnostic pool to the disagreement region that an update
+can affect. It also specifies which conclusions follow from
+protected agreement and what remains underdetermined after
+a bounded number of queries.
+Second, we test the procedure on changes to tool interfaces,
+changes in task requirements, and restrictions on obtainable
+evidence. These cases separate the feasibility of recompiling
+a saved rule from identifying a new one. An exact symbolic
+selector and controls for free-form model repair establish the
+performance of simpler alternatives.
+Third, we evaluate the procedure on four public event
+logs across reimbursement, loan processing, and service-ticket
+handling. The evaluations compare active selection with pas-
+sive sampling, sampling restricted to disagreement, same-label
+repair, and decisions made with earlier labels. We report
+the share of held-out cases eligible for change, how many
+predictions improve or regress, and when earlier labels give
+the same accuracy.
+arXiv:2612.06385v1  [cs.AI]  3 Dec 2026
+
+
+II. RELATED WORK
+Work on automated agent design explores the space of
+executable scaffolds. ADAS searches over agent programs [1],
+and the Darwin Godel Machine iteratively edits and evaluates
+coding agents [2]. Test-Time Harness Evolution uses unlabeled
+execution traces and proxy signals to adapt executable control
+programs [3]. EvolveNet aggregates validated edits discovered
+on distinct workloads [4]. EvoHarnessBench studies retention
+and adaptation as externally supplied harness capabilities
+change [5]. Our experiments isolate a smaller decision inside
+such systems, namely which observations distinguish currently
+plausible edits before a change is persisted.
+Tayebati et al. use an independent gate to admit tempo-
+rary behavioral rules after checking their effect on a failure
+and protected cases [6]. HarnessEvolve aligns failures with
+reference trajectories and uses quality and performance gates
+[7]. Lonkar evaluates frozen proposals on fresh paired audits
+and applies non-inferiority tests to protect existing capabilities
+[8]. Akhtyamov evaluates an admission gate for harness edits
+under shifts in a credit workflow [9]. Other work examines
+runtime failure diagnosis, scoped patching, and transfer under
+persistent self-evolution [10], [11]. HARNESS-SHIFT studies
+which labels separate candidate edits that agree on source
+evidence and how much of the later workload those edits could
+affect.
+Query by committee selects observations on which hypothe-
+ses disagree [12]. Membership queries can identify a concept
+within a declared hypothesis space [13], and counterexample-
+guided invariant learning uses a teacher or verifier to refine
+candidate predicates [14]. Bayesian work on active learning
+extends identification to equivalence classes under noisy obser-
+vations [15]. Our selection and finite identification arguments
+use these established ideas. The experiments measure their im-
+plications for a persisted harness edit with protected decisions
+and a fallback. Predictive process monitoring provides the real-
+log setting [16], [17]. We score observed next activities and
+compare policy revision procedures on the same prediction
+task.
+III. REVISION PROCEDURE
+A revision begins with an active rule, a family of proposed
+rules expressed in a fixed interpreter, and evidence that can
+be requested at a specified cost. Fig. 1 shows how selected
+calibration outcomes guide harness revision and how the saved
+policy is reloaded and scored on held-out workflow cases.
+A. Candidate rules and protected behavior
+Let x denote a record the harness can observe at a decision
+point and let h0(x) ∈{0, 1} be its current decision. In a
+process trace, x is a prefix ending before the event being
+predicted. In a tool workflow, a predicate can require a relation
+among available observations. The planner turns that predicate
+into tool calls or defers if the relation cannot be established
+within the call budget.
+The revision procedure maintains a finite set Vt of candidate
+predicates. Protected inputs R keep their existing decisions.
+Initial labeled diagnostics S can impose additional constraints
+when they are available. For the exact, noiseless case, initial-
+ization is
+V0 = {h ∈H : h(x) = h0(x)
+∀x ∈R,
+h(x) = y
+∀(x, y) ∈S}.
+(1)
+The reimbursement replay admits candidates that match a
+fitted anchor’s decisions on the source and protected panels.
+The temporal replay fits lookup candidates on source labels
+and enforces agreement by routing protected contexts to the
+anchor. In either case the anchor can make errors. Observed
+next events need not be deterministic functions of the available
+prefix.
+The language can contain comparisons over record fields,
+typed set membership, and comparisons of numerical terms.
+Each run fixes its operator family. A proposal specifies fields
+and predicates inside that language. The interpreter, evidence
+service, and evaluator are fixed for the duration of the revision.
+The artifacts include the old policy, the candidate specification,
+observed labels, and the admitted version.
+B. Choosing observations
+Let P be the set of observable cases for which the evaluator
+can return a label. A case x ∈P partitions Vt into subsets
+predicting zero and one. When syntactically different rules
+agree on every case in P, they belong to one behavior class
+for query selection. If Nb(x) counts classes predicting b, a
+greedy query maximizes
+xt ∈arg max
+x∈Pt min{N0(x), N1(x)}.
+(2)
+Here Pt contains the remaining eligible queries. The criterion
+favors a query that can rule out alternatives under either an-
+swer. A symbolic solver can also optimize a finite decision tree
+for the remaining query budget. A model-based selector can
+choose from the same legal queries with the same candidate
+predictions. In both cases, a separate evaluator returns the
+label.
+For clean labels, an observation (xt, yt) restricts the set to
+rules that predict yt. In the reimbursement replay, a query
+cell groups prefixes with the same candidate prediction vector.
+A round obtains three labels from distinct permits within
+a cell. Filtering requires unanimous labels and at least one
+compatible candidate. Mixed answers leave the candidates in
+place. Exact selection and active reimbursement selection stop
+at the budget, a single observable behavior, or exhaustion of
+separating queries. The later temporal replay uses a cumulative
+error heuristic and a fixed label budget.
+C. Persistence and identifiability
+In the strict synthetic variants, the verifier requires one
+remaining behavior. In the real workflows, the persisted policy
+is a consensus with the original rule as a fallback. For a guard
+within its declared scope, let
+hsaved(x) =
+(
+b,
+{h(x) : h ∈Vt} = {b},
+h0(x),
+otherwise.
+(3)
+
+
+Fig. 1. Architecture of evidence-guided harness revision and held-out replay. A separate evaluator labels selected calibration cases. The replay stack shows
+the guard contract. Eligible cases receive a unanimous prediction, and the parent handles split votes, protected cases, and out-of-scope cases. Temporal replay
+masks protected contexts. Reimbursement replay filters candidates on the protected panel. Held-out outcomes enter only the scorer.
+The guard uses h0 outside its scope and on protected inputs.
+Candidate agreement or a protection mask enforces this prop-
+erty on the declared protection set. The parent fallback can
+retain an existing error.
+D. What the observable evidence can establish
+Suppose a deterministic target predicate h⋆labels each
+admissible query. Two predicates h and g are equivalent on
+the query pool when h(x) = g(x) for every x ∈P. They
+induce the same transcript for any adaptive query policy,
+including policies that depend on all previous answers. For a
+deterministic query strategy, this follows by induction on the
+transcript. For a randomized strategy, fix the random choices
+and apply the same argument. Equivalence on the pool is
+therefore an information limit.
+The limitation has a deployment consequence even without
+an identification objective. Let µ be a distribution of future
+inputs and let
+dµ(h, g) = Pr
+X∼µ[h(X)̸ = g(X)].
+(4)
+For any binary output f consistent with a single query tran-
+script, the losses against h and g sum to at least dµ(h, g).
+At each input where the two labels differ, one of the two
+predictions is necessarily wrong. Integration gives
+max{Rµ(f, h), Rµ(f, g)} ≥
+1
+2dµ(h, g),
+(5)
+where Rµ is the probability of disagreement with the des-
+ignated target. For randomized f, the maximum of the two
+expected risks obeys the same bound. Unlabeled target inputs
+can reveal a large disagreement region. They cannot determine
+which prediction on that region is correct.
+If K query-pool behavior classes remain, a binary decision
+tree of depth b has at most 2b leaves. Thus ⌈log2 K⌉queries
+are needed in the worst case. This is a lower bound. In a
+pool where each query can single out only one plausible class,
+the largest unresolved branch shrinks by one and may require
+K −1 queries. The 24-episode experiment evaluates an exact
+finite decision tree on its small probe menu.
+For a particular surviving behavior h, a set Q ⊆P is
+sufficient to distinguish it from a competing set V precisely
+when
+∀g ∈V,
+dP(h, g) > 0 =⇒∃x ∈Q with h(x)̸ = g(x),
+(6)
+where dP is disagreement under uniform mass on the finite
+pool. Finding the smallest such Q is a set-cover problem: each
+query covers the competitors it separates from h. Equation (6)
+is useful for auditing a completed update. It does not estimate
+the number of queries needed before learning which behavior
+is correct. In the reimbursement replay, two query groups
+suffice for the identified behavior, and three cases per group
+check the repeated outcome.
+E. Decision stability and the effect of noise
+Assume the initial family satisfies the protected agreement
+condition in (1). Every subset inherits that agreement, so (3)
+preserves the parent on protected inputs. If the true determinis-
+tic predicate belongs to V0 and every revealed label is correct,
+
+
+consistency filtering removes only predicates contradicted by
+a label. The true predicate then survives each update. The set
+of unanimous inputs expands as the retained set shrinks, and
+every common output equals the true label. An earlier correct
+fallback decision therefore remains correct.
+Let A be the set of inputs on which the current scope and
+protection policy permit edits, and let Hadm be the fixed family
+available to the update. Define
+∆= {x ∈A : ∃h ∈Hadm, h(x)̸ = h0(x)}.
+(7)
+The consensus rule can change a decision only on ∆. Writing
+Accµ for accuracy under the target distribution, the casewise
+difference in zero-one loss gives
+Accµ(hsaved) −Accµ(h0)
+ ≤µ(∆).
+(8)
+The bound also holds for stochastic labels and nonmonotone
+member selection within the fixed family. When an update
+expands the family, compute ∆using the expanded family or
+an envelope that contains all allowed candidates. The temporal
+experiments estimate coverage before and after applying the
+mask.
+For the unanimity update, assume a true deterministic candi-
+date is retained at the start of a round. Its prediction is constant
+within the selected cell by construction. Conditional on the
+cell, the chosen records, and the prior query history, suppose
+the r label errors are independent and each has probability at
+most η < 1/2. The round can eliminate the true candidate
+only when all r labels are wrong, an event with conditional
+probability at most ηr. A union bound over at most T rounds
+gives Tηr. Distinct permit identifiers give case separation.
+The independence assumption concerns their errors and is
+unverified in these logs.
+The temporal error band recomputes eligibility from cu-
+mulative errors, so the retained sets need not be nested. Its
+protection comes from the context mask, and (8) bounds the
+accuracy change. Whether new decisions inside the editable
+region are correct remains an empirical question.
+F. The acquisition and admission loop
+Table I specifies the stages of revision. With M candidates
+and N diagnostic records, building a prediction matrix costs
+O(MN) predicate evaluations. Identical columns can share
+a vote, and identical rows define a query cell. Scoring the
+splits across C cells costs O(MC) per round. The temporal
+implementation also scans case lists to enforce case isolation,
+with up to O(N) additional work per round. These counts
+omit evaluator calls and the exact decision-tree search used
+on the small synthetic menus. The experiments charge equally
+per returned label.
+Table II gives the stopping and admission rule for each
+variant. The inventory composition experiment uses a separate
+exact fixture verifier for model-written requirements.
+IV. CONTROLLED STUDIES
+The controlled studies isolate rule portability, query selec-
+tion, and expansion of the rule language. Fixtures specify
+TABLE I
+ONE REVISION ROUND AND THE SUBSEQUENT REPLAY. INPUTS TO THE
+EVALUATOR ARE DETERMINED BEFORE THE RESULTING LABELS ARE
+AVAILABLE.
+Step
+Operation
+Fit
+Build a typed candidate family from source traces and
+register the parent policy.
+Protect
+Restrict edits to a declared scope and enforce equality on
+protected contexts.
+Group
+Construct candidate prediction vectors on eligible
+unlabeled cases.
+Query
+Select eligible cases under the study’s selection rule and
+label budget.
+Admit
+Filter or rank by independent outcomes. Retain the
+fallback where candidates disagree.
+Persist
+Record the parent policy, retained rules, and acquisition
+trace.
+Replay
+Reload the saved artifact and score every designated test
+case.
+TABLE II
+EVIDENCE AND ADMISSION RULES IN THE DIAGNOSTIC AND LOG
+STUDIES.
+Study
+Update and fallback
+Clean labels
+Remove predicates inconsistent with each label.
+Require a unique surviving rule in the equality study, or
+one surviving behavior on the declared grid in the
+expansion. Retain the parent if evidence is insufficient.
+Reimbursement
+Query three unused permits in an eligible cell. Filter
+after a unanimous outcome with a surviving match.
+Stop active acquisition when no distinguishing cell
+remains or after two rounds. Save consensus with
+parent fallback.
+Temporal logs
+Fit lookup members with minimum support five. Spend
+up to 24 labels from distinct cases, including zero-split
+cells if needed. Keep members within two cumulative
+errors of the best, then save consensus with a masked
+parent fallback.
+correct decisions or justified deferrals. When two interfaces are
+scored, each receives the same test cases and uses its own tool
+catalog and call budget. A separate process reloads the policy
+before scoring. The controlled model arms and the model-
+assisted reimbursement replay use a pinned Qwen2.5-0.5B-
+Instruct checkpoint [18]. The model generates scoped edits in
+the inventory and expansion studies, and selects query indices
+in the diagnostic and reimbursement studies. The code and
+recorded outputs capture the prompts, decoding settings, and
+model snapshot. We report exact counts because the fixtures
+enumerate related conditions.
+A. Changes to tools and to requirements
+The initial inventory harness learned four conditional fresh-
+ness requirements. It requests current stock or policy when
+the corresponding cached fact is stale or absent. Four edits
+were accepted from six proposals in the final counterexample-
+conditioned run. Earlier prompt formats yielded incomplete
+or invalid policies, and the archive retains those trials. The
+compiler chooses the shortest feasible set of read operations,
+
+
+TABLE III
+COMPOSITION OF FOUR ADMITTED FRESHNESS REQUIREMENTS. THE
+JOINT STATES REQUIRE REFRESHING BOTH FACTS WITHIN ONE CALL.
+Policy
+Valid
+Joint valid
+Illegal
+Original harness
+2/18
+0/8
+0
+Saved and recompiled edits
+18/18
+8/8
+0
+Retain one branch
+6/18
+0/8
+0
+Union of separately compiled plans
+10/18
+0/8
+8
+Hand-written reference
+18/18
+8/8
+0
+using the catalog to determine which facts each action sup-
+plies. A budget of one can make a joint read essential. When
+the required facts cannot be established, correct behavior is to
+defer.
+The model received counterexamples with one fact already
+current. Table III shows the joint evaluation, including eight
+cases where both facts require refresh and the model was
+never shown those cases. The accepted requirements combine
+to require both facts. Four joint states have a snapshot tool
+that returns both, and four require deferral. A union of the two
+separately compiled action lists exceeds the one-call budget on
+those eight states. The hand-written reference and the compiled
+policy make identical decisions.
+The renamed bundle and the split interfaces with one- and
+two-call limits contribute 18 cases each. Recompiled self-
+edits and an independent breadth-first planner given the same
+freshness goal both handled 54/54 cases with identical plans.
+The fixed source action plans handled 14/54. The holdout cost
+is 44 read calls for each planner. The adaptation gain here
+comes from preserving the requirement during recompilation.
+We then required stock and policy evidence to refer to
+the same published edition. Two interfaces contribute 36
+cases each. Reusing the freshness rules handled 48/72, with
+24 decisions based on mismatched editions. The model’s
+proposed equality field was the item identifier. It was shared
+by rejected examples, so the verifier withheld the amendment.
+Enumeration over the three allowed equality fields found the
+edition rule using the same labeled traces. The new predicate
+handled 72/72, matching the planner given that rule. Thus
+a stored requirement can carry across tool implementations,
+and a shift in the requirement itself can make a portable edit
+insufficient.
+B. Selection under a shared label budget
+Each of 24 episodes started with six candidate rules formed
+by requiring equality on one or two fields. Two initial exam-
+ples leave every rule plausible. Each selector could request at
+most three additional labels. In one of four workflow groups,
+the available probes could not distinguish five of the six rules.
+Across all groups, only 19 episodes have a unique identifiable
+rule. The symbolic baseline selects an exact decision tree that
+maximizes identification under a uniform prior, breaking ties
+by total queries and then by the declared probe order. The
+model chooses among available probes with a constrained
+next-token decision. Fixed-order selection follows the declared
+TABLE IV
+SELECTION IN THE 24 CONTROLLED DIAGNOSTIC EPISODES. THE
+OUTCOME COLUMN REPORTS VALID DECISIONS AND JUSTIFIED
+DEFERRALS ON EACH HELD-OUT INTERFACE.
+Selector
+Correct
+Labels
+Withheld
+Outcome
+Exact symbolic
+19
+54
+5
+332/384
+Local model
+13
+59
+11
+268/384
+Fixed order
+10
+60
+14
+240/384
+TABLE V
+EXPANSION BEYOND THE INITIAL EQUALITY RULES. CORRECT EDITS
+PASSED ADMISSION AND ALL CORRESPONDING HELD-OUT CASES.
+Method
+Correct edits
+Valid/interface
+Unchanged
+0/8
+96/192
+Symbolic synthesis
+6/8
+168/192
+Free-form scoped model edit
+0/8
+96/192
+Free-form full model repair
+0/8
+96/192
+Syntax-constrained follow-up
+1/8
+104/192
+order directly. All three use the same consistency verifier and
+commit only when one rule remains.
+Table IV reports edits, labels, and the separate replay score
+on each interface. The symbolic selector reached the identi-
+fiability limit. Every committed edit matched its designated
+rule under the clean labels. Each withheld edit left the starting
+behavior active, which still generated incorrect task decisions
+in some cases. Every saved policy preserved the 72 fixed
+legacy checks. These are repeated regression checks on the
+same fixture set.
+C. Expansion beyond equality
+Eight episodes test an inconsistency with the initial equality
+language. They use inventory reserves, scheduling windows,
+and numerical reporting tolerances. Several initial observations
+share the same equality pattern and have different outcomes.
+The expanded language admits order comparisons, sums, abso-
+lute differences, and selected Boolean combinations. Its opera-
+tors are supplied in advance. The hidden rule and its boundary
+convention are held back. The two restricted episodes withhold
+cases that distinguish strict from inclusive inequalities. Up to
+four diagnostic labels per episode are available to the shared
+symbolic selector, which uses the split in (2).
+Table V compares the updated and unchanged policies.
+Eleven extra diagnostic labels suffice to identify the six distin-
+guishable rules in the given search family. All six passed their
+held-out cases after reload. The free-form model prompts pro-
+duced unsupported expressions in both the scoped edit and full
+repair arms. In a subsequent syntax-control run, constrained
+decoding allowed every expression in the numerical catalogue,
+including those contradicted by labels. One proposal survived
+admission and passed the held-out cases. Five contradicted an
+observed label and two remained ambiguous. The constrained
+run used the same prompts and evidence and is reported as a
+follow-up control.
+
+
+TABLE VI
+REAL-LOG PANELS USED IN THE STUDY. A PREFIX CONTRIBUTES ONLY IF
+ITS SUCCESSOR WAS OBSERVED. THE INTERNATIONAL HOLDOUT HAS 396
+DISTINCT PERMITS.
+Panel
+Cases
+Prefixes
+Positives
+Domestic learning
+5,960
+24,792
+5,716
+Domestic protected
+1,859
+8,560
+1,769
+Domestic test
+2,100
+9,576
+2,004
+International probe pool
+4,992
+49,773
+4,796
+International test
+415
+4,324
+396
+V. REAL WORKFLOW REPLAY
+The real experiment asks whether selected evidence can
+distinguish source-equivalent edits under an observed process
+shift. This read-only replay predicts whether the next recorded
+activity is Request Payment from earlier events in the log.
+A. Data, time split, and candidate generation
+We use the public BPI Challenge 2020 domestic and
+international declaration logs from Eindhoven University of
+Technology [19], [20]. The domestic log has 10,500 cases
+and 56,437 events. The international log has 6,449 cases and
+72,151 events. Table VI gives the usable panels. Prefixes
+end before the successor event. Tied timestamps follow the
+source XES order. Cutoffs at the 60th and 80th percentiles
+of domestic start times are 25 June 2018 at 12:26:04 UTC
+and 11 October 2018 at 19:44:58 UTC. The source, protected,
+and test panels retain complete domestic cases within their
+respective intervals. The split excludes 581 domestic cases.
+An international permit enters the probe pool if all its cases
+end before the second cutoff. It enters the test panel if all
+begin at or after it. This grouping excludes 1,042 international
+cases and keeps permits disjoint between panels.
+Candidate generation keeps string fields with 2–64 distinct
+values on the domestic learning panel, excluding event IDs
+and timestamps. For activity, resource, and role on the two
+most recent events, it enumerates exact values, proper token
+prefixes, and contiguous spans of up to three tokens. The
+family contains 230 predicates. The lowest-error exact match
+on the learning panel is Declaration FINAL_APPROVED
+by SUPERVISOR on the latest event. Eight predicates match
+its decisions on both domestic panels and form four behavior
+classes on the unlabeled international probe pool. This reduc-
+tion prevents repeated textual forms of the same behavior from
+receiving extra weight in (2).
+B. Probe selection and comparators
+Both active runs obtain two groups of three labels, with
+a distinct permit for each of the six labels. The code sorts
+separating cells by decreasing split score, decreasing number
+of prefixes in the cell, and ascending prediction vector. The
+symbolic selector takes the first cell. The model receives
+the same ranked menu with representative prefixes, candidate
+rules, and vote counts. It chose the first of three options in
+round one and the sole listed option in round two. A first-
+option comparator therefore reproduces both choices with the
+same seed. This design evaluates replay of a model-assisted se-
+lection on a ranked menu. Independent model selection would
+require counterbalanced menus and a first-option control.
+Table VII compares the four candidate behaviors with the
+observed outcomes in the two query groups. It reports false-
+positive (FP) and false-negative (FN) counts on the inter-
+national test panel. The four surviving syntactic predicates
+follow the behavior shown in bold. They require the phrase
+Declaration FINAL_APPROVED and differ in how they
+match it. The evaluator loads their saved consensus and
+fallback from disk.
+Comparators include the original literal, a latest-activity
+majority lookup, the same lookup updated with the six queried
+labels, and 64 passive runs. Passive runs sample candidate
+prediction groups in proportion to their pool frequencies. All
+64 used six labels. We also compute source-only tie-break
+controls over the same eight eligible candidates. These select
+either the fewest tokens overall or the fewest tokens among
+prefix predicates. This additional analysis is exploratory and
+applies explicit tie-breaks without fitting them to target labels.
+We score the four distinct candidate behaviors on the final
+panel to show the consequence of ambiguous source evidence.
+C. Results and source-only sensitivity
+Table VIII shows the held-out predictions. The active edit
+correctly predicts the next recorded Request Payment in
+ten prefixes that the original rule missed. Each belongs to a
+different permit and ends in a director-approved declaration.
+The original rule’s single false positive remains. The paired ac-
+curacy gain is 0.231 percentage points, with a 95% percentile
+interval of 0.094 to 0.391 from 4,000 permit-level bootstrap
+resamples. Against the lookup updated with the same labels,
+the edit makes two fewer false positives, a gain of 0.046
+percentage points with an interval of 0.000 to 0.116. The single
+effect estimate applies to the common policy produced by
+both runs. Five of 64 passive runs matched its international
+predictions. All 9,576 domestic test predictions match the
+original, which has five errors on that panel.
+The source-only controls show how strongly the choice
+of predicate matters. The fewest-token predicate matches any
+occurrence of FINAL_APPROVED, including permit approval.
+It yields 416 false positives despite agreeing with the anchor
+throughout both domestic evidence panels. The shortest prefix,
+which retains the declaration qualifier, matches all active pre-
+dictions on the holdout without additional labels. This replay
+shows which evidence supports the successful choice among
+equally fitting edits. Exhaustive inspection of the unlabeled
+probe signatures shows that two distinct probe groups are
+necessary and sufficient to discriminate the admitted behavior
+from the other three in the noiseless case. The experiment used
+three labels per group to check repeated outcomes.
+VI. TEMPORAL REPLAY IN INDEPENDENT DOMAINS
+The reimbursement study concerns a narrow transfer where
+two query cells identify the admitted behavior. We use two
+additional logs to study the effects of limited disagreement
+
+
+TABLE VII
+CANDIDATE PREDICTIONS FOR THE TWO LABELED REIMBURSEMENT QUERY GROUPS AND ERROR COUNTS ON THE INTERNATIONAL TEST PANEL
+Source-equivalent rule
+Final permit
+approval
+Director’s final
+declaration approval
+Test errors
+FP / FN
+Exact supervisor declaration approval
+No
+No
+1 / 10
+Any final declaration approval
+No
+Yes
+1 / 0
+Any final approval
+Yes
+Yes
+416 / 0
+Any final supervisor approval
+Yes
+No
+397 / 10
+Observed in each query group
+No (3/3)
+Yes (3/3)
+—
+TABLE VIII
+HELD-OUT INTERNATIONAL RESULTS ON 4,324 PREFIXES. LABELS ARE
+ADDITIONAL INTERNATIONAL OUTCOMES. MODEL AND SYMBOLIC
+ACTIVE POLICIES MAKE IDENTICAL PREDICTIONS.
+Method
+Labels
+Correct
+FP
+FN
+Original literal
+0
+4,313
+1
+10
+Latest-activity lookup
+0
+4,311
+3
+10
+Lookup, same six labels
+6
+4,321
+3
+0
+Fewest-token predicate
+0
+3,908
+416
+0
+Fewest-token prefix
+0
+4,323
+1
+0
+Active consensus
+6
+4,323
+1
+0
+and heterogeneous outcomes. The targets are observed next
+activities. The temporal selector revises a fixed set of lookup
+policies.
+A. Target selection and temporal isolation
+The BPI Challenge 2012 loan log contains 13,087 cases and
+262,200 events [21]. The BPI Challenge 2013 incidents log
+contains 7,554 service-ticket cases and 65,533 events [22]. For
+each log we select the three most frequent successor activities
+on the source panel, requiring at least 100 occurrences. Every
+task predicts whether the next event is the named activity.
+Task selection, candidate keys, and fitting parameters are fixed
+before test scoring.
+We split each log at the 50th, 65th, and 80th percentiles
+of case start times. Table IX gives the cutoffs and resulting
+panels. A case is included only when its entire recorded history
+falls within one interval. Timestamp ties preserve source order.
+The fitter reads source and protected data, requests calibration
+labels at selected indices, and saves the policies before the
+evaluator reads the test panel.
+The partition excludes 15.92% of loan cases and 61.41%
+of ticket cases. Among ticket cases, the median recorded span
+is 9.13 days for excluded cases and 17.5 minutes for retained
+ones. The corresponding loan medians are 25.94 days and 3.77
+hours. The chronological design isolates cases while favoring
+cases that fit inside an interval. The estimates apply to this
+retained cohort. Of the 1,511 retained test ticket cases, 1,510
+have an observed successor and contribute prefixes.
+B. Lookup candidates and protection
+The full context contains the latest and preceding activities
+and lifecycle states, plus the latest role and impact. Missing
+attributes map to empty values. The anchor uses the full
+TABLE IX
+TEMPORAL CUTOFFS (UTC) AND PANEL SIZES. PREFIX COUNTS INCLUDE
+ONLY OBSERVATIONS WITH A RECORDED SUCCESSOR.
+Cutoff or count
+Loans
+Service tickets
+50th percentile
+2011-12-16
+13:24:05.550
+2012-05-02
+11:55:33
+65th percentile
+2012-01-12
+10:31:20.239
+2012-05-03
+07:35:46
+80th percentile
+2012-02-03
+16:17:11.047
+2012-05-03
+17:05:28
+Source prefixes
+93,019
+1,749
+Protected prefixes
+11,696
+1,146
+Calibration prefixes
+13,425
+897
+Test prefixes
+45,205
+7,224
+Test cases
+2,618
+1,511
+Excluded cases
+2,084
+4,639
+TABLE X
+DISAGREEMENT COUNTS ON THE TEST PANEL AND NUMBER OF
+SEPARATING QUERIES PER ACTIVE RUN. LOAN TARGETS FOLLOW THE
+ORDER IN TABLE XI.
+Target
+Before mask
+After mask
+Separating
+queries
+Loan completion
+14,687
+5
+0
+Loan offer follow-up
+11,156
+31
+1
+Loan incomplete-file follow-up
+5,016
+4
+0
+Accepted
+4,461
+1,443
+8–9
+Completed
+2,681
+790
+6–8
+Queued
+183
+86
+1
+tuple. Eight alternatives use activity, activity with lifecycle, the
+two activities, the two activity–lifecycle pairs, lifecycle alone,
+activity with role, activity–lifecycle with role, or activity–
+lifecycle with impact. Every member is fitted on the source
+panel. A key with fewer than five observations backs off to
+the latest-activity frequency. The prediction is positive at a
+strict majority. A tie or missing fallback count gives a negative
+prediction.
+We store the full context tuples observed in the protected
+panel. Every candidate uses the anchor’s prediction wherever
+such a tuple recurs. This mask fixes 45,132 of 45,205 loan
+test prefixes (99.84%) and 4,652 of 7,224 ticket test prefixes
+(64.40%). Equality on masked contexts is enforced by con-
+struction. To quantify what remains editable, Table X reports
+disagreement before and after protection and the number of
+active queries with positive split scores.
+
+
+C. Acquisition and matched controls
+For scoring splits, we use one representative per candidate
+prediction column on the calibration pool. At each round
+those representatives vote if their cumulative error is at most
+two above the best. A cell contains at most one represen-
+tative prefix per case. The selector maximizes the split in
+(2), then prefers the cell with more eligible cases and the
+lexicographically largest prediction vector. Within the chosen
+cell it samples one eligible case uniformly and excludes that
+case from subsequent queries. If all eligible cells have zero
+split, the same ordering falls back to the largest eligible cell.
+All runs obtained 24 labels using 32 fixed seeds per task.
+The active and passive methods accumulate errors for every
+candidate, then save consensus among members within two
+errors of the cumulative minimum. Passive sampling weights
+all cells by their eligible case counts. The two-error band is
+a fixed heuristic and candidates can re-enter. The recorded
+runs have zero re-entries. A direct repair uses the same active
+labels and overrides the anchor only at an unprotected activity–
+lifecycle key with at least three unanimous outcomes. An
+earlier-period comparator selects the member with the lowest
+unmasked error on the labeled protected panel, breaking ties
+in the declared member order. It incurs zero target labels and
+uses the same mask when applied at test time.
+Two post hoc controls distinguish the selection rule from the
+update rule. Random disagreement sampling uses the active
+run’s budget, mask, case exclusion, consensus, and matched
+seed schedule. It samples only positive-split cells when any are
+available, weighting them by eligible case count. When none
+are available it uses the same zero-split fallback. The single-
+member control takes the lowest-error candidate on the exact
+labels used by each active run and breaks ties in the declared
+member order. These analyses reuse the original fixed holdout.
+D. Outcomes, class balance, and uncertainty
+Table XI reports held-out accuracy for each policy. In the
+loan tasks the largest masked disagreement count is 31 out
+of 45,205, limiting the possible accuracy change to 0.069
+percentage points under this family and mask. The active
+policy changes none of the loan predictions.
+For Accepted, the active procedure fixes 459 anchor
+errors and introduces 171 errors per run, for a net gain of 288.
+Random sampling among disagreement cells avoids 207 errors
+relative to passive sampling, leaving an average advantage of
+81 for split maximization. Selecting a single member using
+the active labels makes 1,311.69 errors on average, versus
+1,293 for consensus. On Completed, active consensus fixes
+an average of 122.03 predictions and introduces 98.03 errors,
+for 24 net additional correct predictions. Random disagreement
+sampling ties its accuracy, and single-member selection makes
+40 more errors. The earlier-period selector matches active
+accuracy on both tasks. On Queued, active revision preserves
+the anchor. The earlier-period selection makes 20 fewer errors
+than the anchor but has lower positive-class F1. A constant-
+negative rule reaches 86.42% accuracy with F1 of zero.
+Accuracy can hide changes in the types of errors. Table XII
+gives the confusion counts and positive-class F1 of the active
+and anchor policies on all six tasks. The archived results
+include the corresponding measurements for all controls.
+We pair the predictions on each test prefix, average over
+the frozen acquisition seeds, and resample complete test cases
+4,000 times. The 95% percentile interval for active minus
+passive accuracy is +3.99 [+3.30, +4.68] percentage points
+for Accepted and +0.33 [−0.07, +0.73] for Completed.
+Both point differences against earlier-period selection are
+zero, with intervals of about [−0.04, +0.04] points. These
+descriptive intervals condition on the fixed retrospective split
+and fitting runs. The 32 seeds generate repeated acquisitions
+on one holdout.
+The recorded context does not uniquely determine the next
+observed activity. On Accepted, 5,599 prefixes belong to
+exact context groups containing both positive and negative
+outcomes. A deterministic classifier with access to the majority
+label of every full tuple in this test panel would still make
+at least 987 errors. This is a property of the fixed panel
+and feature representation. It explains why the clean-label
+identifiability result does not apply directly to the temporal
+replays.
+VII. IMPLEMENTATION AND EVALUATION CONTRACT
+A harness can use this procedure at a decision point
+where several bounded policies can be evaluated on the same
+observation. The replay implementation separates the choice
+of update from its execution. Table XIII specifies the records
+needed to reproduce that boundary in another system.
+A. Interface and artifact
+A candidate has a declared scope, an input schema, and
+a total binary predicate over that schema. The input adapter
+maps tool outputs to typed observations. In the inventory
+replay, this mapping supplies facts and their edition rather
+than hard-coding a supplier-specific tool name. In the event
+logs it maps a prefix to fields from already observed events.
+When required fields are missing, the adapter must use a
+declared missing value or return control to the existing policy.
+The caller can evaluate every candidate in shadow mode
+without applying any downstream action. Labels come from
+the independent outcome stream.
+A revision record should identify the parent policy, the re-
+tained candidates, the exact protection used, and the evaluator
+that produced the evidence. A log request needs a stable case
+identifier and a timestamp or sequence index for the observed
+prefix. The selected diagnostic query and its outcome live in
+the record. This enables a second process to reconstruct the
+selection, detect unexpected schema changes, and replay the
+same update. The test records used to measure generalization
+remain reserved until the learner has emitted its policy.
+B. Path from replay to deployment
+A practical deployment keeps the previous executable rule
+available and gives the outcome service a stable interface.
+
+
+TABLE XI
+TEMPORAL HOLDOUT ACCURACY (%). ENTRIES AVERAGE 32 RUNS FOR METHODS USING 24 CALIBRATION LABELS. EARLIER-PERIOD SELECTION USES
+THE LABELED PROTECTED PANEL AND ZERO CALIBRATION LABELS. RANDOM DISAGREEMENT AND THE SINGLE MEMBER ON ACTIVE LABELS ARE POST
+HOC CONTROLS.
+Target successor
+Anchor
+Earlier
+period
+Passive
+Same-label
+repair
+Random
+disagreement
+Single
+member
+Active
+W_Completeren aanvraag
+95.26
+95.26
+95.26
+95.26
+95.26
+95.26
+95.26
+W_Nabellen offertes
+96.81
+96.81
+96.81
+96.81
+96.81
+96.81
+96.81
+W_Nabellen incomplete dossiers
+97.70
+97.70
+97.70
+97.70
+97.70
+97.70
+97.70
+Accepted
+78.11
+82.10
+78.11
+78.11
+80.98
+81.84
+82.10
+Completed
+80.04
+80.37
+80.04
+80.04
+80.37
+79.82
+80.37
+Queued
+85.71
+85.99
+85.71
+85.71
+85.71
+85.71
+85.71
+TABLE XII
+ANCHOR AND ACTIVE CONFUSION COUNTS AND POSITIVE-CLASS F1 ON ALL SIX TEMPORAL TASKS. ENTRIES GIVE ANCHOR / ACTIVE WHERE VALUES
+DIFFER. ACTIVE COUNTS AND PER-RUN F1 ARE AVERAGED OVER 32 SEEDS.
+Target successor
+TP
+FP
+FN
+TN
+F1 (%)
+W_Completeren aanvraag
+11,353
+2,127
+17
+31,708
+91.37
+W_Nabellen offertes
+7,849
+1,156
+287
+35,913
+91.58
+W_Nabellen incomplete dossiers
+3,504
+429
+611
+40,661
+87.08
+Accepted
+3,398 / 3,227
+1,197 / 738
+384 / 555
+2,245 / 2,704
+81.13 / 83.31
+Completed
+1,581 / 1,702.97
+564 / 661.97
+878 / 756.03
+4,201 / 4,103.03
+68.68 / 70.60
+Queued
+66
+117
+915
+6,126
+11.34
+TABLE XIII
+MINIMUM RECORDS FOR AN IMPLEMENTATION OF PERSISTENT,
+EVIDENCE-GUIDED HARNESS REVISION.
+Record
+Required contents
+Parent
+Scope, policy version, schema version, deterministic fallback,
+and artifact digest.
+Candidate
+Interpretable predicate or finite lookup, required fields, and
+evaluation scope.
+Evidence
+Query menu or reconstructible pool, old and proposed
+predictions, selected cases, outcomes, labels spent, and
+provenance.
+Protection
+Saved contexts or explicit constraints and the replay decisions
+they preserve.
+Admission
+Retained and rejected candidates, unresolved disagreements,
+and policy digest.
+Evaluation
+Holdout boundary, reload version, paired changes, error types,
+and scope of tests.
+Candidate admissibility, label collection, and activation are
+separate operations. An offline replay can estimate how often
+an edit would act. A shadow deployment can collect labels
+where the rules disagree and evaluate the edit on later cases.
+The guard contract routes split votes and protected contexts to
+the parent. Coarser keys may generalize to new tuples in the
+supported schema. In the Accepted task, the active policy
+changed an average of 266 test predictions on tuples absent
+from source fitting. A production adapter should check the
+schema and apply a declared fallback or review route when
+essential fields are unavailable.
+For auditing a live change, persist the policy as an im-
+mutable version and check the declared scope and parent
+before activating it. The reference experiments demonstrate
+local persistence and a separate reload. A production service
+would also need an atomic activation mechanism and an
+exercised rollback path.
+C. What to report when replicating
+Report the original policy and its alternatives before report-
+ing the adapted score. Include the number of candidate behav-
+iors distinguished by the observable pool and the size of the
+deployment disagreement region. A replay that measures only
+average accuracy can obscure successful local fixes, avoidable
+deferrals, and disagreements that a process cannot diagnose.
+For binary tasks, measure paired repairs and regressions in
+addition to accuracy and positive-class F1. For multi-step
+workflows, score whether the policy establishes the required
+facts and stays within the call budget, including cases where
+justified deferral is the correct outcome.
+Compare the same evidence budget against a policy chosen
+from source data, a passive label sampler, and a direct repair
+using the same labels. Strong source-only priors can make
+active acquisition superfluous, as the shortest prefix does in
+the reimbursement case. This comparison determines whether
+a result is evidence of label-efficient adaptation or evidence
+that a simple rule language already captures the shift.
+VIII. DISCUSSION AND LIMITATIONS
+Catalog changes leave the inventory freshness requirements
+applicable to a new interface. The same-edition requirement
+calls for a new predicate. In the reimbursement workflow,
+two target cells resolve an ambiguity left by the domestic
+examples, although a shortest-prefix prior yields the same
+rule behavior. On the ticket tasks, the post hoc controls
+attribute much of the gain over passive sampling to locating
+disagreement. The loan replay illustrates the complementary
+case in which the protection mask leaves little scope for any
+candidate to improve predictions.
+
+
+The clean-label diagnostic study shows an advantage for
+the exact symbolic selector on these finite menus. The re-
+imbursement result concerns a model presented with the
+symbolic ranking. The numerical study measures recovery
+of a hidden rule within an expanded language provided by
+the experiment. The measured admission rates pertain to one
+compact checkpoint, its prompts, and the specified operators.
+Learning operators from evidence is a separate problem.
+The real evaluations predict recorded activities. A gain
+in next-event accuracy measures conformity to the observed
+log. Estimating the effect of acting on that prediction would
+require prospective execution with downstream outcomes and
+the workflow’s authorization process. The paired intervals
+resample permits or cases from fixed retrospective panels,
+conditional on the acquisition and fitting runs. Whole-case
+cutoffs change the duration mix, particularly for service tick-
+ets, so the temporal estimates apply to the retained cohorts.
+Label acquisition is counted in examples. Its human effort and
+monetary cost were outside the measurement design.
+A prospective evaluation could fix a shift and comparison
+budget before collecting evidence, let an agent propose and
+reuse a bounded edit, and track task success and regres-
+sions after reload. Independent process cohorts, broader rule
+families, and prespecified source-selected and same-budget
+controls would test the conditions under which the measured
+predictive benefits carry over to executed tasks.
+IX. CONCLUSION
+Disagreement among admissible edits identifies where new
+outcomes can help a harness choose what to persist. The con-
+trolled studies show when the query pool permits identification
+and when the verifier must retain the parent. Active selection
+increased observed accuracy over passive sampling on two
+ticket targets. The interval for the smaller gain included zero.
+Earlier-period labels yield the same accuracy on both and
+a shortest-prefix rule matches the reimbursement predictions.
+The candidate family, the protection mask, and the available
+earlier labels determine the value of collecting new evidence.
+These quantities should accompany the effects on held-out
+predictions when evaluating a persistent revision.
+PREPARATION AND REPRODUCIBILITY
+The arXiv ancillary files include a table-to-command index,
+source code, simulation fixtures, model snapshot fingerprints,
+recorded model choices, and aggregate scores. Scripts down-
+load the four logs from their publishers, verify their hashes,
+and reconstruct the fitted and saved policies. The artifact
+documents data provenance and separates deterministic replay
+of recorded outputs from new inference. AI tools assisted
+literature discovery and experimental code. The authors retain
+responsibility for the work.
+REFERENCES
+[1] S. Hu, C. Lu, and J. Clune, “Automated design of agentic systems,”
+arXiv:2408.08435, 2024. [Online]. Available: https://arxiv.org/abs/2408.
+08435
+[2] J. Zhang, S. Hu, C. Lu, R. Lange, and J. Clune, “Darwin Gödel Machine:
+Open-ended evolution of self-improving agents,” arXiv:2505.22954,
+2025. [Online]. Available: https://arxiv.org/abs/2505.22954
+[3] J. Nie, Y. Zhang, J. Song, Q. Cai, D. Yu, Y. Guo, X. Tian, and
+B. Han, “TTHE: Test-time harness evolution,” arXiv:2607.08124, 2026.
+[Online]. Available: https://arxiv.org/abs/2607.08124
+[4] J.
+Nie,
+Y.
+Zhang,
+Q.
+Cai,
+Y.-M.
+Cheung,
+X.
+Tian,
+and
+B.
+Han,
+“EvolveNet:
+Collaborative
+harness
+evolution
+for
+agent
+self-improvement,”
+arXiv:2608.04968,
+2026.
+[Online].
+Available:
+https://arxiv.org/abs/2608.04968
+[5] Z. Ke, V. Patil, H. Shi, Y. Li, Y. Liu, S. Shekkizhar, A. Koul, J. Wang,
+X. P. Nguyen, S. Yavuz, M. Bansal, and S. Joty, “EvoHarnessBench: Can
+your agents keep pace with an evolving harness?” arXiv:2609.04280,
+2026. [Online]. Available: https://arxiv.org/abs/2609.04280
+[6] S.
+Tayebati,
+D.
+Kumar,
+N.
+Darabi,
+R.
+Krishnan,
+and
+A.
+R.
+Trivedi, “Self-healing harness for runtime oversight of agent self-
+modification,” arXiv:2609.24130, 2026. [Online]. Available: https:
+//arxiv.org/abs/2609.24130
+[7] W. Jiang, M. Chu, Y. Tian, Q. Zhang, H. Yang, R. Yang, Y. Liu,
+T. Lv, and F. Li, “HarnessEvolve: Learning from reference trajectories
+for reliable agent self-evolution,” arXiv:2609.00829, 2026. [Online].
+Available: https://arxiv.org/abs/2609.00829
+[8] S. Lonkar, “Evidence-governed adoption of self-generated updates in
+autonomous AI agents,” arXiv:2611.16378, 2026. [Online]. Available:
+https://arxiv.org/abs/2611.16378
+[9] R. Akhtyamov, “The harness as the only mutable surface: Compliance-
+bounded self-evolution of LLM agents in credit pipelines, with a
+measured admission gate,” arXiv:2610.10629, 2026. [Online]. Available:
+https://arxiv.org/abs/2610.10629
+[10] D. Shah and N. Kathrotia, “Harnesses that improve themselves: A unify-
+ing framework for self-improving agent harnesses,” arXiv:2611.22299,
+2026. [Online]. Available: https://arxiv.org/abs/2611.22299
+[11] Q.
+Xu,
+“Multi-task
+self-evolving
+harnesses
+with
+the
+agent
+as
+its own optimizer,” arXiv:2609.38372v3, 2026. [Online]. Available:
+https://arxiv.org/abs/2609.38372v3
+[12] H. S. Seung, M. Opper, and H. Sompolinsky, “Query by committee,” in
+Proceedings of the Fifth Annual Workshop on Computational Learning
+Theory, 1992, pp. 287–294.
+[13] D. Angluin, “Queries and concept learning,” Machine Learning,
+vol. 2, pp. 319–342, 1988. [Online]. Available: https://doi.org/10.1007/
+BF00116828
+[14] P. Garg, C. Löding, P. Madhusudan, and D. Neider, “ICE: A robust
+framework for learning invariants,” in Computer Aided Verification,
+2014, pp. 69–87.
+[15] D.
+Golovin,
+A.
+Krause,
+and
+D.
+Ray,
+“Near-optimal
+Bayesian
+active learning with noisy observations,” in Advances in Neural
+Information Processing Systems, vol. 23, 2010. [Online]. Available:
+https://arxiv.org/abs/1010.3091
+[16] I. Verenich, M. Dumas, M. La Rosa, F. M. Maggi, and I. Teinemaa,
+“Survey and cross-benchmark comparison of remaining time prediction
+methods in business process monitoring,” ACM Transactions on Intelli-
+gent Systems and Technology, vol. 10, no. 4, pp. 1–34, 2019.
+[17] N. Tax, I. Verenich, M. La Rosa, and M. Dumas, “Predictive business
+process monitoring with LSTM neural networks,” in Advanced Informa-
+tion Systems Engineering, 2017, pp. 477–492.
+[18] A. Yang, B. Yang, B. Zhang et al., “Qwen2.5 technical report,”
+arXiv:2412.15115, 2024. [Online]. Available: https://arxiv.org/abs/2412.
+15115
+[19] B. F. van Dongen, “BPI Challenge 2020: Domestic declarations,”
+4TU.ResearchData,
+version
+1,
+2020.
+[Online].
+Available:
+https:
+//doi.org/10.4121/uuid:3f422315-ed9d-4882-891f-e180b5b4feb5
+[20] B. F. van Dongen, “BPI Challenge 2020: International declarations,”
+4TU.ResearchData,
+version
+1,
+2020.
+[Online].
+Available:
+https:
+//doi.org/10.4121/uuid:2bbf8f6a-fc50-48eb-aa9e-c4ea5ef7e8c5
+[21] B.
+F.
+van
+Dongen,
+“BPI
+Challenge
+2012,”
+4TU.ResearchData, 2012. [Online]. Available: https://doi.org/10.4121/
+uuid:3926db30-f712-4394-aebc-75976070e91f
+[22] W.
+Steeman,
+“BPI
+Challenge
+2013,
+Incidents,”
+4TU.ResearchData, 2013. [Online]. Available: https://doi.org/10.4121/
+uuid:500573e6-accc-4b0c-9576-aa5468b10cee

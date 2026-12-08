@@ -1,0 +1,1416 @@
+Learning an Independent Repair Agent from Counterfactual Rollouts
+Yancheng Li1, Chengzhuo Tong2, Xinyang Jiang3, Zhipeng Xu1, Mingkun Chang
+Yushuo Guan4, Yuanxing Zhang4, Dongsheng Li3, Zhengzhou Zhu2, De Cheng1, Nannan Wang1
+1Xidian University
+2Peking University
+3Microsoft
+4Kuaishou Technology
+Abstract
+Language model agents operating in long-horizon environ-
+ments are prone to cascading errors, where a single flawed
+decision can derail an entire trajectory. Existing methods
+often retrain the executor to improve decisions, coupling task
+solving with error correction. Others use auxiliary critics
+and verifiers to guide decisions but leave the actual repair to
+the same executor. In this work, we argue that error correc-
+tion should be treated as an independent capability, handled
+by a dedicated maintenance agent rather than embedded into
+the executor or reduced to external scoring. To this end, we
+introduce the Consequence-Grounded Repair Agent (CORA),
+a framework for learning a repair agent from counterfactual
+rollouts. Working alongside an executor held fixed during
+online repair, the agent locates critical states, directly gener-
+ates replacement actions, and anticipates how its proposed
+repairs will alter downstream environmental outcomes be-
+fore committing to them. Supervised by paired terminal out-
+comes and real environmental consequences, CORA learns
+to distinguish genuinely beneficial repairs from superficial
+modifications; during deployment, a benefit- and risk-aware
+mechanism selectively applies interventions based on ex-
+pected realizable gains and computational costs. Verified
+repairs can also be distilled into the executor to improve its
+underlying policy. Experiments across AppWorld, the Berke-
+ley Function Calling Leaderboard (BFCL), WebArena, and
+OSWorld demonstrate the effectiveness of CORA in selective
+trajectory repair and policy improvement.
+1. Introduction
+Long-horizon language agents solve tasks through sequences
+of interdependent tool actions. Although most steps are rou-
+tine, critical decisions can strongly affect the final outcome.
+At these states, the executor may struggle to recover from
+mistakes on its own. Choosing the wrong action may undo
+earlier progress or propagate errors through the remaining
+trajectory. This makes improving action selection at critical
+states important for task success.
+(A) Critic-guided candidate selection
+(B) CORA: selective action repair
+Score and reweight the existing pool
+Find where and how to correct the action
+Agent π₀
+Trained critic
+Agent's action pool
+Action
+Score
+Sampling weight
+a₁
+q₁
+a₂
+q₂
+a₃
+q₃
+Reweight + sample
+a₂
+R
+Continue rollout
+Agent π₀
+s₁
+s₂
+sₜ
+Critical state
+a0 / anew
+…
+state + default action
+CORA
+Propose
+anew
+new replacement
+Anticipate
+Reward gain
+relative to default
+Reweight existing candidates
+Propose a replacement and predict its gain
+Figure 1. Critic-guided selection versus CORA. Critics reweight
+the executor’s candidate actions. CORA identifies critical states,
+proposes replacements, and predicts their downstream gain. R
+denotes terminal task reward.
+A major line of work improves consequential decisions by
+fine-tuning the executor itself. Credit-assignment methods
+attribute delayed outcomes to individual steps and update
+the executor accordingly [5, 10, 14]. However, repair data
+collected from critical states may cover only a narrow set of
+failures. Fine-tuning on such limited supervision can overfit
+observed cases and interfere with the general instruction-
+following and tool-use capabilities needed across tasks. New
+failure patterns may then require further updates to the same
+policy, coupling targeted repair with the executor’s general
+execution ability.
+A complementary line of work uses external critics to
+score or rank candidate actions [15, 20, 30]. As Fig. 1 illus-
+trates, these methods rely on actions from the executor or
+a search procedure; if the pool lacks a beneficial candidate,
+scoring cannot supply one. They also typically do not iden-
+tify the critical states where intervention is most valuable.
+Critique-and-retry likewise leaves action generation to the
+original executor. These limitations motivate a dedicated
+repair agent that independently identifies intervention oppor-
+tunities and generates and evaluates replacement actions.
+We therefore introduce CORA, a dedicated repair agent
+learned from counterfactual rollouts and deployed alongside
+a general-purpose executor. CORA unifies three capabil-
+ities: Locate identifies where intervention is worthwhile,
+Generate directly produces executable candidate actions,
+and Anticipate estimates their downstream benefit and im-
+1
+arXiv:2612.07560v1  [cs.AI]  4 Dec 2026
+
+
+Figure 2. The importance of choosing critical states. Pilot teacher
+repair helps sticky (default fails; n = 201) but harms self-healing
+(default recovers; n = 10) states. These unequal cohorts are not
+training labels.
+mediate execution risk. The executor acts by default, while
+CORA intervenes when the predicted benefit justifies the
+computational cost and the execution risk is acceptable. Se-
+lected replacement actions are dispatched through the native
+action interface, after which the executor continues from
+the executed action and real feedback. This enables direct
+trajectory repair without online counterfactual environment
+rollouts or an additional critique-to-action turn.
+We aim to equip CORA with the ability to locate critical
+states, at which the executor may struggle to recover on its
+own and a replacement action can substantially advance the
+task toward success (Fig. 2). To achieve this, we need train-
+ing examples that reveal how different action choices at the
+same state affect the eventual task outcome. We therefore
+construct a dataset of counterfactual paired rollouts. For
+each sampled pre-action state, we restore the same environ-
+ment snapshot and interaction history, execute the default
+action or a candidate action, and let the same executor, with
+fixed parameters, complete each branch using its own real
+observations. Candidates come first from the executor; if
+none is beneficial, a teacher replaces the final candidate
+slot without enlarging the bank. Repeated rollouts estimate
+each candidate’s terminal gain relative to the default, while
+recording real post-action observations and execution errors.
+These paired executions support a unified training frame-
+work for Locate, Generate, and Anticipate. All branch out-
+comes, including harmful and neutral candidates, supervise
+gain and risk estimation, while independently verified ben-
+eficial actions provide targets for Generate. The measured
+gains and computational costs of the repair process supervise
+Locate, teaching CORA to identify states where interven-
+tion is worthwhile. This connects the decision to intervene
+with the repair agent’s ability to produce a useful replace-
+ment action, grounding all three capabilities in real execution
+outcomes.
+Our contributions are summarized as follows:
+• Independent repair agent: a dedicated agent that locates
+critical states, directly generates executable candidate ac-
+tions, and anticipates their consequences without relying
+on the executor’s candidate pool at inference.
+• Counterfactual paired rollouts and unified training: a
+data-construction and learning framework that compares
+candidate actions with the default action from the same
+state, using terminal outcomes and real environmental
+feedback to jointly train Locate, Generate, and Anticipate.
+• Experimental validation: experiments on AppWorld,
+BFCL, WebArena, and OSWorld demonstrate CORA’s
+effectiveness across tool-use and visual-interaction tasks,
+with controlled comparisons establishing its advantages
+over matched alternatives.
+2. Related Work
+Credit assignment and policy learning. Rollout policy im-
+provement compares actions under a common continuation
+policy [27]; VinePPO, GiGPO, SPO, and direct advantage es-
+timation derive credit from sampled continuations, repeated
+states, segments, or trajectories [5, 10, 14, 20]. These meth-
+ods typically use credit to optimize the executor. CORA
+instead uses default-relative repair credit to train an inde-
+pendent agent that decides when to intervene and which
+replacement action to apply, while also providing verified
+actions for later policy distillation.
+Predictive action evaluation and agent repair.
+Pre-
+dictive planning for web agents uses action-conditioned
+outcomes, while DWM learns action-distinguishing repre-
+sentations for candidate evaluation [3, 8, 15]. ReAct and
+Reflexion guide decisions through intermediate reasoning
+and feedback [24, 37], while tree search explores continu-
+ations [36, 41]. WAC combines predicted outcomes with
+feedback-based repair [23], and AEWM edits reasoning–
+action continuations [25]. CausalFlow generates validated
+counterfactual repair pairs [2], whereas TwinCheck accepts
+trace-grounded negative-twin replacements after evidence
+and verification checks [4]; both highlight the value of veri-
+fied repairs. CORA trains a budgeted online generation-and-
+selection policy from paired default/candidate executions
+under a shared continuation policy, identifies when the ex-
+ecutor may recover on its own, and directly generates exe-
+cutable alternatives rather than only ranking the executor’s
+candidates.
+When to intervene and what to retain.
+Value-of-
+computation reasoning asks whether search justifies its
+cost [12]; DIAL shows that the same uncertainty signal may
+predict either the benefit or harm of additional compute [16].
+Executor-dependent repair evaluation motivates labels col-
+lected under the actual continuation policy [17]. Selective
+prediction and held-out calibration guide intervention de-
+cisions [1, 7]. ReST, critique-based training, and CARE
+transfer verified behavior into an adapted policy [9, 13, 39].
+CORA uses Locate to allocate repair computation according
+to expected gain and cost, screens candidate execution risk
+2
+
+
+Question Prompt: Play an instrumental focus playlist 
+lasting at least 45 minutes. Turn shuffle and repeat off.
+Correct Trace
+Incorrect Trace (Weakness)
+1
+2
+3
+4
+5
+6
+Agent 𝛑𝟎
+Sample
+𝐑𝟏
+Whether I
+should repair?
+CORA
+Agent 𝛑𝟏
+1
+2
+⋯
+3
+6
+If 𝐊≠𝟎, accepted repair
+1
+2
+⋯
+6
+If 𝐊= 𝟎, keep default
+Distill
+K=0
+K=1
+K=2
+K=4
+Best Trade-off
+Predict best K among {0, 1, 2, 4}
+Predict
+Repair Action
+Reward
+Cost
+Δ 
+1
+2
+3
+4
+5
+6
+Agent 𝛑𝟎
+Sample
+𝐑𝟏
+Input
+Agent 𝛑𝟎
+Can I change
+Step 3？
+A
+B
+C
+D
+Generate
+Action pool
+⋯
+⋯
+⋯
+⋯
+6
+6
+6
+6
+Default
+Rollout
+𝐑𝟏
+𝐑𝟐
+𝐑𝟑
+𝐑𝟒
+Δ&
+Δ'
+Δ(
+CORA
+Δ&
+)
+Δ'
+)
+Δ(
+)
+Predict Reward
+Which one is
+better？
+Input
+World Model
+𝐋𝐯𝐚𝐥𝐮𝐞
+Action Input
+B
+D
+⋯
+Predict Obs
+𝐋𝐦𝐚𝐭𝐜𝐡
+𝐋𝐫𝐚𝐧𝐤
+Real Generation
+Predicted by CORA
+Predicted by CORA
+Predict Cost
+What about
+the cost?
+C&
+C'
+C(
+𝐋𝐜𝐨𝐬𝐭
+Input
+CORA
+Generate
+I should give
+two solutions!
+Generate Real Actions
+⋯
+3
+6
+Action 1
+⋯
+3
+6
+Action 2
+Default R
+Repair R
+Select Top-1
+Counterfactual Rollouts
+Figure 3. CORA: selective trajectory repair from counterfactual rollouts. Left: Locate selects a proposal budget K; K > 0 requests
+candidates; Anticipate either accepts a feasible replacement or retains the default. The executor then continues from the retained or
+substituted action; distillation is optional. Right: Offline paired rollouts supervise latent effect matching, terminal gain, action ranking, and
+cost. The labels World Model and Predict Obs refer to latent training supervision rather than online screenshot generation.
+separately, and recalibrates after executor distillation. The in-
+tervention outcome depends on whether Generate produces
+valid proposals, whether Anticipate accepts a candidate, and
+whether the executor could recover by itself. Locate learns
+the complete repair process’s gain and cost, including re-
+jected proposals and fallback.
+3. CORA: Consequence-Grounded
+Repair Agent
+CORA trains an independent repair agent on paired counter-
+factual outcomes with the executor fixed. Its capabilities are
+Locate (choose when to intervene and the proposal budget),
+Generate (produce executable replacements), and Anticipate
+(estimate default-relative gain and immediate risk; Fig. 3).
+Problem formulation.
+Consider an episodic task with in-
+struction I, environment state xt, and observable pre-action
+context ht = (I, o≤t, a<t, St), where o denotes observa-
+tions, a past actions, and St the permitted action schema. A
+fixed executor π0 proposes a0
+t = π0(ht). The repair agent
+Rθ either retains that action or substitutes a valid a∗
+t ; π0
+then continues from the resulting observation. The objective
+is greater expected terminal task reward (utility) R ∈[0, 1]
+subject to intervention cost and immediate execution risk.
+CORA observes only (ht, a0
+t) online; the restorable xt and
+future counterfactual outcomes are used only offline. Hence-
+forth we suppress t and write h, x, a0, and π = π0 for the
+fixed continuation policy.
+Why both helpful and harmful replacements?
+An error
+flag alone leaves repair value uncertain: the executor may
+recover, and a replacement may worsen the outcome. We
+therefore collect positive, neutral, and negative branches
+from the same decision state. Verified positives teach exe-
+cutable repairs; neutral and negative branches capture natural
+recovery, harmful replacements, and wasted computation.
+Locate learns the gain of the entire realizable repair process,
+rather than an error probability, so intervention depends on
+attainable benefit.
+3.1. Inference workflow
+Given the observable context h and default action a0, Locate
+outputs repair-process gain ˆBK, uncertainty ˆsB,K, and cost
+ˆCK for each K ∈{0, 1, 2, 4}; it selects K∗, with K∗= 0 re-
+taining a0. Generate maps (h, a0, K∗) to up to K∗schema-
+valid replacement actions A. For each ai ∈A, Anticipate
+maps (h, a0, ai) to default-relative terminal gain µi, uncer-
+tainty si, and immediate-error risk pθ(h, ai); it dispatches
+the best feasible candidate or keeps a0. The executor contin-
+ues normally, without online future observations or environ-
+ment branches.
+Locate: decide whether to request repair.
+Locate pre-
+dicts repair-process gain: the terminal gain of the Generate–
+Anticipate process, including failures and fallback (Fig. 2).
+This accounts for the executor’s ability to recover without
+3
+
+
+Figure 4. The effects of different intervention methods. Plan
+prompting supplies a repair plan for the executor to translate into
+an action; direct action replacement supplies the executable action
+itself. Each uses its own no-intervention control in a separate
+diagnostic cohort.
+intervention. For budgets K = {0, 1, 2, 4}, it predicts gain
+ˆBK, uncertainty ˆsB,K, and incremental cost ˆCK:
+¯BK = ˆBK −qB
+1−αˆsB,K,
+K∗= arg max
+K∈K[ ¯BK −ρ ˆCK].
+(1)
+Here ˆBK estimates the full repair process’s expected default-
+relative terminal gain BK (Eq. 5), ˆsB,K its uncertainty, and
+¯BK its conservative lower bound. The estimate ˆCK is the
+incremental token cost, and ρ is its trade-off coefficient.
+Held-out families calibrate the residual quantile qB
+1−α at
+miscoverage level α. Setting ¯B0 = ˆC0 = 0 makes a non-
+positive maximum retain a0, with zero ties favoring K = 0.
+Full-task accounting includes common Locate overhead.
+Generate: propose executable candidate actions.
+Direct
+action replacement removes the executor’s plan-to-action
+translation turn (Fig. 4). For K∗> 0, Generate samples
+A = {a1, . . . , aK∗} ∼Pθ,K∗(· | h, a0). The candidates
+are complete, schema-validatable tool calls or structured
+operations; K∗excludes the default action. Anticipate may
+reject every proposal, in which case a0 is retained. Otherwise
+one action is dispatched through the native interface and the
+unchanged executor continues. Neither offline teacher nor
+counterfactual environment rollouts are used online.
+Anticipate: assess benefit and execution risk.
+Critic-
+guided action selection ranks available candidates by esti-
+mated returns. Anticipate evaluates the effect of replacing
+the executor’s default action: paired counterfactual continua-
+tions supervise each proposal’s terminal gain over a0 and im-
+mediate execution risk. These estimates determine whether
+to execute the replacement or retain the default. A scorer
+and uncertainty head predict:
+µi = gθ(h, ai) −gθ(h, a0),
+si = sθ(h, a0, ai) > 0,
+∆i = µi −q1−αsi.
+(2)
+Candidate and Locate calibration use separate held-out
+residual quantiles: q1−α applies to candidate-level gain,
+whereas qB
+1−α applies to process-level gain. Immediate-
+error risk pθ(h, a) is filtered by pθ(h, ai) ≤plim
+=
+min(pmax, pθ(h, a0) + δr), combining an absolute ceiling
+and a default-relative margin. CORA dispatches the feasible
+candidate of greatest ∆i only if it exceeds the validation-
+selected κ; otherwise it retains a0. Marginal quantiles cali-
+brate candidate scores; the final dispatch margin is selected
+on held-out families.
+3.2. Counterfactual rollout data construction
+State Selection and Counterfactual Branching Offline
+construction uses 678 source task instances and 10,080 base
+paired continuations. At error-prone pre-action checkpoints,
+we restore the same state x and observed context h [18],
+execute either the default or candidate action, and continue
+with the fixed executor. Candidates first come from the
+executor’s top-ranked complete actions. If none is verified
+beneficial, a Qwen3.8-Max [22] (API ID qwen3.8-max)
+proposal replaces the last candidate slot, with at most one
+teacher call per unresolved checkpoint. This substitution
+preserves the base ledger size. Only independently verified
+beneficial teacher actions enter the positive set. Error cues
+guide offline sampling, not online intervention; neither the
+teacher, the hidden state x, nor future outcomes are used
+online. Confirmations and process-label renewal are counted
+separately.
+Action-level targets.
+For terminal utility R ∈[0, 1], the
+controlled intervention changes the action while keeping the
+continuation policy fixed:
+∆π(x, ai, a0) = E[R | x, ai, π] −E[R | x, a0, π].
+(3)
+With Mb offline screening continuations per branch (Mb = 3
+for AppWorld, BFCL, and WebArena; Mb = 2 for OS-
+World),
+¯Ri =
+1
+Mb
+Mb
+X
+m=1
+Ri,m,
+˜∆i = ¯Ri −¯R(i)
+0 .
+(4)
+Here ¯R(i)
+0
+is the matched default-branch mean for candi-
+date i; the base ledger repeats the default branch for each
+candidate slot. The gain includes subsequent executor re-
+covery; Mb is an offline repeat count, distinct from online
+proposal budget K. Beneficial, neutral, and harmful tu-
+ples (h, a0, ai, ˜∆i, o+
+i , ei) enter Dact; o+
+i and ei are the first
+post-action observation and immediate error. Default-versus-
+default repeats estimate noise band ϵR. Generate uses D+,
+whose independently confirmed gain has a lower confidence
+bound above ϵver. Positive confirmation uses eight fresh
+continuations per selected/default branch, including teacher
+candidates. Post-action observations are supervision targets
+only.
+Process-level targets.
+After initializing Generate and An-
+ticipate, we evaluate their actual process without teacher
+fallback. For selector dθ, including rejection and default
+fallback,
+BK(x, a0) = EA∼Pθ,K
+
+∆π x, dθ(h, a0, A), a0
+.
+(5)
+4
+
+
+Repair-process gain measures the benefit the deployed gener-
+ator and selector realize, including their mistakes. Indepen-
+dent continuations confirm selected/default gain ˜BK; gener-
+ation and scoring measure CK. Harmful selections remain
+in the labels, and fallback contributes zero gain. Cross-fitting
+excludes each labeled fold’s families from generator and se-
+lector training. These records form Dloc; fitting, validation,
+calibration, and testing use disjoint task families.
+Thus Dloc teaches intervention value, D+ teaches benefi-
+cial candidate actions, and Dact teaches action gains, risks,
+and effects.
+3.3. Learning the repair capabilities
+Only the repair agent is updated; its shared representation
+connects three targets:
+Locate.
+Given (h, a0, K), Locate fits repair-process gain
+and uncertainty with Gaussian negative log-likelihood and
+cost with Huber loss: Lloc = λbLbenefit + λcLcost.
+Generate.
+Generate minimizes token-level negative log-
+likelihood Lgenerate = Lgen on verified beneficial candi-
+dates in D+, conditioned on (h, a0). Harmful and inconclu-
+sive candidates are excluded from imitation.
+Anticipate: gains, risks, and observed effects.
+All signed
+branches supervise gain/uncertainty (Lvalue), within-state
+ranking (Lrank), and immediate errors (Lerr). For each same-
+state candidate i, let ui = fθ(h, ai) denote its predicted
+latent effect and vi = fobs(o+
+i ) the frozen embedding of the
+actual next observation. The latter is a textual tool result or a
+screenshot-bearing web/desktop observation, not a decoded
+future screenshot. With cosine similarity cij = cos(ui, vj),
+we train
+Lmatch = −
+X
+i:|Ni|>0
+log
+ecii/τ
+ecii/τ + P
+j∈Ni wijecij/τ .
+(6)
+Negatives Ni are distinct-effect branches from the same
+pre-action state with | ˜∆i −˜∆j| > ϵR. Their weights are
+wij = 1 + αm min{(| ˜∆i −˜∆j| −ϵR)+/sR, wmax}, where
+αm sets contrast sensitivity, sR scales return differences,
+wmax clips the weight increment, and (z)+ = max(z, 0).
+The contrastive temperature is τ. Each action, including a
+harmful one, matches its own observed effect; utility labels
+teach which effect is beneficial. Full CORA applies these
+contrast-sensitive weights to both Lmatch and Lrank. We also
+independently switch Match and Rank weights to uniform
+values (wij = 1) to isolate their contributions (Table 2).
+The combined loss is Lrepair = Lloc + Lgen + λvLvalue +
+λrLrank + λeLerr + λmLmatch.
+Joint schedule and relabeling.
+Four family-disjoint folds
+supply out-of-fold Generate–Anticipate process labels for
+Locate. Two joint epochs are run, with fresh process labels
+after the first epoch; a 20% held-out fitting-family partition
+then provides final Locate-head labels, followed by recali-
+bration on disjoint families. Because BK depends on the
+current generator and selector, stale labels are not treated
+as fixed across policy updates. All verification and label
+renewal happen offline.
+Optional executor distillation.
+Independently verified
+beneficial replacements may train a separate executor π1:
+accepted actions are mixed 1:1 with retained demonstrations
+and trained with masked imitation plus Kullback–Leibler
+(KL) regularization toward π0. Adapted executors require
+fresh process labels and calibration; online-only results keep
+the executor frozen.
+4. Experiments
+4.1. Experimental Setup
+Benchmarks and models.
+We evaluate AppWorld task-
+goal completion (TGC), BFCL v3 multi-turn correctness,
+and WebArena/OSWorld task success rate (SR) [21, 26, 28,
+31, 42]. To compare repair methods without conflating them
+with executor learning, controlled tool-use experiments hold
+a Qwen2.5-14B group relative policy optimization (GRPO)
+executor fixed and use a separate Qwen3-8B repair agent. Vi-
+sual experiments freeze Qwen3-VL-4B executor checkpoints
+post-trained following Holo2-4B for WebArena and GUI-
+Owl-1.5-4B-Instruct for OSWorld, respectively [11, 32].
+Each separate 4B CORA repair agent starts from a copy
+of the corresponding post-trained checkpoint and is trained
+independently to improve the frozen executor through online
+repair. All controlled variants share task manifests, seeds,
+stopping limits, and action schemas, without executor distil-
+lation.
+Implementation details.
+The online proposal budget is
+K ∈{0, 1, 2, 4}. The offline pool contains 678 source
+tasks and 10,080 base paired continuations (three repeats per
+branch for AppWorld/BFCL/WebArena, two for OSWorld),
+with eight additional confirmation repeats for verified posi-
+tives. Four family-disjoint folds yield Locate labels refreshed
+across two joint epochs; fit, validation, calibration, and test
+families are disjoint. Three evaluation blocks share seeds
+(eight repeats per tool task, three per visual task); block stan-
+dard deviations (SDs) summarize variation across blocks.
+Online tokens include proposal/Locate costs but exclude
+offline teacher and verification.
+Main comparison: purpose and table reading.
+Table 1
+asks whether CORA is useful across executor scales and
+visual tasks. Panel (a) groups methods by executor scale
+(7B, 14B, or 30B): zero-shot is an untrained-for-task execu-
+tor, GRPO is executor training, and CORA combines online
+repair with verified-action distillation. Avg./score denotes
+an average or reported score; Best is best-of-budget, with
+dashes for unreported results. For reported averages and best
+scores, AgentEvolver uses avg@8/best@8, CuES avg@8,
+and CoEvolve greedy decoding. The † 30B external rows use
+Qwen3-30B-A3B; the ‡ 14B GRPO reference also appears in
+AgentEvolver. Panels (b,c) compare CORA with published
+5
+
+
+Table 1. Tool-use results and web/desktop reference comparisons.
+(a) AppWorld and BFCL
+Executor
+Setting
+AppWorld TGC
+BFCL multi-turn
+Avg./score
+Best
+Avg./score
+Best
+Qwen2.5-7B
+zero-shot
+1.8
+5.6
+29.8
+42.4
+AgentEvolver [40]
+32.4
+51.2
+57.9
+69.0
+CoEvolve: full [35]
+28.0
+–
+61.5
+–
+GRPO
+23.3
+42.9
+64.1
+72.6
+CORA
+26.8
+47.5
+64.7
+82.0
+Qwen2.5-14B
+zero-shot
+18.0
+31.4
+41.6
+54.1
+GRPO‡
+46.1
+61.5
+68.6
+74.3
+AgentEvolver [40]
+48.7
+69.4
+66.5
+76.7
+CuES [19]
+45.54
+–
+43.00
+–
+CORA
+51.6
+73.2
+71.3
+75.6
+Qwen3-30B†
+zero-shot
+31.55
+–
+43.50
+–
+CoEvolve [35]
+54.76
+–
+67.00
+–
+GRPO
+48.7
+59.7
+76.6
+81.5
+CORA
+55.4
+75.9
+81.1
+87.4
+(b) WebArena: 4B references
+Method
+SR (%)
+Decision Heads-4B [6]
+13.8
+OpenWebRL-4B-SFT [29, 34]
+26.1
+OpenWebRL-4B [29, 34]
+20.4
+WebHarbor-4B [29]
+28.8
+Holo2-4B [11]
+41.0
+CORA (ours)
+46.7
+(c) OSWorld: 4B references
+Method
+SR (%)
+Step-GUI-4B [33]
+31.9
+Holo2-4B [11]
+37.7
+Youtu-VL-4B [38]
+38.8
+GUI-Owl-1.5-4B [32]
+48.2
+CORA (ours)
+56.4
+Notes. All scores are percentages; dashes mean unreported. CORA in (a) includes both online repair and distillation. Methods are grouped by comparable executor scale (7B,
+14B, or 30B); (b,c) compare published 4B-scale visual agents.
+Table 2. Visual action–effect matching and factorized weighting ablations. (a) WebArena/OSWorld task success under the same frozen
+visual executor; (b) independent Match/Rank loss-weight switches on AppWorld with the executor fixed.
+(a) Visual effect-supervision ablation
+Variant
+WebArena SR (%)
+OSWorld SR (%)
+No effect matching
+45.3
+54.9
+Uniform Match + Rank
+46.0
+55.6
+Utility-weighted Match only
+46.4
+56.0
+Utility-weighted Rank only
+46.2
+55.8
+Full CORA (both)
+46.7
+56.4
+(b) Match Weight × Rank Weight
+Match
+Rank
+TGC (%)
+Regret↓
+Uniform
+Uniform
+49.9
+0.094
+Utility
+Uniform
+50.2
+0.087
+Uniform
+Utility
+50.1
+0.090
+Utility
+Utility
+50.4
+0.080
+Notes. Match/Rank: uniform or return-contrast-weighted loss; TGC and SR are percentages, and Regret is lower-is-better terminal-return regret.
+Table 3. Online accuracy at matched inference budgets (%).
+Benchmark
+Tok. (k)
+Exec.
+Critic
+Editor
+CORA
+AppWorld TGC
+∼300
+46.1
+48.1
+49.2
+50.4
+BFCL multi-turn
+∼225
+68.6
+69.5
+69.9
+70.6
+WebArena SR
+∼296
+40.0
+42.6
+44.4
+46.7
+OSWorld SR
+∼826
+49.1
+51.6
+54.0
+56.4
+Notes. Tok. is the approximate full-task token budget; Exec. is a lower-cost reference.
+4B-scale visual agents on WebArena and OSWorld (distinct
+from VisualWebArena). On the updated 7B AppWorld set-
+ting, CORA raises GRPO TGC from 23.3% to 26.8% (Best:
+42.9% to 47.5%), and controlled comparisons below isolate
+the contribution of online repair.
+4.2. Independent Online Repair
+Does independent repair help at comparable inference
+cost?
+Table 3 holds the executor fixed: Exec. is the execu-
+tor alone, Critic uses executor resampling and return scoring,
+Editor uses action editing and an error trigger, and CORA
+selects interventions by process gain and risk. All critic
+controls receive the same paired counterfactual data, includ-
+ing terminal returns, relative gains, immediate errors, and
+observed effects; the effect-supervised critic uses identical
+matching targets. Tok. (k) is full-task tokens in thousands.
+On AppWorld, CORA reaches 50.4% TGC versus 49.2% for
+the matched editor at about 300k tokens. This comparison
+isolates online repair with matched source data and model
+capacity, keeping the executor fixed.
+What does optional distillation add?
+Unlike Table 3,
+Table 1(a) includes both online repair and distillation of
+verified replacements into the executor.
+4.3. Generate and Anticipate: Action Quality
+Are executable proposals and verified positives neces-
+sary?
+To test proposal quality, we compare Generate
+with executor resampling and plan prompting at matched
+states, candidate slots, and generation budget; the metrics
+are verified-positive rate and action validity. In the With-
+out Generate ablation, the frozen executor itself proposes
+replacement candidates using the same slots; Locate and
+Anticipate remain active. Figure 4 uses distinct pilot cohorts.
+Table 4(a) reports controlled ablations under the same fixed
+executor, with task success, full-task tokens, and harmful
+replacements. Without Locate uses an error trigger and exe-
+cutes proposed edits without Anticipate rejection, whereas
+6
+
+
+0.08
+0.10
+0.12
+Selection regret 
+49
+50
+51
+AppWorld TGC (%) 
+CORA
+(0.080, 50.4)
+Return critic + effects
+(0.088, 50.1)
+Paired gain
+(0.112, 49.2)
+Return critic
+(0.120, 49.0)
+Figure 5. Anticipate: selection quality and task success. Points
+show mean selection regret and AppWorld TGC over three paired
+training/evaluation blocks; upper left is better. Scorers share coun-
+terfactual branches, backbone, update budget, and candidate bank;
+both effect-supervised variants share matching targets. The orig-
+inal Qwen2.5-14B executor is frozen, with online repair and no
+distillation.
+Table 4. Controlled repair, teacher, and effect-supervision ablations.
+Qwen2.5-14B on AppWorld with the executor fixed.
+(a) Repair capability ablations
+Variant
+TGC (%)
+Tokens (k)
+Harm (%)
+Full CORA
+50.4
+300.0
+4.0
+Without Locate
+49.7
+334.0
+6.0
+Without Generate
+48.6
+297.8
+6.3
+Without Anticipate
+48.9
+299.2
+8.1
+(b) Offline teacher fallback
+Training fallback
+TGC (%)
+Pos. (%)
+Call cap/1k
+No teacher fallback
+49.1
+42.1
+0
+Executor re-sample
+49.5
+45.2
+579
+Qwen3.8-Max (1/state)
+50.4
+50.6
+579
+(c) Anticipate: action-effect supervision
+Auxiliary target
+TGC (%)
+Regret
+BFCL (%)
+No effect matching
+49.2
+0.112
+69.8
+Observation reconstruction
+49.5
+0.105
+70.0
+Uniform effect matching
+49.9
+0.094
+70.2
+Utility-sensitive matching
+50.4
+0.080
+70.6
+Notes. Without Locate: error-triggered, accept all edits; Without Generate:
+executor proposals; Locate/Anticipate retained; Without Anticipate: Locate
+active, accept all edits. Harm: harmful executed replacements; Pos.: verified
+positive candidate rate; Regret: default-relative selection regret (lower is better).
+Call cap/1k is a proposal-budget ceiling; positive counts are observed, while
+actual API calls are not reported here.
+Without Anticipate keeps Locate. This error-triggered con-
+figuration raises cost from 300k to 334k tokens per task and
+harmful replacements from 4.0% to 6.0%.
+Does teacher fallback change the quality of training ex-
+amples?
+Table 4(b) tests no fallback, extra executor re-
+sampling, and an offline Qwen3.8-Max proposal replacing
+the final executor slot when no candidate is verified bene-
+ficial; the bank size and base ledger are unchanged. Pos.
+is the rate of training states with verified beneficial can-
+didates; Call cap/1k is the proposal-call ceiling per 1,000
+states, not metered usage. Verification and update budgets
+are fixed. Qwen3.8-Max increases verified-positive state
+coverage from 42.1% without fallback to 50.6%, measuring
+training-data quality rather than online teacher access.
+What does Anticipate learn from the same rollouts?
+Fig-
+ure 5 compares scorers using the same candidate bank and
+paired rollouts, with ranking and risk filtering fixed. Return
+critic predicts absolute terminal returns and subtracts the
+default estimate; paired gain predicts this difference directly.
+Here + effects adds latent matching between actions and real
+post-action observations. Thus, Return critic + effects learns
+absolute returns plus matching, while CORA learns paired
+gain plus the same matching targets. The axes show selec-
+tion regret (↓) and AppWorld TGC (↑); Table 4(c) isolates
+the matching contribution.
+Do matching and ranking weights each matter?
+Ta-
+ble 2 tests action-effect supervision on screenshot-based
+tasks. Panel (a) reports SR under absent, uniform, and
+utility-weighted matching.
+Panel (b) varies Match and
+Rank weights independently, measuring AppWorld TGC and
+default-relative Regret↓with the same executor and candi-
+dates. Utility weighting of both objectives yields the highest
+TGC and lowest selection regret among the tested settings,
+supporting their complementary roles.
+4.4. Locate: Where Is Repair Worthwhile?
+Why predict the value of the repair process?
+Figure 6
+(left) contrasts best-candidate gain with realizable Generate–
+Anticipate process gain at the same offline state-selection
+fraction. The horizontal groups are confirmed improve-
+ment/request (↑) and harmful switches (↓); colored bars
+identify the selection target. Process-value supervision im-
+proves both outcomes because it accounts for generation
+failures, rejection, and fallback. The selection fraction refers
+to offline states; online triggers are evaluated in the right
+panel.
+When is selective intervention worth its cost?
+The right
+panel compares AppWorld TGC against full-task tokens
+across trigger policies. Always propose requests candidates
+at every error trigger but still lets Anticipate reject them;
+Without Locate executes the proposed edits without this fil-
+ter. Always propose reaches 51.1% at 430k tokens versus
+CORA’s 50.4% at 300k, spending 43% more tokens for a
+0.7-point gain. This illustrates how Locate balances attain-
+able success with computation. Web/desktop diagnostics use
+separate settings.
+4.5. Transfer across Websites and Applications
+Does repair generalize beyond its training websites?
+Ta-
+ble 5 asks whether repair transfers across websites with a
+frozen Qwen3-VL-4B executor. Rows compare the executor,
+matched editor, component ablations, and CORA without
+7
+
+
+Confirmed gain (pp) 
+Negative gain (%) 
+0
+5
+10
+15
+9.4
+8.1
+12.6
+4.5
+Predicting repair-process value
+Best-candidate gain
+Repair-process gain (CORA)
+240
+300
+360
+420
+Total tokens (k)
+46
+48
+50
+52
+AppWorld TGC (%)
+CORA: 300k, 50.4
+Always propose
+Task success versus complete-task cost
+Repair off
+Random trigger
+Predicted-error trigger
+CORA
+Figure 6. Choosing the right state. Left: Offline process-value gating versus best-candidate gating at 18% state selection. Right: AppWorld
+task success versus complete-task token cost.
+Table 5. WebArena site-wise ablation and transfer (% success). ID and OOD splits use the same frozen Qwen3-VL-4B executor; OOD
+excludes target-site tasks from repair training.
+Method
+WebArena website / task category
+All
+Shopping
+Admin
+GitLab
+Reddit
+Map
+Multi-site
+(a) In-domain (ID) — site represented in repair training
+Executor only
+40.1
+37.6
+32.2
+42.5
+56.0
+36.0
+40.0
+Matched editor
+45.0
+41.6
+37.6
+47.5
+58.8
+38.6
+44.4
+CORA w/o Locate
+45.1
+42.9
+38.7
+46.8
+59.1
+39.1
+44.9
+CORA w/o Generate
+44.1
+41.5
+36.8
+46.0
+58.1
+38.5
+43.7
+CORA w/o Anticipate
+44.8
+42.0
+37.9
+46.5
+58.7
+39.0
+44.4
+CORA (full)
+47.1
+44.5
+40.1
+49.1
+60.6
+41.4
+46.7
+(b) Out-of-domain (OOD) — target website excluded from repair training
+Executor only
+40.1
+37.6
+32.2
+42.5
+56.0
+–
+40.2
+Matched editor
+43.0
+39.5
+35.4
+44.3
+57.5
+–
+42.6
+CORA w/o Locate
+43.5
+40.4
+36.0
+44.7
+58.0
+–
+43.2
+CORA w/o Generate
+41.6
+38.5
+34.1
+42.9
+56.3
+–
+41.4
+CORA w/o Anticipate
+42.1
+39.1
+34.7
+43.7
+56.9
+–
+42.0
+CORA (full)
+45.9
+42.4
+37.2
+45.8
+60.0
+–
+45.0
+Notes. ID covers 812 tasks (including multi-site); OOD covers 764 single-site tasks. “w/o Locate” uses error-triggered proposals without Anticipate filtering; “w/o
+Anticipate” retains Locate. No row uses executor distillation.
+distillation; columns report website-level SR and the task-
+weighted All. The in-domain (ID) setting has 812 tasks,
+while out-of-domain (OOD) leave-one-website-out evalua-
+tion excludes target-site training and multi-site tasks (764
+tasks), making aggregate denominators different. On OOD
+sites, CORA reaches 45.0% aggregate SR versus 42.6% for
+the matched editor, supporting transfer beyond the training
+websites.
+Scope of the transfer evidence.
+Table 1(b,c) compares
+published visual-agent results at the same 4B parameter
+scale.
+5. Conclusion
+CORA learns independent trajectory repair from paired coun-
+terfactual rollouts. Locate estimates when repair warrants its
+cost, Generate proposes executable replacements, and Antici-
+pate predicts their default-relative gains and immediate risks.
+Together, they balance attainable improvement with compu-
+tation, retaining the default when modification is unsafe or
+unhelpful. Results on AppWorld, BFCL, WebArena, and OS-
+World support the approach across tool-use and visual tasks,
+while verified repairs enable optional executor distillation.
+Online repair currently keeps the executor fixed and requires
+no environment branching. Future work will investigate
+whether the repair agent and executor can co-evolve through
+continual adaptation, refreshing counterfactual supervision
+and intervention decisions as both policies improve across
+evolving tasks and failure patterns.
+8
+
+
+LLM Usage Statement
+ChatGPT assisted with reference checking, manuscript edit-
+ing, figure and table preparation, and LaTeX typesetting. The
+authors are responsible for the methods, results, references,
+and claims.
+References
+[1] Anastasios N. Angelopoulos, Stephen Bates, Emmanuel J.
+Candès, Michael I. Jordan, and Lihua Lei. Learn then test:
+Calibrating predictive algorithms to achieve risk control. The
+Annals of Applied Statistics, 19(2):1641–1662, 2025.
+[2] Akash Bonagiri, Devang Borkar, Gerard Janno Anderias,
+Setareh Rafatirad, and Houman Homayoun.
+Causalflow:
+Causal attribution and counterfactual repair for llm agent
+failures, 2026.
+[3] Hyungjoo Chae, Namyoung Kim, Kai Tzu iunn Ong, Minju
+Gwak, Gwanwoo Song, Jihoon Kim, Sunghwan Kim, Dongha
+Lee, and Jinyoung Yeo. Web agents with world models:
+Learning and leveraging environment dynamics in web navi-
+gation. In International Conference on Learning Representa-
+tions (ICLR), 2025.
+[4] Jiaxuan Dai and Tianyi Huang.
+Twincheck: Evidence-
+grounded negative-twin verification for stateful tool agents,
+2026.
+[5] Lang Feng, Zhenghai Xue, Tingcong Liu, and Bo An. Group-
+in-group policy optimization for LLM agent training. In Ad-
+vances in Neural Information Processing Systems (NeurIPS),
+2025.
+[6] Chengguang Gan, Yunhao Liang, Hanjun Wei, Qinghao
+Zhang, Zhixi Cai, and Shiwen Ni. Why generate a click?
+plug-in decision heads for web agents.
+arXiv preprint
+arXiv:2610.20107, 2026.
+[7] Yonatan Geifman and Ran El-Yaniv. Selective classification
+for deep neural networks. In Advances in Neural Information
+Processing Systems (NeurIPS), 2017.
+[8] Yu Gu, Kai Zhang, Yuting Ning, Boyuan Zheng, Boyu Gou,
+Tianci Xue, Cheng Chang, Sanjari Srivastava, Yanan Xie,
+Peng Qi, Huan Sun, and Yu Su. Is your LLM secretly a world
+model of the internet? model-based planning for web agents.
+Transactions on Machine Learning Research, 2025.
+[9] Caglar Gulcehre, Tom Le Paine, Srivatsan Srinivasan, Ksenia
+Konyushkova, Lotte Weerts, Abhishek Sharma, Aditya Sid-
+dhant, Alex Ahern, Miaosen Wang, Chenjie Gu, Wolfgang
+Macherey, Arnaud Doucet, Orhan Firat, and Nando de Freitas.
+Reinforced Self-Training (ReST) for Language Modeling.
+arXiv preprint arXiv:2308.08998, 2023.
+[10] Yiran Guo, Lijie Xu, Jie Liu, Dan Ye, and Shuang Qiu. Seg-
+ment policy optimization: Effective segment-level credit as-
+signment in RL for large language models. In Advances in
+Neural Information Processing Systems, 2025.
+[11] H Company. Holo2: Open foundation models for navigation
+and computer use agents. Hugging Face model card, 2025.
+Accessed November 11, 2026.
+[12] Nicholas
+Hay,
+Stuart
+Russell,
+David
+Tolpin,
+and
+Solomon Eyal Shimony. Selecting computations: Theory
+and applications. In Conference on Uncertainty in Artificial
+Intelligence, 2012.
+[13] Yanbei Jiang, Chao Lei, Rena Gao, Xiaochen Zhao, Yuchen
+Ge, et al. Care: Grounded recursive self-improvement for
+production customer-service agents, 2026.
+[14] Amirhossein Kazemnejad, Milad Aghajohari, Eva Portelance,
+Alessandro Sordoni, Siva Reddy, Aaron Courville, and Nico-
+las Le Roux. VinePPO: Refining credit assignment in RL
+training of LLMs. In Proceedings of the 42nd International
+Conference on Machine Learning, pages 29557–29590, 2025.
+[15] Kelvin Li, Dhruv Pendharkar, Anish Pahilajani, Chuyi Shang,
+Leon Oks, Leonid Karlinsky, Rogerio Feris, Trevor Darrell,
+and Roei Herzig. Discriminative world models for web agents.
+arXiv preprint arXiv:2609.02885, 2026.
+[16] Ziming Li, Jiatan Huang, Xiaoguang Guo, Guiling Wang, and
+Chuxu Zhang. Same signal, opposite meaning: Direction-
+informed adaptive learning for llm agents, 2026.
+[17] Yijun Liao and Fanwei Liang. Repairs for whom? evaluator–
+executor mismatch in selecting repairs for failed llm agents,
+2026.
+[18] You Liu and Quanchao Lu. Replay fidelity in llm agent
+evaluation: Randomness, hidden state, and test oracles in
+appworld, 2026.
+[19] Shinji Mai, Yunpeng Zhai, Ziqian Chen, Cheng Chen, Anni
+Zou, Shuchang Tao, Zhaoyang Liu, and Bolin Ding. CuES: A
+curiosity-driven and environment-grounded synthesis frame-
+work for agentic RL. arXiv preprint arXiv:2512.01311, 2025.
+[20] Hsiao-Ru Pan, Nico Gürtler, Alexander Neitz, and Bernhard
+Schölkopf. Direct advantage estimation. In Advances in
+Neural Information Processing Systems, pages 11869–11880,
+2022.
+[21] Shishir G. Patil, Huanzhi Mao, Fanjia Yan, Charlie Cheng-
+Jie Ji, Vishnu Suresh, Ion Stoica, and Joseph E. Gonzalez.
+The berkeley function calling leaderboard (BFCL): From
+tool use to agentic evaluation of large language models. In
+Proceedings of the 42nd International Conference on Machine
+Learning, pages 48371–48392, 2025.
+[22] Qwen Team.
+Qwen3.8-max: A new bar for coding and
+cowork. Qwen Blog, 2026.
+[23] Zhouzhou Shen, Xueyu Hu, Xiyun Li, Tianqing Fang,
+Juncheng Li, and Shengyu Zhang. World-model-augmented
+web agents with action correction.
+arXiv preprint
+arXiv:2602.15384, 2026.
+[24] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik
+Narasimhan, and Shunyu Yao. Reflexion: Language agents
+with verbal reinforcement learning. In Advances in Neural
+Information Processing Systems, 2023.
+[25] Shuang Sun, Guoxin Chen, Fanzhe Meng, Jia Deng, Huatong
+Song, Jinhao Jiang, Wayne Xin Zhao, Hongteng Xu, and Ji-
+Rong Wen. Agent-editing world model: Rethinking world
+modeling for LLM agents. arXiv preprint arXiv:2609.28416,
+2026.
+[26] The Gorilla Team. BFCL V3: Multi-turn and multi-step
+function calling. Official benchmark documentation, https:
+//gorilla.cs.berkeley.edu/blogs/13_bfcl_
+v3_multi_turn.html, 2024. Dataset family construc-
+tion and evaluation protocol.
+[27] Gerald Tesauro and Gregory Galperin. On-line policy im-
+provement using Monte-Carlo search. In Advances in Neural
+Information Processing Systems (NeurIPS), 1996.
+9
+
+
+[28] Harsh Trivedi, Tushar Khot, Mareike Hartmann, Ruskin
+Manku, Vinty Dong, Edward Li, Shashank Gupta, Ashish
+Sabharwal, and Niranjan Balasubramanian. AppWorld: A
+controllable world of apps and people for benchmarking in-
+teractive coding agents. In Proceedings of the 62nd Annual
+Meeting of the Association for Computational Linguistics
+(Volume 1: Long Papers), pages 16022–16076, 2024.
+[29] Zhaoyang Wang, Qianhui Wu, Boyu Gou, Demi Wang, Ji-
+acheng Zhang, Peichun Hua, et al.
+WebHarbor: Dock-
+ing real websites for evolving GUI agent environments.
+arXiv:2611.03634, 2026.
+[30] Yu Xia, Jingru Fan, Weize Chen, Siyu Yan, Xin Cong, Zhong
+Zhang, Yaxi Lu, Yankai Lin, Zhiyuan Liu, and Maosong
+Sun. AgentRM: Enhancing agent generalization with reward
+modeling. In Annual Meeting of the Association for Compu-
+tational Linguistics (ACL), pages 19277–19290, 2025.
+[31] Tianbao Xie, Danyang Zhang, Jixuan Chen, Xiaochuan Li,
+Siheng Zhao, Ruisheng Cao, Toh Jing Hua, Zhoujun Cheng,
+Dongchan Shin, Fangyu Lei, Yitao Liu, Yiheng Xu, Shuyan
+Zhou, Silvio Savarese, Caiming Xiong, Victor Zhong, and Tao
+Yu. OSWorld: Benchmarking multimodal agents for open-
+ended tasks in real computer environments. In Advances in
+Neural Information Processing Systems, 2024.
+[32] Haiyang Xu, Xi Zhang, Haowei Liu, Junyang Wang,
+Zhaozai Zhu, Shengjie Zhou, et al.
+Mobile-Agent-v3.5:
+Multi-platform fundamental GUI agents.
+arXiv preprint
+arXiv:2602.16855, 2026.
+[33] Haolong Yan, Jia Wang, Xin Huang, Yeqing Shen, Ziyang
+Meng, Zhimin Fan, Kaijun Tan, Jin Gao, Lieyu Shi, Mi
+Yang, et al.
+Step-GUI technical report.
+arXiv preprint
+arXiv:2512.15431, 2025.
+[34] Rui Yang, Qianhui Wu, Yuxi Chen, Hao Bai, Wenlin Yao, Hao
+Cheng, Baolin Peng, Huan Zhang, Tong Zhang, and Jianfeng
+Gao. OpenWebRL: Demystifying online multi-turn reinforce-
+ment learning for visual web agents. arXiv:2606.02031, 2026.
+[35] Shidong Yang, Ziyu Ma, Tongwen Huang, Yiming Hu, Yong
+Wang, and Xiangxiang Chu. CoEvolve: Training LLM agents
+via agent-data mutual evolution. In Proceedings of the 64th
+Annual Meeting of the Association for Computational Lin-
+guistics (Volume 1: Long Papers), pages 23015–23036, 2026.
+[36] Shunyu Yao, Dian Yu, Jeffrey Zhao, Izhak Shafran, Tom Grif-
+fiths, Yuan Cao, and Karthik Narasimhan. Tree of thoughts:
+Deliberate problem solving with large language models. In
+Advances in Neural Information Processing Systems, 2023.
+[37] Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran,
+Karthik Narasimhan, and Yuan Cao. ReAct: Synergizing
+reasoning and acting in language models. In International
+Conference on Learning Representations (ICLR), 2023.
+[38] Youtu-VL Team.
+Youtu-VL: Unleashing visual potential
+via unified vision-language supervision.
+arXiv preprint
+arXiv:2601.19798, 2026.
+[39] Thomas Zeng, Zelei Cheng, Mingyang Zhou, Sambit Sahu,
+William Campbell, and Genta Indra Winata. Beyond corrected
+actions: Training LLM agents on textual critiques. arXiv
+preprint arXiv:2610.19367, 2026.
+[40] Yunpeng Zhai, Shuchang Tao, Cheng Chen, Anni Zou, Ziqian
+Chen, Qingxu Fu, Shinji Mai, Li Yu, Jiaji Deng, Zouying Cao,
+Zhaoyang Liu, Bolin Ding, and Jingren Zhou. AgentEvolver:
+Towards efficient self-evolving agent system. arXiv preprint
+arXiv:2511.10395, 2025.
+[41] Andy Zhou, Kai Yan, Michal Shlapentokh-Rothman, Haohan
+Wang, and Yu-Xiong Wang. Language agent tree search
+unifies reasoning, acting, and planning in language models. In
+Proceedings of the 41st International Conference on Machine
+Learning, pages 62138–62160, 2024.
+[42] Shuyan Zhou, Frank F. Xu, Hao Zhu, Xuhui Zhou, Robert Lo,
+Abishek Sridhar, Xianyi Cheng, Tianyue Ou, Yonatan Bisk,
+Daniel Fried, Uri Alon, and Graham Neubig. WebArena: A
+realistic web environment for building autonomous agents. In
+International Conference on Learning Representations, 2024.
+10

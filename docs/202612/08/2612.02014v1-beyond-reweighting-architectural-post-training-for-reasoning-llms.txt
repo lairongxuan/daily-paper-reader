@@ -1,0 +1,665 @@
+Beyond Reweighting: Architectural Post-Training for
+Reasoning LLMs
+BoHao Chen
+Independent Researcher
+chenbh.cs@gmail.com
+github.com/bhaochen/apt
+huggingface.co/bhaochen/apt
+Abstract
+Adaptation of reasoning language models is dominated by data-driven post-training:
+parameter reweighting tunes the values of existing parameters and harness adapta-
+tion tunes the surrounding scaffold, but neither changes what the model computes.
+We propose Architectural Post-Training (APT), a post-training paradigm whose
+primary free variable is the architecture rather than the data: APT rewires the
+pretrained computation graph in place, freezes the backbone, and trains only the
+inserted modules, preserving the world knowledge and behavioral conventions ac-
+quired during pretraining and post-training while costing orders of magnitude less
+data and compute than training a new architecture from scratch. We validate the
+paradigm on two model families that are otherwise trained from scratch. Attaching
+a decision head to a long-context reasoning model turns it into an instant decision
+model that emits explicit probabilities over a small action set in a single step,
+replacing verbose chain-of-thought generation with committed decisions. Splitting
+the Transformer into three stages and iterating a frozen middle core a variable
+number of times turns it into a looped reasoner, trading explicit chain-of-thought
+tokens for latent computation. These instantiations are evidence for the paradigm,
+not its definition. We separate the loosely related work that circulates under the
+“System One model” and “Recursive Language model” labels, formulate APT
+as constrained adaptation of new modules, specify an evaluation protocol on a
+public leaderboard and on SWE-bench Verified in both wall-clock time and token
+consumption, and provide a reference implementation.
+1
+Introduction
+Two families of adaptation, one fixed graph. The dominant recipe for specializing a language model
+is parameter reweighting: supervised fine-tuning minimizes a token-level likelihood on curated traces,
+and reinforcement learning sharpens behaviors that already receive reward. A second, complementary
+family adapts the harness around a fixed model, evolving the system prompt, tool registry, skills,
+exemplars, and workspace that condition its behavior. These families are not alternatives—recent
+work co-adapts policy weights and the harness and treats neither loop as a substitute for the other
+[Chen, 2026]—but they share a structural boundary: reweighting changes the values of existing
+parameters and harness adaptation changes what the model is shown, and neither changes what the
+model computes. A reasoning model adapted this way is still a reasoning model; what changes is
+whether its chain is more rigorous, more concise, or better aligned, and whether its final answer
+is more often correct. Its functional repertoire—the kind of computation its graph can express—is
+unchanged.
+Preprint.
+arXiv:2612.02014v1  [cs.AI]  1 Dec 2026
+
+
+Why not train the new architecture directly? The obvious alternative is to obtain a model whose
+architecture already matches the desired function. Looped and recurrent-depth reasoners embed
+recurrence in pretraining and must be trained at scale for that recurrence to help [Zhu et al., 2025,
+Geiping et al., 2025, Fishman et al., 2026, Thinking Machines Lab, 2026, Gomez, 2026], and
+dedicated small decision models such as Kev and Von train a new encoder or decoder for the task
+[Palmer, 2026, Panisa, 2026]. The cost is severe: the Nanbeige report shows that even a conventional
+architecture reaches its limit only with tens of trillions of tokens and careful data scheduling [Lab,
+2025]. Thorough pretraining and post-training of a novel architecture therefore consume massive
+data and compute, which is precisely what most practitioners cannot afford.
+The Architectural Post-Training paradigm. We propose Architectural Post-Training (APT),
+a paradigm for post-training whose primary free variable is the architecture rather than the data.
+Where data-driven post-training optimizes the values of existing parameters on a fixed graph, APT
+designs a new graph and trains the newly added modules, leaving the pretrained backbone frozen.
+The mechanism is rewiring: the pretrained computation graph is altered in place and the inserted
+modules are the only trainable parameters. Concretely, keep the pretrained weights θ0 frozen, modify
+the model’s computation graph through a rewiring operator Rϕ, introduce new weight modules ϕ,
+and train only ϕ on the target behavior. Because the backbone is unchanged, the world knowledge
+and the behavioral norms acquired during pretraining and reinforcement-learning post-training are
+retained by construction. Because only the new modules are optimized, the data and compute required
+are a small fraction of a pretraining run. The intervention is surgical: it changes the function of the
+model rather than nudging the numbers of an existing one. The two conversions developed below
+are evidence for the paradigm, not its definition; APT applies to any new module that changes the
+computation graph.
+Two instantiations as evidence. We test the paradigm on two directions that correspond to the two
+most consequential alternatives to explicit chain-of-thought reasoning. They differ deliberately in
+architecture, so that support for both is evidence that the paradigm is not tied to a single module
+design.
+1. Instant decision. Instead of producing a long deliberation and then an answer, the model emits
+an explicit probability distribution over a small set of decisions in a single step. Deliberation, if
+any, is confined to a single frozen forward pass; the newly added head turns hidden states into
+explicit action probabilities.
+2. Latent looping. Instead of spending tokens on an explicit chain of thought, the model divides the
+Transformer into a pre-loop stage, a loopable middle core, and a post-loop stage, and applies the
+middle core a variable number of times. Reasoning depth becomes a repetition count rather than a
+token count.
+These two directions are not merely architectural curiosities: they correspond to the System One
+and recursive-reasoning narratives that have recently attracted broad attention, but they are usually
+pursued by training a new model from scratch. We use them as case studies to ask whether the
+paradigm can obtain them from an existing model.
+The current landscape is fragmented. Before presenting the method we must separate several
+implementations that are routinely conflated. “Jev” names a class of fast decision models produced
+by TypeSafe AI [Almeida, 2026], with open variants including AnyJev [Zhang et al., 2026b], Kev
+[Palmer, 2026], Von [Panisa, 2026], and TypeLLM [TypeLLM, 2026]; these differ sharply in size,
+modality, and intended use. “Recursive language model” (RLM) names a family of agent-level
+systems [Brainqub3, 2026, Zhang et al., 2026a, Karten et al., 2026, hicaru contributors, 2026] as well
+as a family of architecture-level reconstructions [Gomez, 2026, OpenCoven, 2026]. The first is a
+harness pattern; only the second changes the model’s computation, which is the object of architectural
+post-training. Section 2 untangles these terms, because the contribution of this paper only becomes
+clear once they are separated.
+Contributions. Our primary contribution is a paradigm for post-training; the two model conversions
+are case studies that test it.
+• We propose Architectural Post-Training (APT), a post-training paradigm that replaces data-
+driven optimization of existing parameters with architecture design plus training of newly added
+modules on a frozen backbone. We separate it from parameter reweighting and harness adaptation,
+2
+
+
+which are complementary to each other but both leave the computation graph unchanged, and we
+characterize it formally as constrained adaptation of new modules.
+• As evidence for the paradigm, we instantiate it as a System One decision conversion: a new head
+maps frozen hidden states to explicit action probabilities, so that a reasoning model can make
+instant decisions without emitting a long chain of thought.
+• As further evidence, we instantiate it as a looped conversion: the Transformer is split into three
+stages, the middle core is repeated a variable number of times, and only loop-side modules are
+trained, replacing explicit chain-of-thought tokens with latent computation.
+• We organize the Jev and RLM literatures into a taxonomy that separates decision-model variants,
+agent-level recursion, and architecture-level recurrence, and we position each against our method.
+• We specify an evaluation protocol that measures an instant-decision conversion on a public
+leaderboard and a looped conversion against the original model on SWE-bench Verified in both
+wall-clock time and token usage, and we provide a reference implementation of both conversions.
+2
+Related Work
+Parameter reweighting and its limits.
+Chen et al. [2026] show that reinforcement-learning post-
+training forgets substantially less than supervised fine-tuning, and trace the difference to the use of
+on-policy data. This is an important result, but it concerns how much of an existing capability is
+preserved, not whether a new capability is added. Parameter-efficient methods such as LoRA [Hu
+et al., 2021] reduce the cost of updating a model, yet they still operate on the same computational
+graph: a low-rank delta changes numerical values, not the sequence of operations. These methods
+adjust the weights of an existing function but cannot add one: none of them attaches a decision
+head or introduces recurrence, which is why they cannot turn a deliberative reasoning model into a
+genuinely different kind of reasoner.
+Harness adaptation.
+A complementary line leaves the weights untouched and adapts the scaffold
+around the model. Chen [2026] co-adapt policy weights by reinforcement learning and a harness
+workspace that holds the system prompt, tool registry, skills, exemplars, and manifest, and they argue
+explicitly that the two loops are complementary rather than substitutes. Harness evolution changes
+the evidence, tools, and procedures supplied to the model, which shifts its conditional distribution of
+actions without changing the support of the policy or the computation its graph performs. This line is
+orthogonal to our claim: we do not argue that harness adaptation is ineffective or equivalent to weight
+updates, only that it does not change the architecture. Architectural post-training is the architectural
+complement—it changes what the model computes, so that harness-level changes and reweighting
+operate on a model whose functional repertoire has already been altered.
+System One decision models.
+Almeida [2026] introduced Jev as a System One model that favors
+fast, intuitive judgment over extended chain-of-thought; it returns typed probabilistic decisions
+rather than free-form strings. The idea has several open descendants that should not be treated as
+interchangeable. AnyJev [Zhang et al., 2026b] is the closest relative of our instant-decision conversion,
+but its technical report emphasizes a training-free typed readout (our L0; Section 4.2), which restricts
+the next-token distribution to option tokens, divides out the label prior, and averages over cyclic option
+permutations; it also releases tacit self-distilled checkpoints, and the report states that a labelled head
+is not evaluated. Our trainable head is therefore our own instantiation rather than a reproduction of
+AnyJev’s recipe. Kev [Palmer, 2026] builds a family of Jev-style decision models at 0.8B, 4B, and 9B
+parameters on Qwen3.5, pairing a LoRA-adapted decoder with a pointer head. Von [Panisa, 2026] is
+an archived 395M ModernBERT encoder that makes calibrated typed decisions non-autoregressively
+behind a Jev-compatible API. TypeLLM [TypeLLM, 2026] emphasizes type-safe generation and
+supports image–box matching, which places it closer to grounded perception than to decision making.
+Because our decision head reads a large frozen backbone, it retains substantially more world and
+domain knowledge than dedicated small BERT-style decision models, since the knowledge-bearing
+weights are never discarded.
+Looped and latent reasoning architectures.
+Huginn [Geiping et al., 2025] was an early demonstra-
+tion that a recurrent block can be iterated at test time to add reasoning depth without chain-of-thought
+tokens. Ouro [Zhu et al., 2025] moves latent recurrence into pretraining, repeatedly applying shared
+3
+
+
+layers and learning the number of iterations, so that a small model can match larger models through
+knowledge manipulation rather than parameter count. Dory [Fishman et al., 2026] engineers the
+looped recipe for deployment, adding elastic depth from a single checkpoint, normalized-GPT com-
+ponents, a difficulty-aware curriculum, and a KV cache that keeps only the last round. Inkling 2 Mini
+[Thinking Machines Lab, 2026] applies a fixed three-iteration loop to the middle MoE layers and
+adds multimodality, producing a locally runnable agentic model. At the architecture-speculation
+end, OpenMythos [Gomez, 2026] reconstructs a recurrent-depth Transformer (RDT) with MoE,
+MLA, LTI-stable injection, and ACT halting, and OpenFable [OpenCoven, 2026] extends the same
+recurrent-depth idea to narrative reasoning. Our looped conversion borrows the three-stage partition
+and optional repeat count from this line, but, unlike all of these works, it does not pretrain the loop; it
+attaches trainable loop-side modules to a frozen backbone.
+Recursive language models.
+The term RLM has recently been applied to at least four distinct
+families of methods. The first is skill-level recursion, where a coding agent invokes an RLM skill on
+demand [Brainqub3, 2026]. The second is execution-level recursion: the recursive language model
+of Zhang et al. [2026a] is an inference-time scaffold in which a persistent REPL keeps state across
+turns and the model recursively calls sub-LMs with their own scratch space; its implementation
+supports a bounded recursion depth, and its main experiments use depth one. The third is self-
+improvement at the agent level, as in Prime Agent [Karten et al., 2026] and the Pi-plugin variant
+[hicaru contributors, 2026], which target coding workflows and long-running autonomous tasks. The
+fourth is architecture-level conjecture, where an RLM-like model is reconstructed as a recurrent-depth
+Transformer [Gomez, 2026, OpenCoven, 2026]. The first three are harness patterns and belong to the
+harness-adaptation family, possibly combined with parameter reweighting; the fourth is closest to our
+looped conversion. Our contribution is to make the fourth path trainable on top of a frozen pretrained
+model rather than requiring a new pretraining run.
+Benchmarks.
+SWE-bench Verified [Jimenez et al., 2024] measures repository-level issue resolution
+and is the benchmark on which we compare the looped conversion with the original model. Because
+the looped conversion changes inference cost per task, we report wall-clock latency and token
+consumption alongside resolve rate rather than resolve rate alone.
+3
+Problem Formulation
+3.1
+The reweighting view
+Let a pretrained model with weights θ0 define a policy πθ that is initialized at θ = θ0. Conventional
+post-training solves
+max
+θ
+Ex∼T Eτ∼p(·|x,πθ)
+
+R(x, τ)
+
+,
+(1)
+where T is the target task distribution and R is a task-level reward. The optimizer is allowed to
+move any coordinate of θ, but the model’s computation graph is fixed. SFT and RL differ in the
+objective and the data, not in the set of functions the architecture can express. Equation 1 therefore
+formalizes why post-training cannot change the architecture’s functional repertoire: it searches only
+over numerical instantiations of one fixed graph.
+3.2
+The Architectural Post-Training paradigm
+The paradigm replaces optimization of existing parameters with the design of a new computation
+graph and the training of only the modules that implement it. We introduce a rewiring operator Rϕ
+with new parameters ϕ, and keep the backbone fixed. The rewired model is
+fθ0,ϕ(x) = Rϕ
+
+fθ0
+
+(x),
+(2)
+and adaptation optimizes only the new modules:
+max
+ϕ
+J(ϕ) = Ex∼T Eτ∼p(·|x,fθ0,ϕ)
+
+R(x, τ)
+
+,
+(3)
+subject to a retention constraint on a reference distribution Dold:
+Jold(ϕ) ≥Jold(ϕ0) −ϵ.
+(4)
+4
+
+
+Table 1: Four adaptation paths. Parameter reweighting changes values inside a fixed graph, and
+harness adaptation changes what the model is shown while weights and graph stay fixed; the two are
+complementary. Pretraining builds a new graph from scratch. Architectural post-training freezes the
+graph’s weights, changes the graph, and trains only the new modules.
+Path
+What changes
+Data/compute
+Preserves base
+knowledge
+Parameter
+reweighting
+(SFT/RL)
+Parameter values
+Medium–high
+Partially; forgetting is
+possible [Chen et al.,
+2026]
+Harness adaptation
+Prompts, tools, skills,
+workspace
+Low
+Yes; weights and
+computation unchanged
+[Chen, 2026]
+Pretraining new
+architecture
+Entire graph and weights
+Very high
+Not applicable
+Architectural
+post-training (this
+work)
+Graph plus new modules ϕ
+Low
+Yes, by construction
+Because θ0 is frozen, the constraint is far easier to satisfy than in the reweighting view: the knowledge
+and behavioral conventions encoded in θ0 are preserved by construction, and the only risk is that the
+new modules distort how that knowledge is read out. The parameter budget satisfies |ϕ| ≪|θ0|, so
+the data and compute of Equation 3 are a small fraction of a pretraining run.
+Table 1 contrasts four adaptation paths. Parameter reweighting (SFT and RL) and harness adaptation
+are complementary, but neither changes the computation graph; pretraining a new architecture covers
+Jev-style decision models and looped reasoners; architectural post-training is the only path that keeps
+the pretrained weights while changing the graph.
+4
+Method
+4.1
+Overview
+The paradigm is applied in three steps. First, freeze the backbone θ0 and choose a target function
+that the original graph cannot express. Second, define a rewiring operator Rϕ that adds the required
+computation while leaving the backbone forward pass available in its original form. Third, train
+only ϕ on the target task, using the frozen backbone as a knowledge source and, where available, the
+original reasoning behavior as a teacher. We describe two instantiations below as case studies for the
+paradigm; they share the same freezing and training discipline but differ in the architecture they add.
+4.2
+Instant decision: a trainable decision head
+Architecture.
+Let z(x) ∈Rd be the final hidden state produced by the frozen backbone at a
+designated decision position; in our implementation this is the last non-padding token of the final
+layer. We normalize it and apply a small bottleneck head,
+pϕ(a | x) = softmax
+ W2 σ(W1 LN(z(x)) + b1) + b2
+
+,
+a ∈A,
+(5)
+where A is a small set of decisions, the head parameters (including the normalization) are the only
+trainable parameters, LN is layer normalization, and σ is a nonlinearity. The head outputs an explicit
+probability for every decision, so the model commits in a single step and exposes its uncertainty. This
+is the architectural change that a reweighted reasoning model cannot make: no amount of SFT or RL
+on its existing output layer turns it into a classifier over a small action set with explicit probabilities.
+Tacit self-distillation.
+We train the head while keeping the backbone frozen. For each input x, the
+original reasoning model supplies a target decision, either as a hard label or, when the full distribution
+is available, as a soft target over A. The head minimizes
+Lhead(ϕ) = Ex
+h
+CE
+ pϕ(· | x), pteacher(· | x)
+i
+,
+(6)
+5
+
+
+where pteacher is the one-hot decision or a temperature-smoothed distribution. The teacher’s chain of
+thought is not required at training time and is never replayed by the student; what is distilled is the
+decision, not the deliberation. We borrow this tacit self-distillation objective from AnyJev [Zhang
+et al., 2026b]: the student learns to reach the teacher’s decision without reproducing the teacher’s
+reasoning trace. AnyJev uses this objective to release self-distilled checkpoints and does not evaluate
+a labelled head, so the head of Equation 5 is our own instantiation. Because the backbone is frozen,
+the student inherits the teacher’s world and domain knowledge, in contrast to a small BERT-style
+decision model trained from scratch.
+Inference.
+At deployment the head requires one backbone forward pass and one head evaluation,
+with no autoregressive chain-of-thought decoding. The resulting latency and token consumption
+are therefore substantially below those of the original reasoning model, while the probability vector
+supports thresholding, abstention, and downstream routing.
+Training-free baseline.
+Before training a head, the same frozen backbone can be read out directly:
+we score each option by its next-token log-probability and, for unordered choice and yes/no questions,
+average over cyclic or reversed option permutations to cancel position bias, with an optional running
+batch prior. This L0 readout follows the training-free typed readout of AnyJev [Zhang et al., 2026b]
+and is the zero-training counterpart of the head. It requires one forward pass per permutation but no
+gradient updates, and it isolates how much of the decision quality comes from the head rather than
+from the backbone’s existing readout.
+4.3
+Looping: a trainable recurrent core
+Three-stage partition.
+We split the frozen Transformer into a pre-loop encoder E, a loopable
+middle core C, and a post-loop decoder D. The looped forward pass is
+H0 = E(x),
+Hk+1 = C
+ Hk; ϕ
+
+,
+k = 0, . . . , n −1,
+y = D
+ Hn
+,
+(7)
+where n is the number of iterations. The partition follows the recurrent-depth line [Geiping et al.,
+2025, Zhu et al., 2025, Fishman et al., 2026], but E, C, and D keep their pretrained weights; only the
+loop-side modules ϕ are trained.
+Trainable loop modules.
+We keep C frozen and insert a cross-pass mixer that combines the current
+state with a running workspace, low-rank adapters on the core’s attention and MLP projections,
+and, in the gated-workspace variant, a workspace entry that injects the current hidden state together
+with a learned pass embedding. The gates in the entry and mixer are zero-initialized so that the
+looped model reduces to the original model at initialization, and a pass gate lets later iterations refine
+rather than overwrite the running state. The injection follows the stability argument of recurrent-
+depth constructions [Gomez, 2026], while the adapters follow the parameter-efficient spirit of LoRA
+[Hu et al., 2021] but sit inside a newly introduced recurrence rather than on a fixed graph. Our
+implementation supports three variants—gated workspace, anchor reset, and residual refine—selected
+by configuration. The number of iterations can be fixed, as in Inkling 2 Mini’s three-pass middle loop
+[Thinking Machines Lab, 2026], or treated as a deployment knob; we sample n during training so that
+one set of modules works across depths, and evaluate at a fixed n. The recurrence is compatible with
+the last-round KV cache used by Dory [Fishman et al., 2026]; cache management is a serving-level
+concern and is not part of our contribution.
+Training.
+We train ϕ with a task-level objective: cross-entropy for classification-style targets and
+the standard next-token objective for generation. To enforce Equation 4 in practice, we optionally
+add a Kullback–Leibler term that keeps the looped model’s next-token distribution close to that of
+the frozen backbone on retained inputs; this penalizes drift in the readout path without touching the
+knowledge stored in θ0. The looped student is never required to emit a chain: depth is supplied by
+repetition, not by tokens. A difficulty-aware curriculum that increases n for harder tasks, as in Dory
+[Fishman et al., 2026], can be layered on top of depth sampling to allocate computation where it
+matters.
+Inference cost.
+The looped conversion trades decoded tokens for repeated computation. On long-
+context agentic tasks such as SWE-bench Verified [Jimenez et al., 2024], where chain-of-thought
+6
+
+
+Algorithm 1 Architectural post-training of a frozen reasoning model
+Require: frozen backbone θ0, task distribution T , conversion type T ∈{DECISION, LOOP}
+Ensure: trained new modules ϕ⋆
+1: ϕ ←INITMODULES(T)
+2: freeze all parameters of θ0
+3: if T = DECISION then
+4:
+attach head pϕ(a | x) of Equation 5
+5: else
+6:
+insert loop modules into the frozen middle core of Equation 7
+7: end if
+8: for each training round do
+9:
+sample x ∼T
+10:
+if T = DECISION then
+11:
+query teacher for decision target; update ϕ with Equation 6
+12:
+else
+13:
+sample n; roll out the looped model; update ϕ with the task loss and optional KL retention
+14:
+optionally increase n on harder tasks
+15:
+end if
+16:
+monitor the retention constraint of Equation 4
+17: end for
+18: return ϕ⋆
+and tool transcripts dominate token usage, suppressing explicit reasoning tokens can reduce both
+wall-clock time and total token consumption even though the middle core runs several times.
+4.4
+Summary: one paradigm, two instantiations
+Algorithm 1 states the shared training procedure. The decision head and the loop modules differ in
+architecture but not in discipline: freeze θ0, add ϕ, train only ϕ, and retain the pretrained knowledge
+while changing the function. That invariance is the point of the paradigm; the two instantiations show
+that it holds across very different architecture designs.
+4.5
+Reference implementation
+We implement both conversions in PyTorch and Transformers. The base model can be a Hugging
+Face-style causal language model whose decoder exposes a layer list, and a configuration object
+selects the pre-loop, core, and post-loop layer ranges. The decision head is layer normalization
+followed by a two-layer bottleneck MLP with GELU activation; it reads the final hidden state at the
+last non-padding token. The loop freezes every base parameter, wraps the selected core layers with a
+cross-pass mixer and LoRA adapters on the query, key, value, output, and MLP projections, adds a
+zero-gated workspace entry in the gated-workspace variant, and optionally adds a LoRA adapter to
+the post-loop readout. The three loop variants differ only in how the running workspace is updated.
+Training uses AdamW, depth sampling, and optional KL retention, and a gradient check verifies that
+frozen parameters receive no update. The implementation is exercised by tests with a deterministic
+tiny Qwen2 model.
+5
+Experimental Setup
+Base model.
+The evaluation protocol starts from a single pretrained model with a 200k-token
+context window. Its weights are frozen for the entire study. This model already possesses the world
+knowledge and the reinforcement-learning post-trained behavioral norms that we wish to retain.
+Instant decision.
+The decision-head conversion of Section 4.2 is trained on a target decision set
+and evaluated on a public leaderboard. We measure the leaderboard score, the average number of
+generated tokens, and the average latency per query, and we compare against the original reasoning
+model on the same inputs.
+7
+
+
+Table 2: Experimental configurations and primary measurements. All post-trained configurations
+keep the backbone frozen.
+Configuration
+Trainable object
+Primary measurements
+Benchmark
+Original
+none
+score; tokens; latency
+leaderboard;
+SWE-bench
+Verified
+L0
+none
+score; tokens; latency
+leaderboard
+Decision
+decision head ϕ
+score; tokens; latency
+leaderboard
+Loop
+loop modules ϕ
+resolve rate; time; tokens
+SWE-bench
+Verified
+Original+Loop
+loop modules ϕ
+paired time and token ratio
+SWE-bench
+Verified
+Looped conversion.
+The three-stage loop of Section 4.3 is trained on a task subset and evaluated
+on SWE-bench Verified [Jimenez et al., 2024]. The original model and the looped model are run on
+the same tasks with the same verifier, and we measure resolve rate, wall-clock time per task, and total
+token consumption per task.
+Configurations.
+We distinguish five configurations. Original is the frozen backbone with its native
+reasoning behavior. L0 is the training-free permutation-marginalized readout of the frozen backbone.
+Decision is the backbone plus a trained decision head. Loop is the backbone plus trained loop-side
+modules. Original+Loop runs both the original and the looped model on the same tasks for a paired
+cost comparison. Because the backbone is frozen in every post-trained configuration, any change in
+behavior is attributable to the new modules rather than to a change in pretrained knowledge.
+6
+Evaluation and Interpretation
+Instant decision.
+The decision conversion is designed to preserve leaderboard accuracy while
+removing the chain-of-thought decoding cost. Because the head reads the frozen backbone’s hidden
+state, the model retains the backbone’s knowledge; because it emits an explicit distribution over A, it
+commits immediately. The relevant quantities are the leaderboard score relative to the original model
+and the reduction in generated tokens and latency. Reporting these as ratios to the original model
+separates the effect of architectural post-training from the strength of the backbone.
+Looped conversion.
+On SWE-bench Verified, the looped model is compared with the original
+model on the same tasks. The question is not only whether resolve rate is maintained, but whether
+the loop attains comparable resolution with less wall-clock time and fewer tokens. Replacing explicit
+chain-of-thought tokens with repeated middle-core computation is the mechanism that makes this
+trade possible; the looped conversion is successful if it preserves resolve rate while lowering the cost
+of each trajectory.
+Interpretation.
+A favorable outcome on both conversions would support the paradigm itself: that
+architecture design plus training of new modules on a frozen backbone can give an existing reasoning
+model a different reasoning function—instant decision or latent looping—without pretraining it again
+and without large-scale reweighting. Because the two instantiations differ in architecture, success on
+both is stronger evidence than success on either alone. The protocol pairs each rewired model against
+the original model so that improvements cannot be attributed to a stronger base checkpoint, and it
+measures cost alongside quality so that a cheaper but weaker model is not mistaken for a success.
+Conversely, a drop in quality at a large cost reduction would characterize the trade-off rather than
+refute the paradigm; the two axes must be read together.
+7
+Discussion
+Why reweighting cannot substitute for architectural post-training.
+A reasoning model post-
+trained with SFT or RL remains a reasoning model because its architecture is unchanged and still
+exposes the same inference-time computation, typically a chain of thought followed by an answer.
+8
+
+
+Reweighting can make that chain better or worse, but it cannot make the architecture itself decide in
+one step or reason in latent space. Harness adaptation is complementary to reweighting and shares the
+same structural boundary: it changes what the model is shown, not what it computes [Chen, 2026].
+APT is the architectural path among these: it changes the function while preserving the pretrained
+knowledge that makes the model useful.
+Why APT is cheaper than pretraining.
+A new architecture trained from scratch must relearn
+language, world knowledge, and behavioral norms at pretraining scale. APT inherits all of these from
+the frozen backbone and learns only the small modules that route or repeat the existing computation.
+This is the same economy that makes parameter-efficient adaptation attractive [Hu et al., 2021], but it
+applies at the level of the computation graph rather than the parameter values.
+Separating the System One and RLM narratives.
+The instant-decision conversion is a Sys-
+tem One intervention in the sense of Jev [Almeida, 2026] and AnyJev [Zhang et al., 2026b], but it is
+not identical to any of the named variants: Kev [Palmer, 2026] pairs a LoRA-adapted decoder with a
+pointer head across 0.8B–9B Qwen3.5, Von [Panisa, 2026] is a 395M ModernBERT encoder behind
+a Jev-compatible API, and TypeLLM [TypeLLM, 2026] emphasizes type-safe multimodal grounding.
+The looped conversion is an architecture-level intervention in the sense of Huginn [Geiping et al.,
+2025], Ouro [Zhu et al., 2025], Dory [Fishman et al., 2026], and the recurrent-depth reconstruc-
+tions [Gomez, 2026, OpenCoven, 2026], but it is not the agent-level recursion of the RLM systems
+[Brainqub3, 2026, Zhang et al., 2026a, Karten et al., 2026, hicaru contributors, 2026]. Keeping these
+categories distinct is essential: an RLM harness can be built around any model, whereas a looped
+architecture changes the model itself.
+The paradigm is broader than its case studies.
+The decision head and the loop are case studies
+chosen for contrast, not the scope of the paradigm. Any module that changes the computation graph
+while leaving the backbone frozen—a routing head, an external memory interface, a recurrent core,
+or a tool-selection head—follows the same recipe. The two cases are intended to establish that the
+recipe is viable across very different architectures, so that subsequent work can extend it rather than
+retrain from scratch.
+Design guidance.
+Choose instant decision when the task has a small, well-defined action space
+and latency dominates; choose looping when the task needs more computation than a single pass but
+does not benefit from verbalized intermediate steps. In both cases, freeze the backbone unless there is
+evidence that the new modules are capacity-limited, and prefer a teacher that already exhibits the
+target behavior so that the new modules can be trained by distillation.
+8
+Limitations
+Our claim is architectural rather than universal. APT cannot add knowledge that the backbone lacks;
+it can only expose and recombine knowledge that is already present. The two instantiations are
+case studies chosen to contrast in architecture; other module designs may require different training
+disciplines, and success on these two does not guarantee success on every graph modification. The
+decision head is limited to the action set A and must be retrained if that set changes. The looped
+conversion adds inference compute per iteration and may be slower than a single pass on short
+tasks, so its advantage is concentrated in long-horizon or reasoning-heavy workloads. The retention
+constraint of Equation 4 is stated as a design requirement and must be measured with a held-out
+gate rather than assumed. Finally, the Jev and RLM literatures are fast-moving and include technical
+reports and blog posts; the taxonomy in this paper reflects the works cited here and may need revision
+as new variants appear.
+9
+Conclusion
+Data-driven post-training reweights an existing model, and pretraining a new architecture is expensive.
+We propose Architectural Post-Training (APT), a post-training paradigm that replaces data-driven
+optimization of existing parameters with architecture design plus training of newly added modules on
+a frozen backbone. We instantiate and evaluate the paradigm on two case studies: an instant-decision
+9
+
+
+conversion, which replaces long chain-of-thought generation with explicit action probabilities, and
+a looped conversion, which replaces explicit reasoning tokens with repeated latent computation.
+The two differ in architecture but share a single discipline—freeze the backbone, change the graph,
+and train only the new modules—and both preserve the world knowledge and behavioral norms of
+the original model while changing its function at far less data and compute than pretraining. The
+evaluation protocol tests the decision conversion on a public leaderboard and the looped conversion
+against the original model on SWE-bench Verified in time and tokens. It is designed to establish
+whether the paradigm generalizes across architecture designs, and to frame the choice between
+reweighting and architectural post-training as a choice about which object to adapt rather than a
+choice between more and less training.
+Reproducibility statement
+The frozen backbone, the rewiring operators, and the training modules are specified in Section 4, and
+the experimental configurations and measurements are specified in Section 5. Because the backbone
+is frozen in every rewired configuration, reproduction requires only the backbone checkpoint, the
+new modules, and the target task data; no pretraining run is needed. The reference implementation,
+module definitions, and evaluation scripts are available at the repository listed on the first page.
+References
+Diogo Almeida. Introducing system one models & jev. TypeSafe AI Blog, sep 2026. URL
+https://typesafe.ai/blog/introducing-system-one-models-and-jev. Official
+announcement of Jev, TypeSafe AI’s System One model.
+Brainqub3. Rlm: Claude code implementation of recursive language models, 2026. URL
+https://github.com/brainqub3/RLM.
+BoHao Chen. Dual-loop agent specialization: Co-adapting policy weights and harness workspace,
+2026. URL https://arxiv.org/abs/2611.25380.
+Howard Chen, Noam Razin, Karthik Narasimhan, and Danqi Chen. Retaining by doing: The role of
+on-policy data in mitigating forgetting. Proceedings of the 43rd International Conference on
+Machine Learning, 2026. URL https://arxiv.org/abs/2510.18874.
+Maxim Fishman, Simeng Sun, Shantanu Acharya, Faisal Ladhak, Brian Chmiel, et al. Dory1.0-4b: A
+looped normalized-gpt. arXiv preprint arXiv:2611.03998, 2026.
+Jonas Geiping, Sean McLeish, Neel Jain, John Kirchenbauer, Siddharth Singh, Brian R. Bartoldson,
+Bhavya Kailkhura, Abhinav Bhatele, and Tom Goldstein. Scaling up test-time compute with latent
+reasoning: A recurrent depth approach. arXiv preprint arXiv:2502.05171, 2025.
+Kye Gomez. Openmythos: A theoretical reconstruction of the claude mythos architecture, 2026.
+URL https://github.com/kyegomez/OpenMythos. Recurrent-Depth Transformer with MoE,
+MLA, LTI-stable injection, and ACT halting.
+hicaru contributors. rlm.pi: Recursive language models for pi, 2026. URL
+https://github.com/openzebra/rlm.pi. A self-improving RLM plugin for the Pi coding
+agent.
+Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang,
+and Weizhu Chen. Lora: Low-rank adaptation of large language models. arXiv preprint
+arXiv:2106.09685, 2021. URL https://arxiv.org/abs/2106.09685.
+Carlos E. Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik
+Narasimhan. Swe-bench: Can language models resolve real-world github issues?, 2024. URL
+https://arxiv.org/abs/2310.06770.
+Seth Karten, Alex L. Zhang, Kevin Thomas, Sebastian Müller, Elie Bakouch, Daniel Auras, Mika
+Senghaas, Fares Obeid, Konstantin Dunas, Johannes Hagemann, and Sami Jaghouar. Prime agent:
+A self-improving rlm harness. arXiv preprint arXiv:2608.23552, 2026.
+10
+
+
+Nanbeige LLM Lab. Nanbeige4-3b technical report: Exploring the frontier of small language models.
+arXiv preprint arXiv:2512.06266, 2025.
+OpenCoven. OpenFable: A recurrent-depth transformer for narrative reasoning, 2026. URL
+https://github.com/OpenCoven/open-fable. Research implementation.
+Jared Palmer. Kev: Jev-like family of decision models built on qwen3.5/3.8, 2026. URL
+https://github.com/jaredpalmer/kev.
+Victor Hugo Panisa. Von: The open-source system one decision model, 2026. URL
+https://github.com/wfzyx/von. Archived.
+Thinking Machines Lab. Inkling 2 mini.
+https://thinkingmachines.ai/news/inkling-2-mini/, 2026. Model card:
+https://huggingface.co/thinkingmachines/Inkling-2-Mini.
+TypeLLM. Typellm: Llms with type-safe generation, 2026. URL
+https://github.com/TypeLLM/TypeLLM.
+Alex L. Zhang, Tim Kraska, and Omar Khattab. Recursive language models, 2026a. URL
+https://arxiv.org/abs/2512.24601.
+Jiamu Zhang, Tianze Yang, Yucheng Shi, Evan Chen, Zixiang Nie, Kelly Wan, Liangjie Hong,
+Ninghao Liu, and Liang Wu. Anyjev technical report, 2026b. URL
+https://arxiv.org/abs/2610.00831.
+Rui-Jie Zhu, Zixuan Wang, Kai Hua, Tianyu Zhang, Ziniu Li, Haoran Que, Boyi Wei, Zixin Wen,
+Fan Yin, He Xing, et al. Scaling latent reasoning via looped language models. arXiv preprint
+arXiv:2510.25741, 2025.
+11
