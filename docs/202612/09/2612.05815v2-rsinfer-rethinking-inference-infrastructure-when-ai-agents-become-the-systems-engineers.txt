@@ -1,0 +1,1055 @@
+Title: RSInfer: Rethinking Inference Infrastructure When AI Agents Become the Systems Engineers
+
+URL Source: https://arxiv.org/pdf/2612.05815v2
+
+Published Time: Tue, 08 Dec 2026 03:53:02 GMT
+
+Number of Pages: 32
+
+Markdown Content:
+> TECHNICAL REPORT DECEMBER 2026
+
+# RSInfer: Rethinking Inference Infrastructure When AI Agents Become the Systems Engineers 
+
+Transactional Hot-Reloading and Autonomous Optimization of Live GPU Inference Stacks 
+
+Tianyuan Wu 1, Wei Gao 1, Ruibo Fan 2, Chaokun Chang 1, Hanfeng Lu 1, Yuechen Tao 2, Yinghao Yu 2,Wei Wang 1  
+
+> 1HKUST 2Alibaba Group
+
+· open-agent-infra/RSInfer 
+
+Abstract 
+
+In agent-driven Recursive Self-Improvement (RSI) , coding agents iteratively probe, rewrite, and benchmark schedulers, caches, and GPU kernels on a live LLM serving engine every few minutes. Existing engines (vLLM, SGLang, DeepInfer) bind mutable code to context-bound GPU weights, memory pools, communicators, and CUDA graphs, forcing 1–15.5 min restarts across 1–4 GPUs, while in-place patching and host dynamic updaters silently replay stale graphs, deadlock lockstep collectives, or mask bugs behind residual warm state. We present RSI NFER , an LLM serving engine re-architected for fast, safe, and accountable RSI. RSI NFER keeps early GPU binding on the data plane while turning state ownership, bindings, and identity into statically checked control-plane contracts. A stable, domain-agnostic microkernel decouples resident state units from stateless logic units so all serving code reloads in place in seconds ( fast ); typed GPU bindings ( live , by-address , by-value ) drive minimal rebuilds under a TLA+-checked epoch-aligned multi-rank transaction ( safe ); and canonical state identities pair residue-free reverts with asynchronous cold-start verification ( accountable ). RSI NFER commits 1-GPU code and configuration edits in 1.00–2.22 s (32 ×–99 × faster than warm vLLM/SGLang restarts) and 4-GPU graph reloads in a 5.18 s median. Across 4–12 h autonomous campaigns on three 27B–1.0T models (1–4 GPUs), it blocks 12 silent-corrupting kernels, reverts regressions with zero HBM residue, and catches a warm-masked cold-start bug. All three evolved engines outperform SGLang and prefix-cached DeepInfer, reaching 19.0%–31.8% higher output throughput on unseen 256K AgentX traces and 1.74 × higher peak throughput on colocated 1.0T MoE traffic. RSI NFER is open-sourced at https://github.com/ open-agent-infra/RSInfer .
+
+1 Introduction 
+
+Manually tuning an LLM serving stack for each deployment no longer scales. Every deployment demands optimizations tailored to its model and SLOs, yet models now combine hybrid attention, sparse expert layers, and low-precision formats [16, 36, 51], while workloads prioritize either interac-tive latency or batch throughput. Worse, neither dimension stays fixed: new model families arrive every few weeks and production traffic drifts. To keep pace, coding agents step in as autonomous systems engineers: they profile live bottlenecks, synthesize custom GPU kernels [4, 29, 37], and co-design caches and schedulers in a closed loop [50]. We call this workflow Recursive Self-Improvement (RSI) [26, 50], in which an external coding agent iteratively modifies, applies, and evaluates a live serving engine to improve its performance. Unlike human release cycles that ship infrequent, vetted updates, agent-driven RSI iterates by trial and error—issuing dozens of unreviewed, cross-layer probes and code edits every hour. 1arXiv:2612.05815v2 [cs.DC] 6 Dec 2026 RSInfer Technical Report RSI-Native LLM Serving Infrastructure 
+
+Closed-loop RSI [22, 50] hence requires updates that apply in seconds, never corrupt execution silently, and remain accountable , so every measurement reflects only the active code and any trial reverts cleanly. Production serving engines such as vLLM [27], SGLang [56], and DeepInfer [20] cannot meet these requirements by design (§2), exposing three structural faults. First, shared worker lifetimes force a full engine restart on any code edit. Modules that re-import in milliseconds share a worker process with GPU weights, memory pools, communicators, and CUDA graphs, preventing isolated reloads and costing 64–104 s in SGLang and vLLM on one SM100 GPU even from host RAM without CUDA graphs (Figure 10). Second, patching a live worker in place fails silently. Captured CUDA graphs freeze device addresses and kernel code without replay checks, so after we unloaded a module or freed a buffer on a GPU, live graphs replayed stale code or read freed memory with zero CUDA errors (Table 1, §2.2). Third, repeated patches accumulate residual state across trials: uncleaned graph reloads leak GPU memory, while state left by earlier runs can mask bugs in a new patch until a fresh restart (§6.4). Evaluating a patch on the live worker thus measures accumulated patch history rather than the active code alone, and unversioned engine state prevents clean revert. All three faults share one architectural cause: because component state ownership and GPU bindings remain implicit, an update must either rebuild everything or risk stale, history-dependent state. No existing solution addresses all three faults. LLM serving hooks touch tensors, not code: by design, weight-refit APIs and sleep /wake modes only overwrite or offload values at fixed shapes. Component microreboots [9] restart processes cheaply by externalizing state, but a GPU worker respawned via fork() or paired with a CUDA IPC weight daemon still loses the communicators, virtual-memory pools, NVLink symmetric memory, and captured CUDA graphs bound to its CUDA context (§2). Dynamic software updating, from OS kernel and C updaters [6, 24] to managed runtimes [5, 42], avoids restarts by redirecting code references and migrating state in host memory at a quiescent point. GPU serving instead relies on early hardware binding for speed: captured CUDA graphs freeze kernel and address references on the device so steps replay without host dispatch. Because these bindings and device memory pools sit beyond a host updater’s reach, in-place patches still fail silently and leave residual state. Host updaters also patch one process at a time, yet GPU workers run lockstep per-layer collectives, so switching or rolling ranks back at different steps can corrupt or hang execution. In this technical report, we present RSI NFER , an LLM serving engine re-architected for fast , safe ,and accountable RSI. Our key insight is that the three faults stem not from early hardware binding itself, but from leaving state ownership and hardware bindings implicit. RSI NFER therefore keeps early binding on the data plane and makes ownership and bindings explicit to the control plane. Every component declares the GPU state it owns and how its dependencies bind to hardware, so on each edit the control plane derives which state stays live and which captured graphs to rebuild. Retrofitting such declarations onto an existing serving engine is unsound: monolithic workers interleave state, imports, and graph captures across modules (§2), where any missed dependency reintroduces residual state or silent stale replay. We instead isolate serving logic and state into encapsulated units, mediate cross-unit access through tracked runtime contexts, and statically reject module-level globals, cross-unit imports, and undeclared graph captures before any edit applies (§3–§4). On this foundation, RSI NFER makes updates fast, safe, and accountable through three mechanisms. First, explicit state ownership makes updates fast by decoupling code and state lifetimes (Figure 3). RSI NFER divides its units by lifetime: state units own GPU weights, memory pools, and communica-tors, whereas logic units implement models, kernels, schedulers, and graph compilers and hold no  
+
+> 2RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+state across reloads (§4.1). An edit reloads only the affected logic units. State units stay live in the same process and CUDA context, and the hot path replays captured graphs directly against them after one O(1) staleness check. All serving-stack components reside in hot-reloadable units that update in place within seconds, atop a stable, domain-agnostic microkernel of about 10k lines of Python that manages unit lifecycles, inter-process streams, and update transactions with no notion of tokens, KV caches, attention, or parallelism meshes (§5, §6.5). Second, explicit hardware bindings make updates safe across captured graphs and GPU ranks (§4.2, Figure 6). On each edit, the control plane classifies every affected unit dependency by its hardware-binding mode—live (read every step), by-address (device pointers baked into graphs), or by-value (code branches or kernel choices frozen into graphs)—and picks the lowest rung of a seven-rung action ladder that leaves no stale binding. It then applies that action as one distributed transaction : all GPU workers pause at a common scheduler epoch, destroy dependent graphs before the buffers they reference, and resume only after every worker acknowledges a durable commit [23], rolling back on error and freezing updates if rollback fails. Third, explicit state identity and cold-start verification make updates accountable (§4.3). RSI NFER 
+
+hashes declared code, configuration, topology, and weights into a canonical state identity, so any trial reverts to a named state. Because state units outlive reloads and carry history, candidates are promoted only after numerical checks on a cold-started engine. Since RSI NFER targets closed-loop RSI rather than hitless production upgrades, every update except a live configuration toggle requires an idle engine, while microkernel edits and sticky CUDA traps force a restart (§6.4). We evaluate RSI NFER on three open-weight 27B–1.0T models—1-GPU Qwen3.8-27B (hereafter 
+
+> Qwen3.8
+
+) [39], 4-GPU DeepSeek-V4.1-Flash-1017 (DS4.1 ) [21], and 4-GPU MiMo-V2.6 (MiMo2.6 ) [47]— with one +19/ −13-line framework-core edit across bring-up and zero during RSI (§6). RSI NFER 
+
+commits code and configuration edits in 1.00–2.22 s on one GPU (32 ×–99 × faster than warm SGLang and vLLM restarts) and 4-GPU graph reloads in a 5.18 s median (Figure 10), while hiding its 3.41 μs/step host checks behind GPU overlap (§6.3). Bounded TLA+ verification (§4.2) and over 630 automated tests find zero safety violations. During live RSI, RSI NFER blocks 12 silently corrupting GPU kernels, reverts regressions with zero HBM residue, and catches a warm-masked cold-start bug (§6.4, Table 3). With these guarantees, 4–12 h autonomous RSI campaigns evolve RSI NFER past hand-tuned SGLang and prefix-cached DeepInfer across all three models: on Qwen3.8 , cutting cached median time-to-first-token (TTFT) up to 3.0 × and raising decode and speculative throughput up to 7.7% and 10.8% (Figure 7); on DS4.1 , raising unseen 256K AgentX [41] output throughput by 19.0%– 31.8% (Figure 8); and on MiMo2.6 , reaching 1.74 × peak output throughput and 5.2 ×–12.4 × lower P99 TTFT (Figure 9). RSI NFER is open-sourced at https://github.com/open-agent-infra/RSInfer .
+
+2 Background and Motivation 
+
+2.1 Agent-Driven RSI for LLM Serving 
+
+Achieving peak LLM inference performance requires co-optimizing the serving stack for each model, accelerator, and workload. Recent LLMs combine hybrid linear and sparse attention, MoE routing, conditional memory tables, and speculative heads [13, 30, 44, 51], under traffic from low-latency chat to multi-turn agentic sessions with shared prefixes and subagent fan-outs [26, 41]. Within a deployment, bottlenecks routinely span components: on a 4-GPU data- and expert-parallel (DP+EP) MoE server, uncoordinated prefill chunks on one rank stall decoding ranks at per-layer collective barriers (§6.2), demanding joint edits to scheduling, prefix-state restoration, CUDA graphs, and                          
+
+> 3RSInfer Technical Report RSI-Native LLM Serving Infrastructure 1.Probe 2.Sched/EPLB 3.VP Head 4.Overlap Frontend Scheduler Worker Logic Kernel/Graph Cache &Cfg
+> ←invalid +CUDA HTTP
+> 0h 1h 2h 3h 4h
+> Agent Work Time (update latency removed) Code (20) Cfg/cache (74) Revert (5) Invalid (1)
+> Figure 1. Idealized zero-cost-update view of a 4.0 h autonomous optimization session on 4
+
+×SM100 DS4.1 .Omitting update latency exposes 95 full-stack updates spanning all five engine layers, including live diagnostic probes, coupled cross-layer edits, five reverts, and one invalid edit. 
+
+kernels. Relying on human engineers to repeat such cross-layer tuning across evolving models and traffic does not scale, whereas kernel agents [4, 29, 37] tune only isolated low-level operators on fixed offline shapes. Agent-driven Recursive Self-Improvement (RSI) [22, 50] addresses both limits by placing an external coding agent in a closed loop around a live serving engine. Each iteration inserts temporary probes to localize bottlenecks on real traffic, synthesizes a candidate policy, cache, or Triton/CUDA kernel edit, evaluates numerical equivalence and latency-throughput performance, and keeps or reverts the change. Unlike human release cycles, agent-driven RSI updates every few minutes instead of weekly, routinely generates regressive or numerically drifted trials that must revert cleanly, and mutates a stateful multi-GPU server holding hundreds of gigabytes of weights and caches rather than stateless unit tests. To see what updates an agent makes during RSI, we tuned DS4.1 [21] on a 4 ×SM100 server using an autonomous coding agent driven by a frontier model. We analyze a 4-hour tuning trace (§6.3), omitting the time spent applying each edit to the serving engine so the timeline isolates pure agent activity under idealized zero-cost updates (Figure 1). We cross-check these behaviors against a second autonomous campaign on 1 ×SM100 serving Qwen3.8 [39] (§6.4), consistent with the iterative editing patterns reported by SEIS [50]. Across four consecutive phases, the agent first instrumented workers with temporary diagnostic probes to locate prefill stalls, next tuned scheduling and expert-placement policies, then added a custom CUDA extension for a vocab-parallel output head, and finally over-lapped decode operations across multiple CUDA streams alongside a frontend configuration change. Three observations stand out. First, updates span the full serving stack—frontend, scheduler, worker logic, kernels, CUDA graphs, and cache settings—often coupling edits across layers. Second, updates arrive at high cadence, totaling 95 changes in 4.0 h ( ∼1 per 2.5 min). Third, candidate edits frequently fail or regress: the 4-GPU trace includes five rollbacks and an invalid edit rejected before execution, while the single-GPU campaign discarded over a dozen regressive or buggy kernels. 
+
+2.2 Why Existing Engines Fall Short for RSI 
+
+Existing LLM serving engines, such as vLLM [27], SGLang [56], and DeepInfer [20], are built around infrequent, vetted human releases, assuming an engine server boots once and runs static code until replaced. This design is ill-suited for rapid, trial-and-error RSI, resulting in three structural faults.  
+
+> 4RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+0300 600 900 
+
+> Seconds  (s)
+
+85s 262s 932s 
+
+Qwen3.8 
+
+1×warm DS4.1 
+
+4×warm DS4.1 
+
+4×+JIT 0510 15 
+
+> Hours  (h)
+
+4.0h (1×) 10.9h (2.7×) 15.2h (3.8×) 0-cost Warm Cold+JIT 
+
+DS4.1 restarts Runtime/Dist Weights JIT/Warmup Graphs Agent work (4.0h) Warm tax Cold+JIT  
+
+> Figure 2.
+
+Restart cost on SGLang 0.5.23 with default CUDA graphs. (a) Single-restart latency breakdown on 1×SM100 Qwen3.8 (warm) and 4 ×SM100 DS4.1 (warm and cold plus kernel JIT/autotune). (b) End-to-end time for the 95 updates in Figure 1 via full restarts.  
+
+> Table 1.
+
+SM100 live-patching experiments grouped into safety failures and accountability (versioning/revert) failures.                   
+
+> Live-Patching Action Observed Behavior (SM100) Failure Mode Safety (Single- and Multi-GPU)
+> Free/rebind HBM under graph Replays stale/garbage HBM; scalar edits ignored Zero CUDA errors Unload kernel under graph Executes unloaded machine code after GC Zero CUDA errors Clear cuBLAS workspaces Corrupts sibling-stream graphs (76.2% mismatch) Zero CUDA errors Rewrite .py within 1 s .pyc mtime race imports stale bytecode Silent stale code Unsynced rank reload/abort Peers hang in all_gather or skew expert maps Hang / silent skew
+> Accountability (Versioning and Revert)
+> Recapture graphs / streams
+
++1.36 GiB/reload pool leak; workspace growth Delayed OOM Revert 46.2 GiB pool (85% HBM) 1.8 GiB alloc splits cached block; revert fails Rollback OOM Reload over warm batch state Warm state masks bug (0/355 cold replays) Masked defect 
+
+Full restarts dominate iteration time. Existing engines must restart the server process to apply general code or configuration edits, because they bind lightweight Python and kernel modules to the same OS process holding multi-hundred-gigabyte weights, memory pools, communicators, and captured CUDA graphs. Even when checkpoints reside in the host page cache and compiled kernel caches are populated, a warm restart of SGLang 0.5.23 with default CUDA graphs takes 85 s on 1 ×SM100 for Qwen3.8 and 262 s on 4 ×SM100 for DS4.1 (Figure 2a), as the new process reloads weights into GPU memory, recaptures CUDA graphs, and reinitializes the runtime. A cold restart from uncached storage raises DS4.1 startup to 15.5 min (932 s). Across the 95 updates in Figure 1, serial restarts would stretch the 4.0 h session to 10.9 h (2.7 ×) under warm restarts and to 15.2 h (3.8 ×)with cold restarts and kernel-edit JIT rebuilds (Figure 2b). Existing engine hooks, such as refit RPCs that overwrite weight tensors in place and sleep /wake modes that offload and restore GPU memory pools without exiting the process, cannot avoid restarts because they update only tensors, not code or config. 
+
+In-place patching is unsafe. To avoid restart delays, one might hot-patch a running engine in place by reloading modules or replacing functions inside live worker processes. This, however, can be unsafe because GPU serving engines bake code, memory addresses, and coordination assumptions into long-lived device state that live patches cannot update atomically, producing two failure classes  
+
+> 5RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+(Table 1, top). 
+
+1) On a single GPU , in-place edits silently corrupt inference outputs without raising any runtime error. Serving engines achieve low latency through early hardware binding : captured CUDA graphs freeze device pointers, kernel binaries, and workspaces into opaque command buffers without replay validation, and engines lack dependency metadata to trigger recapture when an edit invalidates them. In our experiments on SM100 GPUs (Table 1), freeing a graph-bound tensor or unloading a kernel leaves active graphs reading garbage memory or executing unloaded machine code with zero CUDA errors. Clearing PyTorch’s shared cuBLAS workspace cache corrupts sibling-stream graphs (76.2% logit mismatch, §6.4); and editing a Python file twice within one second hits bytecode timestamp races that silently load stale code. 
+
+2) Across multiple GPUs , unsynchronized in-place updates either deadlock the server or leave ranks silently out of sync. Distributed workers synchronize at every transformer layer through lockstep collectives ( all_reduce , all_gather , and symmetric-memory MoE kernels). If ranks switch versions on different steps or one rank fails mid-update on a buggy kernel, surviving peers hang inside collective barriers until multi-minute timeouts expire (§6.4). Partial reloads also silently violate cross-rank invariants: reloading model code after online expert load balancing reset routing maps while physical weights stayed migrated, scrambling outputs with zero communication errors. Because vLLM, SGLang, and DeepInfer neither track hardware bindings nor coordinate multi-rank transitions, all three suffer from both failure classes. 
+
+Unversioned, residual state breaks trial accountability. Chaining dozens of RSI trials requires accountability. Every measurement must reflect only the active candidate, and failed trials must revert cleanly to a known baseline (Table 1, bottom). However, existing serving engines provide no accountability because live updates go unversioned and leave residual state behind. First, engines maintain no canonical state identity over active code, configuration, topology, and migrated weights. Once a live worker is patched, restoring source files on disk neither verifies what state the worker runs nor ties measurements to a reproducible version. Second, in-place reloads fail to reclaim GPU and C++ state on rollback. In our experiments (Table 1, bottom), recapturing CUDA graphs leaked 1.36 GiB per reload in private pools even as PyTorch’s allocation counter ( memory_allocated )stayed flat. Repeated reloads also accumulate unfreed stream workspaces, while PyTorch’s C++ operator registry ( torch.library ) rejects duplicate registrations on a second reload. Under high HBM utilization (85% in our experiments), allocator fragmentation can block rollback itself (§6.4). When an update frees a 46.2 GiB memory pool, PyTorch keeps the block in its cache rather than returning it to CUDA. If a single small allocation splits that cached block, neither the new pool nor the old pool fits contiguously, and both the update and its rollback fail with out-of-memory (OOM) errors despite ample free HBM. Third, residual state contaminates subsequent trials and masks bugs. In our single-GPU campaign, a faulty edit relied on internal buffers that earlier traffic had already populated. The patch passed every test when hot-reloaded onto the warm server, yet failed every graph replay on a clean restart (§6.4). 
+
+2.3 Requirements and Why Retrofitting Fails 
+
+Design requirements. Overcoming the failures in §2.2 imposes three requirements. First, updates must be fast (R1 ): scheduler, cache, model, and kernel edits must apply in seconds—well below §2.1’s 2.5-minute interval—without hurting steady-state throughput or latency. Second, updates must be 
+
+safe (R2 ): workers must never execute against stale hardware bindings, freed memory, or cleared  
+
+> 6RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+workspaces, and updates must commit or roll back across all ranks at a shared step boundary, failing closed when a rank faults. Third, trials must be accountable (R3 ): every measurement must map to a canonical state identity over code, configuration, topology, and weights, rollbacks must avoid leaks and fragmentation OOMs, and validation must not depend on prior trials. Existing engines force a choice between slow restarts (violating R1) and unsafe, unaccountable live patches (violating R2 and R3). A natural question is whether an existing engine can be retrofitted to satisfy R1–R3—by moving GPU state out of process, applying host-level dynamic updating, or adding custom reload hooks—rather than building a new engine. As we examine next, all three retrofits fall short. 
+
+Moving GPU state out of process still stalls restarts. Following microreboots [9], one could externalize GPU state so workers restart around it via fork() or CUDA IPC. Yet serving state cannot be detached from the worker’s CUDA context. CUDA forbids fork() after context creation, and CUDA IPC exports only static allocations, excluding expandable virtual-memory arenas for paged KV pools and NVLink symmetric-memory windows for MoE and lookup. Even with shared weights, a respawned worker must rebuild its CUDA context, NCCL communicators, and CUDA graphs. Since weight loading is under half of a restart (Figure 2a), respawning still fails R1. 
+
+Host-level dynamic updating misses GPU state and collectives. Keeping state in the worker pre-serves its CUDA context, pointing to dynamic software updating (DSU). Native updaters (Ksplice [6], Kitsune [24]) and managed or plugin runtimes (Erlang/OTP [5], Cordis [42]) swap code in place by redirecting host references and migrating host heaps at one process’s quiescent point. GPU serving breaks these assumptions. Captured CUDA graphs freeze kernel binaries and device pointers on the GPU, replaying without host dispatch or staleness checks. Private graph pools, stream workspaces, and C++ registries sit outside host heaps, leaving residue on rollback. Per-process quiescence further lets ranks switch versions on different steps and hang or skew in collectives. Host DSU thus preserves R1 only by sacrificing R2 and R3. 
+
+Custom reload hooks are unsound on existing engines. Finally, adding GPU-aware graph-teardown and module-reload hooks to vLLM, SGLang, or DeepInfer works only if they cover all live state an edit affects. Yet these engines run monolithic workers without declared or checked state boundaries: across hundreds of files, modules import peers directly (retaining old function references), share state via Python globals, C++ registries, and aliased tensor views, and read con-figuration in graph-captured branches. Without enforced ownership and dependency rules, no check ensures hand-written hooks invalidate every affected buffer and graph, and one miss silently reintroduces the failures in Table 1. 
+
+3 RSI NFER Overview 
+
+We present RSI NFER , a multi-GPU LLM serving engine re-architected for closed-loop RSI. It exposes live mutation as a transactional operation, apply , through which an external coding agent hot-updates engine code or configuration across GPU ranks while keeping weights, memory pools, and communicators resident. We first present three key designs that make updates fast, safe, and accountable, meeting R1–R3 (§3.1). We then trace RSI NFER ’s architecture, serving path, and update workflow (§3.2). We detail each mechanism in §4.  
+
+> 7RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+3.1 Three Key Designs 
+
+Decoupling state and logic lifetimes (R1). Keeping persistent state resident while reloading mutable logic inside each serving process lets RSI NFER hot-update code in seconds without taxing inference, meeting R1. During RSI, weights, memory pools, radix caches, and communicators rarely change, whereas schedulers, model wiring, and kernels mutate frequently. RSI NFER therefore splits components into pinned state units and stateless logic units atop a domain-agnostic microkernel (§4.1). On an edit, only affected logic units reload in the live CUDA context while state units stay resident, avoiding restarts. The microkernel mediates units only on load and reload and encodes no model or parallelism semantics, so steady-state serving pays zero indirection cost and new models evolve without core restarts. 
+
+Turning hardware bindings into checked contracts (R2). Making GPU dependencies explicit and applying updates as one cross-rank transaction prevents silent corruption and collective hangs, meeting R2. Unlike host pointers redirected in place [6, 24], captured CUDA graphs freeze device addresses and kernel code on the GPU and must be recaptured when invalidated (§2.3). RSI NFER 
+
+statically rejects undeclared state, imports, and captures, and classifies each dependency as live (read per step on CPU), by-address (device pointers in graphs), or by-value (code or kernels frozen in graphs) (§4.2). From these contracts, RSI NFER derives the minimal safe update , destroys invalidated graphs before their buffers, and guards replay with an O(1) staleness check. Across GPUs, all ranks pause at a shared step boundary to commit or roll back together, failing closed if rollback fails (§4.2). 
+
+Pairing state identity with cold-start verification (R3). Versioning live state, reverting cleanly, and validating candidates from scratch prevent rollback failures and residual-state bias, meeting R3. RSI NFER therefore hashes code, configuration, topology, and weights into a canonical state identity ,tying each trial and revert to an exact version. On revert, it unwinds unit side effects and releases GPU buffers in reverse order, avoiding leaks and fragmentation OOMs (§4.1–§4.2). Because warm state units survive reverts and can mask initialization bugs (Table 1), RSI NFER promotes a milestone candidate only after asynchronous numerical checks on a cold-started engine (cold verifier), without stalling exploration (§4.3). 
+
+3.2 Architecture Overview 
+
+Architecture and serving path. RSI NFER keeps mutation off the serving path across processes and inside workers (Figure 3). In Figure 3a, an external RSI plane (coding agent and cold verifier) and an off-path control plane (validation, planning, identity, and 2PC) sit above the engine, while a per-host 
+
+NodeAgent stages read-only snapshots and builds kernels out of process below. On the serving path, the frontend , a scheduler with request and radix state units, and GPU workers communicate over microkernel-owned shared memory that survives reloads, exchanging flat binary step records without Python serialization. Inside each worker (Figure 3b), every step runs one O(1) replay guard check and replays CUDA graphs zero-copy against pinned by-address state units. 
+
+Live update ( apply ) workflow. The coding agent submits code or configuration edits to the control plane via apply (Figure 3a). Each apply call validates, plans, and stages the edit while the engine serves active state identity I0: live configuration toggles take effect on the next step without draining requests, whereas code, graph, or state edits synchronize ranks. Suppose the agent edits a decode        
+
+> 8RSInfer Technical Report RSI-Native LLM Serving Infrastructure Logic State Microkernel Serving 2PC by-addr by-val
+
+(a)  Three-Layer  Topology                     
+
+> RSI Plane
+> Coding Agent Cold Veri fi er
+> apply Control Plane
+> AST ·Plan ·ID
+> 2PC ·Supervisor
+> drain ·pause(E) ·commit Frontend
+> Gateway
+> Tokenizer
+> Scheduler Loop Policies
+> Req/Radix
+> SHM
+> Worker
+> ×R ranks
+> Logic State
+> Per-Host NodeAgent
+> Code Snapshots Kernel Builds
+
+(b)  Inside  a GPU  Worker         
+
+> Logic Units State Units
+> Models &Layers
+> Forward wiring
+> Kernel Catalog
+> Triton / CUDA
+> Graph Compiler
+> CUDA Graphs
+> O(1) Guard
+> by-val
+
+Weights           
+
+> VMM · re fi t
+> KV &Pools
+> KV · GDN · SWA
+> Comms /Batch
+> NCCL / NVLink
+> by-addr
+> ptr+gen
+> replay
+> 0-copy
+> In-Process Microkernel
+> Unit Runtime Host-Held IPC Platform
+> Figure 3.
+
+RSI NFER architecture. (a) The RSI and off-path control planes sit above the engine, with a per-host NodeAgent below. (b) Inside a GPU worker, captured graphs bind by-value ( by-val ) to logic units and by-address ( by-addr ) to pinned state units atop the microkernel, guarded by an O(1) replay check. 
+
+kernel on I0. The control plane runs static abstract syntax tree (AST) and manifest checks, computes candidate identity I1, and queries the planner . Because graphs bind by-value to the kernel catalog while state unit addresses stay fixed, it schedules a logic unit reload and graph recapture (§4.2). While I0 remains live, NodeAgents stage a read-only snapshot and compile CUDA C++ kernels out of process (§4.2). The control plane then drains the frontend and pauses the scheduler at retired epoch E so overlapped workers halt at one step and synchronize GPUs. Workers destroy stale graphs before unloading old kernels, reload edited logic units, and recapture graphs. Once all ranks succeed, the control plane persists a commit and runs a two-round commit/resume barrier so ranks enter 
+
+I1 collectives together. Pre-commit errors unwind all ranks to I0; failed unwinds freeze the engine (§4.2). The agent then benchmarks I1, reverting on regression or submitting milestone I1 to the cold verifier for asynchronous numerical checks. 
+
+4 Core Mechanisms 
+
+In this section, we detail three core mechanisms that realize RSI NFER ’s three key designs (§3.1): microkernel-based unit isolation (§4.1), binding-driven transactional updates (§4.2), and state identity with cold verification (§4.3). 
+
+4.1 Microkernel-Based Unit Isolation 
+
+To realize RSI NFER ’s first key design—decoupling state and logic lifetimes (§3.1, R1)—persistent GPU state and hot-swappable code must coexist in the same processes without sacrificing isolation, serving speed, or model generality. Doing so requires enforceable unit boundaries, residue-free Python/C++ reloads, reload-surviving IPC, and model-agnostic unit contracts. 
+
+Declarative unit manifests and lifetime rules. Python modules neither separate stateful GPU resources from mutable logic nor declare cross-module dependencies. RSI NFER therefore requires                                           
+
+> 9RSInfer Technical Report RSI-Native LLM Serving Infrastructure engine/core/sched/unit.toml Logic Unit
+> [unit] Identity &Lifetime
+> id = "core.sched" #Unique unit identi fi er
+> kind ="logic" #Lifetime: logic or state
+> process = ["sched"] #Host OS process role(s)
+> entry = "core.sched.unit:Unit" #Class loaded by microkernel
+> [provides] Exported Services
+> services = ["proc.loop@1"] #Versioned APIs o ff ered
+> [requires] Context-Mediated Deps
+> services = ["sched.reqs@1", "policy.order@1"] #Resolved via revocable handles
+> [config] Typed Binding Schema
+> "sched.overlap" = { type ="bool", #Declared knob & value type
+> default =false ,binding ="live" }#Applies on CPU; no recapture
+> Figure 4.
+
+Excerpt of a unit manifest ( unit.toml ) for the scheduler logic unit, declaring its lifetime kind, host process, service contract, and config binding. 
+
+every component outside the fixed microkernel to provide a unit manifest , unit.toml (Figure 4), declaring its lifetime kind (state or logic), host process, the services it provides and requires, and typed configuration bindings. The microkernel enforces distinct rules by lifetime: state units initialize once in the worker’s CUDA context and mutate data only through explicit operations— such as weight refit or pool growth—that keep virtual addresses fixed, whereas logic units hold no persistent fields and rebuild cleanly from declared inputs on any reload. 
+
+Transactional runtime context for residue-free reloads. Reloading Python and PyTorch code in place risks two failures: aborted loads and re-imports leave partial hooks or crash append-only C++ registries such as torch.library (§2.2), while raw references and closures retain stale code and dead GPU buffers. Extending plugin-kernel isolation [42] to GPU runtimes, the microkernel mediates all unit interactions through a per-unit runtime context rather than direct imports. Units register services, configuration hooks, and custom operators through their context, which places operators in a versioned kernel catalog instead of global C++ schemas and logs matching undo actions on a LIFO stack. On a load exception, the microkernel unwinds completed steps in reverse order and restores the prior module. Service lookups return proxy handles rather than raw references: when a provider reloads, the microkernel rebinds dependents in dependency order and invalidates old handles. Handle checks take O(1) host time per step, incurring negligible overhead (§6.3) and zero indirection in captured CUDA graphs. 
+
+Reload-surviving, zero-copy shared-memory IPC. If scheduler and worker logic units owned their IPC channels, reloading either unit would drop cross-process connections, while passing token and page batches as Python objects would add per-step serialization overhead. RSI NFER avoids both by hosting shared-memory ring channels inside the persistent microkernel: when a scheduler or worker reloads at an idle pause, the channel mapping stays open and the new unit resumes at the paused step counter. On the serving path, processes exchange flat binary arrays as zero-copy buffer views, avoiding Python serialization to sustain one-step overlap (§6.3). 
+
+Schema-open contracts against model lock-in. Modular units still cause architectural lock-in if their shared interfaces hard-code Transformer assumptions such as fixed KV shapes or token-only                                            
+
+> 10 RSInfer Technical Report RSI-Native LLM Serving Infrastructure Conservative escalation (cost ↑)
+> In-Place Swaps
+> r2 Unit Reload
+> r1 Live Con fi g
+> r0 No-op /Stage
+> GPU Graph &State
+> r4 State Action
+> r3 Graph Rebuild
+> Process Restart
+> r6 Engine Restart
+> r5 Role Restart
+> Hardware-Binding Triggers
+> live CPU read →r1 (no reload)
+> by-val Frozen code →r3 (recapture)
+> by-addr Pinned ptr →r4 (+r3 realloc)
+> Figure 5.
+
+Seven-rung action ladder derived deterministically from candidate edits and tracked hardware bindings. Lower rungs apply in place with minimal scope; edits that cannot be proven narrower conservatively escalate upward. 
+
+step messages. RSI NFER therefore keeps cross-unit contracts schema-open in three ways. First, step records carry extensible maps of named binary arrays, letting features like speculative decoding attach per-step metadata without IPC changes. Second, memory pools allocate declared byte layouts and per-sequence slots under a shared budget ledger, supporting recurrent states and compressed attention caches without altering pool APIs. Third, scheduler and worker interfaces index batches by parallel domain, treating single-GPU serving as one DP/EP domain (§6.5). 
+
+4.2 Binding-Driven Transactional Updates 
+
+To realize RSI NFER ’s second key design—turning hardware bindings into checked contracts (R2)— each apply call runs a three-stage control-plane pipeline: (1) static admission checks reject undeclared dependencies, (2) a binding-driven planner picks the lowest-disruption rung on a seven-rung action ladder, and (3) an epoch-aligned transaction commits multi-rank updates atomically. To catch crash and message interleavings that end-to-end tests miss, RSI NFER verifies this protocol offline with bounded TLA+ models and trace-replay tests. 
+
+Stage 1: static boundary checks. When an agent submits an edit, the control plane first runs static checks to verify that unit manifests (§4.1) capture every dependency and stateful operation in candidate code. Without importing or executing the candidate, it cross-checks each module’s AST against its manifest. First, it rejects direct cross-unit imports so units share only declared services and stateless types. Second, it forbids mutable module globals, confining persistent state to state units. Third, it verifies that every configuration read and required service matches a declared owner or provider. Fourth, it restricts CUDA graph capture to graph-compiler units and requires explicit declarations for non-unloadable native extensions. The control plane aborts any violation with zero worker pause and forwards only clean edits to Stage 2. 
+
+Stage 2: binding-driven action ladder. Once admission checks pass, the planner intersects the edit with live dependency graphs and their three binding modes (§3.1) to pick the lowest safe rung on a seven-rung action ladder (Figure 5). The ladder orders rungs r0 –r6 by increasing runtime disruption—from zero-pause staging to a full engine restart—across three tiers. First, in-place swaps 
+
+avoid graph recapture and restarts: r0 stages unused or independent units without draining, r1 
+
+applies live CPU parameters on the next step without reloading, and r2 drains requests to reload                   
+
+> 11 RSInfer Technical Report RSI-Native LLM Serving Infrastructure 1. Prepare 2. Drain &Pause 3. Execute 4. 2-Rnd Commit
+> Coordinator Gate &Scheduler
+> Workers
+> (×R ranks)
+> Time
+> Stage I₁
+> + build
+> Ready
+> Drain Pause At(E)
+> Pause(E)
+> +sync
+> Exec(I₁)
+> err ⇒Abort
+> Done
+> Persist
+> Commit
+> (paused)
+> Ack Resume
+> (I₁ live)
+> Figure 6.
+
+Epoch-aligned two-phase change transaction from active engine version I0 to candidate I1. Staging and CUDA compilation run out of process during Prepare while I0 serves live; all ranks pause at a common epoch E for Execute, followed by a durable two-round Commit/Resume barrier. 
+
+affected logic units. Second, GPU graph and state updates keep worker processes alive: r3 recaptures CUDA graphs when by-value code, kernels, or branches change, whereas r4 runs explicit state unit actions such as weight refit, pool growth, or expert migration. Each state unit tracks an address generation counter so fixed-address mutations stay at r4 with by-address graphs intact, adding r3 
+
+recapture only when reallocation advances the generation. Third, process-restart rungs handle changes that cannot unload in place: r5 restarts affected role processes for native-extension or topology edits, while r6 rejects live mutation and requires an engine restart for microkernel edits. When static analysis cannot prove a narrower scope, the planner escalates up the ladder. At runtime, workers also run an O(1) replay guard to verify unit, address-generation, and kernel-catalog versions before each step (§6.4). 
+
+Stage 3: epoch-aligned multi-rank transaction. After planning, the control plane applies r0 –r1 
+
+without draining and escalates r6 to an engine restart. For r2 –r5 , its coordinator runs a four-phase transaction from active identity I0 to candidate I1 (Figure 6) so lockstep GPU ranks never skew or diverge in collectives (Table 1). In Phase 1 (Prepare), each host’s NodeAgent stages a read-only, content-addressed snapshot to avoid stale .pyc timestamp races and compiles CUDA extensions out of process while I0 continues serving. In Phase 2 (Drain & Pause), the coordinator drains requests, pauses the scheduler at retired epoch E, and—because one-step overlap leaves workers behind the scheduler—halts every worker after E with device synchronization. In Phase 3 (Execute), workers apply the planned rung, destroying invalidated graphs before freeing buffers and flushing PyTorch’s caching allocator before pool reallocation or rollback to prevent pool leaks and fragmentation OOMs (§6.4). On error, the coordinator unwinds all ranks in reverse order. In Phase 4 (Two-Round Commit), one-round two-phase commit [23] would let an early rank unpause on Commit and enter I1 collectives while peers still held I0. Instead, the coordinator persists the commit decision, broadcasts Commit in Round 1 while ranks stay paused, and broadcasts Resume in Round 2 only after all ranks acknowledge. If rollback fails or a rank traps in a collective, the coordinator fails closed into recovery_required .
+
+Offline TLA+ verification and trace replay. A single state-machine flaw in Stage 3’s transaction protocol can cause cross-rank split-brain or silent rollback corruption, especially under delayed aborts, duplicate RPCs, r5 role restarts, and back-to-back updates that end-to-end GPU tests miss. We therefore specify RSI NFER ’s coordinator, worker, sequential-transaction, and restart state machines  
+
+> 12 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+offline in four bounded TLA+ models [28]. The models enforce two distinctions to catch silent faults: separating reported identity from effective runtime state exposes false rollbacks that restore an old label over mutated state, and separating heartbeat timeouts from confirmed exits prevents a replacement worker from writing shared resources while its predecessor is still alive. Exhaustive TLC checking [54] explores 4,743 reachable states with zero safety violations and catches all 17 planted protocol mutants, confirming that the invariants reject faulty transitions. Finally, 59 trace-replay tests drive TLC traces event by event against our Python handlers and uncovered four implementation bugs during development. The models verify bounded multi-rank safety, not arbitrary-scale liveness or storage corruption. 
+
+4.3 State Identity and Cold Verification 
+
+Whereas §4.1–§4.2 make each individual apply fast and safe on warm workers, an RSI session chains dozens of sequential trials. To realize RSI NFER ’s third key design—pairing state identity with cold-start verification for accountable RSI (§3.1, R3)—the control plane versions every live trial with a canonical state identity, while an external cold verifier validates milestone candidates from scratch without stalling exploration. 
+
+Canonical state identity. In an RSI session that mixes code edits, live configuration overrides, kernel builds, and weight refits, source files on disk cannot by themselves identify the active state of a running server (§2.2). Before applying a candidate (§4.2), the control plane canonically encodes and hashes all six declared inputs into a deterministic 64-bit SHA-256 prefix, covering source and unit-manifest hashes ( Fsrc ), effective configuration ( Ccfg ), dependency locks ( Dlock ), parallelism topology ( Ttopo ), weight and artifact manifests ( Aweights ), and hardware metadata ( Phw ): Identity (I) = SHA256 [:16 ]
+
+  Encode (
+
+Fsrc , Ccfg , Dlock , Ttopo , Aweights , Phw ). (1) Equation (1) assigns every candidate ( I0, I1, . . . ) a unique handle, tying each measurement to an exact version and ensuring that reverting prior code and configuration restores the baseline identity. However, because reverts keep state units warm (§4.1), restoring a baseline identity does not reset resident GPU state. RSI NFER addresses this problem by pairing state identity with asynchronous cold-start verification. 
+
+Asynchronous cold-start verification. Resident GPU pools and prior initialization state can mask cold-start bugs (Table 1), yet cold-restarting the engine on every trial would re-impose multi-minute startup delays (Figure 2a) and violate R1. Because exploratory edits frequently regress (§2.1), RSI NFER runs cold verification asynchronously and only on milestone candidates. When a trial improves live benchmarks, the coding agent submits its identity-pinned archive Ik to the out-of-process cold verifier (Figure 3a) and continues exploring on the warm engine. On a cold boot, simple prompt checks remain insufficient: in low-precision and MoE models, batch-size changes alter reduction rounding and hide numerical kernel drift (§6.4), while serving bugs can surface only on fast paths. The cold verifier therefore boots a clean engine at Ik and checks outputs using batch-invariant reference kernels [25], comparing each fast path against its unoptimized baseline—batched vs. single-request, CUDA graph vs. eager, one-step overlap vs. synchronous, prefix-cache hit vs. cold prefill, and multi-rank vs. single-rank—before promoting Ik.  
+
+> 13 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+> Table 2.
+
+Evaluated models, parameter counts, checkpoint sizes, and GPU deployments ( DS4.1 : 552B MoE + 196B Engram).           
+
+> Model Params Checkpoint Deployment
+> Qwen3.8 27B 55.6 GiB (BF16) 1 GPU (SM100, TP1)
+> DS4.1 552B+196B 475.2 GiB (FP8/NVFP4) 4 GPUs (SM100, DP4+EP4)
+> MiMo2.6 1.0T 550 GiB (FP8/MXFP4) 4 GPUs (SM103, TP4+EP4)
+
+5 Implementation 
+
+We implemented RSI NFER in ∼64.6k lines of Python atop PyTorch and NCCL, together with em-bedded CUDA C++, Triton [45], TileLang [46], and FlashInfer [52] kernels. Its stable, restart-only framework core totals ∼10.1k lines: ∼5.4k lines for the domain-agnostic in-process microkernel, platform adapters, and POSIX shared-memory IPC (§4.1), and ∼4.7k lines for the control-plane process supervisor, transaction coordinator, and per-host NodeAgent (§4.2). Above this core, 50 hot-reloadable units (12 state units and 38 logic units, ∼54.5k lines) implement the AST admission checker and action-ladder planner (§4.2), canonical state identity (§4.3), HTTP frontend, schedulers, persistent KV and expert state pools, and model-specific layers and kernels. Protocol verification adds 450 TLA+ lines and 59 replay tests (§4.2). 
+
+AI assistance disclosure. We used coding agents during development. Human authors designed the architecture, unit contracts, binding model, and transaction protocol, and reviewed every line of the framework core. Above this core, coding agents authored and evolved the reloadable serving units as the RSI workload evaluated in §6. 
+
+6 Evaluation 
+
+We evaluate RSI NFER around four questions: (1) Can coding agents evolve it to outperform hand-tuned production engines (§6.2)? (2) How fast do live updates apply, and at what runtime overhead (§6.3)? (3) Do safety and verification mechanisms prevent silent corruption and preserve rollback and cold-start integrity (§6.4)? (4) Do the unit contracts and framework core generalize across model architectures and parallelism without a case-by-case redesign (§6.5)? 
+
+6.1 Experimental Setup 
+
+Models and platforms. We conduct three independent RSI campaigns across distinct LLM archi-tectures and GPU platforms (Table 2). These cover 64-layer hybrid linear-attention [51] Qwen3.8 [39] on one NVIDIA SM100 GPU, 40-layer DS4.1 [21] with sparse MLA [15, 19], NVFP4 [36] MoE, and Engram lookup tables [13] across four NVLink 5 SM100 GPUs, and 70-layer MiMo2.6 [47] with sliding-window attention (SWA) [8] and MXFP4 [40] MoE across four SM103 GPUs. 
+
+RSI protocol. Each RSI campaign starts from a functional unit port of RSI NFER aligned in serving features with its baseline engine, separating autonomous optimization from initial bring-up. An external coding agent driven by Gemini 4.0 Carbon profiles live bottlenecks and applies unit edits via 
+
+apply (§3), paired on DS4.1 with the asynchronous AKA kernel agent [4] for prefill operator search.                    
+
+> 14 RSInfer Technical Report RSI-Native LLM Serving Infrastructure P1 P2 P3 R1 R2 R3 R4 R9
+> Evolution stage (4h RSI)
+> 70 80 90 100 110
+> Decode (% SGLang)
+> Blocked (12 bad ops)
+> 104.5%
+> Port Autonomous RSI
+> Port (P1–P3) RSI (R1–R9) Blocked
+> 14816 32 64
+> Concurrency C
+> 01234
+> Decode (k tok/s)
+> +7.7% +7.1% 3.83k
+> RSInfer R9 RSInfer P3 SGLang
+> C=1 C=4 C=8
+> Concurrency
+> 0300 600 900
+> Median TTFT (ms)
+> 1.6× 3.0× 1.7×
+> No cache SGLang RSInfer
+> C=1 C=4 C=8
+> Concurrency
+> 0.0 0.5 1.0 1.4
+> Throughput (k tok/s)
+> +7.1% +10.8% +6.4%
+> Std dec. SG MTP RSInfer MTP
+
+Figure 7. 1-GPU Qwen3.8 vs. SGLang 0.5.23. (a) Porting ( P1–P3 ) and RSI ( R1–R9 ) decode trajectory (12 corrupt kernels blocked). (b) HTTP decode scaling ( C=1–64). (c) 3K prefix caching with GDN snapshots. (d) EAGLE/MTP decode throughput. 
+
+Candidates must pass numerical equivalence gates and clean-restart checks in the cold verifier before promotion (§4.3). 
+
+Baselines. We compare RSI NFER against three hand-tuned production engines with custom GPU kernels, CUDA graphs, and overlap scheduling: DeepInfer [20], SGLang [56], and vLLM [27]. On 
+
+DS4.1 , we use DeepInfer, DeepSeek’s official purpose-built engine. Because stock DeepInfer fetches Engram tables over loopback RDMA, we also evaluate an enhanced variant ( DI+ ) with local host-memory reads on fixed-context sweeps and add an online C++ radix adapter on multi-turn AgentX traces [41] for matched prefix caching. We use SGLang 0.5.23 with native EAGLE/MTP [16, 30] and radix caching on Qwen3.8 , production SGLang with DFLASH [11] and 110 GiB/rank HiCache L2 write-through [31] on MiMo2.6 , plus vLLM 0.26.0 for update latency (§6.3). 
+
+6.2 End-to-End Autonomous RSI Evolution 
+
+Across three autonomous campaigns with zero framework-core edits (§6.5), we test whether hot-reloadable unit isolation incurs any serving tax and whether live full-stack updates unlock cross-layer gains beyond offline kernel tuning. Each campaign stresses a distinct regime: 1-GPU Qwen3.8 tests tight single-GPU headroom and graph safety under hybrid attention; 4-GPU DS4.1 (DP4+EP4) tests multi-rank barrier coupling on multi-turn agentic traces; and 4-GPU MiMo2.6 (TP4+EP4) tests 12 h 
+
+unattended co-design across host tokenization, L2 caching, and speculative graphs. 
+
+Beating a tight 1-GPU baseline ( Qwen3.8 ). RSI pushes RSI NFER past SGLang in 4 h across two stages (Figure 7a). First, porting paged attention [27], GatedDeltaNet (GDN) [51] operators, and decode CUDA graphs lifts geometric-mean decode throughput ( C=1–64) from P1 (66.9% of SGLang) to feature-aligned P3 (95.7% decode; 99.3% prefill without SGLang’s 74 prefill graphs), reaching near-parity before RSI. Second, from P3 , ∼75 live updates add fused skinny GEMMs ( R1 ), whole-step graphs with 0.5 ms frontend polling ( R2 ), and TMA kernels with batched KV scatters ( R3 ). During kernel autotuning, startup self-checks block 12 warp-specialized kernels that silently corrupt graph outputs (§6.4), while valid candidates lift R9 to 104.5%. Even on one GPU, where SGLang 0.5.23 combines FlashInfer [52], fused Triton GDN kernels, one-step overlap, and CUDA graphs, leaving narrow headroom, R9 still outperforms SGLang across three workloads (Figures 7b–d). In HTTP decode ( C=1–64, Figure 7b), R9 beats P3 and SGLang at every point, leading SGLang by 7.1%–7.7% at C=8–16 (3,832 tok/s peak). On 3K shared prefixes ( C=1–8, Figure 7c), joint KV and GDN radix snapshots cut median TTFT by 1.6 ×–3.0 × vs. cached SGLang. 
+
+> 15
+
+RSInfer Technical Report RSI-Native LLM Serving Infrastructure S0 S1 S2 S3 S4 S5 Y1 Y2 Y3            
+
+> AgentX milestone (4h RSI)
+> 80 100 120 140
+> vs. DeepInfer (%)
+> 2 reverted from S4
+> 126.1%
+> YoCo off +YoCo
+> 256K Tune 131K +YoCo Reverted
+> 64 128 256 512 800
+> Step latency (ms, log)
+> 60 70 80 90
+> Prefill (k tok/s/GPU)
+> +13.0% +9.2%
+> RSInfer (+AKA) DI+ DeepInfer
+> 85 100 115 130
+> Median user (tok/s/u)
+> 100 200 300
+> Output (tok/s/GPU)
+> 131K (RSInfer) 131K (DI) 256K (RSInfer) 256K (DI)
+> +25.6–26.5% C32 +31.8% +19–32%
+> C=16 C=24 C=48
+> Concurrent sessions
+> 02468
+> TTFT (s)
+> 1.8× 2.3× 2.2×
+> DI P50 DI P90 RSInfer P50 RSInfer P90
+
+Figure 8. 4-GPU ( DP4+EP4 ) DS4.1 vs. DeepInfer and DI+ . (a) RSI trajectory ( S0–S5 on 256K, Y1–Y3 on 131K +YoCo ). (b) 131K prefill across 4K–64K budgets (58–809 ms step latency, +AKA ). (c) AgentX 131K/256K throughput–interactivity frontiers (up-right is better). (d) AgentX 131K P50/P90 TTFT. P1 P4 P8 P16 E0 E3 E6 E10               
+
+> RSI wave (12h total)
+> 50 100 150 200
+> Speed (% SGLang)
+> 6h Prefill 6h E2E
+> 198% 194%
+> Reverted
+> 127K+4K 32K E2E tput Decode
+> 32K 128K 8K C24 16K C16 127K +4K
+> Prefill workload
+> 0.0 0.5 1.0 1.5 2.0
+> Speedup vs. SGLang (×)
+> 1.63× 1.40× 1.52× 1.46× 1.98×
+> P1 1-Req Batch Prefix
+> 12345
+> Arrival rate (req/s)
+> 0.5 1510 50
+> P99 TTFT (s, log)
+> 9.5× 12.4×
+> SGLang RSInfer E10
+> 50 100 150 200 250
+> Median user (tok/s/u)
+> 123
+> Output (k tok/s)
+> 1.74× peak
+> 3.1× speed 1.94× tput
+> RSInfer E10 SGLang
+
+Figure 9. 4-GPU ( TP4+EP4 ) MiMo2.6 vs. SGLang (DFLASH + HiCache L2). (a) Unattended 12 h RSI across 6 h prefill ( P1–P16 ) and 6 h colocated ( E0–E10 ) phases. (b) Phase-1 prefill speedups ( P16 vs. P1 ). (c) Colocated 100K/1K P99 TTFT (1.0–4.9 req/s). (d) Throughput–interactivity frontier (up-right is better). 
+
+Under EAGLE/MTP [16, 30] ( C=1–8, Figure 7d), fused state-commit kernels and verify/draft graphs lift throughput 6.4%–10.8% over SGLang MTP at matched acceptance. 
+
+Eliminating multi-rank barrier stalls ( DS4.1 , 4 GPUs, DP4+EP4). In 4 h, cross-layer co-design lifts RSI NFER from 82.9% ( S0 ) to 126.1% ( Y3 ) of DeepInfer’s AgentX [41] throughput (Figure 8a). S0 lags because uncoordinated DP prefill chunks stall decoding peers at per-layer EP barriers. On the 256K tuning split, live updates add cross-domain prefill/occupancy pacing and idle-rank graphs, fuse NVLink Engram fetches [13] into EP4 ( S3 , 86.7% to 113.9%), and revert two regressive S4 trials. On the 131K split, tail compaction ( +YoCo ) [44] with inline radix snapshots cuts host inter-step idle time from 10.3 ms to 4.4 μs, and a vocab-parallel head plus multi-stream decode overlap reach 126.1% (Y3 ). Asynchronous AKA [4] search also adds five prefill kernels ( +AKA , +3.2%–4.4% at 32K–64K, Figure 8b). In 131K prefill across 4K–64K budgets (58–809 ms step latency, Figure 8b), RSI NFER (+AKA ) beats DeepInfer by 7.2%–13.0% and local-Engram DI+ by 2.3%–9.9%. On held-out AgentX traces (77%–79% prefix reuse, excluding all 85 tuning sessions), RSI NFER keeps 256/256 bit-exact greedy parity with prefix-cached DeepInfer. Figure 8c plots the throughput–interactivity frontier across concurrency: the x-axis measures user interactivity (median tok/s/user, i.e., 1/TPOT; rightward is faster) and the y-axis measures per-GPU output throughput (upward is higher), so up-and-right advances the frontier. On the 131K validation split (328 requests, C=16–48), RSI NFER shifts this frontier up-and-right with 25.6%–26.5% higher throughput, cutting P50 and P90 TTFT by 2.3 ×–2.6 × and 1.8 ×–2.3 × (Figure 8d). Without retuning, it shifts the unseen 256K holdout frontier by 19.0%–31.8% in throughput with 1.7 ×–4.1 × lower median TTFT. 
+
+16 RSInfer Technical Report RSI-Native LLM Serving Infrastructure 1 10 100    
+
+> Ready time (s, log)
+> Config Sched/Pol Model/Op Weight Core
+> 1.0s (72–99×) 1.4s (48–69×) 1.5s (46–68×) 26.6s (1.0×) 37.6s (1.8–2.6×)
+> RSInfer SGLang vLLM
+> Light /Cfg Code+ Graphs
+> 0246
+> Seconds (s)
+> 2.60s (125×) 5.18s (63×)
+> Boot: 325.9 s
+> Check+Plan Prep+Pause Execute Commit
+> Figure 10.
+
+Update agility and phase cost. (a) 1-GPU ready time on Qwen3.8 across five representative classes (of 20 scenarios) vs. warm SGLang and vLLM restarts (no CUDA graphs). (b) Phase and total medians across 95 live 4-GPU DS4.1 reloads vs. the initial 325.9 s warm-disk boot. 
+
+Sustaining 12 h unattended evolution ( MiMo2.6 , 4 GPUs, TP4+EP4). Across two 6 h unattended campaigns (26 waves, Figure 9a), RSI NFER evolves 1.0T-parameter MiMo2.6 [47]—matched with production SGLang on 5-layer DFLASH [11] and 110 GiB/rank host L2 caching [31]—to nearly 2 ×
+
+SGLang’s prefill and colocated throughput. After the initial boot (550 GiB checkpoint), updates commit in 1.5–2.4 s except two full engine restarts when persisting host tokenizer threads and expanding static SWA slots. In Phase 1 (6 h prefill, P1–P16 ), mega-fused AllReduce-norm-quantization Triton [45] kernels pair on the host with GIL-free SIMD L2 copies and prefix-chunk tokenizer caching (10.2 × faster tokenization), lifting 127K+4K prefill from 74.8% to 198% of SGLang while reverting a −24% split-MoE regression. In Phase 2 (6 h, E0–E10 ) on colocated 100K/1K Poisson traffic (90%– 95% prefix hits), fusing the 5-layer DFLASH loop into one CUDA graph and resolving live-only SM103 cliffs—an AllReduce oneshot cliff ( −7.7 ms/step) and offline-tuned MoE tactics that regressed 
+
++5.1 ms/step inside graphs—lifts median decode speed from 57.5% to 159.3% at 2.4 req/s and output throughput from 143.5% to 194% at 3.6 req/s. With greedy parity and exact needle recall, P16 beats SGLang by 36%–98% across all 10 Phase-1 prefill benchmarks (1.63 × on 32K uncached, 1.46 ×–1.52 × on 8K–16K batched, 1.98 × at 211.4 ms on 127K+4K cached; Figure 9b). Across 1.0–4.9 req/s colocated traffic, E10 cuts P99 TTFT by 5.2 ×–12.4 ×,from 4.50–55.12 s to 0.59–4.45 s (Figure 9c). On the throughput–interactivity frontier (Figure 9d), SGLang peaks at 2.4 req/s (1,721 tok/s) before hooking down-and-left under queueing, whereas E10 
+
+climbs to 2,997 tok/s at 98.5% GPU utilization (1.74 × peak, 2.67 × at 4.9 req/s) with 1.22 ×–3.11 ×
+
+higher interactivity. 
+
+6.3 Update Latency and Runtime Overhead 
+
+Single-GPU updates finish in 1.0–2.2 s. Across 20 code, configuration, and weight-update scenarios on idle-wave 1-GPU Qwen3.8 (five representative classes in Figure 10a), we measure wall-clock ready time from apply to committed over five trials against warm-cache SGLang 0.5.23 and vLLM 0.26.0 (with CUDA graphs disabled for their fastest warm restart), with 300/300 bit-exact post-update outputs. Live configuration toggles (rung r1 , §4.2) commit in 1.00 s without draining requests (up to 72 ×–99 × faster). Across all code and configuration edits—spanning r1 –r3 scheduler, model, kernel, and frontend/tokenizer reloads—updates finish in 1.00–2.22 s, 32 ×–72 × faster than SGLang and 44 ×–99 × faster than vLLM. Disk weight refit ( r4 , 55.6 GiB) takes 26.6 s, matching baseline   
+
+> 17 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+> Table 3.
+
+Resolution of the RSI failure cases from Table 1.        
+
+> Failure (Table 1) RSI NFER Mechanism & Verified Outcome Safety (R2)
+> Undeclared state, stale graphs, &
+> .pyc races AST checks block illegal imports/globals (0 ms pause); planner + O(1)guard invalidate graphs; hashed snapshots avoid .pyc races; logits checks catch 76.2% cuBLAS clear (0 stale replays). Unsynced rank reloads, hangs, & expert skew Epoch-aligned 2PC (4,743 TLC states, 17/17 mutants, 59 replay tests; 4 race bugs fixed); state units persist expert maps; sticky CUDA traps fail closed (
+
+recovery_required ).  
+
+> Accountability (R3)
+> Graph pool leaks & rollback OOMs Destroying graphs before pools, breaking method cycles, and flushing the allocator yield 0 GiB leak (vs. 1.36 GiB/reload) and clean rollbacks at 85% HBM. Warm-state bias & masked cold defects Canonical identity + cold verifier (5 batch-invariant gates) catch warm-masked bugs (0/355) and radix/GDN mutants.
+
+weight-reload RPCs, while a full framework-core restart ( r6 ) takes 37.6 s (1.8 ×–2.6 × faster). 
+
+Five-second 4-GPU reloads save hours per campaign. Figure 10b breaks down the 95 live updates from the 4-GPU DS4.1 campaign, which needed zero restarts or weight reloads after its initial 325.9 s warm-disk boot. Light configuration and non-graph reloads ( r1 –r2 ) finish in a 2.60 s median (125 ×
+
+faster than that initial boot), dominated by 1.76 s of AST checks and planning. Full worker reloads (r3 ) that recapture all 16 CUDA graph buckets across four GPUs finish in a 5.18 s median (63 × faster), including 2.64 s for graph recapture, while holding the idle-wave commit/resume rank barrier to 
+
+∼10 ms. Across the 4.2 h campaign, all updates take 10.7 min total, saving 6.7 h over SGLang’s modeled warm restarts and 11.0 h over cold+JIT restarts (Figure 2b). 
+
+Microkernel isolation adds negligible cost. Steady-state serving pays virtually no runtime tax for live mutability. Across 200,000 iterations of a host microbenchmark, synchronous microkernel dispatch (0.50 μs) and non-blocking control-channel polling (2.91 μs) total 3.41 μs per step—under 0.07% of a 5–50 ms GPU decode step. Under one-step overlap scheduling, this host work hides behind GPU execution, leaving only 3.0–4.4 μs of inter-step GPU idle time. 
+
+6.4 Update Safety and Trial Accountability 
+
+Guards block silent corruption and rank divergence (R2). Beyond our bounded TLA+ [28] models and 59 trace-replay tests (§4.2), we validate R2 (§2.3; Table 3, top) through over 630 automated tests (235 framework fault-injection, 67 GPU defect-planting), and the live campaigns in §6.2. Framework tests inject mid-transaction exceptions, delayed or duplicate 2PC RPCs, and rank CUDA traps, confirming reverse-topological undo and fail-closed recovery_required transitions. On the GPU path, replay-guard spies and startup logits checks catch every sabotaged mutant that omits O(1)
+
+catalog guards, falls back silently to eager mode [22], or clears shared cuBLAS workspaces. During live RSI, static AST and manifest checks rejected an illegal import and mutable global in 1.58 s on 
+
+DS4.1 and twice blocked mutable module state on MiMo2.6 without pausing workers. Startup graph checks on Qwen3.8 blocked 12 kernels with ∼1% silent error.  
+
+> 18 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+Versioned reverts and cold checks enforce accountability (R3). Stress tests and live campaigns confirm R3 across state versioning, HBM reclamation, and cold-start validation (Table 3, bottom). Ordered graph-before-pool teardown and allocator flushes sustain high-HBM pool rollbacks without leaks. In live RSI, evaluation gates reverted every regression—including a 0.72 s MiMo2.6 tokenizer rollback—to its canonical state identity with zero HBM residue. Finally, five batch-invariant reference gates [25] (§4.3) catch all planted radix and GDN checkpoint mutants, and the cold verifier caught a  
+
+> Qwen3.8
+
+edit that passed warm reloads on pre-populated buffers yet failed all 355 cold graph replays. 
+
+6.5 Contract Generality and Core Stability 
+
+Schema-open contracts reuse shared serving units. Across the three models in Table 2, RSI NFER 
+
+reuses 24 of its 50 reloadable units (§5) unchanged at their initial ( @1 ) contract versions, spanning control, frontend, scheduler, radix-ledger, paged-KV, communicator, and graph-compiler roles. Model-specific code stays isolated to 6–12 layer, kernel, and state units per family. All three schema-open designs (§4.1) generalize without API edits: byte-layout paged and slot pools store GDN states, compressed FP8 MLA latents [33], SWA rings, expert maps, and host L2 tiers; extensible step records carry EAGLE/MTP and DFLASH metadata; and domain-indexed batches span TP1, DP4+EP4, and TP4+EP4. 
+
+All bring-ups and RSI required one framework-core edit. A full git-history audit from initial 1-GPU Qwen3.8 bring-up through 4-GPU DS4.1 and MiMo2.6 confirms only one core edit. Scaling from one GPU to 4-GPU DS4.1 required a +19/ −13-line fix in coordinator.py to spawn multi-rank workers concurrently rather than sequentially, preventing collective rendezvous deadlocks on rank 0. Porting MiMo2.6 , which expresses orthogonal TP/DP/EP subgroups inside the reloadable communicator state unit, and all RSI waves across the three models touched zero core lines. 
+
+7 Limitations and Related Work 
+
+Limitations. RSI NFER targets closed-loop RSI on cooperative, single-node deployments rather than hitless, sandboxed, or cluster-scale serving. Updates above rungs r0 –r1 drain in-flight requests (§4.2). Topology or loaded native-extension edits restart role processes ( r5 ), whereas microkernel edits ( r6 )and new or resized persistent state outside declared state unit actions (§6.2) restart the engine. Static AST checks catch accidental coupling by cooperative agents, not adversarial code or out-of-bounds GPU writes in the shared CUDA context. Silent HBM corruption relies on startup and cold-verifier checks (§4.3, §6.4), which need spare GPUs or milestone time-sharing. In multi-GPU collectives, an unrecoverable CUDA trap or OOM on one rank leaves peers blocked at the hardware barrier, so the coordinator fails closed into recovery_required and requires a communication-group restart. Our POSIX shared-memory plane (§5) covers single nodes; multi-node EP and disaggregation are future work. 
+
+LLM serving engines and continual compilation. Existing serving engines and GPU compilers optimize static throughput, whereas RSI NFER makes the serving stack live-mutable. Systems such as Orca [53], vLLM [27], SGLang [31, 56], and DeepInfer [20]—alongside chunked and disaggregated designs [2, 38, 57] and kernel or megakernel compilers [14, 16, 18, 43, 45, 46, 52, 55]—tie code lifetime to resident GPU state, forcing restarts on edits (§2.2). Closest to us, Together Compiler [1] keeps an engine alive across continual kernel builds behind fixed operator signatures, whereas RSI NFER  
+
+> 19 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+updates schedulers, caches, model wiring, and multi-rank state in place via checked bindings and cold verification. 
+
+Agent-driven systems optimization. RSI NFER complements outer-loop coding and kernel agents (§6.2) by turning full-stack trials into second-scale, cold-verified updates. Offline benchmarks [37, 49] and kernel agents [7, 29, 35], including AKA [4], tune single operators on fixed shapes, missing live interactions with CUDA graphs, scheduling, and state pools. Full-stack frameworks such as ADRS [12], SEIS [50], and InfraDev [22] evolve serving policies and code, but remain bottlenecked by restarts, warm-state drift, and silent multi-GPU regressions that RSI NFER addresses with in-process transactions and cold-start gates. 
+
+Dynamic software updating and fault recovery. Classical DSU, microreboots, and 2PC do not model GPU hardware bindings or lockstep collectives (§2.3). C and OS live updaters, from Ginseng and Ksplice to Kitsune [6, 10, 24, 32, 34], redirect CPU pointers or migrate host heaps at per-process quiescent points, while managed runtimes [5, 42] and Microreboot [9] swap modules or restart processes around externalized host state. None tracks pointers or kernels baked into CUDA graphs, and one-round 2PC [23] lets early ranks enter collectives before peers commit. RSI NFER adds typed GPU bindings and a TLA+-verified [28] two-round commit/resume barrier (§4.2). 
+
+8 Conclusion 
+
+Closed-loop RSI must mutate a live multi-GPU serving engine in seconds without restarts, silent GPU corruption, or residual-state drift. We present RSI NFER , an LLM serving engine that isolates resident state units from reloadable logic units atop a domain-agnostic microkernel, derives epoch-aligned multi-rank transactions from typed GPU bindings, and cold-verifies versioned milestones. Code and configuration edits commit in 1.00–2.22 s on one SM100 GPU (32 ×–99 × faster than warm SGLang and vLLM restarts) and in a 5.18 s median for 4-GPU graph reloads. Across three models and one framework-core edit, 4–12 h autonomous RSI campaigns evolve RSI NFER past prefix-cached DeepInfer and SGLang, reaching 19.0%–31.8% higher output throughput on unseen 256K AgentX traces and 1.74 × higher peak throughput on colocated 1.0T MoE traffic. Explicit state ownership, hardware bindings, and state identity thus make GPU serving live-mutable without sacrificing steady-state speed. 
+
+Acknowledgments 
+
+We thank Huanyi Liu for his contributions to HiCache and prefill–decode (PD) disaggregation in our open-source repository on GitHub. We also thank our colleagues Meng Zhang, Chenguang Fang, Weigao Chen, Zixuan Wang, Tao Li, Mingyu Zhang, Daocheng Ying, Le Chen, Guodong Yang, Wenyuan Yu, and Liping Zhang for their valuable feedback, discussions, and support throughout this work. 
+
+A Unit Inventory, Framework-Core Boundary, and Action Ladder 
+
+Restart-only framework core ( engine/framework.toml ). Exactly 15 packages sit in the restart-only framework core ( ∼10.1k lines of Python): core (root), core.common , core.context , core.ipc ,
+
+> 20
+
+RSInfer Technical Report RSI-Native LLM Serving Infrastructure 
+
+core.nodeagent , core.supervisor , core.change , core.control , unit , unit.runtime , platforms (root), and platforms.{base,fake,torch_eager,cuda_graph} . Root entries (exact = ["core", "unit", "platforms"] ) match non-recursively so child unit packages (e.g., core.sched , core.state.* ) remain hot-reloadable; modifying any file inside the 15 framework-core packages triggers Rung r6 
+
+(escalate.restart_engine ). 
+
+Complete reloadable unit inventory. Table S1 summarizes the 50 manifest-declared reloadable units (38 logic units and 12 state units, ∼54.5k lines) across the three main evaluated models (Qwen3.8 , DS4.1 , MiMo2.6 ) and host L2 caching. Across all model families, 24 shared units across 
+
+control , frontend , sched , and worker reuse their initial @1 service contracts unchanged, while model-specific layers, kernels, and state pools remain isolated to 6–12 units per family. 
+
+Table S1. Inventory of the 50 manifest-declared reloadable units (38 logic , 12 state ) in RSI NFER (unit.toml ), separating the 24 shared unchanged @1 infrastructure units from model- and feature-specific units. 
+
+Role / Scope Unit ID(s) Kind Provided Service(s) Primary Responsibility & Capabilities 
+
+control 
+
+(Shared, 4) 
+
+core.identity logic ctrl.identity@1 Canonical sorted-msgpack SHA-256 Identity core.manifest logic ctrl.manifest@1 Pure-AST/TOML static checks (imports, globals, captures) 
+
+core.deps logic ctrl.deps@1 Binding-driven Action Ladder planner ( r0 –r6 )
+
+core.api logic ctrl.api@1 Control RPC server ( check , apply , logs )
+
+frontend 
+
+(Shared, 3) 
+
+frontend.http logic frontend.http@1 OpenAI HTTP/SSE gateway + empty-apply 
+
+Gate (drain )
+
+frontend.tokenizer logic frontend.tokenizer@1 Tokenization, prefix-chunk cache & chat templates 
+
+frontend.detok logic frontend.detok@1 Incremental streaming UTF-8 detokenizer 
+
+sched 
+
+(Shared, 5) 
+
+core.sched logic proc.loop@1 , status@1 Multi-domain epoch loop, 1-step overlap, drain policies.{fcfs,prefill_first} logic policy.{order,compose}@1 Pluggable request ordering & chunked batching 
+
+sched.reqs state sched.reqs@1 Active/waiting request state table 
+
+core.state.alloc state ledger@1 , domains@1 Joint Radix prefix tree + packed int64 cursors 
+
+worker 
+
+(Shared, 12) 
+
+core.worker logic proc.loop@1 Synchronous step reader, Resync , Capacity core.plan logic plan@1 Decode/speculative/idle CUDA Graph capture & O(1) guard 
+
+executors.pytorch logic executor@1 Step submission, EAGLE/MTP/DFLASH loop, DMA rings 
+
+core.kernels , kernels.reference logic kernels.catalog@1 Definition/Solution registry + batch-invariant ref ops 
+
+layers.{embedding,sampler} logic layers.{emb,sampler}@1 Vocab embedding & top-k/top-p/greedy sampling 
+
+core.state.{holder,weights} state state.{holder,weights}@1 HBM budget ( sleep ) & safetensors ( refit )
+
+state.kv_paged , worker.{batch,comm} state kv.paged@1 , batch@1 , comm.group@1 Byte-layout KV pool, persistent batch, gloo /NCCL 
+
+subgroups 
+
+worker 
+
+(Qwen3.8 , 12) 
+
+models.qwen38 logic model@1 64L hybrid GDN+GQA forward & MTP draft head 
+
+layers.{attn,gdn,norm,rope,act,lin} logic layers.*@1 (6 units) Paged GQA & GDN backends, RoPE, RMSNorm, SwiGLU 
+
+kernels.{triton,flashinfer,cuda,tg} logic catalog registrations Triton GDN, FlashInfer, C++ [unit] build KV store 
+
+state.gdn_slots state state.gdn.slots@1 Per-sequence FP32 recurrent + BF16 conv 
+
+MambaPool 
+
+worker 
+
+(DS4.1 , 8) 
+
+models.dsv4 , layers.dsv4 logic model@1 , dsv4@1 40L HC, Producer/Consumer MLA, YoCo, MoE, Engram 
+
+kernels.{dsv4,tilelang,deepinfer} logic catalog registrations Batch-invariant ref, TileLang, SM100 
+
+mega /NVLink 
+
+policies.eplb logic policy.rebalance@1 2-pass greedy expert replication & placement policy 
+
+state.swa_slots state state.swa.slots@1 40L SWA ring + compressor tail + slot_copy.cu state.expert_placement state expert.placement@1 Online EPLB slot maps, token counters & weight moves 
+
+sched/worker 
+
+(MiMo2.6 +HiCache, 6) 
+
+models.mimo26 , layers.mimo26 logic model@1 , mimo26@1 70L hybrid full/SWA (sink biases), MXFP4 MoE, 5L DFLASH 
+
+kernels.mimo26 , state.host_cache_ledger logic catalog , ledger.tier@1 Mega-fused AllReduce-norm-quant Triton ops & L2 tier-policy ledger (logic) 
+
+state.host_cache , state.mimo_swa state state.host_cache@1 , swa@1 110 GiB/rank SIMD host L2 cache & SWA ring slots 
+
+21 RSInfer Technical Report RSI-Native LLM Serving Infrastructure 
+
+Action Ladder derivation matrix ( r0 –r6 ). Table S2 details how core.deps/planner.py determin-istically maps every combination of ChangeSet deltas and tracked hardware-binding modes ( live ,
+
+by-addr , by-val ) onto Rungs r0 –r6 . Whenever static analysis cannot prove a narrower scope, the planner conservatively escalates upward and records the exact cause in ActionPlan.notes .
+
+Table S2. Deterministic Action Ladder derivation ( core.deps/planner.py ) from ChangeSet deltas and tracked hardware bindings. 
+
+Rung Action Name Drain? Triggering Condition ( ChangeSet × Hardware Binding) 
+
+r0 No-op / Sliced Stage No Unused file/config edit, or brand-new unit importing no changed module 
+
+r1 Live Config Hook No Only binding = "live" keys changed and all readers registered 
+
+on_config r2 In-Place Unit Reload Yes Logic-unit Python source, unit.toml , or unhooked/ startup 
+
+config changed (rebuilds drained pool units in place; weights stay resident) 
+
+r3 Derived Artifact Rebuild Yes Upstream by-val kernel Solution , plan -bound key, or 
+
+by-addr generation changed 
+
+r4 State Unit Action Yes Explicit state mutation ( refit , pool growth, EPLB relocate ) at preserved virtual address 
+
+r5 Role Process Restart Yes Native .so /.pyd modified or Topology (GPU placement, env, platform) changed 
+
+r6 Engine Restart Escalation Refused Any module in engine/framework.toml modified (escalate.restart_engine )
+
+B Cross-Model Porting Details and Live-Engine Workflows 
+
+Table S3 compares all four frontier LLM families brought up and evolved inside RSI NFER —the three primary evaluation models ( Qwen3.8 , DS4.1 , MiMo2.6 ) plus a fourth single-GPU model ( GLM-5.3-Flash ,evaluated in Appendix C). Across all four radically different architectures, quantization schemes, attention layouts, and parallelism topologies, only a single +19/ −13-line framework-core edit in 
+
+coordinator.py (grouping multi-rank process spawns via asyncio.gather to avoid rank-0 collective rendezvous deadlock) was ever required. 
+
+Table S3. Cross-generation architectural expressiveness across four frontier LLM families on unchanged RSI NFER unit contracts ( model@1 , state.* , ledger.domains@1 , plan@1 ). Only one framework-core edit (+19/ −13 LoC) was required across all four bring-ups and every RSI wave.                                                 
+
+> Dimension Qwen3.8 DS4.1 MiMo2.6 GLM-5.3-Flash (App. C) Scale & Ckpt 27B (55.6 GiB BF16), 64L 552B+196B (475.2 GiB FP8/NVFP4), 40L 1.0T (550 GiB FP8/MXFP4), 70L 320B (190 GiB NVFP4)
+> Hardware / Par. 1×SM100 ( TP1 )4×SM100 ( DP4+EP4 )4×SM103 ( TP4+EP4 )1×SM103 ( TP1 , 268 GB)
+> Residual Stream Single stream 4-stream shifted HC + Sinkhorn Single stream Single stream
+> Attention 48 GDN linear + 16 GQA SWA (128) + Top-512 MLA + YoCo Hybrid full + SWA (sink biases) Hybrid linear–sparse attention
+> FFN / MoE Dense SwiGLU 384+32 NVFP4 MoE (top-6) + 1 shared FP8/MXFP4 routed MoE NVFP4 routed MoE
+> Aux. Memory None 2×384M FP8 Engram (NVLink) 110 GiB/rank host L2 cache None
+> Speculation EAGLE/MTP (3-step, draft 4) None 5-layer DFLASH (fused graph) EAGLE (7 graph buckets)
+> State Units kv_paged ,gdn_slots kv_paged ,swa_slots ,eplb kv_paged ,mimo_swa ,host_cache kv_paged , slot pools
+> Core Edits Baseline ( framework.toml )1 edit (coordinator.py :+19/ −13) 00
+
+Qwen3.8 hybrid state and EAGLE/MTP. Interleaving 48 GatedDeltaNet (GDN) linear-attention layers [51] with 16 full-attention GQA layers [3] (head dim 256, 248,320-token vocab) stresses serving state layouts on one GPU. core.state.holder partitions the 92.44 GiB budget at mem_fraction=0.80 
+
+22 RSInfer Technical Report RSI-Native LLM Serving Infrastructure 
+
+into 48.71 GiB of 16-token KV pages ( state.kv_paged ) and 43.73 GiB of per-sequence FP32 SSM + BF16 conv1d slots ( state.gdn_slots ). core.state.alloc extends SGLang’s Radix tree [56] with an extra_buffer protocol that snapshots intermediate GDN slots at chunk boundaries and jointly protects KV pages and GDN slots from eviction. For EAGLE/MTP [16, 30], core.plan coordinates three CUDA Graph families ( verify , draft , draft_extend ), with a fused Triton [45] GDN state-scatter kernel committing accepted states in 0.63 ms at batch size 8.  
+
+> DS4.1
+
+cross-layer MLA, NVLink Engram, and online EPLB. DS4.1 [21] spans 96,085 safetensors tensors (475.2 GiB) and introduces five systems mechanisms within unchanged unit contracts: 
+
+1. 4-stream shifted hyper-connections: Every sublayer mixes 4 parallel residual streams via 20-step FP32 Sinkhorn–Knopp normalization [48, 58], fused on SM100 via deep_gemm.mega_mhc .
+
+2. Producer–Consumer sparse MLA + SWA + MXFP4 indexer: Layers 0–19 act as Producers with ratio-2 softmax-pooled compression at layers 2, 8, and 14; Layer 20 feeds ratio-1 latents to all 20 Consumer layers (20–39). Alongside a fixed-size 128-token FP8 SWA ring ( state.swa_slots ,528 B/tok, bounded at 67.6 KiB/seq), each paged entry stores a 512-dim quantized KV latent (288 B) and an MXFP4 indexer key (68 B; 356 B/entry). Across the three ratio-2 Producer layers (3 ×0.5 ×356 =534 B/tok) and Layer 20 at ratio-1 (356 B/tok), growing context requires only 
+
+890 B/token (∼1.2M tokens/GiB). 
+
+3. NVFP4 MoE ( 268.9 GiB) + online EPLB: Top-6 of 384 NVFP4 experts [36] plus 1 shared expert exe-cute across 4 EP ranks via symmetric-memory fp8_fp4_mega_moe . Online EPLB [17, 55] separates mechanism ( state.expert_placement , 384 + 32 = 416 physical slots) from policy ( policies.eplb ), cutting peak rank load imbalance from 1.697 × to 1.035 × bit-exactly. 
+
+4. NVLink symmetric-memory Engram (188.8 GiB): Two 384M-row FP8 Engram tables [13] (47.2 GiB/GPU) before layers 1 and 14 replace loopback RDMA with a custom SM100  
+
+> torch.distributed._symmetric_memory
+
+kernel ( NvlinkEngram ), cutting 32K prefill fetch latency from 31.85 ms to 0.197 ms (161.7 ×). 
+
+5. YoCo replay and single-grid slot snapshots: Under 131K–256K prefix reuse, restoring 40-layer SWA rings, partial compressor accumulators, and Engram 4-gram tails runs in a single-grid CUDA kernel ( slot_copy.cu ), while Layer-20 query compaction [44] clips Consumer layers 21–39 to 140 tail tokens. 
+
+In-situ live-engine probing ( # PROBE ) and AKA delegation. Because control apply --source <scratch_ws> hot-swaps logic units in seconds while keeping weights live, agents debug directly inside the running engine via three idioms: (1) shadow numerical auditing , resolving reference.* or  
+
+> tilelang.*
+
+alongside production kernels on live activations with cloned state slices; (2) step-window Kineto tracing , triggering torch.profiler over [N, N+20 ] on real traffic; and (3) live HBM leak forensics ,deduplicating gc.get_objects() CUDA storages by data_ptr() across reloads before restoring the baseline Identity (CI forbids # PROBE markers in committed code). For expensive operators, the serving agent delegates asynchronous search to AKA [4], submitting live call-site source, reference ops, and real shapes (including producer/consumer differences), continuing serving-level tuning in parallel, and integrating published candidates back at the original call site where end-to-end throughput governs acceptance.       
+
+> 23 RSInfer Technical Report RSI-Native LLM Serving Infrastructure W0 W4 W5c W6 W7 W8
+
+Optimization wave (6h) 98 100 104 108 Step speed (% SGLang)     
+
+> 107.6%
+> D=16 D=64 Reverted
+> 4816 32 64
+
+Batch concurrency D 01234Throughput (k tok/s)  
+
+> +7.0% +6.5% +11.8% +8.1% +6.6% SGLang RSInfer W8
+> Figure S1.
+
+Additional 6 h autonomous RSI case study on 1-GPU (SM103) GLM-5.3-Flash vs. frozen SGLang 0.5.23 with EAGLE speculation. (a) Step-speedup trajectory across optimization waves ( W0–W8 ) at batch concurrency D=16 and D=64, showing two cleanly reverted regressive waves. (b) Final W8 decode throughput across D=4–64 at matched EAGLE acceptance lengths. 
+
+C Additional Autonomous RSI Case Study: 1-GPU GLM-5.3-Flash (SM103) 
+
+To further test cross-architecture generality on a fourth model family and hardware platform, we ported and autonomously evolved 320B-parameter GLM-5.3-Flash (190 GiB NVFP4 checkpoint, hy-brid linear–sparse attention, NVFP4 MoE, EAGLE speculation) on a single 268 GB NVIDIA SM103 GPU against frozen SGLang 0.5.23 [56] with native EAGLE speculation. Bringing up GLM-5.3-Flash 
+
+and running all optimization waves required zero framework-core edits .
+
+6 h autonomous RSI campaign. Starting from Wave-0 ( W0 ) parity with SGLang on 3K–11K real-codebase prompts with EAGLE speculative decoding, the coding agent executed 16 live updates across 8 optimization waves ( W0 –W8 ) over 6 h with zero restarts and zero weight reloads (Figure S1a). Python-level live updates committed and recaptured all seven CUDA graph buckets in 12–20 s instead of 90–110 s cold boots. During the campaign, the agent hot-patched a temporary routing-logits sampler to calibrate MoE kernel tactics on live traffic and removed it cleanly afterward. Static manifest checks blocked one candidate that introduced a module-level mutable dictionary before touching the GPU, and evaluation gates cleanly reverted two regressive waves ( W5b at +0.62 ms over 
+
+W4 on D=16, and W7v1 at +0.47 ms over W6 on D=64) in ∼20 s each with zero HBM leaks. The winning cross-layer optimizations combined asynchronous state-commit streams, speculative draft_extend 
+
+pruning, shared multi-token index scoring (cutting indexer KV reads by 3 ×), and full-chain hardware launch overlap. 
+
+End-to-end throughput results. Table S4 reports exact wave-by-wave step latencies and final W8 
+
+throughput across batch sizes D=4–64 (Figure S1b). At W8 , step speed reaches 107.6% of SGLang at D=16 (24.06 vs. 25.90 ms) and 106.7% at D=64 (40.28 vs. 42.96 ms), outperforming SGLang by 
+
+6.5%–11.8% in end-to-end throughput across every tested concurrency (3,955.1 vs. 3,709.9 tok/s at 
+
+D=64) while preserving matched EAGLE acceptance lengths.  
+
+> 24 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+Table S4. Exact GLM-5.3-Flash (1 ×SM103) wave latencies and final W8 throughput vs. frozen SGLang 0.5.23. 
+
+Wave D=16 (ms) D=64 (ms) vs. SG D SG (tok/s) W8 (tok/s) Gain 
+
+SGLang 25.90 42.96 100.0% 4 695.9 744.6 +7.0% 
+
+W0 25.91 43.12 100.0% 8 1,046.2 1,113.9 +6.5% 
+
+W4 24.64 41.50 105.1% 16 1,466.8 1,639.4 +11.8% 
+
+W5c 24.35 41.33 106.4% 32 2,283.3 2,469.1 +8.1% 
+
+W6 24.36 40.68 106.3% 64 3,709.9 3,955.1 +6.6% 
+
+W7 24.30 40.83 106.6% (vs. SG column at left: D =16 step speed) 
+
+W8 24.06 40.28 107.6% Reverted: W5b (25.26 ms), W7v1 (41.15 ms) 
+
+D Formal Verification (TLA+), Hardware Probes, and Equivalence Gates 
+
+Bounded TLA+ suite and trace replay. Rather than relying solely on stress tests, tests/framework/ formal/ models RSI NFER ’s change protocols in four bounded TLA+ specifications [23, 28] (450 LoC total) checked exhaustively with SHA-256-pinned TLC 1.7.4 (Table S5). Two modeling distinctions proved decisive: (1) decoupling surface Identity labels from effective runtime state catches false rollbacks ( HonestAbort , ServingMatchesEffect ), and (2) separating heartbeat timeouts ( LOST ) from confirmed termination prevents two live processes from writing shared resources ( LostIsStopped ). Fifty-nine pytest cases (56 trace-replay tests plus 3 in-memory Python code mutants) parse TLC wit-ness/counterexample JSON traces, verify SHA-256 hashes against .tla source, step the real Python 
+
+ProcessHost , Participant , Coordinator , and NodeAgent handlers event by event, and dynamically strip lifecycle locks or generation filters to verify failure detection. Four subtle early prototype bugs— including a late Pause re-arming an already-undone Execute (RearmUndone ) and pre-emptive Abort somitting tombstones ( ForgetAbort )—were uncovered and permanently locked into Participant.tla .
+
+Table S5. Bounded TLA+ formal verification suite ( tests/framework/formal/ ). Across 43 TLC configs, 12 normal models exhaustively verify 4,743 distinct states with zero violations; 17 targeted bug mutants each violate their exact designated invariant, and 14 reachability witnesses rule out vacuous satisfaction.     
+
+> TLA+ Spec Modeled Phenomena & Scope Key Verified Safety Invariants Mutants Witnesses
+
+Transaction.tla 1 tx, 2 peers, 1 stopped proc; decoupled 
+
+label vs. effective state; LOST vs. 
+
+stopConfirmed ; async loss/replay 
+
+DurableBeforeCommit ,
+
+CommitBarrier , StopEvidence ,
+
+RollbackPaused , FailureFreezes ,
+
+HonestCommit/Abort  
+
+> 63
+
+Participant.tla 1 peer, 2 tx IDs; arbitrary duplicate/late/interleaved 2PC RPCs; execute & undo failures 
+
+ClosedNotActive ,
+
+ServingMatchesEffect ,
+
+CommitHasEffect ,
+
+AtMostOnceExecute , RollbackPaused  
+
+> 35
+
+SequentialTransactions.tla 2 peers, 2 consecutive txns (Tx1 
+
+Execute →Abort , Tx2 Commit ); replayed Tx1 msgs; peer replacement 
+
+ReceiptHasEvidence ,
+
+NewTransactionPreserved ,
+
+FailedFirstBlocksSecond ,
+
+CompletedFirstNotReopened  
+
+> 44
+
+Incarnation.tla 1 ProcId , 2 incarnations, overlapping async Spawn across await ; stale 
+
+Stop /Exited SingleLiveProcess , NoStaleStop KillsSuccessor , NoStaleReport ChangesSuccessor , GenerationNever GoesBack      
+
+> 42
+> Total (450 LoC) 12 normal configs ( 4,743 states) + 59 Python trace-replay & memory-mutant tests 17 14
+
+All 17 TLA+ protocol bug mutants. In tests/framework/formal/run.py , every bug mutant must fail with a counterexample violating its exact target safety invariant: • Transaction.tla (6): EarlyResume → CommitBarrier ; LostIsStopped → StopEvidence ;  
+
+> 25 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+> SwallowRollback
+
+→ RollbackPaused ; NoFreeze → FailureFreezes ; VolatileDecision →
+
+> DurableBeforeCommit
+
+; UnilateralRollback → CommitCompatible .• Participant.tla (3): ForgetAbort → ClosedNotActive ; RearmUndone → AtMostOnceExecute ; 
+
+> ResumeFailedUndo
+
+→ RollbackPaused .• SequentialTransactions.tla (4): OldAbortTouchesNew → NewTransactionPreserved ; 
+
+> OldReceiptCountsForNew
+
+→ ReceiptHasEvidence ; IgnoreRecovery → FailedFirstBlocksSecond ; 
+
+> RouteAcrossIncarnation
+
+→ CompletedFirstNotReopened .• Incarnation.tla (4): NoLifecycleLock → SingleLiveProcess ; IgnoreStopGeneration →
+
+> NoStaleStopKillsSuccessor
+
+; AcceptStaleReport → NoStaleReportChangesSuccessor ; 
+
+> AllowOlderSpawn
+
+→ GenerationNeverGoesBack .
+
+Explicit scope boundaries. Setting CHECK_DEADLOCK FALSE verifies safety rather than liveness; two-peer models do not inductively prove N-peer liveness; coordinator crash recovery from corrupted SQLite media is unmodeled; and RouteAcrossIncarnation documents that endpoint isolation relies on fresh per-incarnation transport bindings rather than wire-payload incarnation tags. 
+
+SM100 hardware probes, A/B/C defect planting, and equivalence gates. Before migrating full models, 11 hardware probes on 8 ×SM100 GPUs exposed three CUDA realities: (1) unloading a kernel or freeing tensors before destroying captured CUDAGraph s raises zero CUDA errors while silently replaying stale code or garbage HBM; (2) each cuBLAS stream caches an ∼8 MiB workspace (up to 
+
+∼270 MiB across PyTorch’s 32-stream pool), calling _cuda_clearCublasWorkspaces() silently corrupts sibling-stream graphs (76.2% logit mismatch), and entering torch.cuda.graph under fragmentation triggers empty_cache() stalls up to 5.7 s—motivating a single capture stream and shared graph pool; and (3) A/B/C adversarial defect planting [22] validates guards against sabotaged mutants C,including C_eager (+2/ −1 LoC, capturing graphs but running eager Python, caught by replay spies),  
+
+> C_catalog
+
+(−2 LoC, omitting Catalog.version , caught before buffer mutation), and three planted prefix-cache bugs (evicting locked Radix nodes, overwriting shared 16-layer KV pages, and 1-token GDN conv checkpoint shift raising state error from 0.85% to 57%). For low-precision MoE models where standard GPU F.linear and mean(-1) alter 85% of FP32 LSBs across batch sizes and flip top-6 of 384 expert routing within 8 layers, RSI NFER pairs batch-invariant reference kernels [25] and bit-exact TileLang [46] backends across five equivalence gates: (1) batched vs. single-request, (2) CUDA Graph vs. eager, (3) 1-step overlap vs. synchronous, (4) prefix-cache hit vs. cold prefill, and (5) multi-rank DP4+EP4 with online EPLB moves vs. single-rank. 
+
+E Extended Evaluation Data 
+
+Complete 20-scenario 1-GPU update-latency matrix. Table S6 reports all 20 code, configuration, and weight-update scenarios summarized by the five representative classes in Figure 10a (5-trial medians on 1 ×SM100 Qwen3.8 , warm OS page cache, CUDA graphs disabled across all three systems to isolate warm-restart vs. live-update latency; full graph-recapture timings are reported on 4-GPU DS4.1 at 5.18 s for 16 buckets, 4-GPU MiMo2.6 at 1.5–2.4 s for non-graph waves, and 1-GPU  
+
+> GLM-5.3-Flash
+
+at 12–20 s for 7 buckets). Across the 17 r1 –r3 code and configuration scenarios ( A1 –
+
+> A8c
+
+, B1 –B7 ), RSI NFER commits in 1.00–2.22 s—32.2 ×–71.7 × (32 ×–72 ×) faster than SGLang and 44.3 ×–98.8 × (44 ×–99 ×) faster than vLLM—with 300/300 bit-exact post-update verification checks. Pool-parameter configs ( B5 –B7 : holder.mem_fraction , state.kv.page_size , state.gdn.ssm_dtype ) are  
+
+> 26 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+startup -bound keys that rebuild drained/empty KV and GDN pools in place at r2 (1.02–1.15 s) while keeping the 55.6 GiB BF16 weights pinned in HBM ( core.state.weights ); editing the weight loader itself ( A9 ) triggers r4 (27.56 s) to reload weights from warm OS page cache. Between performance sweeps, evaluation harnesses flush prefix caches and run fixed warmup steps before steady-state timing so candidate comparisons do not inherit stale cache state.  
+
+> Table S6.
+
+Complete 20-scenario 1-GPU ( Qwen3.8 , SM100) live-update latency matrix (5-trial medians in seconds). All three systems run with warm OS page caches and CUDA graphs disabled to give SGLang 0.5.23 and vLLM 0.26.0 their fastest warm restart.         
+
+> ID Scenario Rung RSI NFER (s) SGLang (s) vLLM (s) vs. SGLang vs. vLLM
+
+A1 FCFS policy edit r2 1.41 67.40 96.85 47.8 × 68.7 ×
+
+A2 Scheduler loop edit r2 1.53 70.89 96.29 46.3 × 62.9 ×
+
+A3 Sampler logic edit r2 1.51 71.71 96.12 47.5 × 63.7 ×
+
+A4 Norm kernel edit r3 1.53 69.64 99.38 45.5 × 65.0 ×
+
+A5 Attention layer edit r3 1.54 72.22 96.95 46.9 × 63.0 ×
+
+A6 GDN attention kernel edit r3 1.52 70.84 97.49 46.6 × 64.1 ×
+
+A7 Model forward wiring edit r3 1.53 69.74 103.82 45.6 × 67.9 ×
+
+A8a Tokenizer reload r2 2.22 71.48 98.37 32.2 × 44.3 ×
+
+A8b Detokenizer reload r2 1.67 69.68 95.59 41.7 × 57.2 ×
+
+A8c HTTP frontend reload r2 1.77 71.88 99.20 40.6 × 56.0 ×
+
+B1 Overlap toggle (live) r1 1.00 71.73 98.78 71.7 × 98.8 ×
+
+B2 Max concurrency config r1 1.03 71.21 97.85 69.1 × 95.0 ×
+
+B3 Prefill chunk size config r1 1.02 65.44 96.64 64.2 × 94.7 ×
+
+B4 Max context config r2 1.04 71.04 93.39 68.3 × 89.8 ×
+
+B5 Memory fraction config r2 1.02 68.58 98.22 67.2 × 96.3 ×
+
+B6 KV page size config r2 1.02 64.47 95.72 63.2 × 93.8 ×
+
+B7 GDN state dtype config r2 1.15 67.04 94.51 58.3 × 82.2 ×
+
+A9 Weight loader edit r4 27.56 71.23 97.35 2.6 × 3.5 ×
+
+C1 Disk weight swap (55.6 GiB) r4 26.62 24.83 26.02 0.9 × 1.0 ×
+
+A10 Framework-core restart r6 37.58 68.43 98.73 1.8 × 2.6 ×
+
+Extended 64K-context and 256-batch Qwen3.8 SM100 workloads. Table S7 details represen-tative points from the 25-workload long-context ( max_context=65,536 ) and aligned large-batch (max_rows=256 , SGLang radix cache disabled to lift its 60-request Mamba slot cap) evaluations on 1×SM100. We report both RSI NFER ’s Default chunked-prefill mode and an experimental Eager Prefill 
+
+mode (eager FlashInfer prefill dispatch without prefill-stage graph/chunk overhead), which boosts 8K–32K long-prefill throughput by +4.87%– +6.15% over SGLang while hitting a client HTTP read timeout/error ( × read err) at maximum concurrency C=256, where Default completes cleanly at 9,779.0 tok/s ( +5.02%). 
+
+Extended DS4.1 131K YoCo decode sweep and AgentX latency percentiles. Table S8 provides two complementary DS4.1 datasets omitted from Figure 8 for space: (top) the full 7-point 131K steady-state YoCo decode sweep across D=4–256 sequences/GPU (where RSI NFER beats both stock DeepInfer and local-Engram DI+ at every point, by +2.9%– +11.5% in per-user decode speed and total GPU throughput), and (bottom) complete P50, P90, and P99 TTFT and TPOT percentiles on the 131K AgentX validation split ( C=16, 24, 48).  
+
+> 27 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+Table S7. Extended Qwen3.8 SM100 workloads ( token_budget=16,384 ). Prefill rows report input tok/s ;decode, long-output, and large-batch rows report output tok/s .
+
+Workload Family Setting (in → out, Conc.) Default Eager Prefill SGLang Default Gain Eager Gain 
+
+Long Prefill 8,192 → 32, C=16 19,692.4 20,703.4 19,504.8 +0.96% +6.15% 
+
+Long Prefill 16,384 → 32, C=4 17,123.1 17,938.3 17,004.5 +0.70% +5.49% 
+
+Long Prefill 32,768 → 32, C=16 15,743.7 16,448.3 15,684.4 +0.38% +4.87% 
+
+Context Decode 8,192 → 512, C=16 660.1 677.8 640.5 +3.06% +5.82% 
+
+Context Decode 16,384 → 512, C=16 397.2 409.8 389.2 +2.05% +5.27% 
+
+Long Output 512 → 4,096, C=16 1,435.6 1,435.0 1,346.2 +6.65% +6.60% 
+
+Long Output 512 → 8,192, C=16 1,401.1 1,401.5 1,312.9 +6.72% +6.75% 
+
+Long Output 512 → 16,384, C=16 1,331.0 1,330.4 1,243.7 +7.02% +6.97% 
+
+Aligned Large Batch 128 → 1,024, C=64 4,034.6 4,062.3 3,941.9 +2.35% +3.05% 
+
+Aligned Large Batch 128 → 1,024, C=128 6,718.6 6,753.3 6,204.6 +8.28% +8.84% 
+
+Aligned Large Batch 128 → 1,024, C=256 9,779.0 × (read err) 9,311.5 +5.02% —
+
+Table S8. Extended 4-GPU ( DP4+EP4 ) DS4.1 evaluation. Top: 131K steady-state YoCo decode sweep across 
+
+D=4–256 sequences/GPU. Bottom: complete P50/P90/P99 TTFT and TPOT percentiles on the held-out AgentX 131K validation split (328 requests). 
+
+(a) 131K Steady-State YoCo Decode Sweep (per-user tok/s/u | per-GPU k tok/s) Batch D/GPU RSI NFER (u) DI+ (u) DeepInfer (u) RSI NFER (k/GPU) DI+ (k/GPU) DeepInfer (k/GPU) Gain vs. DI 
+
+D=4 117.87 105.73 105.75 0.471 0.423 0.423 +11.5% 
+
+D=8 94.04 85.36 86.23 0.752 0.683 0.690 +9.1% 
+
+D=16 75.93 69.11 70.44 1.215 1.106 1.127 +7.8% 
+
+D=32 60.38 56.90 56.48 1.932 1.821 1.807 +6.9% 
+
+D=64 54.05 51.46 51.72 3.459 3.293 3.310 +4.5% 
+
+D=128 51.51 49.20 49.23 6.593 6.298 6.301 +4.6% 
+
+D=256 45.39 43.75 44.10 11.621 11.199 11.290 +2.9% (b) AgentX 131K Validation Latency Percentiles (TTFT in seconds; TPOT in milliseconds) Concurrency Metric DI P50 RSI NFER P50 DI P90 RSI NFER P90 DI P99 RSI NFER P99 
+
+C=16 TTFT (s) 1.77 0.76 (2.33 ×) 4.21 2.28 (1.85 ×) 7.48 3.88 (1.93 ×)
+
+C=24 TTFT (s) 1.89 0.74 (2.55 ×) 5.17 2.26 (2.29 ×) 11.50 4.24 (2.71 ×)
+
+C=48 TTFT (s) 1.72 0.67 (2.57 ×) 7.00 3.19 (2.19 ×) 13.40 7.73 (1.73 ×)
+
+C=16 TPOT (ms) 10.36 8.86 (1.17 ×) 12.47 10.42 (1.20 ×) 23.32 13.20 (1.77 ×)
+
+C=24 TPOT (ms) 11.28 9.41 (1.20 ×) 14.01 11.90 (1.18 ×) 91.96 33.72 (2.73 ×)
+
+C=48 TPOT (ms) 11.76 10.10 (1.16 ×) 24.81 17.61 (1.41 ×) 358.41 303.90 (1.18 ×) 
+
+> 28 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+References 
+
+[1] Reyna Abhyankar, Dylan Lim, Drew Wadsworth, Venkata Hasith Vattikuti, YuTong Julia Zhang, Jung Hwan Heo, Taeksang Kim, Kesavan Ramakrishnan, Evangelene Stanley, Xinyu Fang, Daniel Y. Fu, and Simran Arora. Together compiler: Continual compilation for AI inference. 
+
+arXiv preprint arXiv:2611.14681 , 2026. [2] Amey Agrawal, Nitin Kedia, Ashish Panwar, Jayashree Mohan, Nipun Kwatra, Bhargav S. Gulavani, Alexey Tumanov, and Ramachandran Ramjee. Taming throughput-latency tradeoff in LLM inference with Sarathi-Serve. In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 117–134, 2024. [3] Joshua Ainslie, James Lee-Thorp, Michiel de Jong, Yury Zemlyanskiy, Federico Lebrón, and Sumit Sanghai. GQA: Training generalized multi-query transformer models from multi-head checkpoints. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP) , pages 4895–4901, 2023. arXiv:2305.13245. [4] Alibaba Group. Atrex-Kernel-Agents: Autonomous profile-driven GPU kernel optimization. GitHub Repository ( https://github.com/alibaba/atrex-kernel-agent ), 2026. [5] Joe Armstrong. Programming Erlang: Software for a Concurrent World . Pragmatic Bookshelf, 2007. [6] Jeff Arnold and M. Frans Kaashoek. Ksplice: Automatic rebootless kernel updates. In Proceedings of the 4th ACM European Conference on Computer Systems (EuroSys) , pages 187–198, 2009. [7] Carlo Baronio, Pietro Marsella, Ben Pan, Simon Guo, and Silas Alberti. Kevin: Multi-turn RL for generating CUDA kernels. arXiv preprint arXiv:2507.11948 , 2025. [8] Iz Beltagy, Matthew E. Peters, and Arman Cohan. Longformer: The long-document transformer. 
+
+arXiv preprint arXiv:2004.05150 , 2020. [9] George Candea, Shinichi Kawamoto, Yuichi Fujiki, Greg Friedman, and Armando Fox. Microreboot—a technique for cheap recovery. In Proceedings of the 6th Symposium on Oper-ating Systems Design and Implementation (OSDI) , pages 31–44, 2004. [10] Haibo Chen, Jie Yu, Rong Chen, Binyu Zang, and Pen-Chung Yew. POLUS: A POwerful live updating system. In Proceedings of the 29th International Conference on Software Engineering (ICSE) ,pages 271–281, 2007. [11] Jian Chen, Yesheng Liang, and Zhijian Liu. DFlash: Block diffusion for flash speculative decoding. arXiv preprint arXiv:2602.06036 , 2026. [12] Audrey Cheng, Shu Liu, Melissa Pan, Zhifei Li, Bowen Wang, Alexander Krentsel, Tian Xia, Mert Cemri, Jongseok Park, Shuo Yang, et al. Barbarians at the gate: How AI is upending systems research. arXiv preprint arXiv:2510.06189 , 2025. [13] Xin Cheng, Rui Tian, Wangding Zeng, Damai Dai, Qinyu Chen, et al. Conditional mem-ory via scalable lookup: A new axis of sparsity for large language models. arXiv preprint arXiv:2601.07372 , 2026. [14] Xinhao Cheng, Zhihao Zhang, Yu Zhou, Jianan Ji, Jinchen Jiang, Zepeng Zhao, Ziruo Xiao, Zihao Ye, Yingyi Huang, Ruihang Lai, et al. MPK: A compiler and runtime for mega-kernelizing tensor programs. arXiv preprint arXiv:2512.22219 , 2025.  
+
+> 29 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+[15] DeepSeek-AI. DeepSeek-V2: A strong, economical, and efficient mixture-of-experts language model. arXiv preprint arXiv:2405.04434 , 2024. [16] DeepSeek-AI. DeepSeek-V3 technical report. arXiv preprint arXiv:2412.19437 , 2024. [17] DeepSeek-AI. EPLB: Expert parallelism load balancer for mixture-of-experts serving. GitHub Repository ( https://github.com/deepseek-ai/EPLB ), 2025. [18] DeepSeek-AI. FlashMLA: Efficient multi-head latent attention kernels for LLM inference. GitHub Repository ( https://github.com/deepseek-ai/FlashMLA ), 2025. [19] DeepSeek-AI. DeepSeek-V3.2: Pushing the frontier of open large language models. arXiv preprint arXiv:2512.02556 , 2025. [20] DeepSeek-AI. DeepInfer: Production inference engine for DeepSeek-V4 models. Open-Source Software Repository (Apache-2.0), 2026. [21] DeepSeek-AI. DeepSeek-V4.1-Flash: Pushing the limits of KV cache compression. arXiv preprint arXiv:2609.19969 , 2026. [22] Yangshen Deng, Jiaqi Ruan, Yeqi Huang, Nick Lau, Guangming Sheng, and Luo Mai. In-fraDev: Can coding agents develop AI infrastructure, and how can we tell? arXiv preprint arXiv:2610.36589 , 2026. [23] Jim Gray and Leslie Lamport. Consensus on transaction commit. ACM Transactions on Database Systems (TODS) , 31(1):133–160, 2006. [24] Christopher M. Hayden, Edward K. Smith, Michail Denchev, Michael Hicks, and Jeffrey S. Foster. Kitsune: Efficient, general-purpose dynamic software updating for C. In Proceedings of the ACM International Conference on Object-Oriented Programming Systems, Languages, and Applications (OOPSLA) , pages 249–264, 2012. [25] Horace He and Thinking Machines Lab. Defeating nondeterminism in LLM inference. Thinking Machines Lab Technical Blog, September 2025. [26] Kimi Team. Kimi K2: Open agentic intelligence. arXiv preprint arXiv:2507.20534 , 2025. [27] Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph Gonzalez, Hao Zhang, and Ion Stoica. Efficient memory management for large language model serving with PagedAttention. In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP) , pages 611–626, 2023. [28] Leslie Lamport. Specifying Systems: The TLA+ Language and Tools for Hardware and Software Engineers . Addison-Wesley, 2002. [29] Robert Tjarko Lange, Aaditya Prasad, Qi Sun, Maxence Faldor, Yujin Tang, and David Ha. The AI CUDA Engineer: Agentic CUDA kernel discovery, optimization and composition. arXiv preprint arXiv:2502.13138 , 2025. [30] Yuhui Li, Fangyun Wei, Chao Zhang, and Hongyang Zhang. EAGLE: Speculative sampling requires rethinking feature uncertainty. In International Conference on Machine Learning (ICML) ,2024.  
+
+> 30 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+[31] LMSYS Org and SGLang Team. SGLang HiCache: Fast hierarchical KV caching with your favorite storage backends. LMSYS Technical Blog ( https://lmsys.org/blog/ 2025-09-10-sglang-hicache ), September 2025. [32] Kristis Makris and Rida A. Bazzi. Immediate multi-threaded dynamic software updates using stack reconstruction. In Proceedings of the 2009 USENIX Annual Technical Conference (USENIX ATC) , pages 31–44, 2009. [33] Paulius Micikevicius, Dusan Stosic, Neil Burgess, Marius Cornea, Pradeep Dubey, et al. FP8 formats for deep learning. arXiv preprint arXiv:2209.05433 , 2022. [34] Iulian Neamtiu, Michael Hicks, Gareth Stoyle, and Manuel Oriol. Practical dynamic software updating for C. In Proceedings of the 27th ACM SIGPLAN Conference on Programming Language Design and Implementation (PLDI) , pages 72–83, 2006. [35] Alexander Novikov, Ngân V ˜ u, Marvin Eisenberger, Emilien Dupont, Po-Sen Huang, Adam Zsolt Wagner, Sergey Shirobokov, Borislav Kozlovskii, Francisco J. R. Ruiz, Abbas Mehrabian, et al. AlphaEvolve: A coding agent for scientific and algorithmic discovery. arXiv preprint arXiv:2506.13131 , 2025. [36] NVIDIA, Felix Abecassis, Anjulie Agrusa, Dong Ahn, Jonah Alben, et al. Pretraining large language models with NVFP4. arXiv preprint arXiv:2509.25149 , 2025. [37] Anne Ouyang, Simon Guo, Simran Arora, Alex L Zhang, William Hu, Christopher Ré, and Azalia Mirhoseini. KernelBench: Can LLMs write efficient GPU kernels? arXiv preprint arXiv:2502.10517 , 2025. [38] Ruoyu Qin, Zheming Li, Weiran He, Mingxing Zhang, Yongwei Wu, Weimin Zheng, and Xinran Xu. Mooncake: A KVCache-centric disaggregated architecture for LLM serving. In 23rd USENIX Conference on File and Storage Technologies (FAST) , 2025. arXiv:2407.00079. [39] Qwen Team. Qwen3.8-27B: Open-weight hybrid linear-attention language model. Hugging Face Model Repository ( Qwen/Qwen3.8-27B ), 2026. [40] Bita Darvish Rouhani, Ritchie Zhao, Ankit More, Mathew Hall, Alireza Khodamoradi, et al. Microscaling data formats for deep learning. arXiv preprint arXiv:2310.10537 , 2023. [41] SemiAnalysis. AgentX: Real-world multi-turn agentic inference benchmark and trace replay harness. InferenceX Benchmark Suite ( agentx-harness ), 2026. [42] Yifan Shi and Cordiverse. Cordis: A meta-framework for spatiotemporally composable plugin systems. GitHub Repository ( https://github.com/cordiverse/cordis ), 2024. [43] Benjamin F. Spector, Simran Arora, Aaryan Singhal, Daniel Y. Fu, and Christopher Ré. Thun-derKittens: Simple, fast, and adorable AI kernels. arXiv preprint arXiv:2410.20399 , 2024. [44] Yutao Sun, Li Dong, Yi Zhu, Shaohan Huang, Wenhui Wang, Shuming Ma, Quanlu Zhang, Jianyong Wang, and Furu Wei. You only cache once: Decoder-decoder architectures for language models. In Advances in Neural Information Processing Systems (NeurIPS) , volume 37, 2024. [45] Philippe Tillet, H. T. Kung, and David Cox. Triton: An intermediate language and compiler for tiled neural network computations. In Proceedings of the 3rd ACM SIGPLAN International Workshop on Machine Learning and Programming Languages (MAPL) , pages 10–19, 2019.  
+
+> 31 RSInfer Technical Report RSI-Native LLM Serving Infrastructure
+
+[46] Lei Wang, Yu Cheng, Yining Shi, Zhengju Tang, Zhiwen Mo, Wenhao Xie, Lingxiao Ma, Yuqing Xia, Jilong Xue, Fan Yang, and Zhi Yang. TileLang: A composable tiled programming model for AI systems. arXiv preprint arXiv:2504.17577 , 2025. [47] Xiaomi LLM-Core Team. MiMo-V2.6: Scaling reinforcement learning towards self-improvement. 
+
+arXiv preprint arXiv:2610.11959 , 2026. [48] Zhenda Xie, Yixuan Wei, Huanqi Cao, Chenggang Zhao, Chengqi Deng, et al. mHC: Manifold-constrained hyper-connections. arXiv preprint arXiv:2512.24880 , 2025. [49] Shanli Xing, Yiyan Zhai, Alexander Jiang, Yixin Dong, Yong Wu, Zihao Ye, Charlie Ruan, Yingyi Huang, Yineng Zhang, Liangsheng Yin, Aksara Bayyapu, Luis Ceze, and Tianqi Chen. FlashInfer-Bench: Building the virtuous cycle for AI-driven LLM systems. arXiv preprint arXiv:2601.00227 , 2026. [50] Zhen Xu, Jingyu Liu, Zongze Li, Tahseen Rabbani, and Ce Zhang. SEIS: Self-evolving inference systems. arXiv preprint arXiv:2610.04646 , 2026. [51] Songlin Yang, Jan Kautz, and Ali Hatamizadeh. Gated delta networks: Improving Mamba2 with delta rule. In International Conference on Learning Representations (ICLR) , 2025. arXiv:2412.06464. [52] Zihao Ye, Lequn Chen, Ruihang Lai, Wuwei Lin, Yineng Zhang, Stephanie Wang, Tianqi Chen, Baris Kasikci, Vinod Grover, Arvind Krishnamurthy, and Luis Ceze. FlashInfer: Efficient and customizable attention engine for LLM inference serving. In Proceedings of Machine Learning and Systems (MLSys) , 2025. arXiv:2501.01005. [53] Gyeong-In Yu, Joo Seong Jeong, Geon-Woo Kim, Soojeong Kim, and Byung-Gon Chun. Orca: A distributed serving system for transformer-based generative models. In 16th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 521–538, 2022. [54] Yuan Yu, Panagiotis Manolios, and Leslie Lamport. Model checking TLA+ specifications. In 
+
+Proceedings of the 10th IFIP WG 10.5 Advanced Research Working Conference on Correct Hardware Design and Verification Methods (CHARME) , pages 54–66, 1999. [55] Chenggang Zhao, Chengqi Deng, Chong Ruan, Damai Dai, Huazuo Gao, et al. Insights into DeepSeek-V3: Scaling challenges and reflections on hardware for AI architectures. arXiv preprint arXiv:2505.09343 , 2025. [56] Lianmin Zheng, Liangsheng Yin, Zhiqiang Xie, Chuyue Sun, Jeff Huang, Cody Hao Yu, Shiyi Cao, Christos Kozyrakis, Ion Stoica, Joseph E Gonzalez, Clark Barrett, and Ying Sheng. SGLang: Efficient execution of structured language model programs. In Advances in Neural Information Processing Systems (NeurIPS) , volume 37, 2024. [57] Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin, and Hao Zhang. DistServe: Disaggregating prefill and decoding for goodput-optimized large language model serving. In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 193–210, 2024. [58] Defa Zhu, Hongzhi Huang, Zihao Huang, Yutao Zeng, Yunyao Mao, Banggu Wu, Qiyang Min, and Xun Zhou. Hyper-connections. In International Conference on Learning Representations (ICLR) ,2025. arXiv:2409.19606.

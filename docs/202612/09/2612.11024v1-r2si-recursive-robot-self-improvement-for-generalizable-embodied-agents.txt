@@ -1,0 +1,369 @@
+Title: R^2SI: Recursive Robot Self-Improvement for Generalizable Embodied Agents
+
+URL Source: https://arxiv.org/pdf/2612.11024v1
+
+Published Time: Tue, 08 Dec 2026 06:06:38 GMT
+
+Number of Pages: 15
+
+Markdown Content:
+# R2SI: Recursive Robot Self-Improvement for Generalizable Embodied Agents 
+
+Honglin Zhang 1,* Xvyuan Liu 1,* Zhaolu Wang 3,*,§ Wentao Jiang 2,* 
+
+Zhiheng Zheng 1,‡ Yuwei Du 1,‡ Chunjia Zhu 1,‡ Zinuo Zhang 1,‡ 
+
+Changxi Wen 1,‡ Shengyuan Wang 1,‡ Xiaoqian Qi 1,‡ Xin Jin 3
+
+Zhaokun Yue 3 Haisheng Su 3 Wei Wu 3 Fengli Xu 1
+
+Chen Gao 1,† Yong Li 1,†  
+
+> 1
+
+Tsinghua University  
+
+> 2
+
+Xi’an Jiaotong University 3 Manifold AI  
+
+> *
+
+Equal contribution. ‡ Equal contribution. † Corresponding authors.  
+
+> §
+
+Work done during an internship at Manifold AI. 
+
+## Abstract 
+
+Robot agents can correct a failed attempt, but improving later tasks requires retain-ing the correction in a form that applies to new objects and scenes. We present 
+
+R2SI (Recursive Robot Self-Improvement), a cross-task robot system that updates one shared prompt and robot-control library from completed trials while keeping its reasoning and policy model weights fixed. A Robot Agent executes tasks using retrieved demonstrations, textual Skills, and Python tools. A Recursion Agent reviews execution records from multiple episodes, proposes changes to the shared instructions, tool implementations, or execution settings, and compares candidate versions on selected development tasks before retaining a change. Demonstrations provide task examples; shared Skills specify when to use an operation, what to check, and how to recover; tool arguments are computed from the current scene rather than copied from a demonstration. On RoboDojo, the complete iteration pro-cess raises the initial system’s Score from 56.69 to 70.85 , with 63.13% success . On eight tasks excluded from revision and version selection, Score rises from 55.00 to 
+
+69.13 , with 60.00% success . Ablations show different roles for demonstrations and guidance: matching demonstrations help Precision and Long-Horizon tasks, while manipulation guidance helps changed layouts and tasks without matching demon-strations, despite offsetting effects on the main aggregate. With retrieval and policy calls disabled, adapting the initial and final libraries to the same Franka Panda interface in RoboCasa365 raises success from 62% to 72% on ten tasks. These results support retaining robot experience in shared instructions and executable tools, while also exposing regressions and task-dependent benefits. 
+
+## 1 Introduction 
+
+A robot that misses a grasp can retry within the current task. A robot that learns from the miss should also change how it grasps in later tasks. The useful lesson is a procedure such as checking the gripper after a short lift and retrying if the grasp is empty. That procedure can apply to different objects, but its coordinates and physical checks must be computed in each new scene. We study how completed robot trials can improve a single agent used across tasks, including tasks that were not available during improvement. 
+
+> Preprint. arXiv:2612.11024v1 [cs.RO] 7 Dec 2026
+
+Task-specific cores R²SI transfers experience across tasks                            
+
+> Hard routing One core per task or scene
+> AFold clothes
+> BStore laptop
+> CConveyor pick
+> DFasten screws
+> ?Unseen task
+> No matching core
+> Seen tasks Unseen tasks
+> Teacher
+> Recursion agent Student trial history
+> Fold clothes Store laptop Conveyor pick
+> Make toast Organize desk
+> Review for
+> Empty grasps Blocked paths
+> Distill
+> and test
+> Shared skill library
+> Anchored tools Usage guide
+> Grasp check Verify after lifting.
+> Reachability check Check before placing.
+> Grasp recovery Retry an empty grasp.
+> Student Robot agent Anchored execution
+> Locate → Grasp → Verify
+> Held → place Empty → recover
+> ICL-RAG backpack Shared usage guide
+> Seen tasks 63.13% success
+> Fold Store Toast Desk
+> Unseen Open tasks +14.13 Score
+> 40 60 55.00 69.13
+> 01,630 Student trials
+> 8 held-out tasks · no target-task updates
+> N tasks → N dedicated cores N tasks → one shared library
+
+Figure 1: Harness-level self-improvement with generalizable Skills. R2SI turns task-local trials into shared experience through task-context decoupling, cross-episode abstraction, and a structured physical interface. The same prompt and shared library support different tasks; the acquired procedu-ral harness also transfers to a different simulator and robot after interface adaptation. Experience reuse is already a central goal of robot self-improvement. ASPIRE stores validated pro-gram repairs as reusable guidance and transfers skills across tasks and embodiments [18]. RoboRSI organizes executable skills in a task–skill hierarchy, localizes failures to responsible branches, and validates revisions before release [42]. EmbodiedRSI selects informative experiments, jointly im-proves code and skills, and learns which memories support subsequent improvement [33]. SimplEvo improves direct robot control by updating bounded textual working memory while keeping tools and models fixed [46]. Thus, retaining experience, using fixed models, and testing transfer are established ideas. The question for our system is more specific: which parts of a shared robot agent should a trial change, and how can the resulting changes remain useful across instructions and physical interfaces? 
+
+We introduce R2SI , Recursive Robot Self-Improvement. The unit of revision is a shared execution harness : the textual instructions, Python tool implementations, demonstration-presentation rules, and execution settings used by the Robot Agent. A separate Recursion Agent reviews completed episodes and proposes edits to these components. Candidate and current versions are compared on selected development tasks before an edit is retained. Every later episode starts from the retained version; code and variables created within an episode reset when it ends. The reasoning and reactive-policy model weights remain fixed. This makes the location of accumulated experience explicit: it resides in the shared harness, rather than in a continuing conversation or an updated model. Our design combines three mechanisms with distinct responsibilities: • Separate task examples from shared operating instructions. A retrieved demonstration supplies an example for the current instruction. Textual Skills describe when to grasp, release, verify, recover, or delegate control. The agent combines them with current images and robot state to write a new program. We use the same library and prompt-construction rule across tasks, without task-specific execution branches. • Revise shared components using records from multiple episodes. The Recursion Agent can change both guidance and executable tools, as well as demonstration presentation and execution settings. It compares proposed versions on selected iteration tasks, including checks for regressions. These edits differ in scope from memory-only updates or revisions confined to a branch of an executable skill hierarchy. • Implement shared procedures through robot-specific tools. Python tools compute motion arguments from current measurements and return observations, errors, and action counts. A shared instruction such as checking a grasp therefore refers to an observable condition and an executable check. Adapting the tool interface allows the procedural library to be tested on another robot. 2The defining design choice is to retain improvements in the prompt and execution library used by every task, while supplying task-specific examples separately. Table 1 places this choice alongside the update representations and transfer protocols of related systems. In particular, we distinguish performance of the final system from improvement during development, and distinguish unseen-task evaluation from transfer after changing the simulator and robot. The experiment also tests whether textual guidance and demonstrations contribute differently when the instruction or layout changes. On RoboDojo, the complete development process raises Score from 56.69 to 70.85 , with 63.13% success on held-out layouts. This comparison includes changes to tools, guidance, demonstration presentation, and reasoning settings. On eight Open tasks excluded from reflection, revision, and version selection, Score rises from 55.00 to 69.13, with 60.00% final success. Paired ablations show that matching demonstrations help Precision and Long-Horizon tasks, whereas manipulation guidance helps randomized layouts and Open tasks; its gains and losses cancel in the main aggregate. Finally, with demonstrations and policy calls disabled, adapting both the initial and final libraries to a single Franka Panda in RoboCasa365 raises success from 62% to 72% on ten kitchen tasks. These evaluations measure what the shared system retains and where it transfers, without attributing the combined gain to any one mechanism. 
+
+## 2 Related Work 
+
+Robot control with foundation models Vision-language-action models learn visuomotor control from robot trajectories, including RT-2, OpenVLA, and π0 [4, 5, 14]. World action models combine prediction and control [9, 34, 35, 47, 50]. Language-model agents instead select skills, write programs, or specify spatial objectives [2, 12, 16]; RoboICL supplies demonstration context [17]. Hybrid systems combine reasoning with policy calls and recovery [22, 44, 45]. These approaches provide control components used by robot agents. R 2SI keeps model weights fixed and revises the shared instructions and tool implementations that govern their use. 
+
+Retaining experience across tasks Reflexion stores linguistic feedback, Voyager accumulates executable skills, and Evo-Harness compiles execution records into general and topic-specific guid-ance [30, 38, 41]. In robotics, ASPIRE’s coordinator dispatches an actor for each task; actors search and debug programs, and validated repairs enter a shared guidance library [18]. ASPIRE reports unseen-task and cross-embodiment transfer, so reusable skills and physical transfer are shared goals of both systems. RoboRSI also shares skills across tasks. Its task–skill hierarchy assigns responsibility for a failure, confines edits to the affected branch, and validates them against relevant executions before release [42]. R 2SI uses one shared prompt-construction rule and execution library across its task pool. The Robot Agent generates code within each episode, while accepted development edits can change shared text, tool implementations, demonstration presentation, and execution settings without adding task-name branches. 
+
+Scope and selection of updates SimplEvo preserves direct control and fixed tools, updating bounded textual working memory after training episodes and retaining a coordinate-free task memory derived from a demonstration [46]. EmbodiedRSI maintains competing code and skill hypotheses, selects physical experiments by value of information, and learns memory-management actions from downstream rewards [33]. It reports both unseen-task and sim-to-real transfer around a frozen robot policy. R 2SI does not introduce these ideas of fixed models or transfer. Its design combines shared operating instructions and editable tools with separate retrieved task examples; candidate versions are compared on selected development tasks. Our experiments test that combination on unseen instructions and after a simulator–robot change. Table 1 distinguishes the representation of experience, the task-dependent context, and the evidence used to assess updates. 3Table 1: How related systems retain and reuse experience. All robotic systems below report cross-task experience reuse; the columns distinguish how that reuse is implemented. Entries describe the cited methods and reported transfer evaluations, not matched performance comparisons. Atask-dependent example or generated program is distinct from a task-specific branch in the shared executor.           
+
+> Method Task context / execution Retained updates Update assessment Reported transfer Evo-Harness [41] Current task and general/topic Skills General and topic guidance Reflection and compilation of sequential execution contexts Cross-domain and topic transfer; software/web tasks ASPIRE [18] Actor and candidate programs for each task; shared guidance Validated repairs distilled into Skills Program search and re-execution; coordinator admits Skills Unseen long-horizon tasks; sim-to-real and embodiment adaptation RoboRSI [42] Task–skill hierarchy; shared base, atomic, and compound Skills Code and guidance at the responsible branch Review, functional tests, and relevant execution history Frozen LIBERO library on LIBERO-Plus perturbations EmbodiedRSI [33] Experiments over code/skill hypotheses; hierarchical memory Code, Skills, and learned memory selection Matched trials; value-of-information experiment selection Unseen task compositions; sim-to-real harness transfer SimplEvo [46] Demonstration-derived task memory; direct MLLM control Bounded textual working memory; fixed tools Reflection after training episodes; frozen test memories Unseen layouts; randomized scenes; cross-model memory reuse
+> R2SI (ours) One shared prompt rule and execution library ; retrieved example and episode-generated code
+> Shared text, tools, demonstration presentation, and execution settings
+> Candidate/current versions on selected development tasks
+> Unseen instructions without target-task updates ; library adaptation to another simulator and robot
+
+## 3 Preliminaries and Notation 
+
+We study an agent that uses trials from an iteration task pool Giter to improve a shared execution harness. An instruction g specifies the task, and an episode e is one attempt from an initial scene. At step t, the agent observes camera images and robot state, ot = ( It, s t), and writes a program 
+
+ut that calls the control interfaces. We denote the complete episode record by τ : its instruction, initial condition, system version, observations, programs, execution receipts, and terminal outcome. Receipts include action counts and errors; the environment supplies the action budget, completion signal, and progress score. These records become the evidence for cross-episode improvement in Section 4.3. 
+
+Shared harness and episode context A Skill is textual guidance about when an operation applies, how to use the tools, how to verify its effects, and how to recover. The shared harness H contains Skills, persistent written Memory rules, Python tool implementations, rules for presenting demonstra-tions, and execution settings such as checklists and reasoning effort. We denote a system version by 
+
+ρ = ( H, π ), where π is the fixed reactive policy model. A fixed demonstration library Ldemo = {ξi}
+
+supplies episode-specific references. Accepted updates change H; live observations, generated programs, and workspace variables belong to the current episode. This notation distinguishes the persistent object of improvement from the context of one execution. 
+
+## 4 The R 2SI System 
+
+4.1 System Overview Two roles and one shared library The Robot Agent executes tasks; the Recursion Agent edits the shared harness from completed execution records. At episode start, the Robot Agent loads a fixed version and retrieves a demonstration. It writes Python cells using shared instructions and current 4Student · Robot Agent one episode, pinned harness Hk Teacher · Recursion Agent across episodes                                
+
+> 1Decouple: ICL-RAG + Skills
+> task detail retrieved, physics retained
+> 2Anchored execution
+> 3D geometric operators + physical receipts
+> 3Cross-episode teacher
+> many trials in, one shared update out
+> g“pick the bottle off the belt”
+> I0first head-camera view
+> Ldemo
+> top-1 ICL-RAG demo ze per episode
+> 8 shared Skills one library · all tasks
+> Grasp Place Push · Fit Turn · Tilt Plan Timing Two-arm Delegate
+> Robot Agent writes code In [k] o= robo. locate ("bottle") r=robo. pick (o)
+> if not r. held :recover(o)
+> anchor layer
+> 3D geometric ops physical receipt
+> locate·pick·move held·width·views
+> call return
+> native control + bounded policy
+> move policy grip lift
+> receipt check between calls
+> 𝜏 Afold
+> 𝜏 Bstore
+> 𝜏 Cpick
+> 𝜏 Dtoast
+> 𝜏 Edesk
+> Recursion Agent
+> diagnose · abstract
+
+ΔH           
+
+> compare on Ek candidate current
+> ABCDE
+> retain
+> shared Hk+1 reject →log
+> ze K
+> 𝜏
+> retained ΔHrewrites the shared harness: Skills · capabilities · demo use · orchestration
+
+Figure 2: Harness-level self-improvement in R 2SI. The Robot Agent combines task-specific demonstration context with shared Skills and tools. Physical execution returns structured evidence. The Recursion Agent diagnoses failures across episodes, abstracts candidate revisions, compares their effects, and retains changes in the common harness used by subsequent tasks. observations, then reads each cell’s returned observations, errors, and action counts. At episode end, the record becomes available for revision. The Recursion Agent proposes an edit and compares the candidate with the current version on selected development tasks. Retained edits are loaded by later episodes; running episodes keep their starting version. The reasoning and policy model weights remain fixed. 
+
+Reuse across different tasks An empty grasp can motivate a shared instruction to check gripper width after a short lift and recover if the grasp is empty. A later task uses the same instruction with a different object: current perception supplies the position, the tool performs the lift and check, and the returned measurement determines the next action. The retained procedure is shared, while generated code and motion arguments belong to the new episode. The complete initial-to-final comparison measures all retained edits; it does not isolate this illustrative grasp check. 
+
+What is shared and what improves The initial, uniterated system already includes demonstration retrieval, a general Code-as-Policies (CaP) library, and textual guidance. Eight always-loaded Skills enter every system prompt with Memory rules, a generated API reference, and tool notes; three further Skills are readable on demand. The Recursion Agent can revise shared guidance, the Python implementations behind the robot API, demonstration presentation, and execution settings such as initial checklists, reasoning effort, and error handling. Updates express applicability through observable geometry, contact state, task stage, and execution feedback, and must be shared across tasks rather than implemented as task-specific branches. The reasoning and reactive-policy models, role separation, environment interfaces, demonstration corpus and retrieval ranking, and execution sandbox remain fixed during iteration. Final evaluation freezes the complete system. 
+
+4.2 Decoupling Task Context from Reusable Skills 
+
+Retrieved demonstrations and shared Skills provide different information. A demonstration shows the sequence of actions in one source task. A Skill describes when to use an operation, what to check, and how to recover. The Robot Agent uses current measurements to write the program for the new episode. The same prompt-construction rule and Skill library serve all instructions; only the retrieved example, observations, and generated program vary by episode. 
+
+Retrieving and compiling task context The fixed source library contains 3,500 simulated and 1,800 real demonstrations, excluding the task pool reserved for new-task evaluation. We refer to retrieval-augmented in-context learning as ICL-RAG. Its query is the instruction g and initial head-camera image I0; the RoboDojo-native neural backend ranks sources by normalised task and 5ICL–RAG: select once, condition every decision data / execution conditioning 1
+
+Episode initialization one reference per episode, before the first decision              
+
+> query (g,I0)
+> I0
+> g“fold the garment”
+> normalized per modality
+> episode library Ldemo 𝜉 *
+> record g𝜉 RGB src
+> sim 3.5k real 1.8k
+> unseen Open tasks held out
+> fused similarity
+> ×0.8 ×0.2 s(𝜉 )10.91 20.80 30.43 40.36 50.29
+> N candidates
+> 𝜉 *= top-1
+> compile zeonce, at t = 0 𝜉 *
+> grip t×16
+> g𝜉 *joint digest same-instr. LRorder height tilt 2
+
+Every Agent decision reference fixed, live context refreshed 
+
+ze16 keyframes + digest LRfixed across calls        
+
+> Robot Agent live input call 1 I1,s1call 2 I2,s2call t−1 It−1 ,st−1 call t It,sth2htearlier views pruned fresh views
+> receipt ok error → retry
+> context at call t
+> zeg
+> “fold the garment” grasp place delegate 2-arm
+> It,st
+> ht</> </> </> </>
+> Robot Agent
+> r = robo.policy( g, profile="flash") if not r["ok"]: o = robo.locate("sleeve") robo.pick(o)
+> receipt
+
+Figure 3: ICL-RAG: retrieve once per episode, condition every decision. The instruction and first head-camera frame form one query; a fixed 0.8/0.2 text–image similarity ranks the shared library, and one source episode is compiled once per episode into a 16-image reference package prepended to every planning request while live observations are pruned. A same-instruction simulated source takes its images at gripper events and adds a joint-record digest; other sources keep images only. The code card illustrates a generated cell. No task catalogue or per-task template enters the query. initial-image embeddings: 
+
+s(ξ; g, I 0) = 0 .8⟨eg , e gξ ⟩ + 0 .2⟨eI0 , e Iξ, 0 ⟩,ξ∗ = arg max 
+
+ξ∈L demo 
+
+s(ξ; g, I 0). (1) The image-similarity term favors a similar initial scene when instruction similarities are equal; the top complete episode is selected once, before the first decision, and compiled under image and text budgets, 
+
+ze = Compile( ξ∗; r, B, p src ), (2) where r is the representation recipe, B the image-count and text-length limits, and psrc the source robot and geometry conventions. The evaluated package holds 16 camera- and frame-labelled reference images, prepended to every planning request before live images and robot state. In the final configuration, a same-instruction simulated reference takes its images at the source’s gripper closing and opening events and adds a textual digest of its joint record: which hand acts, in which order, at which heights, tilts, and strokes. Cross-instruction references, including every Open reference, keep only the images. The raw source robot-state sequence is not passed to the student, and source coordinates are never replayed; every executed command is built from measurements of the live scene. The demonstration package stays fixed within the episode, while older live observations are pruned from the planning context. The instruction-match test determines whether a joint-record digest is included; it does not select a task-specific prompt or execution branch. Shared Skills provide the operating instructions, and current measurements determine the commands. Section 5.4 tests the separate effects of removing references and removing textual guidance. 64.3 Revising the Shared Harness Across Episodes 
+
+The Recursion Agent uses completed episode records and previous candidate-comparison results to propose changes to the shared harness. We denote these records by Dref . They include the task instruction, images, generated code, tool results, errors, action counts, and terminal outcome. At development round k, selected tasks Sk ⊆ G iter supply new records. A round need not cover the entire iteration pool; milestone evaluations separately measure aggregate performance. 
+
+Propose a change The Recursion Agent inspects the records for a failure or avoidable cost, such as transporting an object before checking the grasp, repeating an ineffective motion, or delegating an unsuitable operation to the policy. It proposes an edit to the shared guidance, tool implementation, demonstration presentation, or execution settings: 
+
+eH = ProposeHarness( H, Dref ). (3) The edit must apply through observable conditions rather than a task-name branch. For example, a grasp-recovery procedure checks the current gripper state, and a transport procedure uses the measured extent of the held object. These conditions allow the same edit to affect later programs with different objects and coordinates. 
+
+Compare versions and retain an edit The candidate eρ = ( eH, π ) and current version ρ are run on a selected set Ek of iteration tasks with matched initial conditions. The comparison includes tasks relevant to the proposed edit and regression checks. Score, success, execution validity, action count, and observed failures inform whether to retain, revise, or reject the candidate. This is an empirical development procedure; it does not guarantee improvement on the entire task pool or on unseen tasks. Accepted edits define the shared version loaded by subsequent episodes. The system records the candidate, tested tasks, outcomes, and retention decision so that later proposals can use both successful and unsuccessful comparisons. The round index k counts revision rounds; the horizontal axis in the experiment counts completed robot executions. 
+
+What remains after an episode Retained edits include destination-reachability checks, empty-grasp recovery, pacing while carrying an object, clearer Skill applicability conditions, revised demonstration summaries, and independent initial checklists. Manipulation guidance describes grasping, contact, release, and rotation; planning guidance describes ordering, timing, coordination, and delegation; tools implement the associated operations. The Python workspace and generated episode programs reset at episode end. Consequently, subsequent tasks inherit the retained shared edits, not the preceding episode’s variables or program. Open tasks supply no records for reflection, revision, or version selection; their evaluations test whether these edits help tasks outside the development pool. 
+
+4.4 Executing Shared Procedures with Current Observations 
+
+Shared Skills describe procedures in words; Python tools implement perception and control operations. The Robot Agent uses current camera images and robot state to supply scene-specific arguments to those tools. Each code execution returns a receipt : a structured record of outputs, errors, tool results, action counts, and requested images. These records inform the next decision and are retained for the Recursion Agent’s later review. 
+
+Planning and code execution At decision step t, the Robot Agent receives 
+
+ct = ( g, o t, Ke, Tdesc , h t, z e), (4) where g is the instruction, ot the current observation, Ke the loaded textual guidance, Tdesc the tool API description, ht the episode’s decision and feedback history, and ze its retrieved demonstration package. Guidance and tools come from the version fixed at episode start. Memory rules are persistent written instructions, whereas ht and Python variables describe only the current episode. Eight Skills are always loaded and three can be read on demand; they cover planning, manipulation, timing, two-arm coordination, and policy delegation. Following Code as Policies [16], the agent writes a Python cell through the model-facing tool 
+
+python(checklist, code) . Cells execute in a workspace that persists within an episode and can 7combine tool calls with loops, conditional checks, and exception handling. Each robo call blocks until it returns; the cell then continues or handles the returned error. Its receipt reports printed output, the final value, errors, per-call results, executed native steps, and fresh views after motion or on request. Routine checks can run inside the cell: checking arrival at a pose, waiting for gripper width to stabilize, checking width after a short lift, or measuring an object again after release. The Robot Agent handles task-level decisions and ambiguous visual outcomes and can request an independent visual review. For example, the composite pick tool checks reachability of the grasp and set-down locations, refines the grasp from a wrist-camera view, retries a blocked approach from above or with a narrower jaw, re-closes after an empty grasp, and checks whether it holds the object. These operations use the current scene; the shared tool preserves the procedure across episodes. 
+
+Execution feedback A successful motion call does not by itself establish task completion. A post-lift gripper measurement can provide evidence about whether the grasp is empty, and a new measurement after release can help check placement. The agent reads this evidence alongside the returned status and images before choosing its next action. The Recursion Agent later reviews the same records to diagnose problems in the guidance or implementation. Thus, the feedback identifies what was commanded and what was observed, rather than returning only an episode-level success flag. 
+
+Policy calls and return to geometric control The reactive policy is trained by us on official RoboDojo data, excluding Open tasks, and is fixed during harness iteration and evaluation. It maps RGB observations, robot state, and the original instruction to an action chunk: 
+
+at:t+k−1 = π(o≤t, g ). (5) A robo.policy call executes chunks for a bounded number of native steps without consulting the Robot Agent. It then returns to the Python cell. Subsequent geometric control re-measures the scene and the held-object state because policy motion can invalidate earlier estimates. Compatible consecutive policy calls preserve the policy’s observation history; intervening motion or a changed instruction resets it. The policy receives current images, joint state, and the original task instruction, not the agent’s Skills, plan, or demonstration package. The delegation Skill tells the agent when to call the policy and what to check afterward. Its always-loaded text is revised during iteration; the on-demand policy-applicability text retains its initial version. The profile="flash" setting uses the current view for continuous local actions with one visible target and generous tolerance. The profile="memory" setting keeps a short observation history across consecutive calls. Fine insertion, required contact poses, property comparison, ordering constraints, and moving-target matching default to geometric tools. Each policy call must identify an observation that justifies delegation and the expected next change. A cell can use geometric tools, policy calls, both, or neither; the receipt records the calls and their outcomes. The library contains 16 entries and exposes 35 public methods through the Python tool. 
+
+## 5 Experiments 
+
+We evaluate one shared agent across task families, its improvement during development, and the transfer of its retained library. RQ1: Does the complete development process improve performance on held-out layouts and unseen instructions? We compare initial and final versions and separately report external baselines. RQ2: What do demonstrations and shared guidance contribute at execution time? Paired ablations remove reference context or groups of textual Skills while preserving executable tools. RQ3: Does the final procedural library outperform the initial library after adapting both to another robot? We test both in RoboCasa365 with retrieval and policy calls disabled. 
+
+5.1 Evaluation Setup 
+
+We evaluate the frozen system through RoboDojo’s official observation, action, episode-closure, and scoring interfaces [28] on held-out layouts. The main experiment covers 46 variants: 12 standard and 12 randomised Generalization variants, eight Precision, eight Long-Horizon, and six Memory tasks; 8eight Open tasks are reserved for zero-shot transfer. Completed task failures contribute their recorded official Score and count as failures for SR. Score measures native task progress from 0 to 100 and SR binary success in percent. Following the official aggregate [27], Overall weights Generalization (standard and randomised halves equally), Precision, Long-Horizon, and Memory equally; Open is separate. Our standalone policy model baseline is aggregated by the same rule. The Robot Agent uses GPT-6-Astra at high reasoning effort, with extra-high effort for the first two decisions and up to five replanning decisions after a failed goal; three independent initial checklists, sampled at high effort, are shown to the acting agent. All variants and ablations share the model-request and code-cell limits. The official client enforces each task’s native action budget. 
+
+Robot interface RoboDojo observations are ot = ( Ihead  
+
+> t
+
+, I wrist  
+
+> t
+
+, s t), with head-camera RGB, two wrist RGB views, and joint and gripper proprioception. Calibrated cameras and a fixed robot description provide geometry and kinematics. The official client enforces the native action budget 
+
+Ne, closes episodes, and records outcomes; all native actions, including waits and recovery motions, count toward the budget. 
+
+Student configuration In full-system evaluation, the student receives a 16-image reference package routed by instruction match: a same-instruction match supplies joint-record digests, while other tasks, including all Open tasks, receive cross-instruction visual context. Control stays at the program level: generated Python composes perception, planning, and action tools and checks their results, and delegates bounded local motions to the policy model under that plan and verification. 
+
+5.2 Main Experiments 
+
+With the same prompt-construction rule and execution library across all 46 variants, the final R 2SI system reaches 70.85 Score and 63.13% SR . Table 2 reports external scores alongside our evaluation. Compared with the reported GPT-6 Astra agent baseline, which uses the same reasoning model, Score differs by 43.22 points (27.63 versus 70.85), and SR by 42.77 percentage points (20.36% versus 63.13%). These are system-level comparisons: tools, context, policy access, and execution settings can differ. They do not isolate the effect of recursive improvement. SimplEvo reports 75.32 Score and 69.63% SR on RoboDojo [46], above our final aggregate. We therefore make no overall leaderboard-leading claim. External results also use their own training and evaluation protocols; the matched initial-to-final and ablation comparisons below address the contributions of our development process and execution context. 
+
+Results by task family Success reaches 90.00% on Memory, 55.00% on Generalization and Precision, and 52.50% on Long-Horizon. These differences show that using one shared library does not yield uniform performance across tasks. The same library serves every variant, but task instruction, current scene, retrieved demonstration, and generated program vary by episode. 
+
+5.3 Harness Evolution and Unseen-Task Generalization Aggregate progress Figure 4(a) traces the student over the non-Open iteration pool (one step per completed execution); the rolling estimate keeps each variant’s latest five scores, averages categories equally, and carries forward unobserved variants. Independent milestone evaluations rise from 56.69 to 70.85 ( +14.16 ), and the final rolling estimate of 71.21 lies within 0.36 points of the frozen score on held-out layouts. Both the harness and reasoning schedule change during development. The 14.16-point increase therefore measures their combined effect. The paired ablations below test whether the final agent benefits from reference context and textual guidance; they do not isolate which development edits produced the initial-to-final gain. 
+
+Transfer during iteration Open tasks never enter reflection, revision, or version selection, and milestone evaluations on them serve only as transfer probes; the frozen system uses its shared library without target-task updates or same-instruction references. On the shared non-Open iteration axis (Figure 4(b)), Open Score is 55.00 for the initial system, dips to 40.31 at step 407, and then climbs to 52.81 at step 801, 65.00 at step 1,226, and 69.13 at step 1,630, 14.13 points above the initial system. The early decline and subsequent recovery show that broader transfer is not monotonic: a locally useful revision need not immediately improve unseen tasks. The final gain is therefore assessed with 9Table 2: General-agent comparison on the four RoboDojo main-experiment categories (Score and SR, %). Overall is the equal-weight mean of Generalization, Precision, Long-Horizon, and Memory; Open is evaluated separately. Baseline scores follow the official leaderboard [27], and external Agents are grouped by the leaderboard's task-specific-design and privileged-information annotations; row citations identify papers or official releases and benchmark entries. R 2SI-preview is our earlier public release, listed on the official leaderboard as WorldScape-R 2SI. ∗Our RoboDojo-trained model (Section 4.4). The original leaderboard entries are ordered by Overall Score within each group; bold marks maxima within the original listed groups; the additional paper-reported comparator is shown separately. ‡Our frozen system, grouped by its shared design (one prompt and library for all variants) and scored in our evaluation with the official RoboDojo client. †Provider-reported overall Score linked by RoboDojo on 17 November 2026, without SR or category breakdown. Dashes mark unavailable or inapplicable values.                                                                                                                                                                                                                                                                         
+
+> Overall Generalization Precision Long-Horizon Memory Method Type Agent backbone Score SR Score SR Score SR Score SR Score SR
+> Policy Models
+> policy model ∗Policy —32.54 26.01 30.48 23.57 27.80 21.87 32.41 19.27 39.48 39.33 Era0-Preview [29] Policy —46.23 40.05 42.55 36.06 38.23 31.83 48.98 38.42 55.17 53.89 VPP2 [9] Policy —47.93 39.31 36.39 29.50 43.03 35.17 56.28 37.00 56.01 55.56 WALL-OSS-1.0-lite [43] Policy —48.05 38.82 46.66 37.94 38.16 29.08 49.94 32.25 57.42 56.00
+> Task-Specialized or Privileged Agents
+> PhysicalRSI [10] Agent + policy GPT-6 Astra 38.12 33.00 21.31 15.62 38.05 32.50 46.37 37.33 46.74 46.56 EmbodiedEvo [15] Agent GPT-6 Astra 43.40 36.38 35.22 30.83 25.15 16.25 33.83 21.75 79.40 76.67 JoyAI-VL [27] Agent JoyAI-VL 48.67 41.21 31.13 26.84 44.32 36.00 40.46 26.00 78.77 76.00 HexaShell-Preview [7] Agent GPT-6 Astra 51.98 44.75 39.22 34.50 41.25 32.00 42.91 31.50 84.53 81.00 PyRUA-Lean [32] Agent GPT-6 Astra 53.94 48.37 48.27 43.17 44.77 38.25 54.30 43.75 68.40 68.33 SenseNova-RoboRSI [25] Agent + policy GPT-6 Astra 57.10 49.17 54.87 48.84 40.16 32.00 66.41 52.50 66.97 63.33 GO-3 Nano Preview [1] Agent + policy Qwen 3.5-2B 61.95 56.71 36.45 33.67 78.65 76.00 68.21 53.50 64.50 63.67 Agent-as-Policy [13] Agent GPT-6 Astra 63.46 54.42 60.63 56.17 51.92 44.75 52.56 31.75 88.75 85.00 Q0-Preview [26] Agent Claude Opus 5.5 73.20 67.34 64.00 58.67 65.30 58.50 69.80 58.50 93.68 93.67 SOLVE [27] Agent GPT-6 Astra 79.50 74.96 66.92 63.02 83.59 81.50 72.65 61.00 94.83 94.33
+> Generalist Agents
+> GPT-5.5 [27] Agent GPT-5.5 0.70 0.42 0.20 0.00 0.42 0.00 0.51 0.00 1.67 1.67 DeepSeek V4.1 Flash [27] Agent DeepSeek V4.1 Flash 2.12 0.84 2.42 1.67 1.75 0.00 2.12 0.00 2.17 1.67 GPT-6 Astra [51] Agent GPT-6 Astra 27.63 20.36 33.36 30.50 12.65 4.00 21.45 8.25 43.04 38.67 R2SI-preview [19] Agent + policy GPT-6 Astra 45.93 37.31 42.95 35.83 23.51 15.50 51.48 34.25 65.78 63.67 Fable 5.2 †[3] Agent Claude Fable 5.2 64.90 —————————R2SI (ours) ‡Agent + policy GPT-6 Astra 70.85 63.13 62.88 55.00 60.88 55.00 68.00 52.50 91.67 90.00
+> Additional paper-reported comparator (separate evaluation protocol)
+> SimplEvo [46] Direct-control agent GPT-6 Astra 75.32 69.63 ————————
+
+the frozen shared system on the separate Open pool. Across all eight Open tasks the final system reaches 69.13 Score and 60.00% SR , with every reference drawn from a different instruction and supplying images only. 
+
+5.4 Ablating Shared Experience 
+
+We remove retrieved demonstrations or shared textual guidance to test their effects on execution. The demonstration corpus is fixed during iteration, so the reference ablation tests use of prior demonstrations, not experience acquired by the Recursion Agent. For guidance, we define two groups of always-loaded text Skills. Group A holds grasping, placement, pushing, pressing and fitting, and turning and tilting guidance; group B holds planning and step economy, timing and moving targets, two-arm roles, and learned-policy delegation. Each text ablation removes four entries with retrieval and everything else fixed; the ICL ablation disables the retrieved reference while all guidance and executable capabilities remain. Every row is matched by task and initial condition against the full-system control in Table 3. This paired control scores 68.09 Overall and 75.00 on Open; it is a 10 50 55 60 65 70 75 80      
+
+> Core Score (four categories)
+> 56.7 66.8 68.3 68.1
+> 70.9 Framework +29.1
+> Rolling iteration estimate Initial version Checkpoint evaluation Final version
+> 0400 800 1200 1600
+> Iteration step
+> 30 GPT-6 Astra: 27.63 policy model: 32.54
+
+(a) RoboDojo aggregate performance 30 40 50 60 70 80 Open Score       
+
+> 55.0 40.3 52.8 65.0
+> 69.1 R2SI +14.1
+> Initial version Checkpoint evaluation Final version
+> 0400 800 1200 1600
+> Iteration step
+> 010 policy model: 7.34
+
+(b) Unseen Open-task transfer 
+
+Figure 4: Harness evolution and unseen-task generalization. Both panels use the non-Open iteration axis. (a) The rolling aggregate updates as selected tasks are observed; markers show milestone evaluations and the diamond the published GPT-6 Astra agent. (b) Open transfer rises from the early 40.31 minimum to 69.13; segments connect measured milestones. Stars mark the final frozen student. Dashed lines show the standalone policy model (32.54 Overall; 7.34 Open). The axis breaks omit Scores 35–46 in (a) and 12–30 in (b). Table 3: Functional contributions of shared text guidance and retrieved demonstrations under the paired-ablation protocol (Score 0–100; Overall as in Table 2). Group A: manipulation guidance; group B: planning, timing, coordination, and delegation guidance; both with tools, retrieval, and model settings unchanged. Without ICL reference: retrieved reference disabled, all guidance and tools unchanged. Shading marks Score changes relative to the full system: amber for a loss of at least ten points, teal for a gain of at least four. 
+
+Variant (Score) Overall General-ization Precision Long-Horizon Memory Open Full system, paired control 68.09 61.11 52.71 66.88 91.67 75.00 Without group A 68.11 49.24 69.79 67.29 86.11 57.71 Without group B 65.42 60.90 48.54 71.67 80.56 61.67 Without ICL reference 64.51 59.31 46.88 60.21 91.67 74.79 
+
+separate evaluation panel from the main frozen results of 70.85 and 69.13. We compute ablation differences within the paired panel. Removing group B lowers Overall Score by 2.67, including losses of 11.11 on Memory and 4.17 on Precision; Long-Horizon gains 4.79. Removing group A leaves Overall nearly unchanged (+0.02), because a 17.08-point Precision gain offsets losses elsewhere. Generalization falls by 11.87 in the displayed table, with a 17.50-point loss on its randomized half (61.25 to 43.75). On Open tasks, removing A or B lowers Score by 17.29 or 13.33. Thus, both groups help some task families and unseen instructions, but neither improves every category. These observations do not establish which individual instruction causes a gain or regression. Disabling the reference lowers Overall Score by 3.58, including losses of 5.83 on Precision and 6.67 on Long-Horizon. Memory is unchanged and Open falls by only 0.21. Open tasks have no same-instruction references, so this result shows little measured benefit from their cross-instruction image packages in the paired panel. Matching examples provide useful context for Precision and Long-Horizon execution; shared manipulation guidance has larger benefits under randomized layouts and on Open tasks. All ablations preserve executable tools. They measure the effect of the text and examples supplied to the agent, not the effect of evolving those tools or the superiority of our update procedure over another self-improvement method. 11 Table 4: Transfer to RoboCasa365. Initial and final harnesses on a single Franka Panda, matched tasks and initial conditions; Policy model and RoboDojo retrieval disabled. Group rows average their member tasks; Overall weights all ten tasks equally. SR in %; ∆ in percentage points.                 
+
+> Task group Initial Final ∆(pp) Multi-stage composite 45.0 62.5 +17.5 Articulated manipulation 46.7 56.7 +10.0 Foundational transport/activation 100.0 100.0 0.0
+> Overall (all tasks) 62.0 72.0 +10.0
+
+5.5 Cross-Simulator and Cross-Embodiment Transfer 
+
+We transfer the initial and final harnesses from RoboDojo’s dual ARX X5 arms to a single Franka Panda in RoboCasa365, a MuJoCo-based kitchen simulation benchmark [21]. Both receive the same adaptation of kinematics, cameras, and control interfaces and use native geometric tools; demonstration retrieval and the reactive policy model are disabled. This comparison evaluates the transferred procedural harness on ten atomic and multi-stage kitchen tasks under matched initial conditions. Success requires a returned score of at least 100. Success rises from 62% to 72% (Table 4). Multi-stage composite tasks combine several operations toward a kitchen goal; their mean success rises by 17.5 percentage points, with gains on arranging objects and grouping them by category. Articulated manipulation involves moving constrained parts such as cabinet doors, drawers, and a mixer’s hinged head. Its mean rises by 10.0 points: cabinet and mixer-head opening improve, while drawer opening regresses. Foundational transport and activation tasks involve moving objects or activating a device; this group remains at 100% in both conditions. The final library improves composite and articulated tasks but regresses on drawer opening. Both versions use the same adapted interfaces and disable RoboDojo retrieval and policy execution, so the comparison tests the transferred guidance and tool implementations together. It does not separate the contribution of guidance from that of tools. The result is evidence of transfer after interface adaptation, not direct execution on another robot without adaptation. 
+
+## 6 Conclusion 
+
+R2SI improves a shared robot execution harness from completed episodes while keeping reasoning and policy model weights fixed. Retrieved demonstrations provide task examples; textual Skills describe operation conditions, checks, and recovery; Python tools execute these procedures using current measurements. The Recursion Agent proposes edits to shared guidance, tools, demonstration presentation, and execution settings and compares versions on selected development tasks. The complete development process raises RoboDojo Score from 56.69 to 70.85, with 63.13% final success. Open-task Score rises from 55.00 to 69.13 without target-task updates. After the same interface adaptation, the final procedural library improves RoboCasa365 success from 62% to 72% over the initial library. The benefits are task-dependent: guidance removal can improve some categories, transfer decreases early in development, and drawer opening regresses. The results support shared harness revision as a means of retaining robot experience, while leaving the contribution of individual revision mechanisms and the reliability of candidate selection to further controlled evaluation. 
+
+## References    
+
+> [1] AgiBot Research. GO-3 Nano Preview: Policy Implementation. Official benchmark integration, 2026. URL https://github.com/XPolicyLab/XPolicyLab/blob/main/policy/GO_3_Nano_previe w/README.md . 10 [2] Michael Ahn, Anthony Brohan, Noah Brown, Yevgen Chebotar, Omar Cortes, Byron David, Chelsea Finn, Chuyuan Fu, Keerthana Gopalakrishnan, Karol Hausman, et al. Do as i can, not as i say: Grounding language in robotic affordances. arXiv preprint arXiv:2204.01691 , 2022. doi: 10.48550/arXiv.2204.01691. URL https://arxiv.org/abs/2204.01691 . 3
+
+12 [3] Anthropic. Introducing Claude Fable 5.2 and Claude Mythos 5.2. Official model release and evaluation report, 2026. URL https://www.anthropic.com/claude-fable-and-mythos-5-2 . 10 [4] Kevin Black, Noah Brown, Danny Driess, et al. π0: A vision-language-action flow model for general robot control. arXiv preprint arXiv:2410.24164 , 2024. doi: 10.48550/arXiv.2410.24164. URL 
+
+https://arxiv.org/abs/2410.24164 . 3 [5] Anthony Brohan et al. RT-2: Vision-language-action models transfer web knowledge to robotic control. 
+
+arXiv preprint arXiv:2307.15818 , 2023. doi: 10.48550/arXiv.2307.15818. URL https://arxiv.org/ abs/2307.15818 . 3 [6] Yundi Cai, Zihan Wang, Chenxi Han, Yi Cheng, Houde Liu, and Zilei Wang. ESI: An embodied self-improvement flywheel for LLM-VLA agents. arXiv preprint arXiv:2611.18176 , 2026. doi: 10.48550/arX iv.2611.18176. URL https://arxiv.org/abs/2611.18176 .[7] Hongcheng Gao, Jianshu Zeng, Alex Zhou, et al. HexaShell: A universal harness for robot coding agents in simulation and the real world. arXiv preprint arXiv:2610.23479 , 2026. doi: 10.48550/arXiv.2610.23479. URL https://arxiv.org/abs/2610.23479 . 10 [8] Meng-Hao Guo, Zhe-Han Mo, Jia-Jun Wang, Yi Zhang, Kejin Wang, Yi-Xuan Deng, Jia-Peng Zhang, Yongming Rao, and Shi-Min Hu. Transferring the intelligence of VLMs to robotic control. arXiv preprint arXiv:2609.22966 , 2026. doi: 10.48550/arXiv.2609.22966. URL https://arxiv.org/abs/2609.229 66 .[9] Yanjiang Guo, Haodong Yan, Zhide Zhong, et al. Video prediction policy 2: Predict better, act better. 
+
+arXiv preprint arXiv:2610.10270 , 2026. doi: 10.48550/arXiv.2610.10270. URL https://arxiv.org/ abs/2610.10270 . 3, 10 [10] HKU MMLab. PhysicalRSI: RoboDojo Policy Implementation. Official benchmark integration, 2026. URL 
+
+https://github.com/XPolicyLab/XPolicyLab/blob/main/policy/PhysicalRSI/README.md .10 [11] Kairui Hu, Siyuan Hu, Fangzhou Hong, Zhaoxi Chen, and Ziwei Liu. Embodied turing machines: Stateful code for robot recursive self-improvement. arXiv preprint arXiv:2610.12369 , 2026. doi: 10.48550/arXiv.2 610.12369. URL https://arxiv.org/abs/2610.12369 .[12] Wenlong Huang, Chen Wang, Ruohan Zhang, Yunzhu Li, Jiajun Wu, and Li Fei-Fei. VoxPoser: Composable 3D value maps for robotic manipulation with language models. arXiv preprint arXiv:2307.05973 , 2023. doi: 10.48550/arXiv.2307.05973. URL https://arxiv.org/abs/2307.05973 . 3 [13] Mengzhao Jia, Yang Lin, Xixin Zhang, Zhihan Zhang, Xiaobai Liu, and Meng Jiang. Agent as policy for robotic manipulation. arXiv preprint arXiv:2609.12541 , 2026. doi: 10.48550/arXiv.2609.12541. URL 
+
+https://arxiv.org/abs/2609.12541 . 10 [14] Moo Jin Kim et al. OpenVLA: An open-source vision-language-action model. arXiv preprint arXiv:2406.09246 , 2024. doi: 10.48550/arXiv.2406.09246. URL https://arxiv.org/abs/24 06.09246 . 3 [15] Wenyi Li, Yizhe Chi, Youjie Zheng, et al. EmbodiedEvo: Self-evolving coding agent for physical intelligence. arXiv preprint arXiv:2610.18867 , 2026. doi: 10.48550/arXiv.2610.18867. URL https: //arxiv.org/abs/2610.18867 . 10 [16] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy Zeng. Code as policies: Language model programs for embodied control. arXiv preprint arXiv:2209.07753 ,2022. doi: 10.48550/arXiv.2209.07753. URL https://arxiv.org/abs/2209.07753 . 3, 7 [17] Fangcheng Liu, Yeqing Shen, Anda Cheng, Weishi Mi, Chao Tang, Chenyuan Liu, Yushun Xiang, Tingguang Li, Yong-Lu Li, and Yehui Tang. RoboICL: Embodied in-context learning with GPT-6 Astra. arXiv preprint arXiv:2609.34261 , 2026. doi: 10.48550/arXiv.2609.34261. URL https: //arxiv.org/abs/2609.34261 . 3 [18] Runyu Lu, Yubo Wu, Ethan Kou, Haotian Lin, Letian Fu, Wenli Xiao, Ajay Mandlekar, Yinzhen Xu, Guanya Shi, Ken Goldberg, Ang Chen, Mosharaf Chowdhury, Jan Kautz, Yuke Zhu, Linxi Fan, and Guanzhi Wang. ASPIRE: Agentic /skills discovery for robotics. arXiv preprint arXiv:2607.00272 , 2026. doi: 10.48550/arXiv.2607.00272. URL https://arxiv.org/abs/2607.00272 . 2, 3, 4 [19] Manifold AI Team. R 2SI: Recursive robot self-improvement via a bi-level agentic system with agent–model co-evolution. Technical report, Manifold AI, October 2026. URL https://r2si.worldscape.io/rep ort.pdf . R2SI-preview, released as WorldScape-R2SI. Official report (24 October 2026). 10 
+
+13 [20] Meituan Robotics Team, Caicheng Wang, Chen Zhao, et al. Meituan-Robotics-0: A vision-language-action foundation model for desktop manipulation. arXiv preprint arXiv:2611.08577 , 2026. doi: 10.48550/arXiv .2611.08577. URL https://arxiv.org/abs/2611.08577 .[21] Soroush Nasiriany, Sepehr Nasiriany, Abhiram Maddukuri, and Yuke Zhu. RoboCasa365: A large-scale simulation framework for training and benchmarking generalist robots. In International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2603.04356 . 12 [22] NVIDIA. GR00T 2: Scaling robot foundation models for generalization, dexterity, and adaptation. Technical report, NVIDIA, November 2026. URL https://research.nvidia.com/labs/gear/gr00 t-2/assets/gr00t2_whitepaper.pdf . 3 [23] NVIDIA, Johan Bjorck, Fernando Castañeda, et al. GR00T N1: An open foundation model for generalist humanoid robots. arXiv preprint arXiv:2503.14734 , 2025. doi: 10.48550/arXiv.2503.14734. URL 
+
+https://arxiv.org/abs/2503.14734 .[24] Open X-Embodiment Collaboration. Open X-Embodiment: Robotic learning datasets and RT-X models. 
+
+arXiv preprint arXiv:2310.08864 , 2023. doi: 10.48550/arXiv.2310.08864. URL https://arxiv.org/ abs/2310.08864 .[25] OpenSenseNova. SenseNova-RoboRSI: Recursive self-improvement for embodied agents. Official project repository, 2026. URL https://github.com/OpenSenseNova/SenseNova-RoboRSI . 10 [26] Qoo Tech. Q0-Preview: Robotic Manipulation Agent. Official benchmark integration, 2026. URL 
+
+https://github.com/XPolicyLab/XPolicyLab/blob/main/policy/Q0_Preview/README.md .10 [27] RoboDojo Benchmark Team. RoboDojo public simulation leaderboard. Official leaderboard, 2026. URL 
+
+https://robodojo-benchmark.com/leaderboard . 9, 10 [28] RoboDojo Benchmark Team. RoboDojo evaluation protocol, 2026. URL https://robodojo-benchma rk.com/leaderboard/protocol . 8 [29] RobotEra Team. Era0-Preview: RoboDojo Model Release. Official model card, 2026. URL https: //huggingface.co/roboterax/Era0-5B-Preview-RoboDojo . 10 [30] Noah Shinn, Federico Cassano, Edward Berman, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion: Language agents with verbal reinforcement learning. arXiv preprint arXiv:2303.11366 , 2023. doi: 10.48550/arXiv.2303.11366. URL https://arxiv.org/abs/2303.11366 . 3 [31] Mustafa Shukor, Dana Aubakirova, Francesco Capuano, et al. SmolVLA: A vision-language-action model for affordable and efficient robotics. arXiv preprint arXiv:2506.01844 , 2025. doi: 10.48550/arXiv.2506.01 844. URL https://arxiv.org/abs/2506.01844 .[32] Ruiyang Si, Jianxin Bi, Shunyu Yang, et al. Fewer tokens, better action: GPT-6 Astra robot agents with 14% higher success rate but 65% fewer tokens. arXiv preprint arXiv:2610.01939 , 2026. doi: 10.48550/arXiv.2610.01939. URL https://arxiv.org/abs/2610.01939 . 10 [33] Python Song, Zhixuan Liang, Kelsey Fu, Mengdi Wang, Junfeng Yang, and Shilong Liu. EmbodiedRSI: Active continual robot learning through hypothesis-guided co-evolution. arXiv preprint arXiv:2610.10498 ,2026. doi: 10.48550/arXiv.2610.10498. URL https://arxiv.org/abs/2610.10498 . 2, 3, 4 [34] Haisheng Su, Zongdai Liu, Xin Jin, et al. WorldScape Policy 2.0: Empowering steerable world action modeling with reasoning-augmented memory and in-context learning. arXiv preprint arXiv:2607.18840 ,2026. doi: 10.48550/arXiv.2607.18840. URL https://arxiv.org/abs/2607.18840 . 3 [35] Haisheng Su, Yu Shang, Xin Zhang, Haoxuan Dou, Xin Jin, Hongling Zhang, Chen Gao, Yong Li, and Wei Wu. WorldScape Policy: Generalizable robotic learning via a foundation world model. Technical report, Manifold AI, 2026. URL https://manifoldai.cn/assets/file/WorldScapePolicy.pdf . 3 [36] Jiaming Tang, Zhuoyang Zhang, Junxian Guo, et al. Training reasoning models in simulation to natively use real robots. arXiv preprint arXiv:2611.18562 , 2026. doi: 10.48550/arXiv.2611.18562. URL 
+
+https://arxiv.org/abs/2611.18562 .[37] Chengcheng Wang, Yuheng Shi, Siyu Xu, et al. Auriga technical report: A task-agnostic agent harness for zero-shot embodied manipulation. arXiv preprint arXiv:2611.01112 , 2026. doi: 10.48550/arXiv.2611.01 112. URL https://arxiv.org/abs/2611.01112 .
+
+14 [38] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar. Voyager: An open-ended embodied agent with large language models. arXiv preprint arXiv:2305.16291 , 2023. doi: 10.48550/arXiv.2305.16291. URL https://arxiv.org/abs/2305.162 91 . 3 [39] Qiang Wang, Jianxin Bi, Shulong Jiang, et al. PyRUA-REAL: Robot exploration and adaptive learning through RSI in the real world. arXiv preprint arXiv:2611.06768 , 2026. doi: 10.48550/arXiv.2611.06768. URL https://arxiv.org/abs/2611.06768 .[40] Zefan Wang, Yufan Dang, Xuanwei Shi, et al. JustRUA: A controlled study of GPT-6 robot-use agents. 
+
+arXiv preprint arXiv:2611.16009 , 2026. doi: 10.48550/arXiv.2611.16009. URL https://arxiv.org/ abs/2611.16009 .[41] Tianxin Wei, Zhan Shi, Minhua Lin, et al. Evo-Harness: Context-to-harness skill compilation for self-evolving agents. arXiv preprint arXiv:2608.15071 , 2026. doi: 10.48550/arXiv.2608.15071. URL 
+
+https://arxiv.org/abs/2608.15071 . 3, 4 [42] Zimo Wen, Yijin Chen, Yuxuan Cao, Wendi Chen, Yanwen Zou, Wenye Yu, Fuhang Kuang, Han Xue, Jun Lv, Chuan Wen, and Cewu Lu. RoboRSI: Stable, efficient, and reusable robot self-evolution in complex real-world environments. arXiv preprint arXiv:2610.12424 , 2026. doi: 10.48550/arXiv.2610.12424. URL 
+
+https://arxiv.org/abs/2610.12424 . 2, 3, 4 [43] X Square Robot. WALL-OSS 1.0 Lite: RoboDojo Model Release. Official model card, 2026. URL 
+
+https://huggingface.co/x-square-robot/wall-oss-1.0-lite-robodojo . 10 [44] Xiaomi Embodied Intelligence Team, Yuechen Luo, Chong He, et al. OmniBrain-0: A unified agentic model for embodied intelligence. arXiv preprint arXiv:2610.36013 , 2026. doi: 10.48550/arXiv.2610.36013. URL https://arxiv.org/abs/2610.36013 . 3 [45] Sihan Xu, Zilin Wang, Hui Shen, et al. The harness: One agent harness for anything that acts. Author-hosted manuscript, 2026. URL https://web.eecs.umich.edu/~stellayu/publication/doc/20 26harnessCoRLL.pdf . 3 [46] Yifei Yao, Yude Zou, Xing Gao, et al. Review the episodes, refine the lessons: Simple memory evolution for embodied agents. arXiv preprint arXiv:2611.11509 , 2026. doi: 10.48550/arXiv.2611.11509. URL 
+
+https://arxiv.org/abs/2611.11509 . 2, 3, 4, 9, 10 [47] Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, et al. World action models are zero-shot policies. arXiv preprint arXiv:2602.15922 , 2026. doi: 10.48550/arXiv.2602.15922. URL https://arxiv.org/abs/26 02.15922 . 3 [48] Heyang Yu, Haomin Li, Sihang Li, et al. RoboDoctor: Training-free recursive self-improvement for robot policies. arXiv preprint arXiv:2610.35604 , 2026. doi: 10.48550/arXiv.2610.35604. URL 
+
+https://arxiv.org/abs/2610.35604 .[49] Jiarui Yuan, Yuxin Zuo, Xiaoyu Huang, et al. Democratizing robot-use agents: A unified harness with open models. arXiv preprint arXiv:2611.01560 , 2026. doi: 10.48550/arXiv.2611.01560. URL 
+
+https://arxiv.org/abs/2611.01560 .[50] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao. Fast-WAM: Do world action models need test-time future imagination? arXiv preprint arXiv:2603.16666 , 2026. doi: 10.48550/arXiv.2603.16666. URL https://arxiv.org/abs/2603.16666 . 3 [51] Wenbo Zhang, Kaixuan Wang, Yutao Ouyang, et al. An unexpected robot policy: Early evaluations of GPT-6 Astra on RoboDojo and beyond. arXiv preprint arXiv:2609.24170 , 2026. doi: 10.48550/arXiv.260 9.24170. URL https://arxiv.org/abs/2609.24170 . 10 
+
+15

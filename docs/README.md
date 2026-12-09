@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-08</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-09</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-08 07:17:48 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 04:08:01 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日筛选19篇论文并精读7篇，重点聚焦智能体自我进化与协作框架。最值得关注CoEvo-RSI的递归自我改进框架（10.0分）和HARNESS-SHIFT在工作流变化下的智能体自修改机制（9.0分）。建议普通读者先了解“模型与工具协同进化”这一思路，再结合速读中机器人不从头开始、经验学习等8分论文拓展视野。</p>
+<p>今日从19篇论文中精读7篇、速读12篇，重点锁定智能体自我改进方向。最值得看的是具身智能体在失败后如何“带预算地递归自我改进”（9.0分），以及让自我博弈真正泛化到LLM递归自我改进（9.0分）。普通读者可先读这两篇精读论文，再顺着速读里的DejaVuBench观察智能体能否在超长周期中真正“从经验学习”。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,9 +81,9 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="CoEvo-RSI: A Recursive Self-Improvement Framework for Long-Horizon Model--Harness Co-Evolution">CoEvo-RSI: A Recursive Self-Improvement Framework for Long-Horizon Model--Harness Co-Evolution</span></li><li><span class="dpr-home-dashboard-paper-title" title="HARNESS-SHIFT: Evidence-Guided Self-Modification of Agent Harnesses Under Workflow Shift">HARNESS-SHIFT: Evidence-Guided Self-Modification of Agent Harnesses Under Workflow Shift</span></li><li><span class="dpr-home-dashboard-paper-title" title="EvoFoundry: Turning Experience into Enterprise Agent Capability">EvoFoundry: Turning Experience into Enterprise Agent Capability</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="What Carries Forward After Failure? Budgeted Recursive Self-Improvement in Embodied Agents">What Carries Forward After Failure? Budgeted Recursive Self-Improvement in Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Making Self-Play Generalize for LLM Recursive Self-Improvement">Making Self-Play Generalize for LLM Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="OntologyBench: Benchmarking How Agents Construct, Utilize, and Refine Ontologies for Enterprise Data">OntologyBench: Benchmarking How Agents Construct, Utilize, and Refine Ontologies for Enterprise Data</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>4</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,9 +94,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Robots Should Not Start Over">Robots Should Not Start Over</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning to Learn Experiential Knowledge">Learning to Learn Experiential Knowledge</span></li><li><span class="dpr-home-dashboard-paper-title" title="Verified Experience and Shared Skills for Safe, Speedy, Self-Evolving Coding Agents">Verified Experience and Shared Skills for Safe, Speedy, Self-Evolving Coding Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DejaVuBench: Do Agents Learn from Experience over Ultra-Long Horizons?">DejaVuBench: Do Agents Learn from Experience over Ultra-Long Horizons?</span></li><li><span class="dpr-home-dashboard-paper-title" title="R$^2$SI: Recursive Robot Self-Improvement for Generalizable Embodied Agents">R$^2$SI: Recursive Robot Self-Improvement for Generalizable Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="AgentCR: Self-Improving Agentic Recommendation by Evolving Decision Competence">AgentCR: Self-Improving Agentic Recommendation by Evolving Decision Competence</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>11</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>10</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span></div>
 </section>
 </div>
 
