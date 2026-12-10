@@ -1,0 +1,2106 @@
+SkillContour: Steering Agent Skill Consolidation with Behavioral
+Evidence
+Yu He
+Nanjing University
+Nanjing, China
+yu_he@smail.nju.edu.cn
+Weikai Yang∗
+The Hong Kong University of Science and Technology
+(Guangzhou)
+Guangzhou, China
+weikaiyang@hkust-gz.edu.cn
+A
+Automatic Skill Consolidation
+Source repairs
+Case A
+Case B
+Case C
+Case D
+Case E
+…
+✦
+Synthesized skill v1
+Source replay
+Case A
+✓
+Replay run 1
+✓
+Replay run 2
+✓
+Replay run 3
+Case B
+✓
+✓
+✓
+Case C
+✓
+✓
+✓
+Case D
+Case E
+✓
+✓
+✓
+Reusable skill created. ✓
+Looks Reusable
+B
+root cause is ambiguous
+Applicability
+Source repair
+Trigger: S&T
+Synthesized skill
+Trigger: S&T
+Replay behavior
+?
+Rule: §8(e)(1)
+…
+Rule: §5(a)(1)
+…
+?
+Procedure
+Expected 
+effect
+Boundary
+…
+…
+Raise cap: 5%
+Raise cap: 5%
+?
+Exception: S&T
+?
+(not captured)
+5% not 8%
+…
+…
+?
+Grouping, synthesis, or
+execution?
+Verdict: invalid
+…
+Verdict: invalid
+…
+Judgment Needed
+C
+SkillContour Supports Evidence-Guided Review
+Evidence
+Review queue
+Membership by version Replay matrix
+v1.0
+v1.1
+v1.2
+Skill 1
+Trace excerpt
+✓
+✓
+✓
+Case A
+✓
+✓
+✓
+Case B
+✓
+✓
+✓
+Case C
+Case D
+✓
+✓
+✓
+Case E
+~
+✓
+Case F
+Keep
+Delete
+Refine
+Retry
+Case review
+Delete incompatible member
+Skill evidence
+Replay evidence
+Environment snapshot
+Skill 2
+Skill 3
+Grouping
+…
+Synthesis
+Execution
+Edge case:
+VAT exempt: yes
+Fails when
+VAT exempt: yes
+Resynthesize
+Synthesized skill v1.3
+→
+→
+Replay
+Updated replay (v1.3)
+Commit
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+Evidence-Guided Commitment
+Figure 1: Automatic skill consolidation can hide incompatible reuse decisions. SkillContour exposes evidence across source repairs,
+the synthesized skill, and replay behavior, enabling a reviewer to diagnose the failure, revise skill membership, resynthesize
+the skill, replay its source cases, and commit the updated version.
+Abstract
+Self-evolving agents consolidate instance-level patches into reusable
+skills, so later tasks can inherit procedures learned from past fail-
+ures. But automatic grouping and synthesis can produce skills that
+misrepresent their source patches and degrade downstream per-
+formance. We present SkillContour, a mixed-initiative system for
+reviewing and steering skill consolidation. Its key idea is to connect
+evidence-grounded diagnosis with iterative, reviewer-directed re-
+finement. SkillContour aligns source patches, skill instructions, and
+execution behavior through progressively disclosed comparisons,
+helping reviewers locate where consolidation breaks down. Review-
+ers revise group membership, express what to change or preserve,
+re-synthesize the skill, and replay the resulting version—repeating
+this cycle until the evidence supports committing a new version. A
+controlled user study with 14 participants indicates stronger per-
+ceived support for diagnosis and refinement than text-based review.
+A complementary technical evaluation shows that skills from Skill-
+Contour improve downstream task performance over automatically
+consolidated and text-reviewed skills.
+∗Corresponding author.
+CCS Concepts
+• Human-centered computing →Interactive systems and
+tools; • Computing methodologies →Machine learning.
+Keywords
+AI agents, Agent skills, Human oversight, Human-AI collaboration,
+Visual analytics
+1
+Introduction
+Large language model (LLM) agents are increasingly deployed in
+specialized domains that require domain-specific knowledge and
+procedures [39, 45]. However, many of these constraints, require-
+ments, and procedures remain local to a domain or deployment,
+and a stronger general-purpose model does not automatically ac-
+quire them. Agent skills have accordingly become a key compo-
+nent of agent harnesses [28, 39, 41]. These skills package proce-
+dural knowledge that agents can invoke when performing com-
+plex tasks [39, 41]. However, deployment environments continually
+introduce new tasks, constraints, and failure modes [31, 39, 52].
+Consequently, skill self-evolution has emerged as an important
+1
+arXiv:2612.10097v1  [cs.HC]  6 Dec 2026
+
+
+He and Yang
+research direction [31, 49], which continues to evolve the agent
+skill library from accumulated execution experience.
+A common method for skill self-evolution is to distill lessons
+from individual failed executions into instance-level patches, which
+function as experiential memory of those failures [31, 36, 52]. These
+patches provide targeted procedural guidance for their source fail-
+ures. However, instance-level patches are often tied to a particular
+failure and cannot serve directly as reusable guidance for other tasks.
+Recent studies have then explored consolidating instance-level
+patches into higher-level skills that encode procedures reusable
+across tasks [3, 13, 28, 41]. These consolidated skills have broader
+applicability than their source patches. Beyond supporting transfer,
+consolidation reduces fragmentation by organizing otherwise iso-
+lated patches around shared procedures. Thus, skill consolidation
+has emerged as a core mechanism for scaling self-evolving agent
+systems [3, 13, 28, 41].
+However, consolidating instance-level patches into reusable skills
+is not a simple compression problem. Existing automated methods
+use semantic proximity to retrieve and group patches, yet simi-
+lar wording may encode incompatible procedures and different
+wording may conceal a shared mechanism [3, 13, 28, 41]. Language
+models are also used to assess compatibility and synthesize skills,
+but these judgments remain sensitive to presentation order and
+superficial cues [13, 28, 40, 53]. More recent methods validate can-
+didate updates through execution or replay [3, 13, 44]. Replay adds
+behavioral evidence, but stochastic outcomes can still make the
+same candidate appear valid in one execution and invalid in an-
+other [46].
+Because grouping, judgment, and replay can each fail silently,
+a wrong automated decision is likely to slip through, and it be-
+comes more consequential once consolidated because it is encoded
+as persistent guidance for many future executions. As later up-
+dates are generated and judged against that guidance, an early
+error can shape subsequent evidence and compound over time [43].
+Repeated model assessment does not reliably escape this failure
+mode because it can reproduce the same judgment biases [40, 53].
+Additional replay can reduce uncertainty, but it consumes model
+calls and execution tokens without identifying whether the error
+lies in grouping, synthesis, or execution [3, 13]. This leaves two
+costly outcomes: stopping early can leave a brittle skill whose re-
+gressions erase the value of consolidation, whereas continuing until
+the revision budget is exhausted may still fail to produce a reusable
+skill. Escaping this dilemma requires knowing, at each commitment
+point, whether the evidence actually supports committing, defer-
+ring, or rejecting a candidate [35, 38]. This is a judgment automated
+pipelines cannot make on their own, but a reviewer can, given the
+right evidence. Prior systems make persistent agent knowledge in-
+spectable toward that end: Memory Sandbox [16] and Memolet [47]
+support memory management, and SemanticCommit [38] surfaces
+conflicts before an intent update is accepted. AgentLens [25] and
+DiLLS [35] similarly help developers diagnose a failed run from
+execution traces. They do not, however, connect the source patches
+that justify a skill, the procedure synthesis produced, and the replay
+behavior that skill induces. Without that relation, a reviewer cannot
+tell grouping errors from synthesis omissions or execution failures,
+and cannot decide whether to commit, defer, or reject the candidate.
+To address these challenges, we present SkillContour, a mixed-
+initiative framework for reviewing and steering agent skill consol-
+idation. The key insight underlying SkillContour is that effective
+consolidation review can be modeled as an evidence-refinement
+loop: replay outcomes provide provisional signals about a can-
+didate’s abstraction, while reviewer corrections determine what
+subsequent synthesis and replay should test. Rather than accept-
+ing replay outcomes as correct by default, SkillContour presents
+them alongside Patch–skill coverage evidence for reviewer inter-
+pretation. Our system structures consolidation review around three
+linked components: Scope, Evidence, and Commit. Scope maps source
+patches across candidate skill versions and highlights uncertain
+or conflicting memberships, enabling reviewers to locate and re-
+vise unsupported reuse boundaries. Evidence decomposes candi-
+date coverage and replay behavior across Applicability, Procedure,
+Expected effect, and Boundary dimensions, helping reviewers distin-
+guish grouping errors, synthesis omissions, and execution failures.
+Commit stages membership edits and refinement guidance, then
+resynthesizes and replays affected skill versions so reviewers can
+compare the resulting evidence before authorizing a persistent
+library update.
+We evaluated SkillContour through a within-subjects study with
+14 participants comparing it with a Text Review baseline, followed
+by deployment of their final skill libraries on complex rule-based
+reasoning tasks from RuleArena [54]. Participants reported stronger
+support for evidence-based diagnosis, expressing revision intent,
+and comparing versions, together with lower mental effort; all
+12 paired rating comparisons significantly favored SkillContour
+after Holm correction. With a fixed DeepSeek-V4-Flash execu-
+tor, SkillContour-reviewed libraries achieved 72.70% mean accuracy
+(𝑆𝐷= 7.87), compared with 49.21% (𝑆𝐷= 5.50) for Text-reviewed
+and 44.44% for Automatic. All 14 SkillContour-reviewed libraries
+outperformed both their Text-reviewed counterparts and Automatic.
+The accuracy gains reflected more corrected failures, without evi-
+dence of improved regression control.
+In summary, our contributions are as follows:
+• A mixed-initiative evidence-refinement framework for skill
+consolidation that separates provisional replay evidence
+from commitment and uses reviewer corrections to guide
+subsequent synthesis and validation.
+• An interactive system, SkillContour, that operationalizes
+this framework through scope review, evidence inspection,
+and versioned commitment for reviewer-guided skill refine-
+ment and revalidation.
+• An empirical evaluation that connects consolidation-review
+behavior with the downstream performance of refined skills
+through a controlled user study and held-out benchmark
+deployment.
+2
+Related Work
+2.1
+Agent Skill Learning and Consolidation
+Agent self-improvement first treated prior executions as episodic
+evidence that could guide later attempts. Reflexion [36] stores verbal
+feedback from trial and error, while Zhao et al. [52] distill multiple
+trajectories into reusable experiential lessons. ReasoningBank [31]
+extends this idea by organizing successful and failed reasoning into
+2
+
+
+SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence
+an evolving memory, and ACE [49] continually curates the context
+supplied to a frozen model. Together, these methods establish that
+external textual memory can improve an agent without parame-
+ter updates. Their unit of reuse, however, is primarily a reflection,
+reasoning item, or context entry retrieved for a later task; accu-
+mulating such entries does not by itself reveal which experiences
+instantiate the same procedure.
+Procedural-memory research changes the representation from
+remembered episodes to reusable ways of acting. Voyager [39]
+grows a library of executable programs, whereas Agent Workflow
+Memory [41] abstracts recurring action sequences into task work-
+flows. Memp [9] explicitly studies both step-by-step instructions
+and higher-level scripts, and Trace2Skill [28] distills trajectory-
+local lessons into hierarchical skill documents. These abstractions
+make experience more compact and transferable, but they also
+introduce a consolidation decision: evidence from several execu-
+tions must be grouped under a scope broad enough to be useful
+and narrow enough to preserve the conditions under which the
+procedure works. Recent approaches address this decision with in-
+creasingly behavioral evidence. SkillCAT [3] combines contrastive
+evidence with assessment and topology-aware evolution, while He
+and Yang [13] use cross-replay and full-scope source validation
+to gate skill expansion. SkillGen [27] measures a generated skill
+as an intervention through paired executions with and without
+it, and SkillAdaptor [48] couples step-level fault attribution with
+acceptance checks for targeted updates. Related work on globally
+reusable coding skills likewise treats transfer, rather than local
+repair alone, as the objective of skill evolution [44].
+These methods ground consolidation in behavior, but ambigu-
+ity remains. Automated checks still decide which sources belong
+together, how their shared procedure should be expressed, and
+how stochastic replay outcomes should affect a persistent update.
+More replay can strengthen the evidence, yet a pass or failure alone
+does not identify whether an error arises from group membership,
+skill synthesis, or execution. SkillContour complements automated
+skill evolution by making these coupled decisions reviewable: it
+relates source patches, candidate scope, and replay behavior, then
+lets reviewers revise the proposed abstraction before authorizing a
+library-wide commitment.
+2.2
+Interactive Management of Persistent Agent
+Knowledge
+As agent memory persists across sessions, interaction research has
+sought to make the knowledge shaping future responses visible
+and controllable [19, 51]. Memory Sandbox [16] first reifies conver-
+sational history as objects that users can inspect, summarize, move,
+and share, while Yen and Zhao [47] support the deliberate reuse of
+selected conversational memories across interactions. Subsequent
+systems connect such object-level control to a particular conse-
+quence. MemoAnalyzer [50] surfaces sensitive information inferred
+from accumulated conversations so that users can revise privacy
+risks, whereas RECALLbot [18] exposes memory references and
+management controls within a relational chatbot. Across these sys-
+tems, the central move is not simply exposing storage: it is giving
+users a legible object through which they can anticipate and shape
+how past interaction affects future behavior.
+As persistent knowledge grows, isolated object edits become
+insufficient because one update can conflict with or change the
+interpretation of many others. Semantic Commit [38] therefore
+frames memory revision as a commit process that detects semantic
+conflicts and surfaces downstream impact before an intent update
+is accepted. Automated memory systems confront the same scaling
+pressure from a different direction: RecMem [4] consolidates re-
+current experience to control long-running memory growth, while
+Xiong et al. [43] show that memory-management choices materially
+alter whether agents follow stored experience. These findings con-
+nect interaction design with consolidation reliability: a persistent
+artifact must be understandable as stored content and as a cause of
+later behavior.
+Agent skills are a form of persistent knowledge, but their review
+unit differs from the conversational memories emphasized by prior
+interfaces. A memory statement can often be checked against what
+a user intended to retain; a consolidated skill must additionally be
+checked against the source patches that justify its scope and the
+executor behavior it induces. SkillContour adapts the transparency
+and commit-oriented control established by this literature to proce-
+dural memory. It couples membership edits with source evidence,
+resynthesis, and replay so that a reviewer can assess not only what
+a skill says, but also why its abstraction is supported and what
+changes when that abstraction is deployed.
+2.3
+Interactive Diagnosis of Agent Behavior
+End-task scores reveal whether an agent succeeded but provide
+little support for locating how its behavior produced that outcome.
+Early trajectory tools consequently turn raw event streams into
+navigable behavioral evidence. Agent Trajectory Explorer [6] sup-
+ports visualization and feedback over agent trajectories, while Ou
+et al. [30] combine competency-oriented metrics with views of ac-
+tion semantics and state transitions. Visual-analytics systems then
+organize this evidence at multiple levels. AgentLens [25] builds
+hierarchical temporal summaries and causal traces for autonomous-
+agent behavior, and Sheng et al. [35] structure multi-agent logs
+into activity, action, and operation layers so that developers can
+move from an overview to the context of a failure. This line of work
+shows why progressive disclosure is important: useful diagnosis
+requires both a compressed account of a long execution and access
+to the underlying events that support it.
+A complementary line of tools shortens the path from diagnosis
+to intervention. ChainForge [1] supports visual comparison across
+prompts, models, and generated outputs, establishing a manipu-
+lable workflow for testing hypotheses about LLM behavior. For
+agentic executions, AGDebugger [8] lets developers reset and edit
+messages while navigating multi-agent histories, whereas Hutter
+and Pradel [17] introduce breakpoints, stepwise execution, and live
+modification of prompts and tool calls. These systems make a local
+behavioral hypothesis testable by changing the current configura-
+tion or rerunning the affected execution. Their interaction model
+is well suited to diagnosing an individual trajectory, but consolida-
+tion failures span a different causal chain: several source patches
+determine a candidate skill, the skill changes later executions, and
+a committed revision persists beyond the inspected case.
+3
+
+
+He and Yang
+SkillContour builds on progressive trace inspection and inter-
+active intervention while shifting their target from a single run
+to the lifecycle of a reusable skill. Its Evidence component links
+replay behavior back to candidate coverage and source patches
+rather than presenting traces in isolation. Its Scope and Commit
+components then turn a diagnosis into a testable consolidation
+revision by changing membership or synthesis guidance, replaying
+the resulting version, and preserving the evidence associated with
+the final commitment. The distinction is therefore not that prior
+debugging systems lack interaction, but that SkillContour makes
+interaction consequential at the level where procedural knowledge
+is consolidated and propagated across future executions.
+3
+Motivating Scenario and Design Goals
+We follow a representative reviewer to identify difficulties in se-
+lecting, organizing, refining, and committing automatically consol-
+idated skills. The scenario motivates four design goals for mixed-
+initiative consolidation review.
+3.1
+Motivating Scenario
+Elena, an agent engineer, wants to reuse lessons from earlier execu-
+tions on similar rule-based reasoning tasks. She uses an automated
+consolidation process to group instance-level patches by seman-
+tic similarity and model-assessed compatibility, then synthesize
+candidate skills. Source replay exposes failures and inconsistent
+behavior among several candidates, prompting her to review the
+library before using it on future tasks.
+[C1] Selecting skills without an overall understanding. Elena
+needs to locate candidates with weak source support or replay be-
+havior that conflicts with their proposed scope. Without a library
+overview, she must reconstruct these relationships by opening skills
+and patches individually, making it difficult to prioritize consequen-
+tial concerns.
+[C2] Organizing skill groups without structural aid. For a
+questionable skill, Elena considers removing an incompatible patch,
+adding a residual patch, or comparing alternative groupings. Suc-
+cessive conversational revisions scatter these alternatives through
+a linear history, requiring her to reconstruct each candidate’s mem-
+bership before comparing its suitability for synthesis. An exclusion
+or addition can change the intended scope even when successive
+skill descriptions retain similar wording.
+[C3] Refining skills without direct control. After choosing a
+plausible group, Elena might request:
+“Preserve the shared procedure, narrow its applicability, and
+retain exceptions from the excluded patches ...”
+These interdependent constraints leave her to anticipate how the
+model will interpret the surrounding context. The prompt mixes
+desired changes with preservation requirements, leaving their indi-
+vidual effects on the generated skill difficult to inspect. She must
+then check which requirements the revision incorporated and how
+they affect execution.
+[C4] Committing skills without progressive evidence. Before
+committing a revision, Elena needs to determine whether it cor-
+rected the identified problem and preserved previously valid proce-
+dures. Aggregate replay results can conceal source-level regressions,
+while raw trajectories make changed behavior difficult to locate.
+She needs to trace changed outcomes to the relevant sources and
+execution steps before judging whether the correction introduced
+new risks.
+3.2
+Design Goals
+We connect these challenges to four design goals, drawing on sense-
+making, external cognition, mixed-initiative interaction, and appro-
+priate reliance (Figure 2).
+[DG1] Support Review Across Consolidation Levels. Review
+moves among library orientation to prioritize candidates, candidate
+sensemaking to examine membership and the shared procedure,
+and behavioral validation and commitment to assess successive
+versions through source replay. Contradictory execution evidence
+can reopen an earlier grouping or synthesis decision. Sensemaking
+describes such iteration as organizing evidence into representations
+and revisiting those representations as new evidence emerges [32,
+34]. Consolidation review should preserve decision context and
+relational links across these levels, allowing reviewers to change
+focus without reconstructing the affected skill, sources, and versions
+(C1, C2, C4).
+[DG2] Externalize and Compare Consolidation Hypothe-
+ses. A candidate group is a provisional hypothesis about which
+sources instantiate a shared mechanism; competing memberships
+may remain plausible until their behavioral consequences are ex-
+amined. Data-frame theory explains this reciprocal process: a frame
+organizes evidence, while discrepancies prompt its elaboration or
+replacement [21]. External representations make the resulting alter-
+natives persistent and reorganizable [20]. Review should therefore
+expose scopes as manipulable hypotheses linked to patch and re-
+play evidence, keeping automated and reviewer-defined groupings
+available for comparison rather than presuming either correct (C2).
+[DG3] Align Skill Synthesis with Reviewer Intent. Member-
+ship edits do not fully specify how a skill should change: removing
+a source may still require preserving a shared step or narrowing
+an exception. Mixed-initiative interaction supports redirecting un-
+certain automation [15], and semantic interaction communicates
+analytic intent through changes to external representations [7].
+Review should encode membership edits and preserve, revise, and
+exclude constraints as inspectable synthesis intent, associate that
+intent with the generated version, and keep it revisable after replay
+(C2, C3).
+[DG4] Calibrate Commitment Through Progressive Behav-
+ioral Evidence. Appropriate reliance requires understanding au-
+tomation’s capabilities and limits in the current decision [22]; ana-
+lytic provenance connects outcomes to the evidence and operations
+behind them [33]. Following overview-to-detail inspection [37], re-
+view should connect version-level replay summaries to source-level
+results and trajectories that help locate regressions and distinguish
+grouping, synthesis, and execution failures. This progression should
+support checking a revision’s consequences and returning to a pre-
+viously supported version (C3, C4). It should foreground evidence
+relevant to the current judgment while keeping deeper records
+available on demand. Automated assessments remain provisional
+4
+
+
+SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence
+Support Review Across
+Consolidation Levels (C1, C2, C4)
+DG1
+[C1] Selecting skills
+without an overall
+understanding
+[C2] Organizing skill groups
+without structural aid
+Prioritizing
+Skills
+Diagnosing
+Failures
+Rescoping
+Sources
+Externalize and Compare
+Consolidation Hypotheses (C2)
+DG2
+[C3] Refining skills
+without direct control
+[C4] Committing skills
+without progressive evidence
+Refining
+the Skill
+Revalidating
+the Version
+Committing
+the Update
+DG3
+Revisit diagnosis and scope
+Review the next skill
+Align Skill Synthesis with
+Reviewer Intent (C2, C3)
+DG4
+Calibrate Commitment Through
+Progressive Behavioral Evidence (C3, C4)
+Figure 2: Skill consolidation review with four challenges (C1–C4) and four design goals (DG1–DG4). The process follows
+reviewers as they prioritize candidate skills, diagnose potential grouping, synthesis, or execution failures, rescope source
+membership, refine the skill, revalidate the resulting version, and authorize a library update. Grounded in sensemaking and
+external cognition [20, 34], DG1 and DG2 support movement between library-level orientation and candidate-level investigation
+while keeping alternative consolidation hypotheses inspectable and comparable. DG3 connects membership changes and
+refinement constraints to synthesis through mixed-initiative interaction [15]. DG4 supports calibrated commitment through
+progressive comparison of versions, source-level outcomes, and execution evidence [22, 37], treating automated assessments as
+provisional rather than definitive judgments. Gray brackets locate challenges along the process; colored connectors associate
+design goals with relevant activities, and parenthetical references identify the challenges each goal addresses. Dashed arrows
+show two review loops: revalidation can reopen diagnosis and scope decisions, while commitment returns the reviewer to the
+library to select the next skill.
+evidence, with the reviewer deciding whether they warrant a per-
+sistent update.
+4
+Skill Consolidation Review Framework
+SkillContour treats consolidation review as two coupled decisions:
+which source repairs should define a skill, and how their guidance
+should be generalized. Figure 3 organizes that work into four stages
+that follow a proposed library through to a committed update. The
+framework first constructs candidate skills from source-validated
+patches and ranks them for review. It then diagnoses discrepancies
+among patches, instructions, and executions. Reviewer-directed
+membership and content changes become a synthesis request, after
+which the generated version is revalidated against the requested
+change and source replay. This separation makes membership, syn-
+thesis, and execution independently reviewable while preserving
+their dependencies (DG1–DG4). Section 5 describes the interactions
+through which reviewers inspect and revise them.
+4.1
+Organizing Skills for Review
+Review begins from an automatically constructed library rather
+than an empty skill document. This stage first turns source-validated
+patches into candidate skills, then uses two independent signals to
+decide which candidates warrant attention.
+Formulating Review Candidates. Candidate construction produces
+a reviewable hypothesis: a proposed membership together with
+synthesized instructions. We adopt the source-validated instance
+patches produced by SkillCommit [13], retaining each patch’s origi-
+nating task. Embedding similarity [29] first retrieves related repairs.
+An LLM then assesses whether those repairs express a shared pro-
+cedure. This assessment makes procedural compatibility, rather
+than topical resemblance alone, the basis for proposed membership.
+Compatible pairwise judgments form candidate groups, while com-
+plementary patches remain possible additions rather than silent
+members. An author then synthesizes reusable guidance for each
+group, retaining conditional differences among the member proce-
+dures.
+Membership and synthesized instructions are recorded sepa-
+rately: membership states which experiences a skill is intended to
+cover, whereas the instructions express the proposed abstraction.
+A reviewer can therefore question the supporting group without
+conflating that decision with how its guidance was written (DG2).
+A title and mechanism summary then support library orientation,
+and source replay supplies initial evidence of the same candidate’s
+behavior.
+Prioritizing Review Skills. Once candidates exist, the next deci-
+sion is where to start. SkillContour retains two complementary re-
+view signals, judged mechanism incompatibility and observed replay
+failure, because procedural agreement and successful execution
+answer different questions (DG1). Following criterion-based LLM
+evaluation [23], the compatibility judge distinguishes a shared pro-
+cedure, compatible conditional variants, and distinct or conflicting
+mechanisms, retaining a rationale and supporting excerpts. For a
+candidate skill 𝑠with source patches 𝐺𝑠, let 𝐸𝑠contain the patch
+pairs whose judgments are not marked unknown, and let 𝑅𝑠contain
+the source cases with completed replay evaluations under 𝑠. We
+5
+
+
+He and Yang
+Organizing skills
+Source patches
+Group & synthesize
+Skill library
+Membership · Instructions
+Replay evidence
+Prioritize review
+Diagnosing issues
+Align procedures
+Review evidence
+Checks → Original excerpts
+Selected checks
+New evidence
+Rescoping & refining
+Scope edits
+Refinement
+intent
+Synthesis
+request
+Constrained
+synthesis
+Update library
+Revalidating & committing
+Authorize
+Compare revisions
+Source replay
+New version
+Commit version
+Figure 3: SkillContour framework for human-guided skill consolidation review. Four functional regions connect candidate
+construction, diagnosis, revision, and commitment. Organizing skills groups source patches, synthesizes candidate instructions,
+and prioritizes review using mechanism judgments and replay outcomes. Diagnosing issues aligns procedural evidence and
+supports progressive inspection from diagnostic checks to original excerpts. Rescoping and refining combines reviewer-directed
+membership edits, refinement intent, and selected checks into a synthesis request that constrains the next skill version.
+Revalidating and committing compares revised content and source-replay behavior, returning new evidence to diagnosis before
+the reviewer authorizes a library update. Replay outcomes inform judgment rather than automatically establish correctness or
+trigger commitment. Yellow nodes denote automated processing, blue nodes denote artifacts, orange nodes denote reviewer
+inspection or input, and green denotes the committed update; pale gray regions group related functions. Solid arrows connect
+processing, evidence, and reviewer decisions. The new-evidence feedback path supports iteration on the current candidate,
+while the dashed green return path updates the library for subsequent review.
+summarize the two signals as
+𝐼(𝑠) = |{(𝑖, 𝑗) ∈𝐸𝑠: 𝐽(𝑝𝑖, 𝑝𝑗) ∈B}|
+|𝐸𝑠|
+,
+𝐹(𝑠) =
+1
+|𝑅𝑠|
+∑︁
+𝑖∈𝑅𝑠
+(1 −𝑦𝑖),
+(1)
+where B = {unrelated, conflict} and 𝑦𝑖indicates whether the task
+verifier accepts the replay outcome. Unknown judgments and pend-
+ing replays remain separate. An empty denominator leaves the
+corresponding signal unavailable.
+A high 𝐼(𝑠) directs attention to group boundaries, while a high
+𝐹(𝑠) identifies unsuccessful use on the skill’s own sources. Keeping
+the profile (𝐼(𝑠), 𝐹(𝑠)) separate preserves discordant cases: failed
+replays warrant inspection even for a model-compatible group, and
+successful replays do not resolve conflicting instructions. The sig-
+nals direct reviewers to implicated sources without treating model
+judgments as calibrated correctness estimates [53] or execution
+failures as proof of a grouping defect. These signals only locate a
+concern. The next subsection diagnoses its cause.
+4.2
+Diagnosing Consolidation Issues
+A review signal identifies a concern but leaves its revision target
+unresolved. A failed replay does not say whether to drop a member,
+restore a constraint, or rerun execution. We therefore structure
+diagnosis along two axes: the relation specifies which consolidation
+decision is being examined, and the dimension locates the proce-
+dural content at issue. Together, they connect a flagged candidate
+to a specific, inspectable discrepancy.
+4.2.1
+Constructing Diagnostic Evidence. Relations and dimensions
+play different role. The former isolates a revision target by choosing
+which artifacts to compare, and the latter makes those artifacts
+comparable by procedural role.
+Establishing Diagnostic Relations. A failed execution may reflect
+incompatible sources, inadequate synthesis, or departure from ap-
+propriate instructions [24]. Three within-version relations help
+distinguish these possible revision targets (DG1, DG2). Patch–patch
+comparison examines source compatibility independently of syn-
+thesized wording, providing evidence for membership decisions.
+Patch–skill comparison examines whether the abstraction retains
+each source’s necessary guidance, including omissions that can
+occur even within a compatible group. Skill–replay comparison re-
+lates prescribed actions to observed execution, locating departures
+from the guidance rather than attributing every failed outcome to
+the skill [26].
+Once a revision exists, two cross-version relations test its con-
+sequences rather than re-diagnosing the original grouping. Skill–
+skill comparison exposes changes to instructions and membership.
+Replay–replay comparison examines behavior on the same source
+case under different versions. Holding the case fixed avoids conflat-
+ing version differences with task differences, while retaining both
+6
+
+
+SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence
+relations separates a textual correction from its observed effect on
+execution.
+Aligning Procedural Evidence. A relation names which artifacts
+to compare. It does not yet say what to compare them on. Patches
+describe local repairs, skills express abstractions, and replays record
+executions. We therefore align evidence by procedural role rather
+than shared entities or wording [12], using four dimensions that
+recur from local repairs to replayed behavior.
+Applicability com-
+pares starting conditions, distinguishing a shared operation from a
+shared scope of use [10, 11].
+Procedure compares checks, calcula-
+tions, and state updates in sequence, exposing missing or reordered
+steps despite agreement on the high-level goal [41].
+Expected effect
+compares the intended state or decision change. In replay compar-
+isons, it relates that prescribed result to its observed realization [26].
+Boundary compares exclusions and exceptions separately from
+positive applicability conditions, making restrictions lost during
+generalization explicit [24].
+4.2.2
+Linking Assessments to Source Evidence. The relations and di-
+mensions specify what to examine, but an individual check still has
+to be challengeable against the original artifacts. For each relation,
+an LLM produces dimension-specific checks containing parallel de-
+scriptions of the two artifacts, a relation assessment, a rationale, and
+references to supporting passages. Each check retains its case and
+version associations, separating the model’s interpretation from the
+evidence a reviewer can use to challenge it (DG4). Replay checks
+need additional constraints because traces are incomplete observa-
+tions. For replay comparisons, the analyst aligns decisions, calcu-
+lations, and state updates, and identifies a first visible divergence
+where observable. Addressable text segments provide reference lo-
+cations rather than imposing sentence-by-sentence correspondence
+or treating each sentence as a reasoning step. Behavioral assess-
+ments must refer to observed execution, not merely to instructions
+supplied to the executor.
+The system retrieves cited passages from the original artifacts
+rather than having the model regenerate quotations. Missing sup-
+port remains unknown or unobservable: an abbreviated trace alone
+cannot establish that an action was omitted. A check can there-
+fore serve both as an inspectable assessment and, when selected
+by the reviewer, as a traceable evidence reference for refinement.
+Section 5.3 describes how the interface exposes these records at
+successive levels of detail.
+4.3
+Rescoping and Refining Skills
+Diagnosis locates a discrepancy. It does not yet determine the cor-
+rection. The same missing exception may require restoring a con-
+straint or excluding its source from the intended skill. SkillContour
+therefore separates two revision decisions: changing membership,
+and specifying how the retained scope should be expressed. Both
+become part of one synthesis request.
+4.3.1
+Evidence-Guided Rescoping. Rescoping decides which source
+repairs the next version should cover.
+Recommending Actions. To help reviewers choose a next opera-
+tion, the system maps recorded Patch–skill assessments and source
+replay status onto suggested actions rather than applying those
+actions automatically. Missing patch guidance suggests Refine. A
+conflicting or unrelated repair suggests Remove. Covered guidance
+with a failed replay suggests Retry, while a case without replay
+prompts execution first. Unavailable assessments remain pending,
+and residual patches identified as addition candidates are offered for
+Add. Skill–replay checks help reviewers interpret execution failures
+but do not directly trigger edits. This distinction prevents replay
+failure alone from dictating a membership change. Reviewers can
+override the suggested operation.
+Revising the Supporting Set. Confirmed additions and removals
+accumulate in a working source set rather than immediately rewrit-
+ing the executable skill. Let 𝐺(𝑘) denote the parent version’s source
+set, and let 𝐴and 𝐷denote reviewer-confirmed additions and re-
+movals. The working source set is 𝐺′ = (𝐺(𝑘) \𝐷) ∪𝐴. Related edits
+accumulate with their case and parent-version associations until
+resynthesis (DG2). Keeping this working set distinct from an exe-
+cutable version allows several source-level decisions to define one
+revised consolidation hypothesis before generating its instructions.
+4.3.2
+Intent-Guided Refinement. After the supporting set is chosen,
+refinement states how that set should be generalized.
+Expressing Revision Intent. Membership alone does not specify
+the intended abstraction: retaining a group may still require a miss-
+ing condition, while removing a member need not remove a step
+supported by the remaining sources. Reviewers combine selected
+diagnostic checks with instructions about what to preserve, revise,
+or exclude (DG3). The checks supply their dimensions, case and
+version identities, paired descriptions, and available excerpts. The
+reviewer supplies the desired change. Recording these inputs sep-
+arately allows a reviewer to qualify a model assessment without
+reconstructing its supporting context or accepting its entire expla-
+nation. Figure 4 illustrates a requested cumulative eligibility check
+paired with an explicit constraint to preserve existing apron checks.
+Constructing the Synthesis Request. Scope edits and refinement
+intent still have to be combined into one authoring request. The
+request resolves explicit refinement guidance and membership edits
+within each of the four diagnostic dimensions. A dimension with se-
+lected findings receives those findings together with the reviewer’s
+instructions. For a dimension without selected findings, the default
+depends on scope. Unchanged membership carries forward the
+parent version’s corresponding guidance. Changed membership
+requests re-derivation from retained and added repairs. Under the
+latter default, requirements supported only by removed members
+should be dropped, and additions incorporated where compatible
+with the retained mechanism. This conditional default preserves
+continuity for a targeted refinement while propagating a scope
+change to dimensions the reviewer has not individually edited.
+The request combines the selected patch texts, this dimension-
+level guidance, and case-specific refinement references. The au-
+thor is instructed to satisfy reviewer constraints while preserving
+compatible source guidance and avoiding unsupported rules or
+case-specific answers.
+Synthesizing a Traceable Revision. Resynthesis creates a new can-
+didate associated with its membership, synthesis guidance, parent
+version, and generation provenance (DG2, DG3). Retaining the
+7
+
+
+He and Yang
+Patch · Selected evidence
+“…check whether the combined first-year salaries 
+exceed the Taxpayer MLE amount…”
+Revision intent
+“Sum the NTMLE signings;
+keep the existing apron checks.”
+Synthesis constraints
+Refined skill · illustrative
+Retain source-supported 
+steps
+Track team salary and salary-cap 
+exception usage.
+Revise · Procedure
+Check contract eligibility. Also sum 
+first-year NTMLE salaries; above 
+Taxpayer MLE, deny apron relief.
+Individual checks + cumulative 
+guard
+Preserve · Procedure
+Check applicable apron limits 
+after each signing.
+Existing apron checks
+Original skill · abridged
+Track team salary and salary-cap 
+exception usage.
+Check each contract’s length and 
+first-year salary to determine 
+eligibility for the limited carveout.
+Check applicable apron limits 
+after each signing.
+Figure 4: An illustrative example of evidence-guided skill refinement. A selected patch highlights a cumulative salary condition
+missing from the original skill’s per-contract eligibility checks. The reviewer requests aggregation across Non-Taxpayer
+Mid-Level Exception (NTMLE) signings while preserving the existing apron checks. These inputs become targeted synthesis
+constraints: retain source-supported steps, add the cumulative eligibility check (orange), and preserve the apron checks (blue).
+Corresponding steps occupy the same positions in the original and refined excerpts, exposing the requested change alongside
+unchanged guidance. The refined wording illustrates the intended revision, not a replay-validated outcome; content and
+behavioral comparison follow before commitment.
+parent and the request makes both the generated change and its
+intended basis available for subsequent comparison. The synthesis
+constraints do not guarantee that the generated instructions sat-
+isfy the request. The candidate proceeds to content and behavioral
+revalidation.
+4.4
+Revalidating and Committing Revisions
+A generated version is not yet a library update. Revalidation first
+checks whether the new instructions and their source replays match
+the requested change. The reviewer then decides whether that
+version should persist.
+Relating Intended and Observed Changes. Skill–skill comparison
+checks the revised content and scope against the request. Source
+replay records the executor’s behavior and verifier outcome for the
+new version. Replay–replay comparison then examines behavioral
+differences on a shared source case. This distinction separates an
+unrealized instruction change from a correction that appears in
+the skill but still yields unsuccessful execution (DG3, DG4). Each
+replay remains an observation rather than a stable performance
+estimate. Unresolved discrepancies return to diagnosis to inform
+another membership edit, refinement, or replay.
+Authorizing a Library Update. Passing revalidation still does not
+write the skill into the library. The reviewer explicitly commits a
+chosen version together with its membership, refinement guidance,
+and replay evidence. Commitment records that decision separately
+from generation and revalidation, preserving earlier versions as
+comparison alternatives (DG2, DG4). The prototype additionally
+checks version readiness and source replay outcomes before en-
+abling commitment (Section 5.5). Meeting those conditions does
+not itself authorize the update.
+5
+System Interface and Implementation
+SkillContour organizes review around a persistent version matrix
+linked to evidence inspection and revision controls (Figure 5). The
+Scope component exposes candidate membership and outcomes, Ev-
+idence explains selected relationships, and Commit turns reviewer
+decisions into versioned updates. Their shared skill, case, and ver-
+sion context lets a reviewer investigate a local discrepancy while
+keeping the affected group and its alternatives visible.
+5.1
+Library Orientation and Version Exploration
+The Skill List (Figure 5A) supports choosing a candidate before
+opening individual source records. Segmented marks summarize
+source-case review states on a shared count scale, exposing both
+group size and the extent of flagged concerns. The selected skill’s
+Overall mechanism summary and complete Skill content remain in
+the left context panel (Figure 5B). The summary names the central
+reasoning operation for orientation, while the original instructions
+support checking its actual conditions and exceptions, following
+overview-to-detail inspection [37].
+The Version Matrix (Figure 5C; Figure 6, step 1) aligns source
+cases in rows and skill versions in columns. Membership and replay
+marks expose changes in scope alongside successful, failed, and
+pending executions. Stable case rows make an exclusion or changed
+outcome locatable across alternatives without reconstructing mem-
+bership from separate descriptions (DG2). Unflagged cases remain
+8
+
+
+SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence
+A
+B
+D
+C
+G
+F
+E
+Figure 5: SkillContour’s coordinated review workspace. (A) The Skill List summarizes source cases and replay failures. (B) Overall
+mechanism and Skill content retain the selected skill’s context. (C) The Version Matrix compares source membership and replay
+outcomes across four versions, alongside Skill coverage, Replay adherence, and suggested operations. (D) The Evidence Browser
+provides skill, patch, and replay artifacts for comparison. (E) The Comparison panel aligns evidence across four dimensions,
+with Original text and Rationale expanded. (F) Review actions combine selected evidence with the reviewer’s refinement intent. (G)
+Commit records an eligible reviewed version. Version results and review states are simulated for interface illustration.
+alongside questionable ones, providing reference cases when con-
+sidering what a revision should preserve.
+For the selected version, separate Skill coverage and Replay ad-
+herence summaries distinguish guidance missing from the skill from
+guidance not followed during replay. Both use the same four di-
+mension colors, connecting a source-level indication to its detailed
+evidence. Suggested operations appear beside these summaries, so
+the initial recommendation can be inspected against its supporting
+relationship before the reviewer confirms an action.
+5.2
+Selecting Comparative Evidence
+The Evidence Browser (Figure 5D) provides two paths through
+the matrix’s artifacts. Selecting a case presents its
+Patch and
+Replay artifacts across versions; selecting a version presents its
+Skill and source patch and replay artifacts. The first path holds
+the case fixed to examine a revision’s consequences; the second
+holds the version fixed to examine consistency across its proposed
+scope. Cards preserve case numbers and version labels across views,
+making these identities explicit when several alternatives are open
+(Figure 6, steps 2–3).
+Users select or drag artifacts into two comparison slots, with
+eligible partners restricted to the diagnostic relations in Section 4.2.
+In particular, replay pairs must concern the same case under dif-
+ferent versions, preventing task variation from being presented as
+evidence of a revision’s effect. The pair opens in the Comparison
+panel while the matrix remains visible. A matrix dimension mark
+can also open its Skill coverage or Replay adherence comparison
+directly: manual pairing supports exploratory comparisons, while
+this shortcut carries an already identified concern to its evidence.
+5.3
+Progressive Evidence Inspection
+The Comparison panel (Figure 5E; Figure 7, step 1) gives all five re-
+lations a common inspection structure while retaining the selected
+artifact identities. The matrix’s colors recur for
+Applicability,
+Procedure,
+Expected effect, and
+Boundary, maintaining the
+link between a compact indication and its expanded checks. Within
+a dimension, parallel descriptions align corresponding conditions or
+9
+
+
+He and Yang
+1. Explore cases and versions
+a. Rows keep the 
+same source case 
+aligned across 
+versions.
+c. Suggestions 
+guide review; edits 
+remain a user 
+decision.
+b. Coverage and 
+adherence summarize 
+different evidence.
+Illustrative version and replay states · actual application screenshots
+2. Browse related evidence
+One version → its source cases
+One case → its versions and replays
+3. Compare two eligible objects
+d. Compare eligible artifacts. Here, the same case is 
+paired across V1 and V3.
+Figure 6: Exploring versions and selecting comparative evidence in SkillContour. (1) Aligned case rows expose membership
+and replay changes across four skill versions, alongside Skill coverage, Replay adherence, and suggested operations. (2) Selecting
+a version reveals its source cases; selecting a case reveals its artifacts across versions. (3) Two comparison slots pair eligible
+artifacts, here the same case’s replays under V1 and V3. Version and replay states are illustrative.
+operations side by side, even when their source texts differ in length
+and abstraction. Highlighted terms expose wording differences, and
+a separate relation label expresses the assessment. Separating these
+encodings permits a visible difference to represent a compatible
+variation rather than automatically implying an error.
+Each check opens from aligned descriptions to Original text,
+then to the surrounding field or available execution trace. The
+descriptions locate the proposed discrepancy; retrieved excerpts
+support checking the alignment; surrounding context lets reviewers
+examine whether an apparent omission is addressed elsewhere
+(DG4). The Rationale is exposed separately so reviewers can inspect
+the model’s explanation against those passages. Source text remains
+accessible while analysis is pending or unavailable, preserving
+inspection independently of a completed automated judgment.
+Cross-version comparisons supplement this common structure
+with the evidence needed to assess a revision. Skill–skill compari-
+son places membership additions and removals alongside instruc-
+tion differences, making it possible to check whether scope edits
+are reflected in the wording. Replay–replay comparison presents
+recorded outcomes and answers before aligned behavioral checks:
+equal verifier outcomes can conceal a changed decision or proce-
+dure. The progression from outcome to behavior therefore supports
+examining what changed even when a pass/fail summary does not
+distinguish the versions.
+5.4
+Reviewer-Directed Revision and
+Commitment
+The Review actions panel (Figure 5F) keeps the operation target
+explicit through an Act on case and version selection. A comparison
+may contain two plausible targets, so inspecting a pair does not
+silently assign the operation to the last selected matrix row. The
+suggested action initializes an overridable choice; the evidence
+pair, target, and operation remain distinct decisions. Placing these
+controls below the comparison keeps them available as evidence
+expands.
+Staging Scope and Content Changes.
+Add and
+Remove edit
+working membership, while
+Refine combines selected checks
+with a Revision intent field. Checks appear as removable evidence
+chips carrying their descriptions and source references; the separate
+intent field states what should change or remain unchanged. This
+arrangement carries the inspected context into refinement without
+equating selection of a check with acceptance of its entire rationale.
+Figure 7, step 2, illustrates retaining the general 8% re-signing rule
+while restricting the 5% exception to sign-and-trade contracts.
+Confirming an operation stages it in a shared working revi-
+sion rather than immediately generating instructions. The staged
+changes persist as reviewers inspect other sources or skills, allow-
+ing several local judgments to form one group-level correction
+10
+
+
+SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence
+1. Inspect aligned evidence
+a. Compare the contractual condition: an 
+8% re-signing rule was narrowed to a 
+5% sign-and-trade rule.
+2. Express a refinement
+b. Read the original passages and 
+rationale before deciding which 
+condition to revise.
+c. Selected checks retain the evidence 
+behind the proposed refinement.
+d. State what to preserve and what to 
+change. Stage the intent together with 
+its evidence.
+3. Compare the revision
+After generating a candidate
+e. Check that applicability and boundary 
+retain both contract branches before 
+reviewing replay.
+Figure 7: Inspecting evidence and expressing refinement intent in SkillContour. (1) Aligned descriptions, original passages,
+and rationale expose a mismatch between the general 8% re-signing rule and a 5% sign-and-trade branch. (2) Selected checks
+accompany the reviewer’s intent when staging a refinement. (3) After candidate generation, a Skill–skill comparison supports
+checking the revised Applicability and Boundary before replay. The revised candidate and version outcomes are illustrative.
+(DG2, DG3). Resynthesize then submits the accumulated edits and
+guidance through the mechanism in Section 4.3.2.
+Reviewing a Generated Version. The candidate appears as a new
+matrix column beside its parent, making the revision an inspectable
+alternative rather than replacing the evidence on which it was based.
+Reviewers can compare membership and instruction changes before
+requesting source replay (Figure 7, step 3). Completed replays pop-
+ulate the candidate’s outcomes and become available for adherence
+and same-case comparison. The interface keeps the next operation
+tied to the remaining concern: refinement revisits unsatisfactory
+instructions, whereas
+Retry collects another execution without
+changing the skill.
+Committing a Reviewed Version. The separate
+Commit control
+(Figure 5G) records an eligible version as the selected update. A
+committed marker in the Skill List distinguishes an accepted update
+from alternatives that were merely generated or inspected, while
+earlier versions remain accessible.
+5.5
+Implementation Details
+SkillContour uses a React and TypeScript frontend, D3-based ma-
+trix rendering, and a Python HTTP backend. The initial library
+loads recorded grouping, synthesis, and replay artifacts; subse-
+quent synthesis and replay requests run through backend services.
+An asynchronous queue caches comparisons by artifact content
+and relation, associating arriving results with the requested pair
+rather than the user’s current selection. Working edits remain in
+the review session; browser storage retains generated branches and
+committed-version selections, and backend artifacts retain gener-
+ated content and execution records.
+The prototype enables commitment only for a ready version with
+at least one source member and passing replay results for every
+current member; pending or failed replays block commitment. This
+gate checks source replay completeness and success, while the
+separate reviewer action authorizes the update.
+6
+Usage Scenario
+Elena, the agent engineer introduced in Section 3.1, is reviewing
+a candidate skill before admitting it to a library for NBA contract
+reasoning under RuleArena [54]. She wants to determine whether
+its instructions preserve the procedures needed by its source cases
+and what, if anything, should change before commitment. This
+illustrative walkthrough uses recorded patches, skills, and replay
+traces; Elena’s decisions describe a possible review, not a participant
+observation.
+Finding a Concern Behind Successful Replays. Elena opens Sign
+and trade salary increase cap from the Skill List. Its summary de-
+scribes checking annual salary increases against a fixed percentage
+of the first-year salary. All seven source cases have passing replays,
+yet the Version Matrix flags a coverage discrepancy for Veteran re-
+signing raise cap (Figure 6). She selects that case to investigate the
+disagreement before accepting the skill.
+11
+
+
+He and Yang
+Tracing the Missing Condition and the Passing Replay. In Patch–
+skill comparison, Elena inspects Applicability and the original pas-
+sages (Figure 7). The patch concerns a qualifying veteran returning
+to his prior team, whereas the skill requires a sign-and-trade, in
+which the player signs and is immediately traded. The Procedure
+check exposes the consequence: the patch uses an 8% annual in-
+crease cap, while the skill prescribes 5%. Both use the first-year
+salary as the base, but the skill retains only one contractual branch.
+To understand why replay still passed, Elena compares the skill
+with the execution. The trace applies 8% to a $20 million first-year
+salary and correctly flags a later increase above the resulting $1.6
+million cap. The passing answer therefore leaves her concern un-
+resolved: the execution uses a branch absent from the skill. She
+next needs to determine whether this source belongs in a different
+group or whether the shared skill should retain both branches.
+Reconsidering the Suggested Removal. The system suggests Re-
+move, which would exclude the ordinary re-signing case. Before
+accepting, Elena pairs its patch with a sign-and-trade patch in the
+Evidence Browser. Both determine the applicable rate, calculate a
+fixed cap from the first-year salary, and compare subsequent dollar
+increases against it. The conditions selecting 8% or 5% differ, but
+the comparison procedure is shared. Elena decides to retain the
+member and choose Refine. Removing it would avoid the mismatch
+at the cost of discarding a branch she wants the reusable skill to
+cover.
+Turning the Diagnosis into Revision Intent. Elena selects the Appli-
+cability and Procedure checks as evidence for refinement (Figure 7).
+She enters: “Preserve the fixed first-year salary comparison. Select
+8% for this qualifying-veteran re-signing branch and 5% for sign-and-
+trade. Revise the applicability and exclusions to retain both branches.”
+The selected checks carry the source discrepancy into the request,
+while her instructions specify the change and what must remain
+intact. Keeping all seven patches, she selects Resynthesize to request
+a new candidate.
+Setting the Conditions for Commitment. Elena identifies two checks
+needed before accepting the revision. Skill–skill comparison must
+show both conditional rates and confirm that the exclusions no
+longer rule out the retained re-signing case. An added 8% branch
+would be ineffective if the case remained outside the stated scope.
+She will then use same-case Replay–replay comparison to check the
+calculation and source replay across the group to look for regres-
+sions. Because the original replay already passed, another correct
+answer alone would not resolve the missing-condition concern.
+Elena ends this review with a seven-member scope and an explicit
+conditional refinement request, while withholding commitment
+pending these checks. The parent version and recorded revision
+intent remain available for the next review cycle.
+7
+User Study
+To evaluate how SkillContour supports skill review and refinement,
+we conducted a within-subjects study with 14 participants, com-
+paring SkillContour with a Text Review baseline. We examined two
+research questions:
+Table 1: Demographics and prior agent-project experience
+of the 14 participants. Agent projects counts projects they
+worked on before the study. Participant IDs (P1–P14) link
+these profiles to feedback in the study results.
+ID
+Gender
+Age
+(years) Specialization
+Agent
+Projects
+P1
+Male
+27
+Finance
+4
+P2
+Male
+29
+Computing
+3
+P3
+Male
+32
+Engineering
+3
+P4
+Female
+24
+Finance
+2
+P5
+Male
+32
+Computing
+5
+P6
+Female
+27
+Design
+2
+P7
+Female
+28
+Business
+2
+P8
+Female
+22
+Computing
+3
+P9
+Male
+22
+Computing
+4
+P10
+Male
+25
+Computing
+>5
+P11
+Female
+19
+Engineering
+1
+P12
+Male
+20
+Business
+2
+P13
+Male
+23
+Computing
+3
+P14
+Male
+26
+Computing
+>5
+• RQ1 (Evidence-Grounded Diagnosis): How does SkillContour
+help reviewers identify consolidation issues and substanti-
+ate their judgments with source and execution evidence?
+• RQ2 (Reviewer-Directed Refinement): How does SkillCon-
+tour support expressing revision intent and checking whether
+a candidate implements the intended change?
+7.1
+Study Method
+7.1.1
+Participants. We recruited 14 participants (P1–P14; 9 men, 5
+women), aged 19–32, through social media and word of mouth. They
+have 1-5 years of agent project experience (𝑀= 2.93, 𝑆𝐷= 1.49);
+nine have computing or engineering backgrounds, four business or
+finance, and one design. Table 1 summarizes their demographics.
+7.1.2
+Materials and Tasks. Both conditions use the same domain
+rules, synthesis and replay capabilities, with matched review time
+and model-call allowances. The Text Review baseline omits Skill-
+Contour’s structured evidence organization, system-provided com-
+parisons, automatic diagnostic and action recommendations, and
+evidence-linked refinement guidance. We compare the two condi-
+tions to examine the combined contribution of these supports.
+Participants review parallel skill packets matched for size and
+issue types. Packets include questionable membership, missing
+or overgeneralized constraints, execution failures, and supported
+cases that need no change. In both conditions, participants com-
+plete the same two tasks. In Task 1 (RQ1), they inspect skill content,
+source-patch membership, and case-level replay results to identify
+a consolidation issue and record a judgment with supporting evi-
+dence. In Task 2 (RQ2), they revise the skill content or membership,
+specify their revision intent and what should remain unchanged,
+and inspect the resulting version and its replay outcomes. They can
+revise again, accept the version, or defer commitment; we retain
+their final skill libraries for the technical evaluation in Section 8.
+12
+
+
+SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence
+7.1.3
+Procedure. Remote Zoom sessions begin with a 5-minute
+introduction to the domain rules and a 10-minute tutorial with
+a separate practice case. Participants then spend 25 minutes on
+Tasks 1 and 2 in each condition, with condition order and packet
+assignment counterbalanced. A 10-minute questionnaire follows
+each condition. A final 15-minute semi-structured interview revisits
+participants’ decisions and difficulties.
+7.1.4
+Measures and Analysis. For RQ1 and RQ2, participants rate
+the same 12 statements after each condition on 7-point agreement
+scales (1 = strongly disagree; 7 = strongly agree). We summarize
+each item using its response distribution, mean, sample SD, and
+number of agreement ratings (5–7). We compare the 14 paired
+responses using exact two-sided Wilcoxon signed-rank tests [42],
+with Holm correction across the 12 items (𝛼= .05) [14], and report
+paired rank-biserial correlations as effect sizes. Positive effects favor
+SkillContour, except for Mental effort (Q9), where lower ratings are
+preferable. We also apply thematic analysis to the interviews [2] to
+contextualize participants’ decisions and difficulties.
+7.2
+Results
+Participants rated SkillContour more favorably than Text Review
+across all 12 items, including lower mental effort (Q9). All paired
+comparisons remained significant after Holm correction (adjusted
+𝑝= .0015 for each item). Table 2 reports means, SDs, and paired
+tests for the 14 participants; Figure 8 shows response distributions.
+The accounts below describe how participants related these ratings
+to their review experience.
+7.2.1
+RQ1: Evidence-Grounded Diagnosis.
+Locating Issues and Connecting Evidence. Participants rated Skill-
+Contour more favorably for identifying review targets (Q2: 𝑀=
+5.93, 𝑆𝐷= 0.83) than Text Review (𝑀= 2.00, 𝑆𝐷= 0.68), with
+evidence comparison (Q3) showing the same pattern. P3 described
+using the Skill List to prioritize review, while P8 valued the Version
+Matrix for “an overall view of where problems might be.” For closer
+inspection, P5 selected skills, patches, and replay traces to compare:
+“... The structured comparison helps me quickly find the content and
+evidence I need to decide what to do next.”
+Confidence and Grounds for a Decision. Diagnostic confidence
+was higher with SkillContour (Q4: 𝑀= 5.71, 𝑆𝐷= 0.91) than Text
+Review (𝑀= 2.43, 𝑆𝐷= 1.02), alongside more favorable ratings
+for evidence sufficiency (Q5). P4 and P6 described difficulty in-
+terpreting domain rules and connecting discrepancies to replay
+evidence with Text Review. Even after noticing a mismatch between
+a skill and its sources, they remained uncertain whether execution
+supported their interpretation. P4 linked greater confidence to the
+highlighted comparisons: “... Here, the key points in the skill, patch,
+and replay are already highlighted, so I have more confidence in the
+diagnosis.” For ease of learning (Q1), P10 similarly contrasted the
+clear interaction steps with the effort of working through model
+calls, explanations, and replay records in the baseline.
+7.2.2
+RQ2: Reviewer-Directed Refinement.
+Expressing Intent and Preserving Constraints. Participants rated
+SkillContour more favorably for expressing revision intent (Q7:
+𝑀= 5.36, 𝑆𝐷= 0.63) than Text Review (𝑀= 2.00, 𝑆𝐷= 0.68). Rat-
+ings for scrutinizing proposed changes (Q6) and specifying what to
+preserve (Q8) followed the same pattern. The comparisons helped
+participants move from an identified discrepancy to a specific revi-
+sion request. One participant explained how the four comparison
+dimensions clarified their request: “... After looking at the compar-
+isons, I could make my request more specific...” P12 emphasized
+preservation: “When fixing a problem, I worry that regenerating
+the skill will also affect parts that were already correct. Being able
+to specify which parts to preserve gives me more confidence in the
+revised skill.” These accounts reflect perceived control over both
+the requested change and its limits.
+Comparing Versions and Deciding to Commit. Version compar-
+ison received higher ratings with SkillContour (Q10: 𝑀= 6.43,
+𝑆𝐷= 0.65) than Text Review (𝑀= 3.07, 𝑆𝐷= 0.73), as did commit-
+ment confidence (Q11). P6 noted that a plausible-looking revision
+could still require considerable effort to inspect. Comparing before-
+and-after replay outcomes and compatibility assessments reduced
+the need for line-by-line review and helped them judge “whether
+the skill is getting better or moving in the wrong direction.” This
+feedback links confidence in commitment to inspecting a revision’s
+consequences.
+Effort and Overall Usefulness. Participants reported lower mental
+effort with SkillContour (Q9: 𝑀= 2.29, 𝑆𝐷= 0.83) than Text Review
+(𝑀= 6.00, 𝑆𝐷= 0.78), together with greater workflow usefulness
+(Q12). P3 described spending less effort remembering changes and
+searching through records. P14 emphasized the connected work-
+flow: “After changing a skill, I can go straight to the replay results
+and then to the evidence to see whether I trust them. When there is a
+lot of evidence, the highlights, comparisons, and summaries help me
+work through it.” Section 8 examines deployment outcomes for the
+resulting libraries on held-out tasks.
+8
+Technical Evaluation
+We conducted a technical evaluation to assess whether reviewing
+skills with SkillContour improves agent performance on unseen
+tasks. Using the final libraries produced in the user study, we com-
+pared deployment performance across four conditions: No Skill,
+Automatic, Text-reviewed, and SkillContour-reviewed.
+8.1
+Data Collection
+We used NBA contract reasoning tasks from RuleArena [54], with
+initial libraries consolidated from source-validated patches (Sec-
+tion 4.1). Each skill was reviewed alongside its member patches,
+source tasks, and replay records. The 14 participants in the user
+study (Section 7) each contributed a final library under Text Re-
+view and SkillContour, yielding 28 libraries with associated revision
+records. Task packets were counterbalanced across conditions. Each
+library incorporated only approved updates; unchanged libraries
+were also retained. All libraries were fixed before deployment and
+evaluated independently on the same 45 valid NBA test tasks. These
+tasks were separate from the construction and review sources, and
+participants could not access them or their reference answers dur-
+ing review.
+13
+
+
+He and Yang
+Table 2: Subjective ratings and paired comparisons for Text Review and SkillContour (7-point scales; 𝑁= 14). Values are mean
+(sample SD).
+Item
+Text Review
+(Baseline)
+SkillContour
+𝑊
+𝑝Holm
+𝑟rb
+RQ1: Evidence-Grounded Diagnosis
+Q1: Ease of learning↑
+2.21 (0.70)
+5.64 (0.74)
+0
+0.0015
++1.00
+Q2: Library orientation↑
+2.00 (0.68)
+5.93 (0.83)
+0
+0.0015
++1.00
+Q3: Evidence comparison↑
+2.07 (0.62)
+5.36 (0.74)
+0
+0.0015
++1.00
+Q4: Diagnostic confidence↑
+2.43 (1.02)
+5.71 (0.91)
+0
+0.0015
++1.00
+Q5: Evidence sufficiency↑
+3.00 (0.96)
+5.86 (0.77)
+0
+0.0015
++1.00
+RQ2: Reviewer-Directed Refinement
+Q6: Proposal scrutiny↑
+2.86 (0.66)
+5.79 (0.89)
+0
+0.0015
++1.00
+Q7: Revision intent↑
+2.00 (0.68)
+5.36 (0.63)
+0
+0.0015
++1.00
+Q8: Preservation control↑
+2.21 (0.89)
+5.50 (0.65)
+0
+0.0015
++1.00
+Q9: Mental effort↓
+6.00 (0.78)
+2.29 (0.83)
+0
+0.0015
+−1.00
+Q10: Version comparison↑
+3.07 (0.73)
+6.43 (0.65)
+0
+0.0015
++1.00
+Q11: Commitment confidence↑
+2.14 (0.66)
+6.07 (0.73)
+0
+0.0015
++1.00
+Q12: Workflow usefulness↑
+3.21 (0.89)
+6.36 (0.50)
+0
+0.0015
++1.00
+𝑊is the smaller signed-rank sum in the exact two-sided paired Wilcoxon test; 𝑝Holm is corrected across all 12 items. 𝑟rb is the paired rank-biserial correlation for SkillContour
+minus Text Review. Higher ratings are preferable except for Q9 (mental effort). Every participant’s difference has the same direction within each item, giving𝑊= 0 and |𝑟rb| = 1
+throughout.
+0%
+25%
+50%
+75%
+100%
+Q1  Ease of learning
+Q2  Library orientation
+Q3  Evidence comparison
+Q4  Diagnostic confidence
+Q5  Evidence sufficiency
+Q6  Proposal scrutiny
+Q7  Revision intent
+Q8  Preservation control
+Q9  Mental effort ↓
+Q10  Version comparison
+Q11  Commitment confidence
+Q12  Workflow usefulness
+Text Review
+2
+3
+2
+3
+3
+3
+2
+1
+7
+8
+9
+4
+5
+4
+8
+6
+3
+8
+1
+5
+3
+3
+5
+5
+8
+3
+4
+7
+4
+6
+2
+3
+2
+1
+4
+6
+1
+4
+6
+4
+0%
+25%
+50%
+75%
+100%
+SkillContour
+2
+7
+4
+1
+1
+1
+1
+1
+1
+1
+1
+4
+2
+8
+5
+5
+4
+7
+5
+1
+3
+8
+8
+4
+5
+6
+6
+6
+8
+6
+7
+9
+1
+3
+1
+3
+3
+3
+7
+4
+5
+Counts inside bars; n = 14 per item and condition.  Q9: lower scores indicate less mental effort.
+1 — Strongly disagree
+2
+3
+4 — Neutral
+5
+6
+7 — Strongly agree
+Figure 8: Seven-point questionnaire response distributions for Text Review and SkillContour. Each item has 14 valid responses per
+condition; segment labels indicate response counts. Colors encode agreement from 1 (strongly disagree) to 7 (strongly agree).
+Q9 measures mental effort, for which lower scores indicate less effort; higher scores on the other items indicate a more positive
+experience.
+8.2
+Metrics: Task Correctness and Regressions
+Accuracy is the percentage of the 45 held-out tasks accepted by
+the native verifier, requiring the complete decision, including the
+illegal operation and responsible team when applicable. We report
+gains over Automatic in percentage points. To distinguish benefits
+from regressions, Helped and Hurt count incorrect-to-correct and
+correct-to-incorrect transitions relative to No Skill, respectively.
+Metrics are computed per library and summarized as means and
+sample SDs across the 14 libraries per reviewed condition, with
+each participant weighted equally.
+14
+
+
+SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence
+8.3
+Experiment Setups and Results
+We used DeepSeek-V4-Flash [5] with fixed prompts, retrieval policy,
+context budget, and decoding settings across conditions, evaluating
+each reviewed library once.
+Automatic achieved 44.44% accuracy, compared with 28.89%
+for No Skill (Table 3). Both reviewed conditions achieved higher
+mean accuracy, with a larger gain under SkillContour. Text-reviewed
+reached 49.21% mean accuracy (𝑆𝐷= 5.50), a gain of 4.76 percent-
+age points over Automatic, whereas SkillContour-reviewed reached
+72.70% (𝑆𝐷= 7.87), a gain of 28.25 points.
+The advantage of SkillContour-reviewed also held within partici-
+pants. All 14 libraries outperformed both their Text-reviewed coun-
+terparts and Automatic (Figure 9). The mean paired gain over Text-
+reviewed was 23.49 percentage points (95% participant-bootstrap CI:
+[20.16, 27.14]). The interval describes variation across participant
+libraries on the fixed test set; it does not estimate variability across
+repeated executor runs or other task sets.
+The transition counts show that the accuracy advantage came
+with more corrected failures, while regressions persisted. SkillContour-
+reviewed corrected a mean of 23.43 No Skill failures, compared with
+12.57 for Text-reviewed and 10 for Automatic. Its mean Hurt count
+was slightly higher: 3.71, compared with 3.43 and 3, respectively.
+Regressions also varied more across SkillContour-reviewed libraries
+(𝑆𝐷= 2.30) than Text-reviewed libraries (𝑆𝐷= 0.94). These results
+support the usefulness of the reviewed libraries on unseen NBA
+tasks, but do not indicate improved regression control. Inspect-
+ing both corrected failures and newly introduced errors remains
+necessary when assessing a library for deployment.
+9
+Discussion
+Drawing on our usage scenario, user study, and technical evalua-
+tion, we view skill consolidation as an iterative process in which
+reviewers assess evidence for reuse, specify what to change and
+preserve, and inspect candidate versions before commitment. This
+perspective yields three design implications for interactive skill
+review.
+9.1
+Design Implications
+Grounding Reuse Decisions in Source and Execution Evidence. Par-
+ticipants described structured comparisons as helping them connect
+skill content with relevant source and replay evidence (Section 7.2.1).
+The usage scenario illustrates why these connections matter: a re-
+play can reach the correct answer by applying a source-specific
+rule absent from the synthesized skill. Review interfaces should
+therefore expose which sources justify a proposed scope and how
+observed execution relates to the prescribed procedure. This lets
+reviewers distinguish a missing condition from an incompatible
+member or an execution deviation before deciding what to revise.
+Source replay can then check whether a revision preserves behav-
+ior on reviewed cases, while evaluation on unseen tasks separately
+assesses its usefulness beyond those sources.
+Separating Diagnostic Evidence from Revision Intent. Participants
+valued making revision requests more specific and stating what
+should remain unchanged; P12, for example, worried that regenera-
+tion could alter parts that were already correct (Section 7.2.2). This
+suggests that review tools should make the intended change and its
+preservation constraints explicit before generation. Diagnostic evi-
+dence identifies a concern, but leaves room for different responses:
+a scope mismatch might warrant removing a member or restor-
+ing a missing condition. Keeping evidence selection separate from
+the requested operation allows reviewers to retain useful evidence
+while challenging the system’s recommendation. The resulting in-
+tent should remain available alongside the candidate version, so
+reviewers can check both whether the requested change appears
+and whether replay reveals unintended consequences.
+Supporting Calibrated Scrutiny Before Commitment. Participants
+reported greater confidence in diagnosing issues and deciding
+whether to commit, but these perceptions do not establish the
+correctness of their judgments or appropriate reliance [22]. A re-
+lated caution comes from Semantic Commit, whose participants
+sometimes overlooked unflagged material despite valuing trans-
+parency [38]. For skill review, this suggests keeping unflagged
+sources, contrary evidence, and unresolved checks accessible along-
+side highlighted concerns. Progressive inspection should help re-
+viewers move from a summary to the evidence needed for a deci-
+sion, while editable recommendations and deferred commitment
+preserve room to disagree or seek further evidence. The design aim
+is to make scrutiny manageable without treating a recommendation
+or a passing replay as sufficient grounds for acceptance.
+9.2
+Generalizability
+The review loop may apply to other forms of reusable agent guid-
+ance when source experiences, candidate instructions, and subse-
+quent behavior can be linked and inspected. Its four comparison
+dimensions offer questions to adapt to a task: when guidance ap-
+plies, what steps it prescribes, what effect it intends, and which
+exceptions limit reuse. For a coding skill, for example, these could
+concern repository prerequisites, editing and testing steps, the in-
+tended program behavior, and unsupported configurations; source
+changes, execution logs, and tests would provide corresponding
+evidence. Such adaptation requires domain-specific representations
+and outcome criteria, especially where feedback is subjective, in-
+complete, or expensive to obtain. Our evaluation addresses NBA
+rule reasoning with explicit verifiers, so it does not establish ef-
+fectiveness in these other settings. The transferable proposal is a
+way to organize review decisions; the adequacy of its evidence and
+comparisons must be evaluated in each setting.
+9.3
+Limitations and Future Work
+Our evaluation involved 14 participants in short review sessions
+and deployment on 45 NBA tasks, leaving sustained use in a grow-
+ing library untested. The cohort had agent-project experience but
+was not a representative sample of specialist agent engineers. Each
+reviewed library was evaluated once, so the results do not estimate
+repeated-run variability. Larger and longitudinal studies could ex-
+amine how review decisions change with domain expertise and
+familiarity, including whether users continue to inspect contrary
+evidence as their confidence grows.
+Our comparison evaluates the integrated workflow, leaving the
+individual contributions of comparison dimensions, recommenda-
+tions, and revision controls unresolved. Component comparisons
+15
+
+
+He and Yang
+Table 3: Deployment performance on the 45 valid NBA test tasks with DeepSeek-V4-Flash. Correct denotes strictly correct tasks.
+Helped and Hurt count incorrect-to-correct and correct-to-incorrect transitions relative to No Skill. Reviewed conditions report
+mean (sample SD) across 14 participant libraries. Δ Accuracy is the mean difference from Automatic in percentage points (pp).
+Condition
+Correct↑
+(/45)
+Accuracy↑
+(%)
+𝚫Accuracy↑
+(pp vs. Automatic)
+Helped↑
+(/45)
+Hurt↓
+(/45)
+No Skill†
+13
+28.89
+—
+—
+—
+Automatic
+20
+44.44
+—
+10
+3
+Text-reviewed
+22.14 (2.48)
+49.21 (5.50)
++4.76
+12.57 (2.93)
+3.43 (0.94)
+SkillContour-reviewed
+32.71 (3.54)
+72.70 (7.87)
++28.25
+23.43 (4.11)
+3.71 (2.30)
+No Skill and Automatic are shared reference results and are not duplicated across participants. — denotes inapplicable reference comparisons. †No Skill reuses the recorded single-run
+baseline, with no repeated-run variation estimate.
+20
+40
+60
+80
+Accuracy (%)
+Text-reviewed
+SkillContour-reviewed
+No Skill
+Automatic
+(a) Accuracy ↑
+0
+10
+20
+30
+Tasks (out of 45)
+(b) Helped ↑
+0
+3
+6
+9
+Tasks (out of 45)
+(c) Hurt ↓
+One participant’s library
+Mean with 95% bootstrap CI
+Figure 9: Deployment outcomes for the 14 participant-approved libraries in each review condition on the same 45 NBA tasks.
+Each colored point represents one library; vertical offsets separate points with identical values. Black diamonds and whiskers
+show means and 95% percentile bootstrap confidence intervals from 50,000 participant resamples. These intervals describe
+variation across libraries on the fixed test set, not variation across test sets or repeated executor runs. Reference lines in (a)
+mark the shared No Skill and Automatic accuracies. Helped and Hurt count transitions relative to No Skill.
+and budget-matched automatic refinement could clarify their contri-
+butions while accounting for human time and model usage. Finally,
+the current all-source-pass commitment check limits review of
+partial-support candidates. Future versions could support explicit
+acceptance of a narrower scope, with retained failures and reviewer
+rationale visible to subsequent users.
+10
+Conclusion
+We presented SkillContour, a mixed-initiative framework and sys-
+tem for reviewing the consolidation of instance-level patches into
+reusable agent skills. By connecting Scope, Evidence, and Commit,
+the system lets reviewers trace a concern to its sources, specify a
+revision intent, and inspect the resulting version before approving a
+library update. This approach frames skill evolution as a reviewable
+process in which automated proposals and replay outcomes inform,
+rather than replace, decisions about reuse.
+References
+[1] Ian Arawjo, Priyan Vaithilingam, Martin Wattenberg, and Elena L. Glassman.
+2023.
+ChainForge: An Open-Source Visual Programming Environment for
+Prompt Engineering. In Adjunct Proceedings of the 36th Annual ACM Symposium
+on User Interface Software and Technology. Association for Computing Machinery,
+Article 4, 3 pages. doi:10.1145/3586182.3616660
+[2] Virginia Braun and Victoria Clarke. 2006.
+Using thematic analysis in psy-
+chology. Qualitative Research in Psychology 3, 2 (2006), 77–101. doi:10.1191/
+1478088706qp063oa
+[3] Kunfeng Chen, Qihuang Zhong, Juhua Liu, and Bo Du. 2026. SkillCAT: Con-
+trastive, Assessment-Augmented and Topology-Aware Skill Self-Evolution for
+LLM Agents. doi:10.48550/ARXIV.2606.13317
+[4] Zijie Dai, Shiyuan Deng, Sheng Guan, Yizhou Tian, Xin Yao, Xiao Yan, and James
+Cheng. 2026. RecMem: Recurrence-based Memory Consolidation for Efficient
+and Effective Long-Running LLM Agents. In Findings of the Association for
+Computational Linguistics: ACL 2026. Association for Computational Linguistics,
+32353–32376. doi:10.18653/v1/2026.findings-acl.1619
+[5] DeepSeek-AI et al. 2026. DeepSeek-V4: Towards Highly Efficient Million-Token
+Context Intelligence. arXiv:2606.19348 [cs.CL] doi:10.48550/arXiv.2606.19348
+[6] Michael Desmond, Ja Young Lee, Ibrahim Ibrahim, James M. Johnson, Avirup Sil,
+Justin MacNair, and Ruchir Puri. 2025. Agent Trajectory Explorer: Visualizing and
+Providing Feedback on Agent Trajectories. In Proceedings of the AAAI Conference
+on Artificial Intelligence, Vol. 39. 29634–29636. doi:10.1609/aaai.v39i28.35350
+[7] Alex Endert. 2014. Semantic Interaction for Visual Analytics: Toward Coupling
+Cognition and Computation. IEEE Computer Graphics and Applications 34, 4
+(2014), 8–15. doi:10.1109/MCG.2014.73
+[8] Will Epperson, Gagan Bansal, Victor Dibia, Adam Fourney, Jack Gerrits, Erkang
+Zhu, and Saleema Amershi. 2025. Interactive Debugging and Steering of Multi-
+Agent AI Systems. In Proceedings of the 2025 CHI Conference on Human Factors in
+Computing Systems. Association for Computing Machinery. doi:10.1145/3706598.
+3713581
+[9] Runnan Fang, Yuan Liang, Xiaobin Wang, Jialong Wu, Shuofei Qiao, Pengjun
+Xie, Fei Huang, Huajun Chen, and Ningyu Zhang. 2025. Memp: Exploring Agent
+Procedural Memory. doi:10.48550/ARXIV.2508.06433
+[10] Richard E. Fikes and Nils J. Nilsson. 1971. STRIPS: A new approach to the
+application of theorem proving to problem solving. Artificial Intelligence 2, 3-4
+(Dec. 1971), 189–208. doi:10.1016/0004-3702(71)90010-5
+[11] Saman Forouzandeh, Wei Peng, Parham Moradi, Xinghuo Yu, and Mahdi Jalili.
+2026.
+Learning Hierarchical Procedural Memory for LLM Agents through
+16
+
+
+SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence
+Bayesian Selection and Contrastive Refinement. In Proceedings of the 25th Inter-
+national Conference on Autonomous Agents and Multiagent Systems (AAMAS).
+International Foundation for Autonomous Agents and Multiagent Systems, 1820–
+1828. doi:10.65109/fkyo8341
+[12] Dedre Gentner. 1983. Structure-Mapping: A Theoretical Framework for Analogy.
+Cognitive Science 7, 2 (April 1983), 155–170. doi:10.1207/s15516709cog0702_3
+[13] Yu He and Weikai Yang. 2026. SkillCommit: Evolving Agent Skills through
+Behaviorally Validated Scope Expansion. doi:10.48550/ARXIV.2608.15165
+[14] Sture Holm. 1979. A Simple Sequentially Rejective Multiple Test Procedure.
+Scandinavian Journal of Statistics 6, 2 (1979), 65–70.
+https://www.jstor.org/
+stable/4615733
+[15] Eric Horvitz. 1999. Principles of Mixed-Initiative User Interfaces. In Proceedings
+of the SIGCHI Conference on Human Factors in Computing Systems. Association
+for Computing Machinery, 159–166. doi:10.1145/302979.303030
+[16] Ziheng Huang, Sebastian Gutierrez, Hemanth Kamana, and Stephen MacNeil.
+2023. Memory Sandbox: Transparent and Interactive Memory Management for
+Conversational Agents. In Adjunct Proceedings of the 36th Annual ACM Sym-
+posium on User Interface Software and Technology. Association for Computing
+Machinery. doi:10.1145/3586182.3615796
+[17] Robert Hutter and Michael Pradel. 2026. AgentStepper: Interactive Debugging
+of Software Development Agents. doi:10.48550/ARXIV.2602.06593
+[18] Zhaojun Jiang, Chunyuan Zheng, Hongyi Chen, and Liuqing Chen. 2026. RE-
+CALLbot: Designing Agentic Memory and Reciprocal Disclosure for Human–
+Chatbot Relationships. In Proceedings of the 2026 CHI Conference on Human
+Factors in Computing Systems. Association for Computing Machinery, Article
+795, 20 pages. doi:10.1145/3772318.3790714
+[19] Brennan Jones, Kelsey Stemmler, Emily Su, Young-Ho Kim, and Anastasia
+Kuzminykh. 2025. Users’ Expectations and Practices with Agent Memory. In
+Extended Abstracts of the CHI Conference on Human Factors in Computing Systems.
+Association for Computing Machinery, Article 563, 8 pages. doi:10.1145/3706599.
+3720158
+[20] David Kirsh. 2010. Thinking with External Representations. AI & Society 25, 4
+(2010), 441–454. doi:10.1007/s00146-010-0272-8
+[21] Gary Klein, Jennifer K. Phillips, Erica L. Rall, and Deborah A. Peluso. 2007. A
+Data–Frame Theory of Sensemaking. In Expertise Out of Context: Proceedings
+of the Sixth International Conference on Naturalistic Decision Making, Robert R.
+Hoffman (Ed.). Lawrence Erlbaum Associates, New York, NY, USA, 113–155.
+[22] John D. Lee and Katrina A. See. 2004. Trust in Automation: Designing for
+Appropriate Reliance. Human Factors 46, 1 (2004), 50–80. doi:10.1518/hfes.46.1.
+50_30392
+[23] Yang Liu, Dan Iter, Yichong Xu, Shuohang Wang, Ruochen Xu, and Chenguang
+Zhu. 2023. G-Eval: NLG Evaluation using Gpt-4 with Better Human Alignment.
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language
+Processing, Houda Bouamor, Juan Pino, and Kalika Bali (Eds.). Association for
+Computational Linguistics, Singapore, 2511–2522. doi:10.18653/v1/2023.emnlp-
+main.153
+[24] Yuxuan Liu, Zhaochen Su, Lingyun Xie, Yuhao Zhang, Qing Zong, Jiahe Guo,
+Zhongwei Xie, Yiyan Ji, Yauwai Yim, Hongyu Luo, Xiyu Ren, Ruan Chenyu,
+Haoran Li, and Yangqiu Song. 2026. SkillRevise: Improving LLM-Authored Agent
+Skills via Trace-Conditioned Skill Revision. doi:10.48550/arXiv.2606.01139
+[25] Jiaying Lu, Bo Pan, Jieyi Chen, Yingchaojie Feng, Jingyuan Hu, Yuchen Peng, and
+Wei Chen. 2025. AgentLens: Visual Analysis for Agent Behaviors in LLM-Based
+Autonomous Systems. IEEE Transactions on Visualization and Computer Graphics
+31, 8 (Aug. 2025), 4182–4197. doi:10.1109/TVCG.2024.3394053
+[26] Zijian Lu, Yiping Zuo, Yupeng Nie, Xin He, Weibei Fan, Lianyong Qi, and Shi
+Jin. 2026. ContractSkill: Repairable Contract-Based Skills for Multimodal Web
+Agents. doi:10.48550/arXiv.2603.20340
+[27] Yuchen Ma, Yue Huang, Han Bao, Haomin Zhuang, Swadheen Shukla, Michel Gal-
+ley, Xiangliang Zhang, and Stefan Feuerriegel. 2026. SkillGen: Verified Inference-
+Time Agent Skill Synthesis. doi:10.48550/ARXIV.2605.10999
+[28] Jingwei Ni, Yihao Liu, Xinpeng Liu, Yutao Sun, Mengyu Zhou, Pengyu Cheng,
+Dexin Wang, Erchao Zhao, Xiaoxi Jiang, and Guanjun Jiang. 2026. Trace2Skill:
+Distill Trajectory-Local Lessons into Transferable Agent Skills. doi:10.48550/
+ARXIV.2603.25158
+[29] OpenAI. 2024. New embedding models and API updates. https://openai.com/
+index/new-embedding-models-and-api-updates/
+[30] Tianyue Ou, Wanyao Guo, Apurva Gandhi, Graham Neubig, and Xiang Yue.
+2025. AgentDiagnose: An Open Toolkit for Diagnosing LLM Agent Trajectories.
+In Proceedings of the 2025 Conference on Empirical Methods in Natural Language
+Processing: System Demonstrations. Association for Computational Linguistics,
+207–215. doi:10.18653/v1/2025.emnlp-demos.15
+[31] Siru Ouyang, Jun Yan, I-Hung Hsu, Yanfei Chen, Ke Jiang, Zifeng Wang, Rujun
+Han, Long T. Le, Samira Daruki, Xiangru Tang, Vishy Tirumalashetty, George
+Lee, Mahsan Rofouei, Hangfei Lin, Jiawei Han, Chen-Yu Lee, and Tomas Pfister.
+2026. ReasoningBank: Scaling Agent Self-Evolving with Reasoning Memory.
+In The Fourteenth International Conference on Learning Representations. https:
+//openreview.net/forum?id=jL7fwchScm
+[32] Peter Pirolli and Stuart Card. 2005. The Sensemaking Process and Leverage
+Points for Analyst Technology as Identified Through Cognitive Task Analysis.
+In Proceedings of the International Conference on Intelligence Analysis. McLean,
+VA, USA, 2–4. https://analysis.mitre.org/proceedings/Final_Papers_Files/206_
+Camera_Ready_Paper.pdf
+[33] Eric D. Ragan, Alex Endert, Jibonananda Sanyal, and Jian Chen. 2016. Char-
+acterizing Provenance in Visualization and Data Analysis: An Organizational
+Framework of Provenance Types and Purposes. IEEE Transactions on Visualiza-
+tion and Computer Graphics 22, 1 (2016), 31–40. doi:10.1109/TVCG.2015.2467551
+[34] Daniel M. Russell, Mark J. Stefik, Peter Pirolli, and Stuart K. Card. 1993. The Cost
+Structure of Sensemaking. In Proceedings of the SIGCHI Conference on Human
+Factors in Computing Systems. Association for Computing Machinery, 269–276.
+doi:10.1145/169059.169209
+[35] Rui Sheng, Yukun Yang, Chuhan Shi, Yanna Lin, Zixin Chen, Huamin Qu, and
+Furui Cheng. 2026. DiLLS: Interactive Diagnosis of LLM-based Multi-agent
+Systems via Layered Summary of Agent Behaviors. In Proceedings of the 2026
+CHI Conference on Human Factors in Computing Systems (CHI ’26). ACM, 1–17.
+doi:10.1145/3772318.3790815
+[36] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and
+Shunyu Yao. 2023. Reflexion: Language Agents with Verbal Reinforcement
+Learning. In Advances in Neural Information Processing Systems, Vol. 36. Curran
+Associates, Inc. doi:10.52202/075280-0377
+[37] Ben Shneiderman. 1996. The Eyes Have It: A Task by Data Type Taxonomy for
+Information Visualizations. In Proceedings of the 1996 IEEE Symposium on Visual
+Languages. IEEE Computer Society Press, 336–343. doi:10.1109/VL.1996.545307
+[38] Priyan Vaithilingam, Munyeong Kim, Frida-Cecilia Acosta-Parenteau, Daniel Lee,
+Amine Mhedhbi, Elena L. Glassman, and Ian Arawjo. 2025. Semantic Commit:
+Helping Users Update Intent Specifications for AI Memory at Scale. In Proceedings
+of the 38th Annual ACM Symposium on User Interface Software and Technology.
+Association for Computing Machinery. doi:10.1145/3746059.3747778
+[39] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu,
+Linxi Fan, and Anima Anandkumar. 2023. Voyager: An Open-Ended Embodied
+Agent with Large Language Models. doi:10.48550/ARXIV.2305.16291
+[40] Peiyi Wang, Lei Li, Liang Chen, Zefan Cai, Dawei Zhu, Binghuai Lin, Yunbo
+Cao, Lingpeng Kong, Qi Liu, Tianyu Liu, and Zhifang Sui. 2024. Large Language
+Models are not Fair Evaluators. In Proceedings of the 62nd Annual Meeting of the
+Association for Computational Linguistics (Volume 1: Long Papers). Association
+for Computational Linguistics, 9440–9450. doi:10.18653/v1/2024.acl-long.511
+[41] Zora Zhiruo Wang, Jiayuan Mao, Daniel Fried, and Graham Neubig. 2025. Agent
+Workflow Memory. In Proceedings of the 42nd International Conference on Machine
+Learning (Proceedings of Machine Learning Research, Vol. 267). PMLR, 63897–63911.
+https://proceedings.mlr.press/v267/wang25bx.html
+[42] Frank Wilcoxon. 1945. Individual Comparisons by Ranking Methods. Biometrics
+Bulletin 1, 6 (1945), 80–83. doi:10.2307/3001968
+[43] Zidi Xiong, Yuping Lin, Wenya Xie, Pengfei He, Zirui Liu, Jiliang Tang,
+Himabindu Lakkaraju, and Zhen Xiang. 2026. How Memory Management Im-
+pacts LLM Agents: An Empirical Study of Experience-Following Behavior. In
+Proceedings of the 64th Annual Meeting of the Association for Computational
+Linguistics (Volume 1: Long Papers). Association for Computational Linguistics,
+623–645. doi:10.18653/v1/2026.acl-long.27
+[44] Chen Yang, Jiashuo Tian, Ziqi Wang, Xinyin Liu, Meiru Ye, and Junjie Chen.
+2026. Learning Globally Reusable Skills for Coding Agents. doi:10.48550/ARXIV.
+2608.06153
+[45] John Yang, Carlos Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik
+Narasimhan, and Ofir Press. 2024. SWE-agent: Agent-Computer Interfaces
+Enable Automated Software Engineering. In Advances in Neural Information
+Processing Systems, A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Paquet,
+J. Tomczak, and C. Zhang (Eds.), Vol. 37. Curran Associates, Inc., 50528–50652.
+doi:10.52202/079017-1601
+[46] Shunyu Yao, Noah Shinn, Pedram Razavi, and Karthik Narasimhan. 2024. 𝜏-
+bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains.
+doi:10.48550/ARXIV.2406.12045
+[47] Ryan Yen and Jian Zhao. 2024. Memolet: Reifying the Reuse of User-AI Con-
+versational Memories. In Proceedings of the 37th Annual ACM Symposium on
+User Interface Software and Technology. Association for Computing Machinery.
+doi:10.1145/3654777.3676388
+[48] Zhuoyun Yu, Xin Xie, Wuguannan Yao, Chenxi Wang, Lei Liang, Xiang Qi, and
+Shumin Deng. 2026. SkillAdaptor: Self-Adapting Skills for LLM Agents from
+Trajectories. doi:10.48550/ARXIV.2606.01311
+[49] Qizheng Zhang, Changran Hu, Shubhangi Upasani, Boyuan Ma, Fenglu Hong,
+Vamsidhar Kamanuru, Jay Rainton, Chen Wu, Mengmeng Ji, Hanchen Li, Urmish
+Thakker, James Zou, and Kunle Olukotun. 2026. Agentic Context Engineering:
+Evolving Contexts for Self-Improving Language Models. In The Fourteenth Inter-
+national Conference on Learning Representations. https://openreview.net/forum?
+id=eC4ygDs02R
+[50] Shuning Zhang, Lyumanshan Ye, Xin Yi, Jingyu Tang, Bo Shui, Haobin Xing,
+Pengfei Liu, and Hewu Li. 2024. “Ghost of the Past”: Identifying and Resolving
+Privacy Leakage from LLM’s Memory through Proactive User Interaction. doi:10.
+17
+
+
+He and Yang
+48550/ARXIV.2410.14931
+[51] Zeyu Zhang, Quanyu Dai, Xiaohe Bo, Chen Ma, Rui Li, Xu Chen, Jieming Zhu,
+Zhenhua Dong, and Ji-Rong Wen. 2025. A Survey on the Memory Mechanism of
+Large Language Model-based Agents. ACM Transactions on Information Systems
+43, 6, Article 155 (2025), 47 pages. doi:10.1145/3748302
+[52] Andrew Zhao, Daniel Huang, Quentin Xu, Matthieu Lin, Yong-Jin Liu, and Gao
+Huang. 2024. ExpeL: LLM Agents Are Experiential Learners. Proceedings of
+the AAAI Conference on Artificial Intelligence 38, 17 (March 2024), 19632–19642.
+doi:10.1609/aaai.v38i17.29936
+[53] Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu,
+Yonghao Zhuang, Zi Lin, Zhuohan Li, Dacheng Li, Eric P. Xing, Hao Zhang,
+Joseph E. Gonzalez, and Ion Stoica. 2023. Judging LLM-as-a-Judge with MT-
+Bench and Chatbot Arena. In Advances in Neural Information Processing Systems,
+Vol. 36. 46595–46623. doi:10.52202/075280-2020
+[54] Ruiwen Zhou, Wenyue Hua, Liangming Pan, Sitao Cheng, Xiaobao Wu, En Yu,
+and William Yang Wang. 2025. RuleArena: A Benchmark for Rule-Guided Rea-
+soning with LLMs in Real-World Scenarios. In Proceedings of the 63rd Annual
+Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+Wanxiang Che, Joyce Nabende, Ekaterina Shutova, and Mohammad Taher Pile-
+hvar (Eds.). Association for Computational Linguistics, Vienna, Austria, 550–572.
+doi:10.18653/v1/2025.acl-long.27
+18
