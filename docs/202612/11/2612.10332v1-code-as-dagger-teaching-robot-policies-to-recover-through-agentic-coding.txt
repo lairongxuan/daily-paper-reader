@@ -1,0 +1,438 @@
+Title: Code as DAgger: Teaching Robot Policies to Recover through Agentic Coding
+
+URL Source: https://arxiv.org/pdf/2612.10332v1
+
+Published Time: Tue, 08 Dec 2026 04:54:16 GMT
+
+Number of Pages: 12
+
+Markdown Content:
+# Code as DAgger: Teaching Robot Policies to Recover through Agentic Coding 
+
+## Shunkai Zhou 1,∗ Puzhen Yuan 2,3,∗ Yanjiang Guo 2,3,∗
+
+## Yingdian Cao 1 Jianyu Chen 2,3,† Hongbin Zha 1,4,†
+
+> 1
+
+Peking University 2Robotera 3Tsinghua University 4Anqing Normal University 
+
+> ∗
+
+Equal contribution †Corresponding author 
+
+## Abstract 
+
+End-to-end robot policies trained on expert demonstra-tions via imitation learning have achieved great success across wide range of tasks. However, small errors can compound during rollouts, leading policies into out-of-distribution (OOD) states from which they struggle to re-cover. Dataset Aggregation (DAgger) addresses this prob-lem by collecting expert corrections on states visited by the policy, often with a human in the loop. More recently, gen-eralist agents have been used to provide recovery guidance, but querying them repeatedly during rollouts incurs sub-stantial latency and cost. We introduce Code as DAgger, a framework that uses reusable code to help robot poli-cies learn recovery behaviors efficiently. For each task, a generalist agent analyzes the task structure and a small set of policy rollouts to identify observed failures and antici-pate potential ones. It then synthesizes a single program that introduces perturbations to broaden the range of states the policy encounters, and executes recovery actions. Once generated, the program runs autonomously during subse-quent rollouts without further agent calls. This approach automates the collection of targeted recovery data and en-ables us to train a generalist robot policy that recovers more reliably from failures. Across six RoboDojo tasks under Clean and Random conditions, our method improves aver-age task success from 25.7% to 59.3% and recovery success from 23.3% to 52.0% compared with an expert-trained π0.5.Project page: https://shunkaizhou.github.io/ code-as-dagger/ 
+
+## 1. Introduction 
+
+End-to-end robot policies trained via imitation learning, in-cluding vision-language-action (VLA) models [1, 4, 10, 16, 18, 22, 28, 35, 39, 49–51, 56] and world-action models (WAMs) [7, 11, 15, 25, 46, 47], have achieved strong perfor-mance across a wide range of tasks. Expert demonstrations (a) Reinforcement Learning        
+
+> Manual reward design and costly exploration
+> (b) Human DAgger
+> Repeated human intervention
+> (c) Generalist Agents
+> Repeated agent calls add time and cost
+> (d) Code as DAgger (Ours)
+> One program actively adds perturbations to elicit diverse recoveries. Expert trajectory Policy drift Recovery Recovery begins
+> Exploration Agent Call
+> Human Intervention
+> Code Recover
+> Expert Trajectory Expert Trajectory Expert Trajectory Expert Trajectory Policy rollout Policy rollout Policy rollout Policy rollout / Code perturb
+
+Figure 1. Prior approaches use RL, human-in-the-loop DAgger, or guidance from generalist agents to help robot policies recover from out-of-distribution (OOD) states. Code as DAgger first observe failure patterns in rollout trajectories and then generate reusable program that actively perturbs task execution to generate diverse recovery experience. 
+
+show these policies how to act in states that experts have visited. During rollout, however, the robot’s own actions determine which states it encounters next. Small action er-rors can compound over time, steering the robot into states poorly represented in the demonstrations [36]. Once there, the policy may struggle to resume the task because it has seen few examples of the corrective actions needed. A cen-tral challenge is therefore to give robot policies experience recovering from the kinds of errors they make during exe-cution. Existing approaches obtain recovery experience through interaction and external guidance. Online reinforcement learning improves policies through robot interaction and re-ward feedback, with recent approaches also incorporating demonstrations and expert interventions [9, 34]. DAgger 1arXiv:2612.10332v1 [cs.RO] 7 Dec 2026 provides expert action labels at states visited by the learner and aggregates them for subsequent policy updates [36]. In human-guided variants such as HG-DAgger, an opera-tor monitors execution and intervenes when a correction is needed [21]. Providing interventions across a broad range of learner errors can place a substantial burden on human operators [13]. More recently, work with GPT-6 Astra has shown that a generalist agent can monitor execution and provide corrective actions [6]. Repeated model calls, how-ever, add latency and inference cost to each rollout. Executable code can consolidate a generalist agent’s ca-pabilities into a reusable program that runs without further agent calls, substantially reducing the time and monetary cost of subsequent rollouts. Code as Policies expresses robot behaviors as model-generated programs [26], while RAX develops reusable programs through interaction and exploration [17]. However, generated code policies can be task-specific, and a new task may require a new program. Instead of deploying each program as a stand-alone policy, we use it as a teacher: each program generates recovery tra-jectories for its task, and a single robot policy learns from those trajectories across tasks. We introduce Code as DAgger , a framework that uses failures observed in a small set of initial policy rollouts to generate recovery data for imitation learning. Our approach builds on the observation that many failures within a task are variations of a few recurring error patterns . Given task instructions, expert demonstrations, and the initial roll-outs, a generalist agent identifies these patterns and writes a program that introduces controlled variations of each error and demonstrates how to recover. For example, if a gripper misses an object because its approach is slightly offset, the program varies the direction and magnitude of the offset and shows how to realign the gripper for a successful grasp. In this way, a single observed failure can yield a family of re-covery trajectories without further agent calls or additional rollouts spent waiting for each variation to arise naturally. We combine the generated trajectories with expert demon-strations across tasks to train a single generalist robot policy that learns both task execution and recovery. We evaluate Code as DAgger on six RoboDojo tasks under Clean and Random conditions. Compared with the expert-trained π0.5 baseline, Ours + improves average task success by 37.3 and 30.0 percentage points under the two conditions, respectively. Further experiments demonstrate improved recovery from execution deviations and success-ful execution of new task combinations. Our contributions are: • We introduce Code as DAgger, an agentic coding frame-work that constructs a reusable code teacher integrating task execution, perturbation generation, and recovery. • We develop a perturbation strategy informed by task structure and policy rollouts, expanding individual failure types into diverse recovery trajectories. • Experiments on six RoboDojo tasks demonstrate the ef-fectiveness of our method and the cost and time benefits of code reuse for recovery data collection. 
+
+## 2. Related Work 
+
+2.1. Robot Policy Recovery Learning 
+
+Imitation learning trains a robot policy on states visited by an expert, but at deployment the policy’s own actions de-termine which states it encounters. Even a small action er-ror can steer the robot into a state poorly represented in the demonstrations, where further errors may compound [36]. Learning to recover therefore requires examples of what to do after execution departs from the demonstrated trajectory. Interactive imitation learning obtains such supervision di-rectly [2, 12]. DAgger [36] queries an expert for actions in learner-visited states and adds these labels to the training set, while HG-DAgger [21] lets a human operator take con-trol when a correction is needed. Other approaches learn from a combination of interventions and autonomous ex-perience. HIL-SERL [31] uses demonstrations and human interventions alongside a learned reward classifier for rein-forcement learning, while RECAP [34] uses advantage con-ditioning to learn from demonstrations, autonomous roll-outs, and expert corrections. Vision-language models can also guide recovery during execution [38]. Phoenix [44] uses visual feedback to revise the motion instruction given to a diffusion policy, and GPT-6 Astra [6] can generate numerical actions to correct a learned policy’s execution, though repeated inference incurs substantial latency and to-ken cost. Code as DAgger uses a small set of failed roll-outs to identify recurring errors, then generates variations and their corrections in code so that a policy can learn from many recovery examples without requiring a new interven-tion for each one. 
+
+2.2. Agentic Coding for Robotics 
+
+Generalist agents can interpret robot observations, reason about task progress, and write executable code. These ca-pabilities allow them to support both policy execution and policy learning [29]. The first category of methods keeps the agent in the loop during execution. At the task level, an agent can select skills that are relevant to the instruction and feasible in the current state [20], detect when execution vi-olates a planned constraint [8], or revise a multi-robot plan in response to execution feedback [48]. Harness VLA [53] uses past successes and failures to decide when to invoke a frozen VLA for contact-rich manipulation and how to repo-sition the robot before retrying. Agents can also intervene at the action level by generating low-level commands di-rectly [6]. Recent work also uses GPT-6 Astra to write and execute Python code that calls robot primitives and checks 2Program Construction  Frozen Execution 
+
+Inputs  Generalist Agent 
+
+> (program development)
+
+Executable Code 
+
+> (Python package)
+
+Data Collection 
+
+> (parallel simulation)
+
+Joint training 
+
+Task 1: Stack Bowls 
+
+> Task & criteria
+> Expert demos
+> Failed rollouts
+
+stack_ bowls /
+
+</>  Policy + Recovery 
+
+> (closed -loop controller)
+
+Perturbations 
+
+> (grasp offset, placement offset)
+
+Recorder / Config 
+
+> Record recovery trajectories
+
+Recovery families: 
+
+> • Grasp offset
+> • Placement offset
+> Validate
+> data
+
+Task N  … Same pipeline  … Task N data 
+
+> Frozen code ·No agent calls during collection Analysis ·Coding ·Simulator validation
+
+Agent 
+
+> Write and revise code
+
+Environment   
+
+> Run and validate code
+> in simulation
+> Execution
+> feedback
+> Candidate
+> code
+> Actively perturb Execute recovery
+> Combine with expert demos
+> Grasp at center Pinch the rim
+
+Task datasets     
+
+> Task 1 Task 2 Task N …
+> +“Stack the
+> bowls.”
+> Image Instruction
+> + proprioception
+
+Shared VLA  
+
+> Action trajectory
+> MoT
+> VLM
+> Expert
+> Action
+> Expert
+> def act(obs):
+> if grasp_failed(obs):
+> return regrasp(obs)
+> return policy(obs)
+> def perturb(env):
+> dx = sample_offset()
+> env.shift_object(dx)
+> Place off -center Realign and stack
+
+Figure 2. Overview of Code as DAgger. Given task instructions, expert demonstrations, and a small set of failed policy rollouts, a generalist agent analyzes task structure and execution errors to construct a unified program for task execution, parameterized perturbations, and recovery. The program is refined through interaction with environments. Once frozen, it varies perturbation parameters to generate diverse recovery trajectories without further agent calls. These trajectories are combined with expert demonstrations from multiple tasks to train a shared robot policy. 
+
+their outcomes during a rollout [19, 38]. This online guid-ance allows the robot to respond to unexpected events, but repeated model calls add inference cost to each rollout and can delay corrections. The second category uses the agent during program de-velopment so that the resulting code can guide execution without further agent calls. Code-as-Monitor [55] turns spa-tial and temporal constraints into executable checks over tracked visual elements. Code as Policies [26] composes perception and control routines into robot policies, while COAP [14] maintains an explicit estimate of task state and uses it to select actions. RAX [17] and ASPIRE [30] refine control programs through robot interaction and retain use-ful skills for later tasks. In JustRUA, a Codex agent uses demonstrations to write reusable Python routines for grasp-ing, transporting, placing, and pushing objects [43]. EN-PIRE [45] uses feedback from real-world trials to improve both policies and their training code. However the con-structed code often contains some task-specific designs and require reconstruct when facing new tasks. Code as DAgger uses each task-specific program as a recovery teacher. By learning from the corrective trajectories these teachers gen-erate, a single policy conditioned on observations and in-structions can recover across tasks without calling the agent or running the teacher programs at deployment. 
+
+2.3. Automatic Robot Data Generation 
+
+Demonstration generation methods adapt recorded motions to new object poses and affordances [32, 52] or synthesize trajectories for manipulation in simulation [5, 33, 42]. Re-covery data also need to show how a policy can resume a task after an error. Prior methods induce such states by perturbing expert actions, expand human interventions into corrective trajectories, or use observed failures to guide the collection of reset behaviors [13, 24, 54]. Recent systems generate trajectories with agent-written programs or digital twins [27, 37], while others use learner rollouts to identify states that require correction [23, 40]. In Code as DAgger, an agent combines task structure with a small set of failed learner rollouts to identify recurring error patterns. It con-structs a unified program that varies perturbation parameters within these patterns and executes the corresponding recov-eries. Once frozen, the program generates diverse corrective trajectories by varying the perturbation parameters, without further agent calls or additional learner rollouts. 
+
+## 3. Method 
+
+Code as DAgger teaches robot policies to recover from exe-cution errors through agentic coding. As shown in Fig. 2, a generalist agent uses task demonstrations and failed learner 3rollouts to develop a reusable code teacher. The teacher exe-cutes tasks, creates parameterized deviations, and performs corrective actions. Repeated execution of the frozen pro-gram under varied perturbation settings produces recovery trajectories for training a shared policy across tasks. 
+
+3.1. Problem Setup and Motivation 
+
+Let st denote the environment state and xt = ( ot, p t, g ) the policy input, consisting of visual observations, robot propri-oception, and a task instruction. We seek to train a policy 
+
+πθ that completes tasks and corrects deviations encountered during execution. Following the cost-to-go analysis of DAgger [36], we ex-amine how action errors at learner-visited states affect task performance. Let J(π) denote the expected cumulative cost over a horizon of T steps, with per-step costs bounded in 
+
+[0 , 1] . For a corrective teacher πC , let V πC 
+
+> t
+
+(s) be the ex-pected remaining cost of following the teacher from state 
+
+s, and QπC 
+
+> t
+
+(s, π ) the corresponding cost of first taking an action from π and then following the teacher. Define 
+
+ℓt(s, π ) = [QπC 
+
+> t
+
+(s, π ) − V πC 
+
+> t
+
+(s)] +
+
+u , (1) where [z]+ = max( z, 0) and u > 0 bounds the positive ex-cess cost of a single action. Thus, ℓt ∈ [0 , 1] measures the consequence of an action error. A telescoping cost decom-position gives 
+
+J(π) − J(πC ) ≤ uT ϵ π ,ϵπ = 1
+
+T
+
+> T
+
+X
+
+> t=1
+
+Es∼dtπ [ℓt(s, π )] , (2) where dtπ is the state distribution induced by the learner at step t.Partitioning learner-visited states into nominal and devi-ated states yields 
+
+ϵπ = (1 − ρ)ϵnom + ρϵ dev , (3) where ρ is the expected fraction of execution spent in de-viated states, and the two error terms are the correspond-ing conditional averages of ℓt. Successful demonstrations provide action supervision primarily for nominal execu-tion. When deviated states are poorly represented, collect-ing more trajectories of the same kind can leave their correc-tive actions insufficiently supervised. Recovery trajectories extend supervision to these states. Our method uses task structure and observed learner failures to determine which deviations to generate and which corrective behaviors to demonstrate. 
+
+3.2. Failure-Guided Program Construction 
+
+For each task, the agent receives the task instruction, ex-ample expert demonstrations, and ten failed rollout videos from a π0.5 policy fine-tuned on the expert demonstrations. It examines the task sequence and failed executions to iden-tify observed errors and anticipate other plausible devia-tions. For each failure mode, the agent specifies the rele-vant execution stage, the object or robot state to perturb, the parameters controlling the perturbation, and the behavior needed to resume the task. The agent develops a unified program containing task-execution, perturbation, and recovery routines. The agent and generated program access object geometry and poses, robot states, contact information through detection and grounding modules. The program specifies when perturba-tions and corrective execution occur; the corrective actions are computed from the current scene state and remaining task requirements. The agent tests and revises the program using execution traces and simulator feedback. Validation covers nominal execution with perturbations disabled and recovery from perturbed scenarios. We freeze the program once both nom-inal task success and recovery success reach at least 95% .The frozen program is then reused for trajectory collection. 
+
+3.3. Recovery Trajectory Generation 
+
+Parameterized deviations. Each failure mode m is asso-ciated with eligible execution stages and perturbation pa-rameters ξ. At a selected stage τ , the program applies 
+
+s+ 
+
+> τ
+
+= Im
+
+ s− 
+
+> τ
+
+; ξ , (4) where s− 
+
+> τ
+
+and s+ 
+
+> τ
+
+denote the states immediately before and after the intervention. Perturbations modify object poses or robot configurations. Their parameters control quanti-ties such as translation direction, displacement magnitude, and orientation offset. Varying these parameters expands an identified error into a family of related recovery scenarios. Each episode contains a single perturbation. We consider two correction timings. Early correction 
+
+addresses a deviation before the intended interaction fails, such as correcting an offset approach before a missed grasp. 
+
+Post-failure recovery begins after the interaction has failed and restores progress from the resulting state. The task pro-gram specifies any execution or settling interval between the perturbation and the start of correction. In Stack Bowls, observed grasp instability, slippage, and placement errors guide the agent’s perturbation design. Be-fore a selected grasp or placement descent, the program hor-izontally translates the target bowl or the supporting bowl or stack, respectively, once per episode. Displacement magni-tude and direction are sampled uniformly from 3–10 cm and 
+
+0◦–360 ◦. Candidates are filtered for table boundaries, vis-ibility, and collisions using a 1 cm clearance. Varying the operation and sampled offsets expands each error pattern into a family of recovery scenarios under both Clean and Random conditions. After holding its pose for two seconds, 4the robot recovers using updated bowl poses, stacking rela-tionships, and arm and gripper states. It realigns with the bowl rim before grasping, or moves the held bowl above the updated stack before lowering and releasing it. The pro-gram then completes stacking and returns both arms to their initial poses. 
+
+Collection and filtering. We sample scene configurations and perturbation parameters and execute the frozen program in parallel. Recording begins from a synchronized observa-tion after the perturbation and its prescribed waiting inter-val. Each trajectory records visual observations, measured proprioception, the task instruction, and executed actions from corrective execution through task completion. The in-jected state transition and the preceding execution are ex-cluded. We retain only trajectories that satisfy the full task-completion conditions, including any required terminal robot configuration. Observation–action alignment is checked, and scene and perturbation metadata are retained for traceability. Once the program is frozen, subsequent col-lection uses code execution and simulation without further generalist-agent calls or additional learner rollouts. 
+
+3.4. Policy Training with Recovery Trajectories 
+
+We train a shared, instruction-conditioned policy across 
+
+K = 6 tasks under Clean and Random conditions. Let Drk,c 
+
+denote the training data for task k, scene condition c ∈ C =
+
+{Clean , Random }, and source r ∈ { exp , rec }, correspond-ing to expert demonstrations and code-generated recovery trajectories. We uniformly sample a task, a scene condition, and a data source, then sample an action-chunk start uni-formly from the retained frames in the selected group. This gives the 24 task–condition–source groups equal sampling probability, independently of their dataset sizes. For recov-ery data, sampling covers the entire recorded segment from the start of corrective execution through task completion. The training objective is 
+
+L(θ) = 14K
+
+> K
+
+X
+
+> k=1
+
+X
+
+> c∈C
+
+X
+
+> r∈{ exp ,rec }
+
+E(x,A )∼D rk,c [LIL (θ; x, A )] ,
+
+(5) where A is the action chunk associated with input x.We initialize the policy from the released π0.5 base checkpoint [35] and optimize its conditional flow-matching objective for LIL using OpenPI. The policy is conditioned on a high-mounted external-camera image, left- and right-wrist-camera images, measured proprioception, and the task instruction. It predicts a 50-step action chunk and ex-ecutes the first 20 steps before acquiring a new observation and replanning. At deployment, the same policy performs both task execution and error recovery from these inputs. 
+
+Implementation details. For each arm, translation tar-gets are Cartesian offsets from the measured end-effector position at the chunk start, and rotation targets are rela-tive quaternions. All targets in a chunk share the same observed reference pose, while gripper commands remain absolute. Quaternion signs are made temporally contin-uous before computing relative rotations. We recompute normalization statistics separately for the expert-only and recovery-augmented datasets, using all frames and the com-plete 50-step action targets. All training runs use a batch size of 384. The π0.5
+
+baseline, Ours dur , and Ours are fine-tuned for 20,000 up-dates. Ours + continues training on the same corpus as Ours to 60,000 updates. All variants use AdamW with 
+
+(β1, β 2) = (0 .9, 0.95) , ϵ = 10 −8, and weight decay 10 −10 .The learning rate warms up over 500 updates to 2.5 × 10 −5,follows cosine decay to 2.5 × 10 −6 at update 10,000, and remains constant for the rest of training. We clip the global gradient norm at 1.0 and maintain an exponential moving average of the model parameters with decay 0.99. 
+
+## 4. Experiments 
+
+We evaluate Code as DAgger on six RoboDojo tasks under Clean and Random conditions and two physical manipu-lation tasks. The experiments examine task performance, the value of recovery trajectories, corrective behavior, task generalization, collection efficiency, and the benefit of sim-ulated recovery trajectories for real-world policy learning. 
+
+4.1. Simulation Setup 
+
+Our simulation evaluation includes six tasks: Pour Liquid into Cup, Stack Blocks, Push T, Stack Bowls, Sort Nesting Dolls by Size, and Make Toast. Figure 3 shows their ini-tial configurations. All methods train a shared policy across the six tasks. The π0.5 baseline uses 100 expert trajectories per task and condition. Ours and Ours + retain these demon-strations and add 1,000 code-generated recovery trajectories per task and condition, giving 200 expert and 2,000 recov-ery trajectories per task. Training details follow Sec. 3.4. We use the standard and randomized task configurations of RoboDojo [3], denoted Clean and Random. Clean uses the standard scene appearance, while Random introduces variations in background, surface materials, lighting, and tabletop distractors. Evaluation uses the predefined lay-outs associated with seed 2, with 25 episodes per task and condition, yielding 300 evaluations per policy. All meth-ods use the same layouts and execution horizon. We report the mean benchmark Score on a 0–100 scale, which cred-its partial task progress, and success rate (SR, %), which measures full task completion. Success follows the bench-mark criteria, including terminal robot configurations where required. Overall averages assign equal weight to the 12 task–condition combinations. 5Table 1. Task performance and recovery-data effectiveness on six RoboDojo tasks. We report Score and success rate (SR, %) over 25 episodes per task and condition; higher is better. Avg. is the unweighted mean across all 12 task–condition combinations. For each metric, the best result in each column is bolded, including ties. Ours dur replaces half of the expert demonstrations with recovery trajectories of equal total recorded duration. Ours and Ours + use the full recovery-augmented training corpus. 
+
+Method Updates Metric 
+
+Pour liquid into cup Stack blocks Push T Stack bowls Sort nesting dolls by size Make toast Avg. Clean Random Clean Random Clean Random Clean Random Clean Random Clean Random 
+
+π0.5 20k Score 28.0 40.0 39.2 18.0 12.0 4.0 86.4 89.8 8.0 0.0 7.0 9.0 28.5 SR 28.0 40.0 32.0 12.0 12.0 4.0 84.0 88.0 8.0 0.0 0.0 0.0 25.7 Ours dur 20k Score 32.0 40.0 78.4 62.0 12.0 0.0 93.2 96.0 0.0 0.0 10.0 10.0 36.1 SR 32.0 40.0 76.0 56.0 12.0 0.0 92.0 96.0 0.0 0.0 4.0 0.0 34.0 
+
+Ours 20k Score 64.0 64.0 81.8 83.0 24.0 28.0 89.8 89.2 60.0 16.0 26.0 23.0 54.1 SR 64.0 64.0 80.0 80.0 24.0 28.0 88.0 88.0 60.0 16.0 16.0 8.0 51.3 
+
+Ours + 60k Score 68.0 80.0 96.6 82.4 48.0 20.0 93.2 93.2 68.0 44.0 26.0 23.0 61.9 
+
+SR 68.0 80.0 96.0 80.0 48.0 20.0 92.0 92.0 68.0 44.0 16.0 8.0 59.3        
+
+> Budgets. Ours dur matches both the total recorded trajectory duration and the number of updates of π0.5. Ours matches the update budget while using additional recovery trajectories. Ours +uses the same corpus as Ours with U+= 60 ,000 updates.
+
+4.2. Task Performance and Data Effectiveness 
+
+Performance at convergence. Table 1 compares the expert-trained baseline and our recovery-trained policies. The baseline converges at approximately 20,000 updates, whereas Ours + converges at 60,000; extending baseline training to 60,000 updates leads to no change in perfor-mance. Ours + increases average SR from 25.7% to 59.3% and average Score from 28.5 to 61.9. SR improves across all 12 task–condition combinations. For Stack Blocks, it rises from 32.0% to 96.0% under Clean and from 12.0% to 80.0% under Random. The gains extend to tasks with low baseline success, including Sort Nesting Dolls by Size, which improves from 8.0% to 68.0% under Clean and from 0.0% to 44.0% under Random. Make Toast remains chal-lenging, with SRs of 16.0% and 8.0%. 
+
+Equal training budget. We additionally evaluate Ours at 20,000 updates to match the baseline’s training budget. Av-erage SR increases from 25.7% to 51.3%, with improve-ments under both Clean and Random conditions. Recov-ery trajectories therefore benefit policy learning even at the same number of updates. Continuing training on the same corpus yields a further 8.0-percentage-point increase in av-erage SR. The effect of additional training varies across tasks: Push T improves from 24.0% to 48.0% under Clean, while its Random performance decreases from 28.0% to 20.0%. 
+
+Equal trajectory duration. Ours dur replaces half of the expert demonstrations within each task–condition pair with recovery trajectories of equal total recorded duration. It Pour liquid  (Clean)  Pour liquid  (Random)  Stack blocks  (Clean)  Stack blocks  (Random)               
+
+> Push T (Clean) Push T (Random) Stack bowls (Clean) Stack bowls (Random)
+> Sort dolls (Clean) Sort dolls (Random) Make toast (Clean) Make toast (Random)
+
+Figure 3. RoboDojo evaluation scenarios. Initial states of the six tasks under Clean and Random conditions. 
+
+preserves the overall trajectory duration and uses the same 20,000 updates as the baseline. Average SR increases from 25.7% to 34.0%. The clearest gains occur in stacking: Stack Blocks improves from 32.0% to 76.0% under Clean and from 12.0% to 56.0% under Random, while Stack Bowls gains 8.0 percentage points under both conditions. Push T and Sort Nesting Dolls by Size show no consistent benefit under this replacement budget. These results support the value of corrective experience at a fixed trajectory-duration budget, with benefits that vary by task. 
+
+4.3. Recovery from Execution Deviations 
+
+Evaluation protocol. We evaluate recovery from new states and parameters sampled from the agent-designed per-turbation types used during collection. Starting from the seed-2 configurations, we perturb object poses or robot states at selected execution stages. Each task–condition pair contains 25 test states, yielding 300 recovery trials per pol-6Table 2. Recovery from stage-specific execution deviations. We report recovery success rate (RSR, %) over 25 perturbed states per task and condition. New states and perturbation parameters are sampled from the agent-designed error types using the seed-2 configurations. Both policies start from the same states and must complete the task within the same execution budget. Avg. is the unweighted mean across all 12 task–condition combinations. Higher is better; the best results in each column are bolded, including ties. 
+
+Method 
+
+Pour liquid into cup Stack blocks Push T Stack bowls Sort nesting dolls by size Make toast Avg. Clean Random Clean Random Clean Random Clean Random Clean Random Clean Random 
+
+π0.5 12.0 4.0 16.0 4.0 20.0 12.0 64.0 76.0 32.0 16.0 4.0 20.0 23.3 
+
+Ours + 72.0 48.0 76.0 68.0 24.0 16.0 76.0 76.0 72.0 44.0 24.0 28.0 52.0 Baseline  Ours ⁺
+
+Pour liquid 
+
+into cup 
+
+(Clean)      
+
+> 0.00 s 0.64 s 1.84 s 0.00 s 0.44 s 1.24 s
+
+Make toast 
+
+(Clean)      
+
+> 0.00 s 0.88 s 3.92 s 0.00 s 1.28 s 2.44 s
+
+Stack blocks 
+
+(Random)      
+
+> 0.00 s 0.60 s 1.08 s 0.00 s 0.40 s 0.96 s
+
+Sort nesting 
+
+dolls by size 
+
+(Random)      
+
+> 0.00 s 0.40 s 0.68 s 0.00 s 0.28 s 0.76 s
+
+Figure 4. Qualitative comparison of recovery behavior. The π0.5 baseline and Ours + start from matched perturbed states under Clean and Random conditions. Each row presents one task, with temporally ordered frames for the baseline on the left and Ours + on the right. The examples show the policies’ responses to misaligned approaches to the bottle, toaster button, block, and nesting doll. Main images provide a third-person overview from the High camera, while upper-left insets show synchronized right-wrist camera views, highlighting the local spatial relationship between the gripper and the target. Timestamps denote elapsed time from the start of recovery execution and are reported independently for each policy. 
+
+icy. We compare the converged π0.5 baseline and Ours +
+
+from identical states with the same execution budget. Re-covery success rate (RSR, %) measures the fraction of trials that complete the full task from the perturbed state. Both policies execute directly from their sensor inputs and task instructions. 
+
+Recovery performance. As shown in Table 2, average SR increases from 23.3% to 52.0%. The improvement holds under both conditions: 24.7% to 57.3% under Clean and 22.0% to 46.7% under Random. The largest gain occurs in Stack Blocks under Random, where success rises from 4.0% to 68.0%. Pour Liquid into Cup also improves sub-stantially, from 12.0% to 72.0% under Clean and from 4.0% to 48.0% under Random. Recovery remains more difficult for Push T and Make Toast, whose RSRs range from 16.0% to 28.0% with Ours +. The results show improved task com-pletion after execution has already deviated, alongside the gains in standard evaluation. 
+
+Qualitative behavior. Figure 4 shows responses to matched initial deviations. In Pour Liquid into Cup, Stack 7Put block 
+
+into bowl 
+
+> Success rate
+
+100%  (10/10)      
+
+> 0 s 3 s 5 s 12 s 17 s 21 s
+
+Pour liquid 
+
+into bowl 
+
+> Success rate
+
+100%  (10/10)      
+
+> 0 s 2 s 3 s 6 s 10 s 12 s
+
+Push block 
+
+to pad 
+
+> Success rate
+
+80%  (8/10)      
+
+> 0 s 5 s 6 s 11 s 12 s 14 s
+
+Figure 5. Generalization beyond the fine-tuning tasks. Example executions of Ours + on three tasks excluded from the six-task fine-tuning corpus. Without further fine-tuning, the policy succeeds in 10/10 rollouts on Put Block into Bowl, 10/10 on Pour Liquid into Bowl, and 8/10 on Push Block to Pad. Timestamps indicate elapsed time in the illustrated executions. 
+
+Blocks, and Sort Nesting Dolls by Size, the gripper begins misaligned with the target object. Ours + adjusts its ap-proach to bring the target within the grasp. In the nesting-doll example, the baseline displaces the target further dur-ing its attempted grasp, whereas Ours + realigns the gripper with the object. The Make Toast example starts with an offset approach to the button; Ours + redirects the end ef-fector toward the button. These sequences illustrate how the learned policy adjusts gripper–target alignment as exe-cution deviates. 
+
+4.4. Collection Efficiency 
+
+Measured costs. We compare collection through frozen code with direct agent-driven rollouts. Both program con-struction and direct execution use Codex with GPT-6 As-tra at the xhigh reasoning setting. Program construction re-quires approximately $1,000–$3,000 in agent API charges and 5–15 hours per task. Direct agent execution incurs ap-proximately $20 in API charges and takes 20 minutes per rollout. Once frozen, the program generates each rollout in approximately one minute through code execution and sim-ulation, without further agent calls. 
+
+Benefits of reuse. The one-time construction expense corresponds to the API charges of roughly 50–150 direct-agent rollouts. Reusing the program across subsequent col-lection spreads this initial expense over more trajectories, while each additional rollout requires only code execution and simulation. This amortization makes repeated recov-ery collection increasingly economical, together with the shorter execution time per rollout. (a) Hardware setup  (b) Stack Blocks  (c) Stack Bowls 
+
+> High camera
+> Wrist cameras
+
+Figure 6. Real-world evaluation setup. (a) Dual-arm platform with a high-view camera and two wrist cameras. (b–c) High-view images of Stack Blocks and Stack Bowls, respectively. 
+
+4.5. Generalization beyond the Fine-Tuning Tasks 
+
+We test generalization beyond the tasks supported by the code teachers to assess the benefit of training a shared VLA. We evaluate Ours + on three tasks excluded from the six-task fine-tuning corpus: Put Block into Bowl, Pour Liquid into Bowl, and Push Block to Pad. The same policy receives the corresponding instructions and runs for ten episodes per task without further fine-tuning. As shown in Fig. 5, it suc-ceeds in 10/10, 10/10, and 8/10 trials, respectively, complet-ing 28 of 30 trials overall. These tasks combine familiar operations and object roles in new ways. The bowl serves as a container for block placement and pouring, while pushing is applied to a block with a pad as the goal. The shared policy executes these combinations through the same observation and action in-terface, without constructing additional task programs. This provides task-level reuse beyond the original collection pro-grams and illustrates a benefit of learning an instruction-conditioned policy from their trajectories. 8Table 3. Real-world task performance. Both methods train a shared policy on the two tasks using 100 real-world demonstra-tions per task. Ours additionally uses 1,000 simulated recovery trajectories per task. Success rates (%) are measured over 25 roll-outs per task with matched initial layouts. Avg. is the mean across the two tasks. Method Stack blocks Stack bowls Avg. Baseline (real only) 44.0 60.0 52.0 Ours (real + sim.) 64.0 76.0 70.0 
+
+4.6. Real-World Evaluation 
+
+Setup. We evaluate whether recovery trajectories gener-ated in simulation also benefit policy learning on physical robots. The evaluation includes Stack Blocks and Stack Bowls on a dual-arm AgileX Piper system, with six joints and a gripper per arm. One high-view camera and two wrist cameras provide RGB images at 640 × 480 resolution and approximately 30 frames per second. Figure 6 shows the hardware configuration and the two tasks. 
+
+Training data. Both methods use the same 100 real-world expert demonstrations per task. The baseline is trained exclusively on these demonstrations, whereas Ours additionally uses 1,000 code-generated recovery trajecto-ries per task from simulation. Each method trains a single shared policy jointly on both tasks. 
+
+Evaluation. Both methods execute action chunks of 20 steps. We conduct 25 rollouts per method on each task, varying the initial scene layout across trials. For each lay-out, the two policies are evaluated sequentially, with the scene reset to the same initial object positions before each rollout. We report task success rates over these matched trials. 
+
+Results. As shown in Table 3, adding simulated recov-ery trajectories improves SR from 44% to 64% on Stack Blocks and from 60% to 76% on Stack Bowls. Average SR increases from 52% to 70%, a gain of 18 percentage points. These results show that code-generated recovery trajectories can complement real-world demonstrations and improve the physical-task performance of a shared policy. 
+
+## 5. Conclusion and Limitaion 
+
+We presented Code as DAgger, a framework that turns task structure and a small set of learner failures into reusable programs for perturbation and recovery. Across a set of RoboDojo tasks we evaluated, the resulting shared pol-icy improves average task success from 25.7% to 59.3% and recovery success from 23.3% to 52.0%. The frozen programs generate further recovery trajectories without re-peated agent calls, while the trained policy also executes new combinations of familiar skills under additional task instructions. Despite these success, two limitations remain. First, al-though a frozen program can generate recovery trajectories without further agent calls, constructing it still requires sub-stantial time and tokens. Reusing validated routines across tasks that share manipulation skills could reduce this up-front cost. Second, extending the pipeline to physical robots requires reliable scene resets, and manual resets can still take a lot time. Future work could also use simulation tasks reconstructed from real-world demonstrations [41], to gen-erate recovery trajectories at scale with our pipeline. 
+
+## References 
+
+[1] BAAI RoboBrain Team. RoboBrain-X0: A unified cross-embodiment vision-language-action model for token reason-ing and action generation. https://github.com/ FlagOpen/RoboBrain-X0 , 2025. 1 [2] Haoyuan Cai, Zhenghao Peng, and Bolei Zhou. Robot-gated interactive imitation learning with adaptive interven-tion mechanism. In Proceedings of the 42nd International Conference on Machine Learning , pages 6243–6256. PMLR, 2025. 2 [3] Tianxing Chen, Yue Chen, Zixuan Li, Junyuan Tang, Kailun Su, Haoran Lu, et al. RoboDojo: A unified sim-and-real benchmark for comprehensive evaluation of generalist robot manipulation policies. arXiv preprint arXiv:2607.04434 ,2026. 5 [4] Xiaoyu Chen, Hangxing Wei, Pushi Zhang, Chuheng Zhang, Kaixin Wang, Yanjiang Guo, Rushuai Yang, Yucen Wang, Xinquan Xiao, Li Zhao, Jianyu Chen, and Jiang Bian. villa-X: Enhancing Latent Action Modeling in Vision-Language-Action Models. arXiv preprint arXiv:2507.23682 , 2025. 1 [5] Shengliang Deng, Mi Yan, Songlin Wei, Haixin Ma, Yuxin Yang, Jiayi Chen, Zhiqi Zhang, Taoyu Yang, Xuheng Zhang, Heming Cui, Zhizheng Zhang, and He Wang. GraspVLA: A grasping foundation model pre-trained on billion-scale syn-thetic action data. In Proceedings of the 9th Conference on Robot Learning , pages 1004–1029. PMLR, 2025. 3 [6] Galbot Team, Xuchuan Chen, Xiaoqian Cheng, Yu Deng, Lihe Ding, Shaocong Dong, Xiangjun Gao, Haozhe Jia, Zekai Li, Zhoujian Li, Yunrui Lian, Sikai Liang, Chenghuai Lin, Dairu Liu, Jiahang Liu, Qingtao Liu, Yuxuan Ma, Zekun Qi, Jiayi Su, He Wang, Ruochen Xu, Tianyu Xu, Xudong Xu, Zhe Xu, Mi Yan, Siming Yan, Li Yi, Ruixi Yu, Jinlu Zhang, Yintianrun Zhang, Zhikai Zhang, Zhizheng Zhang, Yixin Zheng, and Weiyi Zhu. Systematically exploring the capabilities of GPT-6 Astra as embodied policies. arXiv preprint arXiv:2609.38537 , 2026. 2 [7] Yanjiang Guo, Yucheng Hu, Jianke Zhang, Yen-Jen Wang, Xiaoyu Chen, Chaochao Lu, and Jianyu Chen. Prediction with Action: Visual Policy Learning via Joint Denoising Pro-
+
+9cess. In Advances in Neural Information Processing Systems ,2024. 1 [8] Yanjiang Guo, Yen-Jen Wang, Lihan Zha, and Jianyu Chen. DoReMi: Grounding language model by detecting and recovering from plan-execution misalignment. In 2024 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) , pages 12124–12131, 2024. 2 [9] Yanjiang Guo, Jianke Zhang, Xiaoyu Chen, Xiang Ji, Yen-Jen Wang, Yucheng Hu, and Jianyu Chen. Improving vision-language-action model with online reinforcement learning. In 2025 IEEE International Conference on Robotics and Au-tomation (ICRA) , pages 15665–15672, 2025. 1 [10] Yanjiang Guo, Tony Lee, Lucy Xiaoyang Shi, Jianyu Chen, Percy Liang, and Chelsea Finn. VLAW: Iterative Co-Improvement of Vision-Language-Action Policy and World Model. arXiv preprint arXiv:2602.12063 , 2026. 1 [11] Yanjiang Guo, Haodong Yan, Zhide Zhong, Zhongru Zhang, Qingyuan Yang, Qingzhou Lu, Xiaoyu Chen, Yen-Jen Wang, Shuying Deng, Chenghan Yang, Puzhen Yuan, Chenxin Liu, Tun Ban, Xiang Zhu, Yichen Liu, Kun Feng, Haoang Li, and Jianyu Chen. Video prediction policy 2: Predict better, act better. arXiv preprint arXiv:2610.10270 , 2026. 1 [12] Ryan Hoque, Ashwin Balakrishna, Ellen Novoseller, Albert Wilcox, Daniel S. Brown, and Ken Goldberg. ThriftyDAg-ger: Budget-aware novelty and risk gating for interactive im-itation learning. In Proceedings of the 5th Conference on Robot Learning , pages 598–608. PMLR, 2022. 2 [13] Ryan Hoque, Ajay Mandlekar, Caelan Garrett, Ken Gold-berg, and Dieter Fox. IntervenGen: Interventional data gen-eration for robust and data-efficient robot imitation learning. In 2024 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) . IEEE, 2024. 2, 3 [14] Kairui Hu, Siyuan Hu, Fangzhou Hong, Zhaoxi Chen, and Ziwei Liu. Embodied Turing machines: Stateful code for robot recursive self-improvement. arXiv preprint arXiv:2610.12369 , 2026. 3 [15] Yucheng Hu, Yanjiang Guo, Pengchao Wang, Xiaoyu Chen, Yen-Jen Wang, Jianke Zhang, Koushil Sreenath, Chaochao Lu, and Jianyu Chen. Video Prediction Policy: A Generalist Robot Policy with Predictive Visual Representations. In Pro-ceedings of the 42nd International Conference on Machine Learning , pages 24328–24346. PMLR, 2025. 1 [16] Yucheng Hu, Jianke Zhang, Yuanfei Luo, Yanjiang Guo, Xiaoyu Chen, Xinshu Sun, Kun Feng, Qingzhou Lu, Sheng Chen, Yangang Zhang, Wei Li, and Jianyu Chen. BagelVLA: Enhancing Long-Horizon Manipulation via In-terleaved Vision-Language-Action Generation. In Robotics: Science and Systems , 2026. 1 [17] Runhan Huang, Xiangcheng Zhang, Haoyu Chen, Yitong Li, Yen-Jen Wang, Bohan Lyu, Haotian Ye, Chuye Hong, Yix-uan Wang, Chloe Su, Haoyu Xiong, Yangzhen Wu, Enze Xie, Travis Manderson, Stefano Ermon, Pieter Abbeel, An-tonio Torralba, Dawn Song, Weirui Ye, and Yilun Du. Scal-ing online exploration for robot agents. arXiv preprint arXiv:2610.22496 , 2026. 2, 3 [18] Suning Huang, Jiaqi Shao, Ke Wang, Qianzhong Chen, Jiankai Sun, Yanjiang Guo, Mac Schwager, and Jean-nette Bohg. Breaking Lock-In: Preserving Steerabil-ity under Low-Data VLA Post-Training. arXiv preprint arXiv:2604.23121 , 2026. 1 [19] Wenbo Huang, Jianxin Bi, Shunyu Yang, Ruiyang Si, Rui Ni, Qiang Wang, Shulong Jiang, Yintianrun Zhang, Feixiang Ruan, Kewei Zhang, Ye Huang, Shukai Gong, and Daquan Zhou. Learning the task or learning the verifier? rethink-ing criteria exposure in embodied self-improvement. arXiv preprint arXiv:2611.08318 , 2026. 3 [20] Brian Ichter, Anthony Brohan, Yevgen Chebotar, Chelsea Finn, Karol Hausman, Alexander Herzog, Daniel Ho, Julian Ibarz, Alex Irpan, Eric Jang, Ryan Julian, Dmitry Kalash-nikov, Sergey Levine, Yao Lu, Carolina Parada, Kanishka Rao, Pierre Sermanet, Alexander T Toshev, Vincent Van-houcke, Fei Xia, Ted Xiao, Peng Xu, Mengyuan Yan, Noah Brown, Michael Ahn, Omar Cortes, Nicolas Sievers, Clay-ton Tan, Sichun Xu, Diego Reyes, Jarek Rettinghouse, Jor-nell Quiambao, Peter Pastor, Linda Luu, Kuang-Huei Lee, Yuheng Kuang, Sally Jesmonth, Nikhil J. Joshi, Kyle Jeffrey, Rosario Jauregui Ruano, Jasmine Hsu, Keerthana Gopalakr-ishnan, Byron David, Andy Zeng, and Chuyuan Kelly Fu. Do as i can, not as i say: Grounding language in robotic af-fordances. In Proceedings of the 6th Conference on Robot Learning , pages 287–318. PMLR, 2023. 2 [21] Michael Kelly, Chelsea Sidrane, Katherine Driggs-Campbell, and Mykel J. Kochenderfer. HG-DAgger: Interactive imitation learning with human experts. In 2019 International Conference on Robotics and Automation (ICRA) , pages 8077–8083. IEEE, 2019. 2 [22] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan Fos-ter, Grace Lam, Pannag Sanketi, Quan Vuong, Thomas Kol-lar, Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey Levine, Percy Liang, and Chelsea Finn. OpenVLA: An open-source vision-language-action model. arXiv preprint arXiv:2406.09246 , 2024. 1 [23] Haoran Lang, Haotao Lu, Shiyu Sang, Haoyang Luo, Guo Chen, Qun Li, Jingyi Yu, Ye Shi, and Jingya Wang. EmbodiRSI: Recursive self-improvement for data-efficient robot adaptation. arXiv preprint arXiv:2609.38905 , 2026. 3[24] Michael Laskey, Jonathan Lee, Roy Fox, Anca Dragan, and Ken Goldberg. DART: Noise injection for robust imitation learning. In Proceedings of the 1st Annual Conference on Robot Learning , pages 143–156. PMLR, 2017. 3 [25] Shuang Li, Yihuai Gao, Dorsa Sadigh, and Shuran Song. Unified video action model. In Proceedings of Robotics: Sci-ence and Systems , 2025. 1 [26] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy Zeng. Code as policies: Language model programs for embodied control. In 2023 IEEE International Conference on Robotics and Au-tomation (ICRA) , pages 9493–9500. IEEE, 2023. 2, 3 [27] Isabella Liu, An-Chieh Cheng, Johan Bjorck, Zhiding Yu, Hongxu Yin, Jan Kautz, Linxi Fan, Yuke Zhu, and Sifei Liu. Recova: Agent-guided failure recovery for autonomous robotic manipulation. arXiv preprint arXiv:2610.01178 ,2026. 3 
+
+10 [28] Yichen Liu, Puzhen Yuan, Xiang Zhu, Yanjiang Guo, and Jianyu Chen. Gala: Geometry-aware latent action modeling for vision-language-action model pretraining across embod-iments. arXiv preprint arXiv:2609.21948 , 2026. 1 [29] Qingzhou Lu, Chenxin Liu, Xinming Wang, Liu Cao, Yan-jiang Guo, Mengdi Xu, and Jianyu Chen. HITCH: Teach-ing a vision-language model to operate a humanoid through a whole-body harness. arXiv preprint arXiv:2611.08039 ,2026. 2 [30] Runyu Lu, Yubo Wu, Ethan Kou, Haotian Lin, Letian Fu, Wenli Xiao, Ajay Mandlekar, Yinzhen Xu, Guanya Shi, Ken Goldberg, Ang Chen, Mosharaf Chowdhury, Jan Kautz, Yuke Zhu, Linxi ”Jim” Fan, and Guanzhi Wang. AS-PIRE: Agentic /Skills Discovery for Robotics. arXiv preprint arXiv:2607.00272 , 2026. 3 [31] Jianlan Luo, Charles Xu, Jeffrey Wu, and Sergey Levine. Precise and dexterous robotic manipulation via human-in-the-loop reinforcement learning. Science Robotics , 10(105): eads5033, 2025. 2 [32] Ajay Mandlekar, Soroush Nasiriany, Bowen Wen, Iretiayo Akinola, Yashraj Narang, Linxi Fan, Yuke Zhu, and Dieter Fox. MimicGen: A data generation system for scalable robot learning using human demonstrations. In Proceedings of the 7th Conference on Robot Learning , pages 1820–1864. PMLR, 2023. 3 [33] Yao Mu, Tianxing Chen, Zanxin Chen, Shijia Peng, Zhiqian Lan, Zeyu Gao, Zhixuan Liang, Qiaojun Yu, Yude Zou, Mingkun Xu, Lunkai Lin, Zhiqiang Xie, Mingyu Ding, and Ping Luo. RoboTwin: Dual-arm robot benchmark with generative digital twins. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 27649–27660, 2025. 3 [34] Physical Intelligence, Ali Amin, Raichelle Aniceto, Ash-win Balakrishna, Kevin Black, Ken Conley, Grace Connors, James Darpinian, Karan Dhabalia, Jared DiCarlo, Danny Driess, Michael Equi, Adnan Esmail, Yunhao Fang, Chelsea Finn, Catherine Glossop, Thomas Godden, Ivan Goryachev, Lachy Groom, Hunter Hancock, Karol Hausman, Gashon Hussein, Brian Ichter, Szymon Jakubczak, Rowan Jen, Tim Jones, Ben Katz, Liyiming Ke, Chandra Kuchi, Marinda Lamb, Devin LeBlanc, Sergey Levine, Adrian Li-Bell, Yao Lu, Vishnu Mano, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Charvi Sharma, Lucy Xiaoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachow-icz, Will Stoeckle, Alex Swerdlow, James Tanner, Marcel Torne, Quan Vuong, Anna Walling, Haohuan Wang, Blake Williams, Sukwon Yoo, Lili Yu, Ury Zhilinsky, and Zhiyuan Zhou. π∗
+
+> 0.6
+
+: A VLA that learns from experience. arXiv preprint arXiv:2511.14759 , 2025. 1, 2 [35] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Gal-liker, Dibya Ghosh, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz, James Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan Wang, Lili Yu, and Ury Zhilinsky. π0.5: Avision-language-action model with open-world generaliza-tion. arXiv preprint arXiv:2504.16054 , 2025. 1, 5 [36] Stephane Ross, Geoffrey Gordon, and Drew Bagnell. A re-duction of imitation learning and structured prediction to no-regret online learning. In Proceedings of the Fourteenth In-ternational Conference on Artificial Intelligence and Statis-tics , pages 627–635. PMLR, 2011. 1, 2, 4 [37] Zeyu Shen, Haoxiang You, Yilang Liu, Zhicheng Zheng, Lihan Zha, Kashu Yamazaki, Mingtong Zhang, Suning Huang, Jiankai Sun, Qianzhong Chen, Lucy He, Kaiyuan Liu, Haoran Chang, Katerina Fragkiadaki, Dhruv Shah, Mac Schwager, Peter Henderson, Ian Abraham, and Canwen Xu. EmbodiedSWE: Coding agents for long horizon dexterous robotics. arXiv preprint arXiv:2609.27308 , 2026. 3 [38] Ruiyang Si, Jianxin Bi, Shunyu Yang, Rui Ni, Wenbo Huang, Qiang Wang, Shulong Jiang, Yintianrun Zhang, Feixiang Ruan, Kewei Zhang, Duomin Wang, Xiuyu Li, Haiwen Feng, Zhen Dong, and Daquan Zhou. Fewer tokens, better action: GPT-6 Astra robot agents with 14% higher success rate but 65% fewer tokens. arXiv preprint arXiv:2610.01939 ,2026. 2, 3 [39] StarVLA Community. StarVLA: A lego-like codebase for vision-language-action model developing. arXiv preprint arXiv:2604.05014 , 2026. 1 [40] Caicheng Wang, Zipeng Ye, Zhexuan Zhou, Zilong Huang, Xi Zhang, and Yuchen Xie. SimPT: An automated simu-lation framework for intervention-based VLA post-training. 
+
+arXiv preprint arXiv:2610.29161 , 2026. 3 [41] Yen-Jen Wang, Haozhe Jiang, Shuying Deng, Haoru Xue, Weirui Ye, Rocky Duan, Nika Haghtalab, S. Shankar Sas-try, Pieter Abbeel, and Haozhi Qi. Reconstruct, practice, go real: Guided self-improvement for embodied agents. arXiv preprint arXiv:2610.02204 , 2026. 9 [42] Zifan Wang, Ziqing Chen, Junyu Chen, Jilong Wang, Yuxin Yang, Yunze Liu, Xueyi Liu, He Wang, and Li Yi. Mo-bileH2R: Learning generalizable human to mobile robot han-dover exclusively from scalable and diverse synthetic data. In 
+
+Proceedings of the IEEE/CVF Conference on Computer Vi-sion and Pattern Recognition (CVPR) , pages 17315–17325, 2025. 3 [43] Zefan Wang, Yufan Dang, Xuanwei Shi, Mingqi Gao, Cheng Yin, SikYuen Tam, Hanyu Liu, Yasheng Wang, Yaxi Lu, Songyang Zhang, Xin Cong, and Yuan Yao. JustRUA: A controlled study of GPT-6 robot-use agents. arXiv preprint arXiv:2611.16009 , 2026. 3 [44] Wenke Xia, Ruoxuan Feng, Dong Wang, and Di Hu. Phoenix: A motion-based self-reflection framework for fine-grained robotic action correction. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 6981–6990, 2025. 2 [45] Wenli Xiao, Jia Xie, Tonghe Zhang, Haotian Lin, Letian ”Max” Fu, Haoru Xue, Jalen Lu, Yi Yang, Cunxi Dai, Zi Wang, Jimmy Wu, Guanzhi Wang, S. Shankar Sastry, Ken Goldberg, Linxi ”Jim” Fan, Yuke Zhu, and Guanya Shi. EN-PIRE: Agentic Robot Policy Self-Improvement in the Real World. arXiv preprint arXiv:2606.19980 , 2026. 3 
+
+11 [46] Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan Gao, Sihyun Yu, George Kurian, Suneel Indupuru, You Liang Tan, Chuning Zhu, Jiannan Xiang, Ayaan Malik, Kyungmin Lee, William Liang, Nadun Ranawaka, Jiasheng Gu, Yinzhen Xu, Guanzhi Wang, Fengyuan Hu, Avnish Narayan, Johan Bjorck, Jing Wang, Gwanghyun Kim, Dan-tong Niu, Ruijie Zheng, Yuqi Xie, Jimmy Wu, Qi Wang, Ryan Julian, Danfei Xu, Yilun Du, Yevgen Chebotar, Scott Reed, Jan Kautz, Yuke Zhu, Linxi Jim Fan, and Joel Jang. World action models are zero-shot policies. arXiv preprint arXiv:2602.15922 , 2026. 1 [47] Puzhen Yuan, Yanjiang Guo, Yichen Liu, Xiang Zhu, Qingzhou Lu, Chenxin Liu, Tun Ban, Haodong Yan, Zhide Zhong, and Jianyu Chen. Egostudy: How does scaling ego-centric data affect vla and wam pretraining? arXiv preprint arXiv:2611.30490 , 2026. 1 [48] Puzhen Yuan, Angyuan Ma, Yunchao Yao, Huaxiu Yao, Masayoshi Tomizuka, and Mingyu Ding. Remac: Self-reflective and self-evolving multi-agent collaboration for long-horizon robot manipulation. Pattern Recognition , page 114831, 2026. 2 [49] Jianke Zhang, Yanjiang Guo, Xiaoyu Chen, Yen-Jen Wang, Yucheng Hu, Chengming Shi, and Jianyu Chen. HiRT: En-hancing robotic control with hierarchical robot transformers. In Proceedings of the 8th Conference on Robot Learning ,pages 933–946. PMLR, 2025. 1 [50] Jianke Zhang, Yanjiang Guo, Yucheng Hu, Xiaoyu Chen, Xiang Zhu, and Jianyu Chen. UP-VLA: A Unified Under-standing and Prediction Model for Embodied Agent. In Pro-ceedings of the 42nd International Conference on Machine Learning , pages 74911–74922. PMLR, 2025. [51] Jianke Zhang, Xiaoyu Chen, Qiuyue Wang, Mingsheng Li, Yanjiang Guo, Yucheng Hu, Jiajun Zhang, Shuai Bai, Junyang Lin, and Jianyu Chen. VLM4VLA: Revisiting Vision-Language-Models in Vision-Language-Action Mod-els. arXiv preprint arXiv:2601.03309 , 2026. 1 [52] Jiawei Zhang, Kaizhe Hu, Yingqian Huang, Yuanchen Ju, Zhengrong Xue, and Huazhe Xu. AffordGen: Generat-ing diverse demonstrations for generalizable object manip-ulation with affordance correspondence. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 15966–15975, 2026. 3 [53] Yixian Zhang, Huanming Zhang, Feng Gao, Xiao Li, Zhihao Liu, Yi Nie, Chunyang Zhu, Jiaxing Qiu, Yuchen Yan, Jiyuan Liu, Wenhao Tang, Jiaji Rao, Zhengru Fang, Changxu Wei, Yu Wang, Wenbo Ding, and Chao Yu. Harness VLA: Steer-ing Frozen VLAs into Reliable Manipulation Primitives via Memory-Guided Agents. arXiv preprint arXiv:2607.08448 ,2026. 2 [54] Ganlong Zhao, Zijia Tang, Xingping Chen, Zhanghui Kuang, Ye Tian, and Guanbin Li. FLARE: A failure-aware frame-work for autonomous correction and recovery in visual-language robotic manipulation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 22391–22401, 2026. 3 [55] Enshen Zhou, Qi Su, Cheng Chi, Zhizheng Zhang, Zhongyuan Wang, Tiejun Huang, Lu Sheng, and He Wang. Code-as-Monitor: Constraint-aware visual programming for reactive and proactive robotic failure detection. In Proceed-ings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 6919–6929, 2025. 3 [56] Xiang Zhu, Puzhen Yuan, Yichen Liu, and Jianyu Chen. Harp-vla: Human-robot aligned representation learning for vision-language-action model. arXiv preprint arXiv:2605.31234 , 2026. 1 
+
+12

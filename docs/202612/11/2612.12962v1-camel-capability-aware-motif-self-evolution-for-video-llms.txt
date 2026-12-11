@@ -1,0 +1,1094 @@
+Title: CAMEL: Capability-Aware Motif Self-Evolution for Video LLMs
+
+URL Source: https://arxiv.org/pdf/2612.12962v1
+
+Published Time: Wed, 09 Dec 2026 03:01:34 GMT
+
+Number of Pages: 19
+
+Markdown Content:
+# CAMEL: Capability-Aware Motif Self-Evolution for Video LLMs 
+
+## Yuchen Sun 1,2,∗ Siyuan Cheng 2,∗ Shi-Zhe Chen 2,†,‡ Yixin Qin 2 Yifan Wang 2
+
+## Jinwen Luo 2 Bozhong Tian 2 Zheng Wei 2,† Wei Xi 1,†
+
+1Xi’an Jiaotong University 2Tencent 
+
+> ∗
+
+Equal contribution †Corresponding author ‡Project lead 
+
+Project Page: https://harry0021.github.io/CAMEL/ 
+
+## Abstract 
+
+Recursive self-improvement (RSI) offers a promising paradigm for advancing video large language models (Video LLMs) through iterative task generation and self-training. However, self-generated supervision and sample-level feed-back provide limited insight into the spatio-temporal rea-soning structures underlying capability deficits, risking the reinforcement of familiar reasoning patterns rather than the development of underrepresented capabilities. To ad-dress this, we propose CAMEL, a capability-aware motif self-evolution framework that unifies task construction and capability diagnosis through shared spatio-temporal graph motifs. CAMEL constructs a hierarchical spatio-temporal knowledge graph and employs typed motifs to guide multi-hop task construction and fine-grained capability assess-ment. Motif-wise diagnosis directs supervision toward un-derdeveloped reasoning structures, while zero-frame blind probing filters language-prior shortcuts. Experiments across up to five recursive rounds, three model scales, and five long-video benchmarks show that CAMEL improves overall full-benchmark and shortcut-filtered Video-Oasis averages over the base models and prior self-evolution baselines. Under a matched 32-frame input budget on Qwen3-VL-8B, CAMEL outperforms Video-Zero and VisPlay across all five rounds, reaching peak gains of +0 .57 pp on the full-benchmark aver-age and +1 .30 pp on the Video-Oasis average over the base model. 
+
+## 1. Introduction 
+
+Recursive self-improvement (RSI) enables large language models (LLMs) to autonomously synthesize supervision and iteratively refine their capabilities from feedback, reducing reliance on static human-annotated corpora [11, 12, 33, 52]. This paradigm is particularly promising for Video LLMs, as long videos offer rich unlabeled spatio-temporal streams to progressively cultivate complex video reasoning. Among parametric model self-evolution approaches, Questioner– Solver co-evolution is a prevalent paradigm, where a ques-Conventional Video RSI Video             
+
+> ?
+> Questioner
+> Strong Skills × N
+> Q: A:
+> E1 E2 E3 ✘
+> Weak Skills (0%) Filter Self-Confirming Loop Blind Update
+> A
+> Solver
+> ✘
+> No Grounding
+> ▼ (a) Capability Mismatch ▼(b) Overconfidence Collapse (a) Generation vs. Capability
+> 010 100 1k 3.5k 20% 35% 50% 65% 80%
+> 0 (0.0%)
+> wcnt
+> 203
+> (5.7%)
+> cnt
+> 3,177 (88.5%)
+> det
+> 204
+> (5.7%)
+> rel
+> 6 (0.2%)
+> chg Generated Samples (Log) Model Accuracy (%)
+> 29.7% 40.6% 56.3% 72.7% 45.4%
+> Generated Data Model Accuracy (%)
+> (b) Confidence ↑ vs. Label Validity ↓
+> 70 80 90 100 510 15 20 R1 R2 R3 R4 R5 Self-Consistency (%) Q-S Agreement (%) 77.3% 88.5% 88.0% 93.9% 92.0% 17.3% 11.8% 14.7% 12.7% 8.1%
+> Confidence (+14.7%) Label Agreement (−9.2%)
+
+Figure 1. Pitfalls of conventional video RSI. (Top ): Uncon-strained Questioner–Solver co-evolution falls into a self-confirming loop. ( a) Across five representative sub-skills selected from our 11-skill video reasoning taxonomy (details in Appendix), gener-ated data concentrates on single-event perception ( det , rel , cnt )while leaving cross-event transitions ( chg , a major benchmark de-mand) and wide-margin counting ( wcnt ) nearly absent; ( b) Solver self-consistency rises while Questioner–Solver pseudo-label agree-ment collapses across rounds. 
+
+tioner generates training tasks, a solver learns from them, and solving feedback guides subsequent iterations [14, 50]. How-ever, because the model’s priors govern both task generation and feedback evaluation, this closed loop risks becoming self-reinforcing: the model tends to generate tasks aligned with its familiar reasoning patterns, mistaking high agree-ment on such self-confirming tasks for capability growth rather than expanding underrepresented reasoning structures. To diagnose this issue, we subdivide the capabilities required by current video benchmarks into 11 fine-grained reason-ing sub-skills (detailed in the Appendix) and inspect five representative ones on VisPlay [11] in Fig. 1: wide-margin counting ( wcnt ), fine-grained counting ( cnt ), single-event attribute perception ( det ), intra-scene entity interaction (rel ), and cross-event state transition ( chg ). Empirical 1arXiv:2612.12962v1 [cs.CV] 8 Dec 2026 diagnosis reveals a clear structural skew: generated su-pervision concentrates heavily on single-event perception (det at 88 .5% ) while producing almost no tasks for cross-event state transitions ( chg at 0.2% , vs. 17 .1% –26 .2% in downstream benchmarks) or wide-margin counting ( wcnt at 
+
+0.0% ; Fig. 1a), and solver self-consistency ( s ≥ 0.3 across 9
+
+rollouts) rises ( 77 .3% → 92 .0% ) even as Questioner–Solver pseudo-label agreement collapses ( 17 .3% → 8.1% ) across iterations (Fig. 1b; full R1–R5 diagnosis in Appendix). Re-cent efforts constrain this loop through graph-guided task construction [28] or capability-adaptive curricula [45]. How-ever, the relational structures embodied in generated tasks re-main decoupled from the model’s evolving capability states: task-level or coarse capability scores can signal that the model is weak, but not which spatio-temporal reasoning structures are underdeveloped. Without this correspondence, self-generated supervision continues to follow the model’s existing preferences rather than its actual deficits, leaving the closed loop vulnerable to reinforcing its inherent biases. To overcome this, we propose Capability-Aware Motif Self-Evo lution ( CAMEL ), a video self-evolution framework that represents task structures and model capabilities using shared spatio-temporal graph motifs . As a result, the model gains structured supervision tailored to its cur-rent capability state, enabling deficit-oriented recursive self-improvement. Each motif specifies the spatio-temporal re-lational composition a task requires while also serving as a unit of capability measurement, mapping diagnosed deficits directly onto the relational structures to reinforce. In each round, CAMEL prioritizes graph-derived tasks that target weak structures based on the model’s current capability pro-file; these capability shifts subsequently reshape the super-vision distribution for the next round, establishing a closed-loop co-evolution of capability and supervision . Specifically, CAMEL constructs a hierarchical spatio-temporal knowl-edge graph (ST-KG) via coarse-to-fine observation to derive motif-based supervision, utilizing zero-frame blind probing to filter out language-prior shortcuts. Family-wise evalua-tion on a fixed, self-generated diagnostic set from training-disjoint videos directs task selection toward underdeveloped reasoning structures. Finally, Group Relative Policy Opti-mization (GRPO) [30] updates the model on these selected tasks, where subsequent supervision regeneration and capa-bility reassessment close the recursive loop independently of downstream benchmark feedback. We evaluate CAMEL over up to five rounds, three model scales, and five long-video understanding and reasoning benchmarks—VideoMME-Long, Video-Holmes, LongVideoBench, LVBench, and MLVU [3, 8, 35, 40, 53]—alongside the four available Video-Oasis shortcut-filtered subsets [19], analyzing both its round-wise progres-sion and component-level mechanisms. Our main contribu-tions are threefold: • A Graph-Defined Capability Space. We formulate video self-improvement over a three-tier space of spatio-temporal motif families, making task construction, capabil-ity measurement, and training priorities refer to the same explicit reasoning structures. • Capability-Conditioned Recursive Task Acquisition. 
+
+We develop a closed loop that couples motif-based supervi-sion and graph-referenced verification with self-diagnosis and policy updates, using measured deficits to adapt task selection across rounds. • Multi-Scale, Multi-Round Empirical Evaluation. We evaluate CAMEL across three model scales, up to five recursive rounds, and five full benchmarks and four Video-Oasis shortcut-filtered subsets, accompanied by fine-grained ablation and diagnostic analyses of each framework component. 
+
+## 2. Related Work 
+
+2.1. Video Large Language Models 
+
+Recent video large language models (Video LLMs) have advanced spatio-temporal perception and long-context rea-soning through stronger visual-temporal encoders and long-horizon instruction tuning [32, 37, 46], agentic frame re-trieval and tool use [20, 24, 36], and reinforcement post-training [7, 38]. Concurrently, structured video represen-tations—such as hierarchical event trees, causal timelines, and spatio-temporal scene graphs—have been explored to explicitly capture cross-segment entity and event relations for compositional video reasoning [10, 26, 28, 39]. How-ever, most training pipelines still depend on costly human annotations or static one-round supervision. 
+
+2.2. Recursive Self-Improvement 
+
+From the perspective of what evolves [9, 31], recursive self-improvement (RSI) methods can be grouped into three paradigms: 
+
+Artifact Iterative Optimization. Keeping both the model and its pipeline fixed, this paradigm iteratively refines task outputs—such as text, code, or scientific algo-rithms—against an evaluator [25, 27], optimizing target arti-facts rather than the underlying model. 
+
+Agent Harness Self-Improvement. This paradigm freezes model weights and evolves external non-parametric harnesses such as prompts, workflows, memory, or tool-use programs [16, 44, 47, 48], including video agent systems that iteratively revise observation and retrieval pipelines around frozen VLMs [4, 21, 23, 41]. Their improvements reside in external inference-time components rather than in the model parameters themselves. 2Parametric Model Self-Evolution. The third paradigm, which CAMEL follows, evolves the model itself through parameter updates guided by self-play, verifiable rewards, or internally generated feedback [2, 13, 42, 43]. In uni-modal LLMs, recent methods synthesize training problems through proposer–solver co-evolution, zero-sum games, or executable environments [5, 12, 22, 52, 54]. Subsequent works extend this loop to static-image VLMs using gam-ified self-play, coarse-to-fine perception bootstrapping, or answer-consensus filtering [11, 33, 34, 49], and further to Video LLMs via localized evidence discovery or temporal-perturbation rewards [14, 15, 50]. To go beyond uncon-strained task generation and uniform sampling, graph-guided self-training synthesizes multi-step video QA from spatio-temporal scene graphs [28]. In contrast, diagnostic and curriculum-guided methods reallocate training quotas using difficulty schedules or coarse capability feedback [6, 18, 45]. 
+
+## 3. Method 
+
+We propose CAMEL, a closed-loop video self-evolution framework that recursively improves a single Vision-Language Model (VLM) policy πθ over rounds t = 1 , . . . , T 
+
+(initialized from π(0)  
+
+> θ
+
+) using only raw, unlabeled videos. To overcome the structural decoupling between task genera-tion and capability evaluation in conventional self-evolution, CAMEL represents both task structures and model capabili-ties with a shared set of spatio-temporal graph motif families 
+
+F (Fig. 2). Over hierarchical ST-KGs constructed from unlabeled videos, each motif family f ∈ F serves simul-taneously as a structural template for task synthesis and a coordinate for capability evaluation—instantiating both a frozen, video-disjoint diagnostic probe set Dval and dynamic training tasks from the same motif grammar. Because diag-nostic probes in Dval and candidate motifs in the round-t
+
+training graphs {G (t) 
+
+> V
+
+} (constructed by the pre-update policy 
+
+π(t−1)  
+
+> θ
+
+over training videos V ) are indexed by the identical coordinates F, evaluating π(t−1)  
+
+> θ
+
+on Dval via the diagnostic operator E yields a family-wise capability profile C(t−1) ,which directly guides the task acquisition operator A under budget M to synthesize the training set D(t)train for the policy optimization operator U:
+
+π(t) 
+
+> θ
+
+= U
+
+
+
+π(t−1)  
+
+> θ
+
+, A {G (t) 
+
+> V
+
+}, E(π(t−1)  
+
+> θ
+
+, Dval )
+
+| {z }
+
+> C(t−1)
+
+, M 
+
+. (1) Through this recursive co-evolution (π(t−1)  
+
+> θ
+
+, C (t−1) ) →
+
+(π(t) 
+
+> θ
+
+, C (t)) over F, capability evaluation and task synthesis operate as a unified closed loop in which diagnosed structural deficits continuously reshape the next round’s supervision (Secs. 3.1 to 3.4). 
+
+3.1. Graph-Defined Capability Space 
+
+Directly prompting a VLM to invent complex video ques-tions from sampled frames conflates visual perception with relational composition, obscuring which reasoning skill a task actually targets and inducing cross-clip hallucinations. CAMEL decouples visual observation from task formulation by mapping each video V into a two-layer ST-KG GV (omit-ting round index t for brevity), whose subgraph topologies define our shared capability space F.
+
+Coarse-to-Fine ST-KG Construction. To capture both global narrative structure and localized visual details within context limits, π(t−1)  
+
+> θ
+
+constructs GV via a two-pass observa-tion protocol: • Pass 1: Coarse Whole-Video Chronicle. We uniformly sample the full video at intervals no denser than two sec-onds (at most 128 timestamped frames). From this global view, π(t−1)  
+
+> θ
+
+partitions the video into at most 16 chrono-logical, non-overlapping coarse events, recording each event’s frame-snapped temporal interval, concise action– scene summary, salient entity roles, and observation confi-dence. Recurring entities across events are canonicalized and bound to persistent global entity IDs. • Pass 2: Fine-Grained Event Observation. For each re-tained event, we lock its temporal window and densely sample up to 12 high-resolution frames. Conditioned on the event’s entity inventory and persistent global IDs, 
+
+π(t−1)  
+
+> θ
+
+performs close-up inspection to produce a fine ob-servation card containing refined entity mentions, intra-event subject–predicate–object interactions, and checkable atomic visual facts. We fuse both passes into GV , where nodes represent events, entities, and atomic visual facts, connected by four core re-lational edges: temporal precedence , cross-event identity persistence , intra-scene co-occurrence , and directed seman-tic interaction .
+
+Three-Tier Single-Hop and Multi-Hop Motif Space ( F). 
+
+Over GV , we instantiate |F| = 11 subgraph motif families as persistent structural coordinates across videos and rounds, organized by relational hop complexity into three progressive tiers (formal definitions and templates for all 11 families are in the Appendix): • Tier 1: Single-Hop Intra-Event Motifs (5 families). 
+
+Confined within a single event and its fine observa-tion card, these local subgraphs measure visual ground-ing and intra-scene perception—covering appearance-disambiguated attribute/action perception ( det ), entity co-occurrence ( with ), directed subject–predicate–object interaction ( rel ), fine-grained instance counting ( cnt ), and wide-margin counting ( wcnt ). 3E1 E2 E3 E4
+
+Diagnosis-Guided Subgraph Routing: Deficits C(t−1) Direct Which ST-KG Paths Are Routed & Compiled into QA     
+
+> E1E4E1E3E4
+> GRPO
+
+A. Spatio-Temporal Knowledge Grounding & Motif-Wise Capability Diagnosis B. Deficit-Guided Subgraph Path Routing, QA Synthesis & Policy Optimization 
+
+> Current Policy
+
+πθ(t−1) 
+
+> Updated Policy
+
+πθ(t) 
+
+> NEXT ROUND
+
+Two-Pass ST-KG Construction & Shared Motif Space (| F|=11)            
+
+> Pass 1: Coarse Event Chronicle Persistent Entity IDs (P-ID)
+> E1: puts cup E2: leaves E3: spills cup E4: cleans up
+> Pass 2: Fine Event Cards
+> ID 1Woman: puts / cleans ID 2Cup: upright → spilled ID 3Cat: knocks cup
+> Hierarchical ST-KG GV
+> E1E2E3E4
+> Tier 1 · Intra-Event (5)
+> det · with · rel · cnt · wcnt
+> Tier 2 · Cross-Event 2-Hop (4)
+> fst · nxt · chg · post
+> Tier 3 · Multi-Event Chain (2)
+> ord · btw (≥3 events)
+
+Motif-Wise Capability Diagnosis 
+
+Frozen Dval  
+
+> • Disjoint videos • Same 11 Motifs Tier 2 Probes (×4) Tier 3 Probes (×2)
+> Evaluate πθ(t−1)
+
+Diagnosed Mastery C(t−1)     
+
+> Diagnosed Deficits! det rel nxt chg ord Exposes weak motif structures
+
+Deficit-Guided Subgraph Routing & QA Compilation Lower Mastery ⟹ Higher Routing Share               
+
+> Tier 1 · Intra-Event (0.75)
+> Suppress: 18% ↓
+> ⇩Compile into Grounded MCQ
+> Compiled Tier 1 QA (18% ↓) "What knocks cup in E3?" → Cat
+> E3
+> Tier 2 · 2-Hop Walk (0.52)
+> Route Path: 32% ↑
+> ⇩Compile into Grounded MCQ
+> Compiled Tier 2 QA (32% ↑) "After spill, ID 1does?" → Cleans
+> E1E4
+> Tier 3 · Event Chain (0.21)
+> Prioritize: 50% ↑↑
+> ⇩Compile into Grounded MCQ
+> Compiled Tier 3 QA (50% ↑↑) "Between E1&E4?" → Cat spills
+> E1E3E4
+> 0-Frame Probe &Dtrain (t)
+> ✘text shortcut
+> ✔grounded QA
+> Weak-Motif Enriched Set
+
+Graph-Verified GRPO Update       
+
+> 8 Rollouts vs. Graph GT Rollout 1: Match GT r = 1 ✔
+> Rollout 2: Wrong r = 0 ✘
+> Rollout 8: Match GT r = 1 ✔
+> Zero Teacher / Labels Graph-Grounded Reward
+> GRPO
+> Group-Norm Advantage Policy Update
+
+→ πθ(t)          
+
+> 0.32 0.21
+> Tier 1 Probes (×5)
+> Shared Motif Space F (| F|=11)
+> ID 1
+> Woman ID 2Cup ID 3Cat ID 1
+> Woman
+> white top upright spilled! cleaned
+> 0.78 0.71 0.54
+
+Figure 2. Overview of CAMEL. (A) Knowledge grounding and capability diagnosis. Two-pass observation builds hierarchical spatio-temporal knowledge graphs (ST-KGs) from unlabeled videos and defines a shared three-tier motif space. A frozen probe set from video-disjoint data assesses motif-wise mastery and identifies weaknesses. (B) Deficit-guided synthesis and policy optimization. 
+
+Diagnosed weaknesses guide adaptive subgraph retrieval and grounded MCQ generation, while a zero-frame probe filters text-solvable samples. Graph-verified rewards drive GRPO updates, producing the next-round policy without external teachers or human annotations. 
+
+• Tier 2: Two-Hop Cross-Event Motifs (4 families). 
+
+Traversing temporal precedence or identity persistence edges across two non-overlapping events, these walks query entity debut ordering ( fst ), cross-event action progression ( nxt ), post-action state/attribute transitions (chg ), and cross-time object interactions ( post ). • Tier 3: Multi-Hop Chronological Chain Motifs (2 fam-ilies). Spanning scene-coherent paths of three or more sequential events, these global temporal subgraphs query multi-event permutation ordering ( ord ) and intermediate event interpolation ( btw ). 
+
+3.2. Structural Capability Diagnosis 
+
+To prevent the policy from reinforcing language-prior short-cuts or already-mastered perception skills, CAMEL per-forms self-diagnosis at both the instance level and the motif-family level without accessing downstream benchmarks: 
+
+Instance-Level Visual Grounding Diagnosis via Zero-Frame Blind Probing. To diagnose whether a candidate MCQ (V, q, a ∗) genuinely requires visual evidence from the motif’s temporal span rather than text-only priors, we subject each compiled candidate to a Zero-Frame Blind Probe. We feed only the text prompt q (with 0 frames) to π(t−1) 
+
+θ under a forced-guess instruction across 3 rollouts. Any candidate answered correctly in a majority of blind trials ( ≥ 2/3) is diagnosed as a text-solvable shortcut and discarded. 
+
+Family-Level Deficit Diagnosis on Frozen Dval . Before round t = 1 , we apply the initial policy π(0) 
+
+θ and the mo-tif compilation and blind-probing pipeline to held-out raw videos strictly disjoint from the training pool to construct the diagnostic probe set Dval , which rebalances answer options within each family and remains frozen across all rounds as a stationary coordinate reference. Prior to task acquisition in round t, we evaluate π(t−1) 
+
+θ on Dval and record its empirical accuracy c(t−1) 
+
+f ∈ [0 , 1] on each family f ∈ F , assembling the capability profile C(t−1) = {c(t−1) 
+
+f }f ∈F . Because Dval 
+
+shares the exact topological coordinates F as the training graphs on disjoint videos, the deficit 1 − c(t−1) 
+
+f directly pin-points which single-hop or multi-hop reasoning structures remain underdeveloped. To verify that this self-generated diagnostic signal is reliable, a post-hoc dense-frame audit supports 223/224 probe labels and all 224 motif assignments; full details are provided in the Appendix. 
+
+3.3. Deficit-Guided Task Acquisition and Synthesis 
+
+Uniformly sampling graph paths naturally floods the training pool with abundant single-hop perception items while starv-4ing complex temporal compositions. Instead, CAMEL uses the diagnosed capability profile C(t−1) and blind probing to actively steer task acquisition via adaptive subgraph routing and MCQ compilation in round t.
+
+Adaptive Subgraph Routing. To concentrate the round budget M on underdeveloped reasoning structures, each motif family f ∈ F receives a routing priority weight w(t) 
+
+> f
+
+=max(0 .05 , 1 − c(t−1)  
+
+> f
+
+) proportional to its diagnosed deficit 
+
+1 − c(t−1)  
+
+> f
+
+(with a 0.05 floor to preserve support for mastered skills), determining its target motif quota Q(t) 
+
+> f
+
+:
+
+Q(t) 
+
+> f
+
+= M · w(t)
+
+> f
+
+P 
+
+> k∈F
+
+w(t)
+
+> k
+
+. (2) (For scarce families with fewer than 10 probes on Dval , per-video subgraph extraction is left unthrottled so candidate supply is not bottlenecked by small-sample variance; see Appendix.) As the policy masters Tier-1 single-hop motifs (c(t−1)  
+
+> f
+
+↑), their routing weight w(t) 
+
+> f
+
+and quota Q(t) 
+
+> f
+
+auto-matically contract, redirecting subgraph extraction toward unmastered Tier-2 and Tier-3 multi-hop temporal structures. 
+
+Grounded MCQ Compilation. Guided by the target quo-tas Q(t) 
+
+> f
+
+and inspired by structured subgraph sampling [17], CAMEL routes subgraph queries across the round-t train-ing graphs {G (t) 
+
+> V
+
+} (enforcing a per-video cap per family so no single clip dominates) and projects each matched mo-tif into a four-way MCQ tuple (V, q, a ∗) with ground-truth option a∗ ∈ { A, B, C, D } and three hard distractors mined from competing nodes of the same semantic type within 
+
+G(t) 
+
+> V
+
+. Retaining only candidates verified by the zero-frame blind probe (Sec. 3.2), we fulfill the target quotas Q(t) 
+
+> f
+
+(if a scarce family yields fewer than Q(t) 
+
+> f
+
+valid tasks, all are retained and the residual budget is redistributed proportion-ally), with answer option positions balanced and shuffled to form D(t)train .
+
+3.4. Recursive Policy Optimization 
+
+We initialize π(t) 
+
+> θ
+
+from π(t−1)  
+
+> θ
+
+and optimize it on the deficit-guided training set D(t)train via GRPO [30]. Because each task (V, q, a ∗) ∈ D (t)train is compiled from an explicit graph motif and filtered against text-only shortcuts, its reference option a∗ provides verifiable supervision without external teachers or process verifiers. For each task, rollouts sampled from π(t−1)  
+
+> θ
+
+receive a binary reward of 1 if and only if the extracted option letter matches a∗ in the required format (and 0 otherwise), and π(t) 
+
+> θ
+
+is updated via group-normalized advantages. The improved policy π(t) 
+
+> θ
+
+then closes the loop for round t + 1 by regenerating refined ST-KGs {G (t+1)  
+
+> V
+
+}
+
+and updating C(t) on Dval .
+
+## 4. Experiments 
+
+We conduct extensive experiments across multiple model scales and architectures over multiple self-evolution rounds to evaluate CAMEL’s effectiveness, out-of-distribution gen-eralization, resistance to linguistic shortcuts, and component-level contributions. 
+
+4.1. Experimental Setup 
+
+Training Video Sources. All training questions are gener-ated from raw videos, with accompanying annotations dis-carded. For Qwen3.5-9B/27B , the training pool contains 600 LLaVA-Video-178K [51] and CG-Bench clips [1], each at least 90 seconds long. For Qwen3-VL-8B-Instruct ,we use 600 raw Open-o3-Video clips [26] to align the video source and training scale with Video-Zero [50]. For each backbone, the frozen diagnostic set Dval (Sec. 3.2) is con-structed from held-out videos strictly disjoint from the 600 training clips (details in the Appendix). 
+
+Evaluation Benchmarks. We evaluate all models on five representative video understanding benchmarks spanning diverse durations and reasoning dimensions: (1) Video-MME [8] (reporting the most challenging VideoMME-Long split), (2) Video-Holmes [3] (multi-clue suspense and causal reasoning), (3) LongVideoBench [40] (refer-ring perception and cross-moment relation reasoning), (4) LVBench [35] (extreme long-video multi-skill composition), and (5) MLVU [53] (single-detail, multi-detail, and holistic long-video understanding). Across all backbones, along-side full-benchmark accuracy (F), we report accuracy on the Video-Oasis shortcut-filtered subsets (O) [19] across VideoMME-Long, Video-Holmes, LongVideoBench, and LVBench (Video-Oasis does not define an MLVU subset; dataset statistics are in the Appendix). Because Video-Oasis audits and removes the 55% of benchmark queries solvable without visual input or temporal context, its retained subsets provide a stringent test of genuine video-native reasoning. 
+
+Implementation and Evaluation Protocols. We eval-uate CAMEL on three open-source VLM backbones: 
+
+Qwen3-VL-8B-Instruct [32] over T = 5 rounds (matching the 5-round protocol of Video-Zero [50] and Vis-Play [11]), and Qwen3.5-9B and Qwen3.5-27B [29] over T = 3 rounds. In each round, the policy is opti-mized via GRPO [30] using 32 uniformly sampled frames per video, with the next-round training mixture determined solely by self-diagnosis on Dval without accessing any benchmark results. During evaluation, videos are sam-pled at 2 fps and uniformly subsampled to 32 frames across 5Table 1. Full and Video-Oasis evaluation on Qwen3-VL-8B-Instruct . F : full benchmark; O: Video-Oasis [19] subset. Parentheses show change vs. the 32-frame base; bold is best among 32-frame methods. All baselines are reproduced on the same 600 Open-o3-Video clips; Video-RSI [23] and VHRSI [41] use their published frame budgets as system references. 
+
+Method Round VideoMME-Long Video-Holmes LongVideoBench LVBench MLVU Average F O F O F O F O F F O
+
+32-frame Base Base 55.70 27.63 41.45 19.62 59.80 32.35 39.98 24.01 64.14 52.21 25.90 
+
+Agent Harness Self-Improvement Baselines 
+
+Video-RSI [23] Final 42.11 19.39 31.03 17.95 47.34 24.68 36.09 25.00 55.89 42.49 (−9.72) 21.76 (−4.14) 
+
+VHRSI [41] Final 52.67 26.24 41.97 23.90 66.87 44.01 47.45 33.24 71.76 56.14 (+3 .93) 31.85 (+5 .95) 
+
+Parametric Model Self-Evolution Baselines 
+
+VisPlay [11] R1 55.56 27.76 41.15 18.79 60.58 31.86 40.35 24.46 64.26 52.38 (+0 .17) 25.72 (−0.18) 
+
+R2 55.67 27.00 41.26 18.68 59.69 31.12 40.35 24.46 64.54 52.30 (+0 .09) 25.32 (−0.58) 
+
+R3 55.78 28.14 41.86 19.31 59.99 31.31 40.35 23.78 64.44 52.48 (+0 .27) 25.64 (−0.26) 
+
+R4 55.67 27.00 41.21 18.68 60.51 31.86 40.22 23.65 64.90 52.50 (+0 .29) 25.30 (−0.60) 
+
+R5 55.78 28.14 41.10 18.79 60.28 31.31 40.41 23.65 64.63 52.44 (+0 .23) 25.47 (−0.43) 
+
+Video-Zero [50] R1 55.33 28.26 41.88 19.31 60.73 32.11 39.88 24.64 63.94 52.35 (+0 .14) 26.08 (+0 .18) 
+
+R2 55.41 28.39 41.79 19.52 60.51 31.92 39.47 23.96 64.08 52.25 (+0 .04) 25.95 (+0 .05) 
+
+R3 54.89 27.50 41.26 19.03 60.63 31.80 39.62 23.65 63.91 52.06 (−0.15) 25.50 (−0.40) 
+
+R4 55.26 28.52 41.52 19.55 60.68 31.74 39.42 23.33 64.00 52.18 (−0.03) 25.79 (−0.11) 
+
+R5 55.26 28.26 41.14 19.00 60.66 31.86 39.23 23.74 63.85 52.03 (−0.18) 25.72 (−0.18) 
+
+CAMEL (Ours) 
+
+R1 56.07 28.14 42.51 20.01 60.63 32.41 39.77 23.92 63.77 52.55 (+0 .34) 26.12 (+0 .22) 
+
+R2 55.74 28.64 42.39 20.08 60.56 31.61 39.88 24.10 63.81 52.48 (+0 .27) 26.11 (+0 .21) 
+
+R3 55.56 29.53 42.48 20.49 60.66 32.78 40.24 25.05 64.40 52.67 (+0 .46) 26.96 (+1 .06) 
+
+R4 55.63 29.40 42.44 20.60 60.78 33.03 40.65 25.45 64.41 52.78 (+0 .57) 27.12 (+1 .22) 
+
+R5 55.48 29.53 42.35 20.84 60.50 32.90 40.63 25.54 64.40 52.67 (+0 .46) 27.20 (+1 .30) 
+
+the full video duration when exceeding 32 frames, and all accuracies are computed over the strict full-benchmark and Video-Oasis denominators, scoring any unextracted or errored response as incorrect. Following the Video-Zero evaluation protocol on Qwen3-VL-8B-Instruct ,Base, Video-Zero, and CAMEL are evaluated using offi-cial sampling (temperature = 0 .7) averaged over 3 seeds, whereas VisPlay and the ablation variants use greedy de-coding (temperature = 0 .0); on Qwen3.5-9B/27B , Base uses official sampling (temperature = 1 .0) and self-evolved checkpoints use greedy decoding 1 (full hyperparameters are in the Appendix). 
+
+4.2. Main Results 
+
+Comparison with Self-Evolution Baselines on 
+
+Qwen3-VL-8B-Instruct . Tab. 1 compares CAMEL against parametric self-evolution baselines (Video-Zero [50] and VisPlay [11]) over 5 rounds on 
+
+Qwen3-VL-8B-Instruct under a matched 32-frame input budget, alongside test-time agent harnesses Video-RSI [23] and VideoHarness-RSI (VHRSI) [41] (multi-call         
+
+> 1On the off-the-shelf Qwen3.5 base models, greedy decoding (temperature = 0 .0) frequently triggers degenerate repetition loops that exhaust the token limit without producing a final answer; we therefore follow the official recommended sampling configuration for Base.
+
+search over up to 320 frames around a frozen VLM; setup in Appendix) as system references. In the five-benchmark full average (F), CAMEL improves over the 32-frame base and both self-evolution baselines across all five rounds, reaching a peak average of 52 .78% (+0 .57 pp at Round 4). On the shortcut-filtered Video-Oasis (O) subsets, the contrast between methods is more pronounced: Video-Zero drops below the base average from Round 3 onward and VisPlay remains below base across all rounds, whereas CAMEL raises the Video-Oasis average from 25 .90% 
+
+(Base) to 27 .20% at Round 5 ( +1 .30 pp), outperforming the best round of Video-Zero (26 .08% ) and VisPlay (25 .72% ) and achieving the highest 32-frame peak score among all baselines on each shortcut-filtered benchmark. Comparing full-split (F) and Video-Oasis (O) trajectories also clarifies the round-wise dynamics on VideoMME-Long and Video-Holmes: on VideoMME-Long, R2–R5 trade off accuracy on filtered-out shortcut items ( −1.10 pp at R5) for higher accuracy on the visual-dependent Video-Oasis subset ( +1 .90 pp at R3/R5); on Video-Holmes, both the full split and the non-Oasis subset remain above Base in every round, with the full split tapering slightly after Round 1 ( 42 .51% → 42 .35% ) while Video-Oasis accuracy rises monotonically from 19 .62% to 20 .84% (+1 .22 pp). 6Table 2. Self-evolution on Qwen3.5-9B and Qwen3.5-27B (3 rounds). F /O and parentheses as in Tab. 1; bold is best per backbone. 
+
+Backbone Round VideoMME-Long Video-Holmes LongVideoBench LVBench MLVU Average F O F O F O F O F F OQwen3.5-9B 
+
+Base 56.67 31.43 47.09 33.61 60.71 40.45 39.90 29.14 61.27 53.13 33.66 R1 57.44 29.28 47.69 31.52 66.19 45.49 42.54 28.38 65.41 55.85 (+2 .72) 33.67 (+0 .01) 
+
+R2 56.00 29.28 47.69 30.90 64.62 42.91 40.80 26.35 66.84 55.19 (+2 .06) 32.36 (−1.30) 
+
+R3 58.33 33.46 46.98 29.96 64.32 43.46 43.64 30.54 65.36 55.73 (+2 .60) 34.36 (+0 .70) 
+
+Qwen3.5-27B 
+
+Base 62.93 38.15 52.73 38.80 65.17 45.00 43.71 31.62 65.27 57.96 38.39 R1 64.78 42.97 51.99 37.79 65.74 43.46 43.12 30.54 66.79 58.48 (+0 .52) 38.69 (+0 .30) 
+
+R2 62.11 39.54 53.84 38.73 66.49 44.94 44.35 31.22 68.22 59.00 (+1 .04) 38.61 (+0 .22) 
+
+R3 63.67 42.59 51.88 37.58 65.52 45.49 44.16 30.81 68.68 58.78 (+0 .82) 39.12 (+0 .73) 
+
+Multi-Round Self-Evolution on Qwen3.5-9B and 
+
+Qwen3.5-27B . Tab. 2 reports the 3-round self-evolution trajectory of CAMEL on Qwen3.5-9B and 
+
+Qwen3.5-27B , showing two main patterns across rounds and benchmarks: 1. Overall Gains and Cross-Round Progression: Across both scales, CAMEL improves the five-benchmark full average over Base in all three rounds (peaking at 55 .85% 
+
+[+2 .72 pp] on 9B and 59 .00% [+1 .04 pp] on 27B). Under identical greedy decoding across Rounds 1–3, the Video-Oasis average dips at R2 before reaching its 3-round peak at R3 on both 9B ( 33 .67% → 32 .36% → 34 .36% ,
+
++0 .70 pp over Base) and 27B ( 38 .69% → 38 .61% →
+
+39 .12% , +0 .73 pp over Base), while long-horizon full benchmarks (MLVU and LVBench on both scales, and VideoMME-Long on 9B) likewise reach their peaks in R2 or R3 rather than R1. 2. Benchmark-Specific Behavior: Gains are concen-trated on long-horizon temporal and referring bench-marks (LongVideoBench, MLVU, LVBench Full, and VideoMME-Long Oasis on 27B), whereas fine-grained causal/suspense subsets—specifically Video-Holmes Oa-sis on both scales and LVBench Oasis on 27B—remain below the sampled Base, indicating that dense multi-clue suspense reasoning remains challenging under 32-frame uniform sampling. 
+
+4.3. Ablation Studies 
+
+To evaluate the contribution and mechanism of each component in CAMEL on visual-dependent queries, we ablate three variants over all five rounds (R1–R5) on 
+
+Qwen3-VL-8B-Instruct under the Video-Oasis [19] subsets (Tab. 3; Fig. 3): w/o Diag. removes both the 0-frame blind probe and Dval deficit routing, w/o KG replaces ST-KG motif compilation with end-to-end free-form VLM generation while retaining the full diagnosis pipeline, and 
+
+w/o All removes both. 
+
+Table 3. Ablations on Video-Oasis subsets (Qwen3-VL-8B-Instruct , R1–R5). VMME-L: VideoMME-Long; V-Holmes: Video-Holmes; LVB: LongVideoBench. w/o Diag. removes blind probing and deficit routing; w/o KG replaces ST-KG synthesis with free-form generation; w/o All removes both. Parentheses show change vs. Base. 
+
+Method R VMME-L V-Holmes LVB LVBench Avg. 
+
+Base – 27.63 19.62 32.35 24.01 25.90 
+
+CAMEL 
+
+R1 28.14 20.01 32.41 23.92 26.12 (+0 .22) 
+
+R2 28.64 20.08 31.61 24.10 26.11 (+0 .21) 
+
+R3 29.53 20.49 32.78 25.05 26.96 (+1 .06) 
+
+R4 29.40 20.60 33.03 25.45 27.12 (+1 .22) 
+
+R5 29.53 20.84 32.90 25.54 27.20 (+1 .30) 
+
+w/o Diag. R1 27.38 18.79 30.57 24.05 25.20 (−0.70) 
+
+R2 27.38 18.58 31.49 22.70 25.04 (−0.86) 
+
+R3 28.52 19.00 30.94 23.51 25.49 (−0.41) 
+
+R4 29.66 19.00 30.94 22.84 25.61 (−0.29) 
+
+R5 28.52 18.89 30.76 22.03 25.05 (−0.85) 
+
+w/o KG R1 27.76 19.94 32.04 24.19 25.98 (+0 .08) 
+
+R2 28.14 19.21 32.04 25.27 26.17 (+0 .27) 
+
+R3 29.28 18.89 31.86 25.27 26.33 (+0 .43) 
+
+R4 27.00 19.83 32.78 25.41 26.26 (+0 .36) 
+
+R5 27.00 20.67 31.49 24.86 26.01 (+0 .11) 
+
+w/o All R1 28.90 18.06 30.57 23.38 25.23 (−0.67) 
+
+R2 30.04 18.79 30.76 23.38 25.74 (−0.16) 
+
+R3 28.90 18.79 30.02 22.97 25.17 (−0.73) 
+
+R4 27.00 19.62 29.28 24.05 24.99 (−0.91) 
+
+R5 25.86 18.27 31.68 24.86 25.17 (−0.73) 
+
+Effect of Self-Diagnosis. Because single-event observa-tions naturally yield more candidate subgraphs than multi-event chains and roughly half of raw ST-KG candidates (48 .6% –55 .2% across R1–R5; see Appendix) are text-solvable under the 0-frame blind probe, disabling self-diagnosis in w/o Diag. (Sec. 3.2 and Eq. (2)) leaves train-ing dominated by unfiltered Tier-1 single-hop items ( ∼
+
+65% –68% ) while under-sampling Tier-3 chains ( ∼ 14% –
+
+17% ). Comparing the per-round 11-family training share of CAMEL relative to w/o Diag. (Fig. 3a; R1–R5 distri-butions in Appendix) shows that Dval routing keeps over-7(a) 11-Family Quota Ratio vs. w/o Diag.                   
+
+> w/o Diag. (1.0×) Full (R1) Full (R3) Full (R5)
+> det with rel cnt wcnt fst nxt chg post ord btw
+> 0.5× 1.0× 1.5×
+> 010 20 30 40 50 60 70
+> Task Proportion (%)
+> Tier 1 (1-Hop) Tier 2 (2-Hop) Tier 3 (≥3-Hop)
+> (b) Nominal →Audited Distortion (R1)
+> w/o KG (Nominal) w/o KG (Audited) Full (ST-KG)
+> Base R1 R2 R3 R4 R5
+> −2.5 0.0 2.5 5.0 7.5 10.0 12.5 15.0
+> Δval  vs. Base (pp)
+> (c) val & Downstream Trajectory
+> Full ( Δval )w/o KG ( Δval )Full (Oasis) w/o KG (Oasis) w/o Diag. (Oasis)
+> 25.0 25.5 26.0 26.5 27.0 27.5
+> Video-Oasis Avg. (%)
+
+Figure 3. Mechanism analysis of CAMEL on Qwen3-VL-8B-Instruct . (a) 11-Family Quota Ratio vs. w/o Diag. (R1/R3/R5): 
+
+Per-round training share relative to the corresponding-round w/o Diag. ( 1.0× circle) shows that Dval routing suppresses over-abundant single-event queries ( det ), contracts mastered local counting ( cnt ) after R1, and expands multi-hop temporal structures ( fst , nxt , ord ,
+
+btw ) across the 5-round evolution. (b) Nominal → Audited Distortion (R1): Semantic auditing of w/o KG exposes label disguise , shifting actual task share from nominal Tier-2/3 back to Tier-1 and reducing true Tier-3 chains compared to Full (ST-KG). (c) Dval & Downstream Trajectory (R1–R5): Full reaches a 5-round peak in both ∆Dval (+14 .7pp, left axis) and the downstream Video-Oasis average ( 27 .20% ,right axis) at R5, whereas on Video-Oasis w/o KG regresses after R3 and w/o Diag. remains below Base. 
+
+abundant single-event attribute queries ( det ) well below w/o Diag., contracts local skills across rounds as their diag-nostic accuracy rises ( cnt −5.8pp and with −2.3pp from R1 to R5, for a net −4.7pp Tier-1 reduction), and reallocates quota toward multi-hop families ( fst , nxt , ord , and btw ). This sustains a higher Tier-3 training share across R3–R5 (22 .5% –24 .0% ) and raises Dval accuracy across both Tier-1 (41 .5% → 63 .7% ) and Tier-3 ( 31 .1% → 40 .0% ; per-family R1–R5 trajectories in Appendix). Without shortcut filtering and deficit routing (Tab. 3, Fig. 3c), w/o Diag. remains be-low Base ( 25 .90% ) across all five rounds ( 25 .05% at R5, vs. 
+
+27 .20% for CAMEL) despite training on more than twice as many items per round. 
+
+Effect of Spatio-Temporal Knowledge Graph Ground-ing. Without explicit ST-KG topologies, w/o KG exhibits two structural bottlenecks that limit the effectiveness of self-diagnosis (Fig. 3b): (i) multi-hop starvation , where 64 .7% –
+
+66 .1% of all free-form candidates (and 89 .9% –94 .3% on 
+
+ord across R1–R5) fail the 0-frame blind probe due to lin-guistic shortcuts (whereas ST-KG grounding passes 55 .5% –
+
+68 .8% of Tier-3 candidates, 5.2×–7.2× higher than free-form; full 5-round statistics in Appendix), causing w/o KG’s nominal Tier-3 share to drop from 9.4% in R1 to 6.5% by R5; and (ii) label disguise , where R1 semantic auditing shows that most surviving nominal Tier-2 and Tier-3 items degenerate into single-frame attribute or spatial preposition queries (item-level breakdown in the Appendix), shifting Tier-1 share from 43 .8% to 63 .3% and reducing true Tier-3 chains from 9.4% to 2.1% . On Dval (Fig. 3c), w/o KG’s disguised probe set starts with an inflated base score and fluc-tuates without downstream transfer, whereas CAMEL dips slightly at R3–R4 before reaching a 5-round overall Dval 
+
+peak of +14 .7pp at R5. On Video-Oasis (Tab. 3, Fig. 3c), w/o KG plateaus at R3 ( 26 .33% ) and declines to 26 .01% 
+
+at R5, while w/o All stays below Base across all rounds (25 .17% at R5). Comparing unfiltered full benchmarks against Video-Oasis across these ablations also reveals a 
+
+ranking inversion (detailed in the Appendix): w/o KG and w/o All achieve higher nominal full-split averages in later rounds by fitting text-solvable items, but fall behind CAMEL once those shortcuts are removed on Video-Oasis. 
+
+## 5. Conclusion 
+
+We presented CAMEL, a closed-loop video self-evolution framework that improves Video LLMs using only unlabeled videos. To bridge task generation and capability evalua-tion, CAMEL unifies coarse-to-fine ST-KG task synthesis and video-disjoint capability diagnosis over shared three-tier spatio-temporal graph motifs, steering supervision to-ward underdeveloped multi-hop structures while filtering text-solvable shortcuts via zero-frame blind probing and optimizing the policy with graph-verified GRPO rewards without external teachers. Experiments across three model scales, up to five recursive rounds, and five full benchmarks alongside four Video-Oasis shortcut-filtered subsets demon-strate the effectiveness of coupling structured knowledge grounding with capability-aware routing for self-evolving video reasoning. 8References 
+
+[1] Guo Chen, Yicheng Liu, Yifei Huang, Baoqi Pei, Jilan Xu, Yuping He, Tong Lu, Yali Wang, and Limin Wang. Cg-bench: Clue-grounded question answering benchmark for long video understanding. In The Thirteenth International Conference on Learning Representations, ICLR 2025, Singapore, April 24-28, 2025 . OpenReview.net, 2025. [2] Zixiang Chen, Yihe Deng, Huizhuo Yuan, Kaixuan Ji, and Quanquan Gu. Self-play fine-tuning converts weak language models to strong language models. In Forty-first Interna-tional Conference on Machine Learning, ICML 2024, Vienna, Austria, July 21-27, 2024 , pages 6621–6642. PMLR / Open-Review.net, 2024. [3] Junhao Cheng, Yuying Ge, Teng Wang, Yixiao Ge, Jing Liao, and Ying Shan. Video-holmes: Can MLLM think like holmes for complex video reasoning? CoRR , abs/2505.21374, 2025. [4] Benlei Cui, Ruize Wang, Junjie Li, Jinhao Chen, Longtao Huang, Yinghao Chen, Yuwen Zhai, Jingqun Tang, Ruijian Jia, Weiwei Wu, Pengfei Sun, and Haiwen Hong. Metavideoa-gent: Automated video-agent evolution for long-form video understanding. CoRR , abs/2608.04587, 2026. [5] Kefan Dong and Tengyu Ma. STP: self-play LLM theorem provers with iterative conjecturing and proving. In Forty-second International Conference on Machine Learning, ICML 2025, Vancouver, BC, Canada, July 13-19, 2025 . PMLR / OpenReview.net, 2025. [6] Shengda Fan, Xuyan Ye, and Yankai Lin. DARC: decoupled asymmetric reasoning curriculum for LLM evolution. CoRR ,abs/2601.13761, 2026. [7] Kaituo Feng, Kaixiong Gong, Bohao Li, Zonghao Guo, Yibing Wang, Tianshuo Peng, Junfei Wu, Xiaoying Zhang, Benyou Wang, and Xiangyu Yue. Video-r1: Reinforcing video reasoning in mllms. In Advances in Neural Informa-tion Processing Systems 38: Annual Conference on Neural Information Processing Systems 2025, NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico City, Mexico, November 30 - December 5, 2025 , 2025. [8] Chaoyou Fu, Yuhan Dai, Yongdong Luo, Lei Li, Shuhuai Ren, Renrui Zhang, Zihan Wang, Chenyu Zhou, Yunhang Shen, Mengdan Zhang, Peixian Chen, Yanwei Li, Shaohui Lin, Sirui Zhao, Ke Li, Tong Xu, Xiawu Zheng, Enhong Chen, Caifeng Shan, Ran He, and Xing Sun. Video-mme: The first-ever comprehensive evaluation benchmark of multi-modal llms in video analysis. In IEEE/CVF Conference on Computer Vision and Pattern Recognition, CVPR 2025, Nashville, TN, USA, June 11-15, 2025 , pages 24108–24118. Computer Vision Foundation / IEEE, 2025. [9] Huan-ang Gao, Jiayi Geng, Wenyue Hua, Mengkang Hu, Xinzhe Juan, Hongzhang Liu, Shilong Liu, Jiahao Qiu, Xuan Qi, Qihan Ren, Yiran Wu, Hongru Wang, Han Xiao, Yuhang Zhou, Shaokun Zhang, Jiayi Zhang, Jinyu Xiang, Yixiong Fang, Qiwen Zhao, Dongrui Liu, Cheng Qian, Zhenhailong Wang, Minda Hu, Huazheng Wang, Qingyun Wu, Heng Ji, and Mengdi Wang. A survey of self-evolving agents: What, when, how, and where to evolve on the path to artificial super intelligence. Trans. Mach. Learn. Res. , 2026, 2026. [10] Yongxin Guo, Jingyu Liu, Mingda Li, Qingbin Liu, Xi Chen, and Xiaoying Tang. TRACE: temporal grounding video LLM via causal event modeling. In The Thirteenth International Conference on Learning Representations, ICLR 2025, Singa-pore, April 24-28, 2025 . OpenReview.net, 2025. [11] Yicheng He, Chengsong Huang, Zongxia Li, Jiaxin Huang, and Yonghui Yang. Visplay: Self-evolving vision-language models from images. CoRR , abs/2511.15661, 2025. [12] Chengsong Huang, Wenhao Yu, Xiaoyang Wang, Hongming Zhang, Zongxia Li, Ruosen Li, Jiaxin Huang, Haitao Mi, and Dong Yu. R-zero: Self-evolving reasoning LLM from zero data. In The Fourteenth International Conference on Learning Representations, ICLR 2026, Rio de Janeiro, Brazil, April 23-27, 2026 . proceedings.iclr.cc, 2026. [13] Jiaxin Huang, Shixiang Gu, Le Hou, Yuexin Wu, Xuezhi Wang, Hongkun Yu, and Jiawei Han. Large language models can self-improve. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing, EMNLP 2023, Singapore, December 6-10, 2023 , pages 1051–1068. Association for Computational Linguistics, 2023. [14] Shiqi Huang, Ziyue Wang, Zhongrong Zuo, Han Qiu, Qi She, and Bihan Wen. Evovid: Temporal-centric self-evolution for video large language models. CoRR , abs/2605.21931, 2026. [15] Minjoon Jung, Byoung-Tak Zhang, and Lorenzo Torresani. Evoground: Self-evolving video agents for video temporal grounding. CoRR , abs/2605.13803, 2026. [16] Yoonho Lee, Roshen Nair, Qizheng Zhang, Kangwook Lee, Omar Khattab, and Chelsea Finn. Meta-harness: End-to-end optimization of model harnesses. CoRR , abs/2603.28052, 2026. [17] Kuan Li, Zhongwang Zhang, Huifeng Yin, Liwen Zhang, Litu Ou, Jialong Wu, Wenbiao Yin, Baixuan Li, Zhengwei Tao, Xinyu Wang, Weizhou Shen, Junkai Zhang, Dingchu Zhang, Xixi Wu, Yong Jiang, Ming Yan, Pengjun Xie, Fei Huang, and Jingren Zhou. Websailor: Navigating super-human reasoning for web agent. CoRR , abs/2507.02592, 2025. [18] Xiao Liang, Zhong-Zhi Li, Yeyun Gong, Yang Wang, Hengyuan Zhang, Yelong Shen, Ying Nian Wu, and Weizhu Chen. Sws: Self-aware weakness-driven problem synthe-sis in reinforcement learning for LLM reasoning. In Ad-vances in Neural Information Processing Systems 38: Annual Conference on Neural Information Processing Systems 2025, NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico City, Mexico, November 30 - December 5, 2025 ,2025. [19] Geuntaek Lim, Sungjune Park, Jaeyun Lee, Inwoong Lee, Taeoh Kim, Dongyoon Wee, Minho Shim, and Yukyung Choi. Video-oasis: Rethinking evaluation of video understanding. In Computer Vision - ECCV 2026 - 19th European Conference, Malm¨ o, Sweden, September 8-12, 2026, Proceedings, Part LXI , pages 608–626. Springer, 2026. [20] Jingyang Lin, Jialian Wu, Jiang Liu, Ximeng Sun, Ze Wang, Xiaodong Yu, Jiebo Luo, Zicheng Liu, and Emad Barsoum. Videoseek: Long-horizon video agent with tool-guided seek-ing. In IEEE/CVF Conference on Computer Vision and Pat-tern Recognition, CVPR 2026, Denver, CO, USA, June 3-7, 2026 , pages 5465–5475. Computer Vision Foundation, 2026. [21] Zihao Lin, Haoyu Dong, Haobo Xu, Chi-Chih Chang, Xuy-ing Ning, Yinglong Xia, Shuang Yang, Zhuokai Zhao, Xiny-
+
+9ing Song, Dongfang Liu, Lifu Huang, Yang Song, and Qi-fan Wang. Videoharness-srsi: Structured recursive self-improvement for video understanding harness, 2026. [22] Bo Liu, Simon Yu, Zichen Liu, Leon Guertler, Penghui Qi, Daniel Balcells, Mickel Liu, Cheston Tan, Weiyan Shi, Min Lin, Wee Sun Lee, and Natasha Jaques. SPIRAL: self-play on zero-sum games incentivizes reasoning via multi-agent multi-turn reinforcement learning. In The Fourteenth International Conference on Learning Representations, ICLR 2026, Rio de Janeiro, Brazil, April 23-27, 2026 . proceedings.iclr.cc, 2026. [23] Bingjun Luo, Jialin Guo, and Siqi Li. Video-rsi: Recursive self-improvement of video understanding agents via harness evolution. CoRR , abs/2609.37950, 2026. [24] Ziyu Ma, Chenhui Gou, Hengcan Shi, Bin Sun, Shutao Li, Hamid Rezatofighi, and Jianfei Cai. Drvideo: Document retrieval based long video understanding. In IEEE/CVF Con-ference on Computer Vision and Pattern Recognition, CVPR 2025, Nashville, TN, USA, June 11-15, 2025 , pages 18936– 18946. Computer Vision Foundation / IEEE, 2025. [25] Aman Madaan, Niket Tandon, Prakhar Gupta, Skyler Hallinan, Luyu Gao, Sarah Wiegreffe, Uri Alon, Nouha Dziri, Shrimai Prabhumoye, Yiming Yang, Shashank Gupta, Bodhisattwa Prasad Majumder, Katherine Hermann, Sean Welleck, Amir Yazdanbakhsh, and Peter Clark. Self-refine: It-erative refinement with self-feedback. In Advances in Neural Information Processing Systems 36: Annual Conference on Neural Information Processing Systems 2023, NeurIPS 2023, New Orleans, LA, USA, December 10 - 16, 2023 , 2023. [26] Jiahao Meng, Xiangtai Li, Haochen Wang, Yue Tan, Tao Zhang, Lingdong Kong, Yunhai Tong, Anran Wang, Zhiyang Teng, Yujing Wang, and Zhuochen Wang. Open-o3 video: Grounded video reasoning with explicit spatio-temporal evi-dence. CoRR , abs/2510.20579, 2025. [27] Alexander Novikov, Ngˆ an Vu, Marvin Eisenberger, Emilien Dupont, Po-Sen Huang, Adam Zsolt Wagner, Sergey Shi-robokov, Borislav Kozlovskii, Francisco J. R. Ruiz, Abbas Mehrabian, M. Pawan Kumar, Abigail See, Swarat Chaudhuri, George Holland, Alex Davies, Sebastian Nowozin, Pushmeet Kohli, and Matej Balog. Alphaevolve: A coding agent for scientific and algorithmic discovery. CoRR , abs/2506.13131, 2025. [28] Haiyi Qiu, Minghe Gao, Long Qian, Kaihang Pan, Qifan Yu, Juncheng Li, Wenjie Wang, Siliang Tang, Yueting Zhuang, and Tat-Seng Chua. STEP: enhancing video-llms’ com-positional reasoning by spatio-temporal graph-guided self-training. In IEEE/CVF Conference on Computer Vision and Pattern Recognition, CVPR 2025, Nashville, TN, USA, June 11-15, 2025 , pages 3284–3294. Computer Vision Foundation / IEEE, 2025. [29] Qwen Team. Qwen3.5: Towards native multimodal agents, 2026. [30] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. Deepseekmath: Pushing the limits of mathematical reasoning in open language models. CoRR , abs/2402.03300, 2024. [31] Zhengwei Tao, Ting-En Lin, Xiancai Chen, Hangyu Li, Yuchuan Wu, Yongbin Li, Zhi Jin, Fei Huang, Dacheng Tao, and Jingren Zhou. A survey on self-evolution of large lan-guage models. CoRR , abs/2404.14387, 2024. [32] Qwen Team. Qwen3-vl technical report. CoRR ,abs/2511.21631, 2025. [33] Han Wang, Yi Yang, Jingyuan Hu, Minfeng Zhu, and Wei Chen. V-zero: Self-improving multimodal reasoning with zero annotation. CoRR , abs/2601.10094, 2026. [34] Qinsi Wang, Bo Liu, Tianyi Zhou, Jing Shi, Yueqian Lin, Yi-ran Chen, Hai Li, Kun Wan, and Wentian Zhao. Vision-zero: Scalable VLM self-evolution via multi-agent self-play. In The Fourteenth International Conference on Learning Represen-tations, ICLR 2026, Rio de Janeiro, Brazil, April 23-27, 2026 .proceedings.iclr.cc, 2026. [35] Weihan Wang, Zehai He, Wenyi Hong, Yean Cheng, Xiaohan Zhang, Ji Qi, Ming Ding, Xiaotao Gu, Shiyu Huang, Bin Xu, Yuxiao Dong, and Jie Tang. Lvbench: An extreme long video understanding benchmark. In IEEE/CVF International Conference on Computer Vision, ICCV 2025, Honolulu, HI, USA, October 19-25, 2025 , pages 22958–22967. IEEE, 2025. [36] Xiaohan Wang, Yuhui Zhang, Orr Zohar, and Serena Yeung-Levy. Videoagent: Long-form video understanding with large language model as agent. In Computer Vision - ECCV 2024 - 18th European Conference, Milan, Italy, September 29-October 4, 2024, Proceedings, Part LXXX , pages 58–76. Springer, 2024. [37] Yi Wang, Xinhao Li, Ziang Yan, Yinan He, Jiashuo Yu, Xi-angyu Zeng, Chenting Wang, Changlian Ma, Haian Huang, Jianfei Gao, Min Dou, Kai Chen, Wenhai Wang, Yu Qiao, Yali Wang, and Limin Wang. Internvideo2.5: Empowering video mllms with long and rich context modeling. CoRR ,abs/2501.12386, 2025. [38] Ye Wang, Ziheng Wang, Boshen Xu, Yang Du, Kejun Lin, Zihan Xiao, Zihao Yue, Jianzhong Ju, Liang Zhang, Dingyi Yang, Xiangnan Fang, Zewen He, Zhenbo Luo, Wenxuan Wang, Junqi Lin, Jian Luan, and Qin Jin. Time-r1: Post-training large vision language model for temporal video grounding. In Advances in Neural Information Processing Systems 38: Annual Conference on Neural Information Pro-cessing Systems 2025, NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico City, Mexico, November 30 -December 5, 2025 , 2025. [39] Ziyang Wang, Shoubin Yu, Elias Stengel-Eskin, Jaehong Yoon, Feng Cheng, Gedas Bertasius, and Mohit Bansal. Videotree: Adaptive tree-based video representation for LLM reasoning on long videos. In IEEE/CVF Conference on Com-puter Vision and Pattern Recognition, CVPR 2025, Nashville, TN, USA, June 11-15, 2025 , pages 3272–3283. Computer Vision Foundation / IEEE, 2025. [40] Haoning Wu, Dongxu Li, Bei Chen, and Junnan Li. Longvideobench: A benchmark for long-context interleaved video-language understanding. In Advances in Neural In-formation Processing Systems 37: Annual Conference on Neural Information Processing Systems 2024, NeurIPS 2024, Vancouver, BC, Canada, December 10 - 15, 2024 , 2024. [41] Guoyang Xu and Hao Chen. Videoharness-rsi: Recursive harness self-improvement for long-video understanding with frozen vision-language models. CoRR , abs/2608.24302, 2026. 
+
+10 [42] Weizhe Yuan, Richard Yuanzhe Pang, Kyunghyun Cho, Xian Li, Sainbayar Sukhbaatar, Jing Xu, and Jason Weston. Self-rewarding language models. In Forty-first International Con-ference on Machine Learning, ICML 2024, Vienna, Austria, July 21-27, 2024 , pages 57905–57923. PMLR / OpenRe-view.net, 2024. [43] Eric Zelikman, Yuhuai Wu, Jesse Mu, and Noah D. Good-man. Star: Bootstrapping reasoning with reasoning. In Ad-vances in Neural Information Processing Systems 35: Annual Conference on Neural Information Processing Systems 2022, NeurIPS 2022, New Orleans, LA, USA, November 28 - De-cember 9, 2022 , 2022. [44] Eric Zelikman, Eliana Lorch, Lester Mackey, and Adam Tau-man Kalai. Self-taught optimizer (STOP): recursively self-improving code generation. CoRR , abs/2310.02304, 2023. [45] Guiyi Zeng, Junqing Yu, Yi-Ping Phoebe Chen, Xu Chen, Wei Yang, and Zikai Song. Curevo: Curriculum-guided self-evolution for video understanding. CoRR , abs/2604.26707, 2026. [46] Boqiang Zhang, Kehan Li, Zesen Cheng, Zhiqiang Hu, Yuqian Yuan, Guanzheng Chen, Sicong Leng, Yuming Jiang, Hang Zhang, Xin Li, Peng Jin, Wenqi Zhang, Fan Wang, Lidong Bing, and Deli Zhao. Videollama 3: Frontier multi-modal foundation models for image and video understanding. 
+
+CoRR , abs/2501.13106, 2025. [47] Hangfan Zhang, Shao Zhang, Kangcong Li, Chen Zhang, Yang Chen, Yiqun Zhang, Lei Bai, and Shuyue Hu. Self-harness: Harnesses that improve themselves. CoRR ,abs/2606.09498, 2026. [48] Jiayi Zhang, Jinyu Xiang, Zhaoyang Yu, Fengwei Teng, Xionghui Chen, Jiaqi Chen, Mingchen Zhuge, Xin Cheng, Sirui Hong, Jinlin Wang, Bingnan Zheng, Bang Liu, Yuyu Luo, and Chenglin Wu. Aflow: Automating agentic work-flow generation. In The Thirteenth International Conference on Learning Representations, ICLR 2025, Singapore, April 24-28, 2025 . OpenReview.net, 2025. [49] Juntian Zhang, Song Jin, Chuanqi Cheng, Yuhan Liu, Yankai Lin, Xun Zhang, Yufei Zhang, Fei Jiang, Guojun Yin, Wei Lin, and Rui Yan. Viper: Empowering the self-evolution of visual perception abilities in vision-language models. In The Fourteenth International Conference on Learning Represen-tations, ICLR 2026, Rio de Janeiro, Brazil, April 23-27, 2026 .proceedings.iclr.cc, 2026. [50] Ruixu Zhang, Deyi Ji, Lanyun Zhu, Xuanyi Liu, Yuxin Meng, Ruihang Chu, and Yujiu Yang. Video-zero: Self-evolution video understanding. CoRR , abs/2605.14733, 2026. [51] Yuanhan Zhang, Jinming Wu, Wei Li, Bo Li, Zejun Ma, Ziwei Liu, and Chunyuan Li. Llava-video: Video instruction tuning with synthetic data. Trans. Mach. Learn. Res. , 2025, 2025. [52] Andrew Zhao, Yiran Wu, Tong Wu, Quentin Xu, Yang Yue, Matthieu Lin, Shenzhi Wang, Qingyun Wu, Zilong Zheng, and Gao Huang. Absolute zero: Reinforced self-play rea-soning with zero data. In Advances in Neural Information Processing Systems 38: Annual Conference on Neural Infor-mation Processing Systems 2025, NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico City, Mexico, Novem-ber 30 - December 5, 2025 , 2025. [53] Junjie Zhou, Yan Shu, Bo Zhao, Boya Wu, Zhengyang Liang, Shitao Xiao, Minghao Qin, Xi Yang, Yongping Xiong, Bo Zhang, Tiejun Huang, and Zheng Liu. MLVU: benchmarking multi-task long video understanding. In IEEE/CVF Confer-ence on Computer Vision and Pattern Recognition, CVPR 2025, Nashville, TN, USA, June 11-15, 2025 , pages 13691– 13701. Computer Vision Foundation / IEEE, 2025. [54] Yifei Zhou, Sergey Levine, Jason E. Weston, Xian Li, and Sainbayar Sukhbaatar. Self-challenging language model agents. In Advances in Neural Information Processing Sys-tems 38: Annual Conference on Neural Information Pro-cessing Systems 2025, NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico City, Mexico, November 30 -December 5, 2025 , 2025. 
+
+11 Appendix 
+
+This supplementary material provides: (1) formal defi-nitions, subgraph structures, compilation templates, and benchmark mappings for the 11 spatio-temporal motif fam-ilies in F (Sec. A); (2) complete implementation, train-ing, and evaluation hyperparameters (Sec. B); and (3) comprehensive 5-round 11-family training evolution, di-agnostic trajectories, and extended ablation analyses on 
+
+Qwen3-VL-8B-Instruct (Sec. C). 
+
+## A. Three-Tier Spatio-Temporal Motif Space and Capability Taxonomy 
+
+Formal Definitions and Compilation Templates of the 11 Motif Families. In Sec. 3.1 of the main paper, CAMEL organizes the shared capability and task space F (|F| = 11 )into three progressive tiers according to relational hop com-plexity over the two-layer Spatio-Temporal Knowledge Graph GV = ( V, E). Let P denote an entity anchored by an appearance-disambiguated referring expression (e.g., “the man in the blue shirt” ), S a scene anchor, A and B earlier and later event actions, O an interacted object, N a graph-derived instance count, and E1, E 2, E 3 chronologically or-dered coarse event summaries. Tab. 4 details the subgraph topology, compiled question stem template, ground-truth answer source, and distractor construction strategy for each of the 11 motif families. 
+
+Example Spatio-Temporal Knowledge Graph. 
+
+Fig. 4 separates the two observation layers for video 
+
+13144870414 (Qwen3-VL-8B-Instruct , round 2, 
+
+136 s) before fusion. The coarse pass is the whole-video chronicle: eight events, with person and animal mentions, temporal precedence, co-occurrence, and identity, and with no directed predicates or facts. The fine pass inspects every event at close range. Five looks return no atomic fact. The three kept cards add acts on predicates and fact nodes; the stuffed dinosaur occurs only on the fine card of C8. Spans are rounded to the nearest second. Each photograph is one frame taken from the source video inside that span, at the printed timestamp. Fusion then combines the coarse timeline and the fine cards into GV .
+
+Compilation Procedure. MCQ stems and their reference answers are filled from GV by the templates in Tab. 4. The VLM only writes the observation graph. It does not freely author the question. Round t follows Sec. 3.3: 1. Route. From C(t−1) , set w(t) 
+
+> f
+
+= max(0 .05 , 1 − c(t−1)  
+
+> f
+
+)
+
+and the target quota Q(t) 
+
+> f
+
+in Eq. (2) before subgraph extraction for families with at least 10 probes on Dval .Scarce families with fewer than 10 probes on Dval (fst 
+
+and chg ) are not throttled by 1 − c(t−1)  
+
+> f
+
+. These weights expand extraction of weak families and contract extrac-tion of mastered ones: each family’s per-video extraction cap is scaled by its target quota Q(t) 
+
+> f
+
+and bounded above by 4 items per motif family (never a flat 4 per family). 2. Coarse chronicle. Uniformly sample the full video (at most 128 frames, no denser than one frame every two seconds) and ask π(t−1)  
+
+> θ
+
+for a timestamped event list. 3. Prune. Drop low-confidence, text-card, talking-head, and fragmented events before the close-up pass. 4. Fine cards. For each retained event, sample up to 12 
+
+frames inside its interval and ask for a close-up card conditioned on that event’s entity list and persistent IDs. 5. Fuse. Copy fine entities onto the coarse timeline and keep atomic facts on the fine cards, producing GV with the four edge types in Sec. 3.1. 6. Instantiate. Under Q(t) 
+
+> f
+
+, match a subgraph for every family in F, fill the stem in Tab. 6 from the node strings, set the reference answer to the corresponding graph field, and take three distractors from competing nodes of the same type. 7. Filter. Apply the rule checks below and the three-rollout zero-frame blind probe. A candidate survives only if fewer than two of the three text-only guesses hit the ref-erence letter. 8. Allocate. Retain all verified candidates from scarce fami-lies ( < 10 diagnostic probes or supply below Q(t) 
+
+> f
+
+), cap abundant families at Q(t) 
+
+> f
+
+, and redistribute any residual budget in proportion to w(t) 
+
+> f
+
+. Balance and shuffle option letters to form D(t)train .The reference answer is the selected graph field, not a label produced by a second model. On the video in Fig. 4, the fine card records that the baby in the pink outfit crawls toward the white dog. The rel row of Tab. 6 therefore asks “What does the baby in pink outfit do with the white fluffy dog?”, with reference answer crawls toward . The other three options ( pets , helps , crawls away from ) are competing pred-icates already present in GV . The weights w(t) 
+
+> f
+
+and quotas 
+
+Q(t) 
+
+> f
+
+are fixed from C(t−1) before subgraph extraction; after the blind probe, verified candidates are cut to those quotas (Secs. B and 3.3). 
+
+Shared Observation and Blind-Probe Prompts. All 11 
+
+families are built from the same two observation prompts and then filtered by the same zero-frame guess. The listings below are condensed examples of those prompts, shown for illustration: formatting, the JSON schema examples, and repeated instructions are abridged, and the verbatim prompts are those in the released code. Fields in braces are filled from the video; the model must return JSON only. 12 Table 4. Complete specification of the 11 spatio-temporal graph motif families ( F) across the three hop tiers. Each motif family f ∈ F 
+
+simultaneously defines the ST-KG subgraph structure for grounded MCQ compilation and the capability coordinate evaluated on the frozen video-disjoint diagnostic set Dval .
+
+Tier Motif ( f ) ST-KG Subgraph Evidence Compiled Question Stem Template Answer & Graph Distractor Source 
+
+det Atomic visual fact node on a single fine event card Observer-grounded fact query an-chored to P (e.g., “What is P hold-ing/wearing?” )Target fact value; competing entity attributes across GV
+
+with Intra-scene co-occurrence edge Eco within an anchored event 
+
+“Who/What is with P at S (or when P
+
+does A)?” 
+
+Co-present entity in the same event; entities from other events 
+
+rel Directed interaction edge 
+
+Eact (P1 → P2) in one event 
+
+“What does P1 do with P2?” Directed interaction predi-cate; competing action predi-cates in GV
+
+cnt Intra-event entity count group ( N ≥ 2)
+
+“How many [entity class] are shown at S?” 
+
+Exact count N ; fine-grained adjacent numeric distractors (N ± 1, 2)
+
+Tier 1 (1-Hop) 
+
+wcnt Intra-event entity count group (N ≥ 2) under wide-margin options 
+
+“How many [entity class] are shown (at S)?” 
+
+Exact count N ; wide-margin numeric distractors ( |∆| ≥ 3)
+
+fst Temporal debut order across 4 distinct graph entities 
+
+“Who/Which out of these options ap-pears first in the video?” 
+
+Earliest debuting entity; 3 real entities debuting in strictly later events 
+
+nxt Identity persistence edge Eid 
+
+linking P across ci → cj
+
+“After P does A, what do they do (or what happens to it) next?” 
+
+Subsequent action B in cj ; ac-tions from non-target events 
+
+chg Identity edge Eid (ci → cj )+ atomic visual fact in later event cj
+
+“After P does A, [late visual fact query in cj ]?” 
+
+Post-action attribute/state in 
+
+cj ; earlier or competing states 
+
+Tier 2 (2-Hop) 
+
+post Identity edge Eid (ci → cj )+ directed interaction edge 
+
+Eact in cj
+
+“After P does A, what do they do to 
+
+O?” 
+
+Later interaction on O in cj ;competing interactions 
+
+ord Chronological chain ci1 →
+
+ci2 → ci3 along Etemp 
+
+“What is the correct order of these events: 1. Eπ1 2. Eπ2 3. Eπ3 ?” 
+
+True temporal permutation 
+
+(π1, π 2, π 3); 3 distinct permu-tations 
+
+Tier 3 ( ≥3-Hop) btw Chronological triplet ci1 →
+
+ci2 → ci3 along Etemp 
+
+“What happens between E1 and E3?” Intermediate event E2; events outside [t0,i 1 , t 1,i 3 ]
+
+Table 5. Inputs and JSON fields of the two observation calls. Both calls receive timestamped frames and must return JSON only. Neither call receives a question to answer. 
+
+Call Input Fields written into GV
+
+Coarse Whole-video frames and their timestamps t0, t 1, scene, one-sentence action, entity id (P-id), local slot, appearance name, role, confidence Fine Up to 12 frames inside one event, plus that event’s entity list and P-ids Refined entity mentions, directed predicate ( acts on ), and an atomic visual fact with its value 
+
+Structural Quality Controls. During ST-KG construction (Pass 1), low-confidence, text-only, talking-head, or frag-mented montage segments are pruned before fine-grained observation. Every compiled MCQ requires exactly four options (A–D) mined from nodes of the same semantic type within GV . Rule-based validity checks enforce that: (i) refer-ring queries ( det ) with ≥ 2 co-existing same-class entities must include a distinctive visual appearance descriptor in the stem; (ii) with queries must be anchored to a specific scene S or action A (unanchored whole-video co-occurrence 13 Coarse Pass 1 · whole-video chronicle     
+
+> man baby dog
+> no fact no fact no fact no fact no fact
+
+Fine Pass 2 · kept close-up cards F1 · C3 18–28s · 6 frames F2 · C6 52–70s · 10 frames F3 · C8 78–136s · 12 frames                              
+
+> C1 0–6s
+> helps baby crawl
+> C2 6–18s
+> dog approaches
+> C3 18–28s
+> toward playpen
+> C4 28–42s
+> crawls away
+> C5 42–52s
+> man pets dog
+> C6 52–70s
+> tiled fl oor
+> C7 70–78s
+> man pets dog
+> C8 78–136s
+> down hallway
+> man baby baby dog baby dog baby dog man baby dog baby man baby dog man baby
+> baby playpen
+> crawls toward
+> dog baby tiled fl oor man baby
+> crawls toward
+> dinosaur green bowtie
+> 3s 12s 27s 36s 50s 60s 75s 118s
+> person animal object before same_cand cooccur playpen fact
+
+Figure 4. Two-layer ST-KG for video 13144870414 (Qwen3-VL-8B-Instruct, round 2). Top: coarse chronicle. A node in a column is an in edge; dotted ticks are cooccur ; header chevrons are before ; colored links are same cand , with a skipped column routed under the band. Bottom: kept fine cards. A ↓ label is acts on ; italic text is the atomic fact ( about ). Dashed lines attach each fine card to its coarse event. The other five events were fine-observed and dropped because they produced no fact. Photographs are frames from the source video at the printed time. 
+
+is rejected); (iii) rel requires an explicit directed predicate edge rather than mere spatial proximity; (iv) nxt , chg , and 
+
+post require verified persistent entity IDs (P-IDs) across non-overlapping event intervals ( t1,i < t 0,j ); and (v) any candidate exhibiting stem–option lexical overlap or times-tamp leakage is discarded prior to the zero-frame blind probe (conducted across 3 text-only rollouts: one greedy trial at temperature 0 and two stochastic trials at temperature 0.8). 
+
+Benchmark Sub-Skill Mapping and Empirical Diagno-sis of Conventional Video RSI. To evaluate how existing self-evolution methods align with downstream reasoning de-mands (Fig. 1 in the main paper), we map the official task annotations of the five evaluation benchmarks (VideoMME-Long, Video-Holmes, LongVideoBench, LVBench, and MLVU) onto our 11-skill taxonomy (excluding holistic sum-mary, theme, or global anomaly categories outside the 11 event-motif families, yielding 6,338 mapped Full items and 
+
+2,042 mapped Video-Oasis items as the denominators of the demand distributions in Tab. 11): det covers single-event object/attribute/action recognition and OCR (e.g., Video-MME Attribute/Action Perception, LongVideoBench L1 per-ception, MLVU Plot/Needle); with maps to scene-anchored entity co-occurrence (LongVideoBench TOS); rel maps to intra-scene spatial/interaction reasoning (Video-MME Spa-tial Reasoning); cnt maps to fine-grained instance count-ing (Video-MME Counting); wcnt maps to wide-margin / action-frequency counting (MLVU Action Count); fst 
+
+maps to initial entity/event debut ordering (LongVideoBench O3O); nxt maps to cross-event temporal/object progres-14 Table 6. Exact stem, reference answer, and distractors for all 11 families. Each row is filled by the same rule: read the listed graph field, insert it into the stem, and attach three distractors of the same type. Braces are graph fields. P is an entity mention, S a scene, A an earlier role, O an object, and Ei an event phrase. 
+
+Family Stem Reference answer Three distractors 
+
+det Fact question stored on the fine card; it must name the entity it asks about Fact answer on that card Other fact answers in GV
+
+with “Who is with P at the S?” if both are people, else “What is with P at the S?” If S is empty, “. . . when P role ?” The other entity on the co-occurrence edge Entities from the same card, else from other events 
+
+rel “What does P1 do with P2?” Directed predicate on the 
+
+acts on edge Other predicates in GV
+
+cnt “How many class are shown at the S?” (drop “at the S” if the scene is empty) Exact count N Adjacent numbers N ± 1,
+
+N ± 2
+
+wcnt “How many class are shown at the S?” (same stem as 
+
+cnt )Exact count N Numbers at least 3 away from N (spanning both smaller and larger values when N ≥ 5)
+
+fst “Who out of these options is shown first?” for a person; otherwise “Which of these options appears first?” The stem does not name the candidates Earliest debuting entity Three real entities that debut strictly later 
+
+nxt “After the P A , what do they do next?” for a person; otherwise “. . . , what happens to it next?” Role of the same entity in the later event Roles from non-target events 
+
+chg “After the P A , fact question ?” where the fact question is copied from the later fine card with its trailing question mark removed Answer of that later fact Other fact answers in GV
+
+post “After the P A , what do they do to the O?” “predicate the O” from the later acts on edge Other predicate +object strings in GV
+
+ord “What is the correct order of these events: 1. Ea 2. Eb 3. 
+
+Ec?” The listed order is a permutation of the true order True index order, e.g. “1, 3, 2” Three other permutations of the same event list 
+
+btw “What happens between E1 and E3?” Intermediate event phrase 
+
+E2
+
+Event phrases outside 
+
+[t0(E1), t 1(E3)] 
+
+Table 7. Coarse-chronicle prompt (condensed example), sent with the whole-video frames for every family.                                            
+
+> You watch labeled frames that cover the WHOLE unlabeled video. Write English. Do not invent off-screen events. JSON only, with key events . Each event has t0 ,t1 ,
+> one scene ,text card ,talking head ,scene ,sentence ,entities , and confidence . Each entity has id ,slot ,name ,kind , and role .This is a timestamped chronicle for the whole video, not a plot essay and not a quiz. Use the times printed on the frames. Do not invent a clock. Each event is one continuous setting and one stretch of action. It may last as long as that setting stays the same. Do not slice one scene into short clips. If consecutive frames jump to an unrelated setting, start a new event. Do not glue them. one scene is true only if that event stays in one setting. text card is true if that stretch is almost only titles, credits, or captions.
+> talking head is true only if that stretch is almost only someone speaking to the camera. scene is two to five words for where that event happens, not the action; reuse the same wording whenever the video returns to that place. sentence is at most two short lines of who is in view and what they do in that event. name is how to tell this entity apart (clothing, held object, species), never “person 1”. id is a global person id for the whole chronicle ( P1 ,P2 , . . . ). Reuse the same id when this is someone already listed in an earlier event. A new individual gets the next P number. Never give one id to two different people. A crowd or group does not get an id. Do not restart numbering at P1 on each event. slot is local to this event ( E1 ,E2 ); two events may both use E1 for different people. List every person and animal a viewer can point at, plus the objects they use.
+> kind is person, animal, or object. role is a short verb phrase of what that entity does, one action, written for every entity; if it is only present and still, say so. Never leave
+> role empty. Cover the video in time order. Prefer fewer clean events over many overlapping ones. Do not write quiz items, fact questions, or answers. User message: “Whole video duration {duration }s. {n frames }frames. Frame times (seconds): {times }. Write the timestamped chronicle. JSON only.”
+
+sion (Video-MME Temporal Reasoning, LongVideoBench SOS/T3E/T3O); chg maps to state/causal transitions (Video-MME Action Reasoning, LongVideoBench SAA/TAA, Video-Holmes IMC/TCI); post maps to post-event sub-sequent interactions (LongVideoBench E3E); ord maps to multi-event chronological ordering (Video-MME Tem-poral Perception, LongVideoBench SSS, MLVU Order, Video-Holmes TA); and btw maps to cross-event rela-tional/intermediate interpolation. Tab. 10 reports the round-by-round task generation and solver feedback statistics of VisPlay [11] across Rounds 1–5 plotted in Fig. 1 (task-by-task 11-family training proportions for VisPlay are included in Tab. 11). 
+
+## B. Implementation, Training, and Evaluation Hyperparameters 
+
+Harness References on the Shared Open-o3 Pool. Video-RSI [23] and VHRSI [41] are each trained for five rounds on the same 600 Open-o3-15 Table 8. Fine-observation prompt (condensed example), sent once per retained event for every family. 
+
+You watch frames from ONE event of an unlabeled video. Write English. Do not invent off-screen events. JSON only, with keys talking head , one scene , text card ,
+
+span , scene , sentence , entities , relations , facts , and confidence . An entity has id , slot , name , kind , and role . A relation has subject ,
+
+predicate , and object , using slot ids. A fact has question , answer , and about .Fill every field from the frames. one scene is true only if these frames are one continuous setting and one stretch of action. text card is true if the clip is almost only titles, credits, or captions. scene is two to five words for where this is; not the action and not a shot type; use the same wording every time the same place comes back. 
+
+sentence is at most two short lines of who is in view and what each is doing in this one scene. name tells this entity apart here and is never “person 1”. List every distinct entity a viewer can point at: each person, each animal, and the objects being used or held. kind is person, animal, or object. role is a short verb phrase of what that entity does; if it is only present and still, say so. Never leave role empty. relations say who does what to whom. predicate is a short verb phrase. Only pairs visible in these frames are allowed; leave the list empty if no two entities interact. facts are one to three checkable details a viewer of these frames can name (count, object, place, or visible state). Each fact is about one entity. The question must name that entity as it appears here. The answer is a short phrase, not a sentence, and not a restatement of words already in the question. If several entities share a kind, write a parallel fact for more than one of them. If two similar entities are in view, each question must say which one. Do not write a fact whose answer is overlay text, a title, or credits. talking head is true only if the clip is almost only someone speaking to the camera. If nothing specific is visible, or one scene is false, or text card is true, set facts to an empty list. Do not put clock times in a question. Do not write reason items that need another clip. If the user message lists the chronicle census for this clip, that is the identity of this span: keep the same slot and id when a listed individual is in these frames, keep the name unless the frames clearly contradict it, omit a listed individual who is not in the frames, and give someone extra a new slot after the last E number and no id. User message: “Window {draft id }: [ {t0 }s, {t1 }s]. Chronicle of this clip: {beat hint }. Write detail facts visible in these frames. Phrase them for THIS footage. JSON only.” 
+
+Table 9. Zero-frame guess prompt (condensed example), applied to the MCQs of all 11 families. 
+
+You are given a numbered list of multiple-choice questions about a video you cannot see. You must still choose the single most plausible option for every question, guessing from the wording alone. JSON only, with key answers . Each item has tid , answer , and confidence . One object per question, with the same tid as given. answer 
+
+must be exactly one option letter. Never leave it empty. Never refuse. Guess even when unsure. confidence is in [0 , 1] and says how much better than a coin flip the guess feels. Do not explain. User message: the condition string and the numbered questions. “Guess every one. JSON only.” Three rollouts use this prompt with no frames attached. The first rollout is greedy (temperature 0); the next two are sampled at temperature 0.8. The candidate is discarded when at least two of the three guessed letters equal the reference answer. 
+
+Video clips used for Qwen3-VL-8B-Instruct .Both call deepseek-v4-pro as the external model, while the visual executor remains the frozen 
+
+Qwen3-VL-8B-Instruct . Their frame budgets follow the published settings and are not matched to the 32 -frame protocol. 
+
+Diagnostic Set ( Dval ) and Round Budget ( M ). For 
+
+Qwen3.5-9B/27B , the frozen diagnostic set Dval is com-piled from a held-out pool of 400 LLaVA-Video-178K and CG-Bench clips strictly disjoint from the 600 train-ing clips, yielding 901 blind-probed items across 240 
+
+videos for Qwen3.5-9B and 895 items across 245 videos for Qwen3.5-27B (up to 100 per motif family). For 
+
+Qwen3-VL-8B-Instruct , it is compiled from a held-out pool of 200 Open-o3-Video clips strictly disjoint from the 600 training clips, yielding 224 blind-probed items across 133 videos (up to 27 per abundant family, with scarce families retained in full). For deficit routing w(t)
+
+f =max(0 .05 , 1 − c(t−1) 
+
+f ), families with at least 10 diagnos-tic probes use empirical deficit weighting directly, whereas scarce families with fewer than 10 probes on Dval (fst 
+
+and chg , where small-sample accuracy has high variance) are left unthrottled during subgraph extraction and have all of their blind-probed candidates retained in full before the remaining budget M is allocated by w(t)
+
+f . During train-ing task acquisition, we enforce a per-video extraction cap per motif family that is scaled by the family’s target quota 
+
+Q(t)
+
+f and bounded above by 4 items, using round-robin se-lection across videos so no single clip dominates, yield-ing per-round training set sizes M ∈ [1 ,168 , 1,312] on 
+
+Qwen3-VL-8B-Instruct and M ∈ [1 ,761 , 2,097] on 
+
+Qwen3.5-9B/27B .
+
+Label Check of the Guiding Signal. Because Dval is compiled automatically by the initial policy π(0) 
+
+θ without hu-man annotations, individual probes may still exhibit minor phrasing noise or shot-scoped ambiguity; however, deficit routing relies only on family-level aggregate accuracy c(t−1) 
+
+f
+
+rather than instance-level perfection, provided systematic mislabeling does not dominate. To assess the reliability of this self-generated signal post hoc (strictly for diagnos-tic verification, leaving Dval untouched in all experiments), we audited all three diagnostic sets using Grok 4.7 at 
+
+1 fps (at most 128 frames per video, switching to adaptive uniform 128 -frame sampling across the full duration for clips exceeding 128 s). On the 224 Open-o3-Video probes for Qwen3-VL-8B-Instruct (133 clips), the auditor judges the recorded reference option to be visually sup-ported on 223 /224 items ( 99 .55% ) and aligned with the intended motif topology on all 224 items; the single flagged factual error is a fst probe in which a man in a blue shirt is already visible at 6 s before the recorded woman in a tank top appears at 41 s. Under the same 1 fps (at most 
+
+128 -frame) review on the Qwen3.5 diagnostic sets, the recorded reference option is visually supported on 859 /901 
+
+items ( 95 .34% ) and aligned with the claimed motif family on 886 /901 items ( 98 .34% ) for Qwen3.5-9B , and sup-ported on 872 /895 items ( 97 .43% ) and motif-aligned on 
+
+890 /895 items ( 99 .44% ) for Qwen3.5-27B . While auto-mated MLLM auditing is an approximate proxy rather than 16 Table 10. Round-wise empirical diagnosis of unconstrained Questioner–Solver co-evolution (VisPlay [11]) across Rounds 1–5 on 
+
+Qwen3-VL-8B-Instruct . Unconstrained task generation collapses onto single-event perception while Solver self-consistency rises and Questioner–Solver label agreement degrades across rounds.                                                                                  
+
+> Category Diagnostic Metric R1 R2 R3 R4 R5 Total / Avg. Trend (R1 →R5)
+> Valid Generated Pool ( Ngen )954 966 984 979 991 4,874 +37
+> Retained Training Tasks ( Ntrain )588 724 732 772 774 3,590 +186
+> Tier-1 Single-Hop Share ( det /cnt /rel )99.66% 99.72% 100.00% 99.87% 99.87% 99.83% +0 .21%
+> Tier-2 Two-Hop Share ( chg /nxt /fst /post )0.34% 0.28% 0.00% 0.13% 0.13% 0.17% −0.21%
+> Task Generation
+> Tier-3 Multi-Hop Chain Share ( ord /btw )0.00% 0.00% 0.00% 0.00% 0.00% 0.00% 0.00%
+> Solver Mean Self-Consistency ( s)0.460 0.489 0.490 0.527 0.521 0.497 +0 .061
+> High-Consistency Task Share ( s≥0.3)77.3% 88.5% 88.0% 93.9% 92.0% 87.9% +14 .7% Solver Feedback
+> Questioner–Solver Pseudo-Label Agreement 17.3% 11.8% 14.7% 12.7% 8.1% 12.9% −9.2%
+> Full 5-Benchmark Average (%) 52.38% 52.30% 52.48% 52.50% 52.44% 52.42% +0 .06 pp
+> Downstream Eval Video-Oasis 4-Benchmark Average (%) 25.72% 25.32% 25.64% 25.30% 25.47% 25.49% −0.25 pp
+
+exhaustive human verification, it suggests that ST-KG com-pilation keeps label noise low enough to provide a stable family-level routing signal. 
+
+GRPO Training Infrastructure and Hyperparameters. 
+
+All reinforcement learning experiments are implemented on top of the VERL framework using PyTorch FSDP2 (with parameter and optimizer offloading) for the actor and ref-erence models and vLLM (TP = 2 ) for rollout generation across 8 GPUs. During GRPO training, each video is uni-formly sampled at 32 frames with the vision tower frozen and SDPA attention enabled. We use a global training batch size of 8, a PPO mini-batch size of 8, and G = 8 roll-outs per prompt ( 64 rollouts per gradient step). The max-imum prompt length is set to 65 , 536 tokens ( 32 , 768 for 
+
+Qwen3-VL-8B-Instruct ) and the maximum response length is 4, 096 tokens, with dynamic batching capped at 24 , 576 tokens per GPU. We optimize the actor using AdamW with a learning rate of 1 × 10 −6, vanilla policy loss with token-mean loss aggregation, a symmetric clipping ratio of 0.2, a KL penalty coefficient of 0.02 against the reference policy π(t−1)  
+
+> θ
+
+, and an entropy coefficient of 0.0 for up to 1
+
+epoch per round. The reward is the binary format-verified rule of Sec. 3.4: a rollout scores 1 only when an Analyze: 
+
+section appears before an Answer: line and the letter on that Answer: line matches the reference option; missing either part, the two parts in the wrong order, or a wrong letter all score 0, with no fallback to a bare letter elsewhere in the output. 
+
+Evaluation Benchmarks and Decoding Parameters. We evaluate on five long-video benchmarks across both full distributions (F) and Video-Oasis [19] shortcut-filtered sub-sets (O): (1) VideoMME-Long [8] ( 900 full / 263 Oasis items), (2) Video-Holmes [3] ( 1, 837 full / 958 Oasis items across 270 films), (3) LongVideoBench [40] ( 1, 337 val-idation full / 543 Oasis items), (4) LVBench [35] ( 1, 549 
+
+full / 740 Oasis items), and (5) MLVU [53] ( 2, 174 full items; Video-Oasis does not provide an MLVU subset). In all evaluations, videos are sampled at 2 fps and uniformly subsampled to 32 frames across the full video duration when exceeding 32 frames, and all accuracies are com-puted over the strict full-set and Video-Oasis denomina-tors above (scoring any unextracted or errored response as incorrect). For Qwen3-VL-8B-Instruct (Tabs. 1 and 3), the 32-frame base, Video-Zero, and CAMEL are eval-uated using the official recommended inference sampling parameters (temperature = 0 .7, top-p = 0 .8, top-k = 20 ,presence penalty = 1 .5) averaged over 3 random seeds (seed ∈ { 1111 , 2222 , 3333 }), whereas VisPlay and the com-ponent ablation variants (Tab. 3) use deterministic greedy decoding (temperature = 0.0). For Qwen3.5-9B and 
+
+Qwen3.5-27B (Tab. 2), base models are evaluated un-der official sampling (temperature = 1 .0, top-p = 0 .95 ,top-k = 20 , presence penalty = 1 .5, as greedy decoding on the off-the-shelf base models suffers from severe repe-tition loops that fail to terminate), and self-evolved check-points are evaluated deterministically using greedy decod-ing (temperature = 0 .0, presence penalty = 2 .0, with a repetition-suppression fallback pass only for runaway traces that fail option extraction). 
+
+## C. Detailed Mechanism and Ablation Analyses 
+
+Comprehensive 11-Family Curriculum Evolution Across Baselines and Ablations. Tab. 11 compares the 11-family and 3-tier task distributions across downstream evalua-tion benchmarks, unconstrained self-play (VisPlay across R1–R5), ablation variants (w/o All, w/o KG, and w/o Diag. across R1–R5), and CAMEL (across R1–R5) on 
+
+Qwen3-VL-8B-Instruct . While downstream bench-marks require substantial multi-hop composition ( 44 .8% on Full and 59 .3% on Video-Oasis across Tiers 2–3), VisPlay’s unconstrained generation concentrates almost entirely on single-frame Tier-1 perception ( 99 .7% –100 .0% , with 0.0% 
+
+17 Tier-3 tasks across all five rounds). Similarly, removing self-diagnosis (w/o Diag.) leaves Tier-1 perception over-represented ( 65 .2% –68 .3% across R1–R5) and Tier-3 chains under-sampled ( 13 .9% –16 .7% ). Without ST-KG grounding (w/o KG, N = 1 ,312 in R1), full question-by-question se-mantic auditing ( R1 Audited row in Tab. 11) shows both cross-tier and intra-tier degradation: (1) from Tier 3 to Tier 1, 
+
+95 /123 nominal Tier-3 items—specifically 89 /93 nominal 
+
+btw items and 6/30 nominal ord items—degenerate into single-frame spatial or attribute queries ( det ), leaving 24 
+
+true ord (1.83% ) and 4 true btw (0.30% ), or 28 /1,312 = 2.13% audited Tier-3 (vs. 9.38% nominal); (2) from Tier 2 to Tier 1, 160 /614 nominal Tier-2 items degenerate into single-frame det (94 /207 nxt , 55 /153 chg , 10 /143 fst , and 
+
+1/111 post , while another 109 /111 post items degener-ate into two-hop nxt , leaving 454 /1,312 = 34 .60% audited Tier-2 vs. 46 .80% nominal); and (3) combining the 575 nom-inal Tier-1 items with the 95 Tier-3 and 160 Tier-2 items above raises audited Tier-1 share from 43 .83% (575 /1,312 )to 63 .26% (830 /1,312 ); within Tier 1 itself, all 143 /143 
+
+nominal rel items and 16 /19 nominal with items also collapse into det (493 /1,312 = 37 .58% ), and 68 /72 nom-inal wcnt items violate |∆| ≥ 3 and collapse into cnt 
+
+(330 /1,312 = 25 .15% ). Across R1–R5, w/o KG’s nomi-nal Tier-3 share further declines from 9.38% (R1) to 7.62% 
+
+(R4) and 6.48% (R5). In contrast, CAMEL maintains cover-age across all 11 motif families and shifts quota from Tier-1 skills as their Dval accuracy rises ( cnt : 17 .53% → 11 .73% ;
+
+with : 16 .08% → 13 .78% ) toward multi-hop temporal structures ( ord : +2 .00 pp, nxt : +1 .91 pp, fst : +1 .09 pp, and Multi-Hop T2+T3 share: +4 .70 pp from R1 to R5; supply-bounded Tier-2 families such as chg and post stay at 1.28% –1.98% and 2.14% –2.90% , as strict cross-event en-tity verification and blind probing leave 15 –26 and 25 –38 
+
+valid candidates per round, all of which are retained). 
+
+Family-Wise Diagnostic Trajectory on Dval . Tab. 12 reports the per motif family diagnostic accuracy across all five rounds (Base and R1–R5) on Dval on 
+
+Qwen3-VL-8B-Instruct corresponding to Fig. 3(c) (w/o KG is evaluated on its own self-generated probe set, so absolute scores are not directly comparable across the two probe sets). In CAMEL (Full), overall Dval accuracy rises from 39 .73% (Base) to 51 .79% (R2), consolidates at 
+
+49 .55% –47 .77% (R3–R4), and reaches 54 .46% (+14 .73 pp over Base) at R5. In w/o KG, the disguised probe set starts at 57 .09% (Base), drops to 55 .94% at R3, and ends at 
+
+60 .15% (+3 .06 pp over Base) at R5. 
+
+Five-Round Blind-Probe Supply and Full-vs.-Oasis Ranking Inversion. Across all five rounds (R1–R5) on 
+
+Qwen3-VL-8B-Instruct , comparing the pre-probe candidate pools against the blind-probe-verified pools ex-plains both the overall filtering rate and the Tier-3 supply gap: (1) Overall blind-probe survival: ST-KG compila-tion passes 49 .84% (1,422 /2,853 ), 51 .45% (1,458 /2,834 ), 
+
+47 .03% (1,273 /2,707 ), 48 .52% (1,291 /2,661 ), and 44 .78% 
+
+(1,318 /2,943 ) of all candidates in R1–R5 (i.e., 48 .6% –
+
+55 .2% rejected as text-solvable shortcuts), whereas free-form generation passes only 33 .95% (1,733 /5,105 ), 
+
+33 .98% (1,711 /5,035 ), 35 .28% (1,766 /5,006 ), 34 .16% 
+
+(1,752 /5,129 ), and 34 .84% (1,771 /5,083 ) across R1–R5 (64 .7% –66 .1% rejected). (2) Tier-3 multi-hop survival: 
+
+On Tier-3 chains (ord + btw ), ST-KG compilation passes 66 .84% (264 /395 ), 68 .81% (300 /436 ), 62 .08% 
+
+(280 /451 ), 67 .14% (282 /420 ), and 55 .49% (263 /474 )across R1–R5, compared to 11 .46% (123 /1,073 ), 11 .32% 
+
+(122 /1,078 ), 11 .83% (125 /1,057 ), 9.35% (100 /1,070 ), and 
+
+7.94% (85 /1,070 ) for free-form generation ( 5.8×, 6.1×,
+
+5.2×, 7.2×, and 7.0× higher with ST-KG; on ord alone, free-form generation rejects 94 .3% , 91 .5% , 89 .9% , 93 .0% ,and 93 .3% of candidates in R1–R5). Finally, comparing full-benchmark (F) and Video-Oasis (O) performance across R1–R5 shows a ranking inversion without ST-KG ground-ing: on unfiltered full benchmarks, w/o KG and w/o All reach 53 .22% / 53 .17% and 52 .99% / 52 .80% in R4/R5, whereas on the shortcut-filtered Video-Oasis subsets they trail CAMEL by −0.86 pp / −1.19 pp (w/o KG) and −2.13 pp / −2.03 pp (w/o All) at R4/R5. 18 Table 11. Comprehensive 11-family and 3-tier training task distributions (%) on Qwen3-VL-8B-Instruct comparing downstream benchmark demands (over the 6,338 Full and 2,042 Video-Oasis items mapped to the 11-skill taxonomy), unconstrained self-evolution (VisPlay R1–R5), ablation variants (w/o All, w/o KG, and w/o Diag. R1–R5), and CAMEL (Full R1–R5) . Tier summary columns are computed from exact item counts before rounding. 
+
+Tier 1: 1-Hop Intra-Event Tier 2: 2-Hop Cross-Event Tier 3: ≥3-Hop Hop-Tier Summary Multi-Hop Method / Split Round det with rel cnt wcnt fst nxt chg post ord btw Tier 1 Tier 2 Tier 3 (T2+T3) 
+
+Downstream Evaluation Benchmark Task Distribution (Target Capability Demand) 
+
+Full 5-Benchmark Demand – 49.87 1.15 0.17 0.76 3.25 1.04 8.91 17.10 1.48 11.74 4.51 55.21 28.54 16.25 44.79 Video-Oasis Subset Demand – 37.61 1.91 0.10 1.08 0.00 1.52 9.70 26.15 1.62 15.33 5.00 40.70 38.98 20.32 59.30 
+
+Unconstrained Questioner–Solver Self-Evolution Baseline 
+
+VisPlay [11] R1 84.86 0.00 6.46 8.33 0.00 0.00 0.00 0.34 0.00 0.00 0.00 99.66 0.34 0.00 0.34 R2 89.78 0.00 5.80 4.14 0.00 0.00 0.00 0.28 0.00 0.00 0.00 99.72 0.28 0.00 0.28 R3 86.89 0.00 7.79 5.33 0.00 0.00 0.00 0.00 0.00 0.00 0.00 100.00 0.00 0.00 0.00 R4 87.82 0.00 4.66 7.38 0.00 0.00 0.00 0.13 0.00 0.00 0.00 99.87 0.13 0.00 0.13 R5 92.25 0.00 4.01 3.62 0.00 0.00 0.00 0.13 0.00 0.00 0.00 99.87 0.13 0.00 0.13 
+
+Component Ablation Variants on Qwen3-VL-8B-Instruct (Rounds 1–5) 
+
+w/o All (No KG, No Diag.) R1 7.72 1.16 11.62 11.22 3.15 11.58 9.58 11.24 11.71 10.32 10.70 34.87 44.11 21.02 65.13 R2 7.65 1.17 11.72 11.30 2.48 11.90 9.02 11.48 11.88 10.76 10.65 34.32 44.27 21.41 65.68 R3 8.57 0.76 11.85 11.17 2.70 11.85 8.57 11.51 11.93 10.69 10.43 35.04 43.85 21.11 64.96 R4 9.18 0.97 11.74 10.98 3.00 11.78 8.27 11.41 11.82 10.53 10.33 35.87 43.26 20.86 64.13 R5 9.68 0.90 11.63 10.84 2.87 11.76 8.14 11.45 11.67 10.64 10.41 35.92 43.03 21.05 64.08 w/o KG (No ST-KG) R1 6.02 1.45 10.90 19.97 5.49 10.90 15.78 11.66 8.46 2.29 7.09 43.83 46.80 9.38 56.17 
+
+R1 (Audited) 37.58 0.23 0.00 25.15 0.30 10.14 16.92 7.47 0.08 1.83 0.30 63.26 34.60 2.13 36.74 
+
+R2 5.03 1.68 12.58 18.90 5.03 10.06 16.84 11.74 8.84 3.51 5.79 43.22 47.48 9.30 56.78 R3 5.41 1.75 13.64 16.39 3.58 13.64 16.77 12.50 6.78 4.12 5.41 40.78 49.70 9.53 59.22 R4 8.77 0.99 12.12 15.40 4.50 13.19 13.19 15.40 8.84 2.90 4.73 41.77 50.61 7.62 58.23 R5 7.16 1.68 13.11 14.33 4.65 14.33 13.19 14.33 10.75 2.74 3.73 40.93 52.59 6.48 59.07 w/o Diag. (No Self-Diag.) R1 18.72 13.92 9.53 13.07 13.07 3.36 7.75 2.98 3.75 7.89 5.96 68.31 17.84 13.85 31.69 R2 17.57 13.02 8.65 13.06 13.06 3.39 8.57 3.18 4.13 8.79 6.60 65.35 19.27 15.38 34.65 R3 17.10 12.19 8.57 13.89 13.89 3.88 8.16 2.29 3.36 9.60 7.06 65.64 17.69 16.66 34.36 R4 17.36 12.40 7.70 14.13 14.13 3.72 8.57 2.86 3.34 9.02 6.76 65.73 18.49 15.78 34.27 R5 16.99 12.74 8.73 13.35 13.35 3.77 8.36 2.68 3.91 9.11 7.00 65.17 18.72 16.11 34.83 
+
+CAMEL (Full) : ST-KG Grounding + Two-Level Self-Diagnosis Across All 5 Iterative Rounds 
+
+R1 8.99 16.08 6.86 17.53 12.35 4.65 8.54 1.98 2.90 10.67 9.45 61.81 18.06 20.12 38.19 R2 9.38 16.84 8.38 12.42 11.81 5.11 8.92 1.83 2.44 12.96 9.91 58.84 18.29 22.87 41.16 R3 8.65 14.21 8.99 13.61 11.64 5.74 9.76 1.28 2.14 13.96 10.02 57.11 18.92 23.97 42.89 
+
+R4 10.70 13.78 10.36 12.50 11.99 4.97 8.99 1.54 2.23 11.22 11.73 59.33 17.72 22.95 40.67 R5 11.73 13.78 8.13 11.73 11.73 5.74 10.45 1.37 2.83 12.67 9.85 57.11 20.38 22.52 42.89 CAMEL (Ours) 
+
+∆ (R5 −R1) +2 .74 −2.30 +1 .27 −5.80 −0.62 +1 .09 +1 .91 −0.61 −0.07 +2 .00 +0 .40 −4.70 +2 .32 +2 .40 +4 .70 
+
+Table 12. Family-wise diagnostic accuracy (%) across R1–R5 on Dval on Qwen3-VL-8B-Instruct (probe counts in Full: n = 27 
+
+per motif family except ord (18 ), post (10 ), fst (4), and chg (3); w/o KG is evaluated on its own self-generated disguised probe set, so absolute values are not directly comparable across the two probe sets). 
+
+CAMEL (Full) w/o KG Motif Family ( f ) Base R1 R2 R3 R4 R5 ∆ (R5 −Base / Peak) Base R1 R2 R3 R4 R5 ∆ (R5 −Base / Peak) 
+
+det 62.96 55.56 55.56 55.56 59.26 70.37 +7.41 / +7.41 81.48 85.19 85.19 77.78 70.37 77.78 −3.70 / +3 .71 
+
+with 18.52 33.33 48.15 59.26 51.85 55.56 +37.04 / +40.74 85.71 85.71 85.71 85.71 85.71 85.71 0.00 / 0.00 
+
+rel 40.74 40.74 44.44 51.85 48.15 48.15 +7 .41 / +11.11 66.67 62.96 62.96 59.26 59.26 59.26 −7.41 / −3.71 
+
+cnt 48.15 74.07 74.07 62.96 59.26 74.07 +25.92 / +25.92 33.33 44.44 55.56 33.33 48.15 55.56 +22 .23 / +22 .23 
+
+wcnt 37.04 55.56 51.85 48.15 59.26 70.37 +33.33 / +33.33 37.04 48.15 40.74 40.74 55.56 51.85 +14 .81 / +18 .52 
+
+fst 25.00 50.00 50.00 25.00 25.00 25.00 0.00 / +25.00 66.67 70.37 62.96 62.96 55.56 55.56 −11 .11 / +3 .70 
+
+nxt 40.74 48.15 51.85 40.74 33.33 40.74 0.00 / +11.11 51.85 48.15 48.15 59.26 55.56 59.26 +7 .41 / +7 .41 
+
+chg 100.00 66.67 100.00 100.00 33.33 66.67 −33 .33 / 0.00 48.15 59.26 59.26 51.85 48.15 55.56 +7 .41 / +11 .11 
+
+post 40.00 30.00 30.00 30.00 30.00 40.00 0.00 / 0.00 74.07 74.07 81.48 74.07 70.37 66.67 −7.40 / +7 .41 
+
+ord 55.56 55.56 61.11 66.67 50.00 61.11 +5 .55 / +11.11 45.45 36.36 45.45 45.45 45.45 45.45 0.00 / 0.00 
+
+btw 14.81 14.81 33.33 22.22 33.33 25.93 +11.12 / +18.52 51.85 55.56 59.26 40.74 55.56 59.26 +7 .41 / +7 .41 
+
+Overall Dval 39.73 46.43 51.79 49.55 47.77 54.46 +14.73 / +14.73 57.09 60.54 61.69 55.94 57.85 60.15 +3 .06 / +4 .60 
+
+19

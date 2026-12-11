@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-10</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-11</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-10 08:02:03 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-11 10:08:37 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日筛读19篇AI前沿论文（精读7篇、速读12篇），聚焦智能体的递归自我改进与工作流优化。最值得看的是满分论文《Constitutional Multi-Order Recursive Self-Improvement》提出的“随时有效”统计门控与沙箱化元优化，以及9.0分的《ASGM: Agent System Gödel Machine》。建议普通读者先浏览这两篇精读文章，理解智能体在受控环境下安全自我迭代的思路，再按兴趣查阅速读列表。</p>
+<p>今日共筛出19篇AI论文，精读7篇、速读12篇，主线集中在自我改进、递归进化与智能体优化。</p>
+<p>最值得先看两篇9分精读：HarnessWeaver用任务条件化的Harness组合与模型路由实现持续自我改进，另一篇则用Error Books控制递归自我改进中的附带退化。</p>
+<p>普通读者可先读这两篇精读，再按兴趣补看自我进化智能体选择、VLA经验蒸馏和编码智能体自动优化这三篇8分速读。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,9 +83,9 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Constitutional Multi-Order Recursive Self-Improvement: Anytime-Valid Statistical Gating and Sandboxed Meta-Optimization">Constitutional Multi-Order Recursive Self-Improvement: Anytime-Valid Statistical Gating and Sandboxed Meta-Optimization</span></li><li><span class="dpr-home-dashboard-paper-title" title="ASGM: Agent System Gödel Machine">ASGM: Agent System Gödel Machine</span></li><li><span class="dpr-home-dashboard-paper-title" title="RSI-Exam 1.0: Benchmarking Recursive Self-Improvement through Executable Research">RSI-Exam 1.0: Benchmarking Recursive Self-Improvement through Executable Research</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="HarnessWeaver: Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing">HarnessWeaver: Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing</span></li><li><span class="dpr-home-dashboard-paper-title" title="Better at Tasks, Better at Self-Improvement? Controlling Collateral Regressions in Recursive Self-Improvement via Error Books">Better at Tasks, Better at Self-Improvement? Controlling Collateral Regressions in Recursive Self-Improvement via Error Books</span></li><li><span class="dpr-home-dashboard-paper-title" title="Mini-Frontier-Lab: Can Agents Automate AI Research and Train Language Models from Scratch?">Mini-Frontier-Lab: Can Agents Automate AI Research and Train Language Models from Scratch?</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>4</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,9 +96,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Ontology-RAG: Zero-LLM-Index Subject-Document Ontologies and Receiver-Typed VirtualSet Traversal for Multi-Hop Reasoning">Ontology-RAG: Zero-LLM-Index Subject-Document Ontologies and Receiver-Typed VirtualSet Traversal for Multi-Hop Reasoning</span></li><li><span class="dpr-home-dashboard-paper-title" title="MorphFlow: Dynamic Test-Time Topology Optimization for Agentic Workflow Orchestration">MorphFlow: Dynamic Test-Time Topology Optimization for Agentic Workflow Orchestration</span></li><li><span class="dpr-home-dashboard-paper-title" title="SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence">SkillContour: Steering Agent Skill Consolidation with Behavioral Evidence</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="When Solver Progress Outruns Selection in Self-Evolving Agents">When Solver Progress Outruns Selection in Self-Evolving Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Structured Experience Distillation for VLA Self-Improvement">Structured Experience Distillation for VLA Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="StackEvolve: Autonomous Optimization of AI Systems with Coding Agents">StackEvolve: Autonomous Optimization of AI Systems with Coding Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>7</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>5</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>6</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span></div>
 </section>
 </div>
 

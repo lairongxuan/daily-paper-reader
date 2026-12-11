@@ -1,0 +1,1122 @@
+Title: HarnessWeaver: Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing
+
+URL Source: https://arxiv.org/pdf/2612.16328v1
+
+Published Time: Fri, 11 Dec 2026 02:22:08 GMT
+
+Number of Pages: 37
+
+Markdown Content:
+Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 
+
+# HARNESS WEAVER : C ONTINUAL SELF -I MPROVEMENT THROUGH TASK -C ONDITIONED HARNESS COMPOSI -
+
+# TION AND MODEL ROUTING 
+
+Xiaoqian Zhang, Jiacheng Yao, Pujun Zheng, Chenyang Gu, Yufeng Duan, Guoxiu He 
+
+School of Economics and Management, East China Normal University, Shanghai, China 
+
+# ABSTRACT 
+
+Continual self-improvement requires agents to use accumulated experience on subsequent tasks, yet failures may arise from limited executor capability or from inadequate planning, tool use, and execution control in the harness. We intro-duce HarnessWeaver, a two-timescale framework for continual self-improvement through task-conditioned model routing and harness composition without train-ing model parameters. At task time, the Weaver uses accumulated evidence to select an executor and compatible components from a typed Living Pool. Be-tween rounds, it proposes model, harness, or joint revisions according to failure mechanisms and uses execution-based validation to admit persistent updates. On ALFWorld and Omni-MATH, pre-adaptation references distinguish first-encounter transfer to new batches from within-batch evolution on repeated tasks. Harness-Weaver raises the equal-weight macro-average first-encounter success from 31.5% for the pre-adaptation reference to 56.8% (+25.3 points), outperforming ACE with the default 9B executor (39.1%) by 17.7 points. In protocol-matched single-surface controls across both benchmarks, Full outperforms both Harness-only and Model-only on first-encounter and final-round success (58.6%/81.4% on ALFWorld and 55.0%/65.0% on Omni-MATH), while also reducing total online tokens on Omni-MATH by 65.5% and 21.9%, respectively. These results show that reusable model–harness assemblies can serve as units of adaptation that connect accumu-lated experience, selective revision, and subsequent execution into a continual self-improvement process. 
+
+# 1 INTRODUCTION 
+
+Agent executions produce trajectories and feedback. Self-improvement requires turning these interac-tions into experience that improves performance on subsequent tasks. Prior work uses self-feedback to iteratively revise the current output within a task (Madaan et al., 2023). Distinct approaches to cross-task accumulation update model parameters from generated rationales or reward signals (Zelik-man et al., 2022; Yuan et al., 2024), or retain experience as executable skills, context playbooks, or reasoning strategies (Wang et al., 2023; Zhang et al., 2025; Ouyang et al., 2025). Other work uses execution traces to improve the agent harness (Chen et al., 2026). These lines of work respectively study within-task revision and effects on later tasks through model parameters or external execution state. Execution feedback, however, may reveal that a task failed without identifying whether the model or the harness should change. A failure may reflect insufficient executor capability, or inadequate planning, tool use, or execution control in the harness. Harness adaptation can narrow the performance gap between smaller and stronger models on some tasks, but its effectiveness still depends on the model’s underlying capabilities (Yang et al., 2026). Routing models according to execution progress and cost can reduce workflow operating costs (Li et al., 2026), but does not by itself determine how the harness should be revised. As tasks continue to arrive with changing requirements, the system must therefore decide whether a failure calls for a different executor, a harness revision, or both. The 
+
+Corresponding author. 
+
+1arXiv:2612.16328v1 [cs.AI] 10 Dec 2026 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing scope of a revision matters as well: repeatedly applying dense updates to a single global harness can make it brittle on heterogeneous task streams (Liu et al., 2026). We introduce HarnessWeaver, which treats the model–harness configuration as the object of task-level selection and continual adaptation. We target deployment-time adaptation for users of available executors: experience updates reusable components and configurations without a parameter-training pipeline. When a task arrives, the system uses task characteristics and historical evidence to select an executor and assemble compatible harness components, favoring low-cost configurations. After each round, it groups failures by mechanism and proposes model-only, harness-only, and joint revisions. Successful executions contribute reusable model–harness assemblies and performance evidence; failure-driven revisions must pass execution-based validation before they can be retained and reused within an appropriate scope. The system thus need not apply every local repair to all tasks or assume that every failure requires a stronger model. Whether these updates constitute cross-task self-improvement cannot be determined from repeated attempts on previously encountered tasks alone. Prior work has noted that reporting final performance on the same task set used to search for a harness may overstate generalization to held-out tasks (Wang et al., 2026). Evaluating continual learning also requires examining whether experience transfers across tasks and whether irrelevant experience causes interference (Shu et al., 2026); observed gains on later tasks should be examined for evidence that they follow the intended save, retrieve, and update pathway (Xue et al., 2026). On ALFWorld and Omni-MATH, we distinguish first-encounter performance on subsequent tasks from recovery through repeated attempts, using frozen pre-adaptation baselines while tracking resource costs and checking source recovery and native-peer success during candidate validation. Full HarnessWeaver raises the equal-weight macro-average first-encounter success from 31.5% for the frozen reference to 56.8% and exceeds ACE with the default 9B executor by 17.7 points; independently rerun single-surface controls on both benchmarks further compare Full, Harness-only, and Model-only adaptation surfaces. Our main contributions are: • We frame continual adaptation around task-conditioned model–harness combinations: im-proving a failed execution requires deciding which part to change and which part to preserve. This perspective makes successful pairings and their task applicability part of the experience accumulated for future tasks. • We introduce a two-timescale framework that selects an executor and assembles compatible components for each task, then proposes model-only, harness-only, and joint revisions between rounds. Candidate executions provide the performance and resource evidence used to decide which revisions are retained for reuse. • We develop a continual evaluation protocol with frozen pre-adaptation baselines to distin-guish first-encounter transfer to later tasks from repeated-task recovery, while measuring resource cost and checking source recovery and native-peer success during candidate valida-tion. 
+
+# 2 RELATED WORK 
+
+Experience-based agent self-improvement. Agent experience can be incorporated into model parameters or retained outside the model for use on later tasks. STaR iteratively updates model parameters using generated rationales (Zelikman et al., 2022), while self-rewarding language models train with model-generated reward signals (Yuan et al., 2024). Non-parametric approaches retain experience in different forms: Reflexion uses verbal reflections to guide subsequent attempts (Shinn et al., 2023), and ExpeL extracts transferable natural-language insights from task experience (Zhao et al., 2024). Dynamic Cheatsheet retains strategies and code snippets across queries (Suzgun et al., 2026); ACE incrementally updates context playbooks (Zhang et al., 2025); and ReasoningBank distills reasoning strategies from self-judged execution outcomes (Ouyang et al., 2025). These approaches primarily study how experience is generated, organized, and reused. HarnessWeaver additionally uses cases and performance evidence to select executors and harness components, and retains exact assemblies that succeeded in execution for later reuse. 2Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 
+
+Harness adaptation and model selection. Improvement can also target the system that organizes a model’s execution. SICA explores edits to an agent implementation (Robeyns et al., 2025), the Darwin G¨ odel Machine iteratively modifies and empirically tests its own code (Zhang et al., 2026c), and Hyperagents makes the meta-level modification procedure itself editable (Zhang et al., 2026d). Among methods focused more directly on the harness, Self-Harness proposes small, trace-informed edits and tests them for regressions (Zhang et al., 2026b). HarnessX assembles typed harness primitives and adapts harnesses from execution traces through AEGIS (Chen et al., 2026); AutoSaddler combines failure diagnosis, structured patches, and validation-based selection in an offline optimization process (Park et al., 2026); and JIT-Agent trains a dedicated model to generate and repair task-adaptive harnesses (Zhang et al., 2026a). Adaptive Auto-Harness addresses open-ended task streams through a persistent harness tree and solve-time routing, enabling sustained harness construction and task-wise adaptation (Liu et al., 2026). Model selection provides a related line of work: Better Harnesses, Smaller Models shows that harness adaptation can narrow the gap between smaller and stronger models on some tasks, subject to the smaller model’s underlying capabilities (Yang et al., 2026), while ProgRouter routes LLM agents according to workflow progress and time–cost budgets (Li et al., 2026). Building on these directions, HarnessWeaver treats executor selection and harness composition as coupled decisions and explicitly compares model-only, harness-only, and joint revisions for an identified failure mechanism. 
+
+Validation and evaluation of continual improvement. Repairing a source-task failure does not by itself establish that a revision will improve later tasks. Self-Harness and AutoSaddler already incorporate regression testing or validation-based selection into harness revision (Zhang et al., 2026b; Park et al., 2026). Work on evaluating harness evolution further notes that searching and reporting final performance on the same task set risks task-set-specific gains, motivating matched feedback and inference budgets and evaluation on held-out tasks (Wang et al., 2026). AgentCL uses controlled task streams to examine experience reuse and interference from irrelevant experience (Shu et al., 2026). PAST-Bench measures later-task gains alongside evidence that they follow the intended save, retrieve, and update pathway (Xue et al., 2026). Informed by these concerns, HarnessWeaver distinguishes source failures from native same-family tasks excluded from candidate generation during admission. Its continual evaluation separately reports first-encounter performance on new batches and recovery through repeated attempts on previously encountered tasks, against a frozen pre-adaptation reference, while recording resource cost and checking source recovery and native-peer success during candidate validation. Unlike adaptation approaches that require parameter training or fine-tuning, HarnessWeaver keeps the weights of available executors fixed and uses execution evidence to update harness components, routing rules, and scoped configurations. Users can thus accumulate and reuse execution experience during deployment without maintaining an additional model-training pipeline. 
+
+# 3 METHOD 
+
+3.1 PROBLEM SETUP AND OVERVIEW 
+
+Let X = ( x1, . . . , x N ) be an ordered task stream, M the executor pool, and B1, B 2, . . . consecutive batches, each executed for R rounds. After t adaptation rounds, state Ht is used for round t + 1 on batch j(t) = ⌊t/R ⌋ + 1 . A frozen snapshot ¯Ht ensures that current outcomes affect only later rounds. For xi ∈ Bj(t), the Weaver selects (mi, A i, ρ i, p i) = W (xi, ϕ (xi), ¯Ht), giving 
+
+hi := ( mi, Compile( hbase , A i), ρ i, p i), τ i ∼ π(hi, x i, ξ i), y i = V (xi, τ i). (1) Here mi is the executor, Ai the compatible component set, and ρi, p i optional matched routing-rule and playbook records. Features ϕ(xi) are observable before execution and cannot uniquely identify a task; ξi is the seed and V the verifier. Let Et be audited evidence from round t + 1 and Ebeh  
+
+> t
+
+its reproducible behavioral failures. Failure-derived updates pass proposal, validation, and admission: ∆t = Gate(Validate(Evolve( Ebeh  
+
+> t
+
+))) .The next state is Ht+1 = Commit( ¯Ht, Learn( Et), ∆t). Here Learn( Et) updates execution cases and success/resource statistics, and derives exact-assembly playbooks from successful executions. Figure 1 illustrates the resulting two-timescale loop. 3Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing Assembly Model KPI Case Library            
+
+> Living Pool
+> (Components)
+> New task
+> from a continual stream.
+> Weaver Selection
+> 123Execute 4Answer Checking
+> 5
+> Playbook
+> link
+> Routing Rules Success Failures Attribution 6Clustering 7Evolver 8Gate 11 Validator Candidates 910
+> Selected updates for subsequent rounds
+> Evidence Audit
+> lActive
+> lProbation
+> lShadow
+
+Figure 1: Overview of HarnessWeaver. The task-level loop (Steps 1–5) selects an executor and compatible harness components from the current state, executes the resulting assembly, and evaluates its outcome. Successful executions contribute reusable assemblies and performance evidence. The round-level loop (Steps 6–11) attributes and clusters eligible failures, proposes revisions, and validates them before tiered admission. Selected updates become available to subsequent rounds. 3.2 TASK -C ONDITIONED COMPOSITION WITH A LIVING POOL 
+
+The Living Pool stores typed prompts, skills, processors, and tool controls; playbooks store executor– component configurations. The Weaver selects components using applicability and aggregated outcomes, with persistent scopes restricted to non-identifying pre-execution features. The persistent state is Ht = ( Ct, Rt, Pt, Qt, St, Et). Here Ct, Rt, Pt, Qt store components, routes, playbooks, and candidate/validation records; St, Et store usage statistics and execution cases. Asset-state definitions are in Appendix H. Let ℓt(a) denote the lifecycle state of asset a in Ht, and let compat( a, x ) indicate that its applicability conditions match the pre-execution features of task x. The initially eligible asset set for the current task is 
+
+At(x) = {a ∈ C t ∪ R t ∪ P t : ℓt(a) ∈ { ACTIVE , PROBATION }, compat( a, x ) = 1 } . (2) Assembly also checks model availability, dependencies, and conflicts, with mi ∈ M t ⊆ M ,
+
+Ai ⊆ A t(xi) ∩ C t, and |Ai| ≤ K for component limit K (Appendix B). For eligible components, the following weight summarizes reliability, validation value, and context overhead: 
+
+ωt(a) = At(a)Rt(a)clip(1 + vt(a), 0.5, 1.5) (︃ 1 + ht(a)4000 )︃ 
+
+> −1
+
+, (3) 
+
+At, R t, v t, h t denote lifecycle factor, smoothed reliability, validation marginal value, and marginal token overhead. The Weaver uses ωt as selection evidence; constants are in Appendix B. 3.3 EVIDENCE -D RIVEN ADAPTATION 
+
+Execution auditing separates behavioral failures from infrastructure/protocol faults. Attribution assigns a mechanism to behavioral failures but does not choose the intervention. For example, repeated search may reflect procedural guidance, executor planning, or their interaction. Audited evidence is partitioned as 
+
+Et = Esucc  
+
+> t
+
+˙∪ Ebeh  
+
+> t
+
+˙∪ Equar  
+
+> t
+
+, Ebeh  
+
+> t
+
+= {e ∈ Et : y(e) < θ, valid( e) = 1 , repro( e) = 1 }. (4) Only reproducible behavioral failures enter adaptation; quarantined faults await diagnosis. The attributor assigns mechanism zi and clusters failures by a stage–mechanism key κ: Gk = {ei ∈
+
+4Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 
+
+Ebeh  
+
+> t
+
+: κ(zi) = k}. For each cluster Gk, the Evolver proposes one candidate per enabled surface: model-only, harness-only, or joint: 
+
+Qk = {(δM , ∅) : δM ∈ D M (Gk)}
+
+⏞ ⏟⏟ ⏞
+
+> model-only
+
+∪ { (∅, δ H ) : δH ∈ D H (Gk)}
+
+⏞ ⏟⏟ ⏞
+
+> harness-only
+
+∪ { (δM , δ H ) : ( δM , δ H ) ∈ D M H (Gk)}
+
+⏞ ⏟⏟ ⏞
+
+> joint
+
+.
+
+(5) 
+
+DM , DH , DM H contain surface-specific modifications. Candidates cite cluster evidence, cover all cluster tasks within their declared scope, and undergo the same validation protocol. 3.4 COUNTERFACTUAL VALIDATION AND PERSISTENT UPDATE 
+
+The Validator evaluates candidate c on cited, in-scope source failures S(c) with replayable incumbent records and same-family native peers P(c) withheld from proposal generation. Thus V(c) = 
+
+S(c) ∪ P (c).Let y0 
+
+> i
+
+be the immutable source outcome and yci the candidate outcome. Source recovery and peer success are 
+
+RS (c) = 1
+
+|S (c)|∑︂ i∈S (c)
+
+I[y0 
+
+> i
+
+< θ ∧ yci ≥ θ], RP (c) = 1
+
+|P (c)|∑︂ j∈P (c)
+
+I[ycj ≥ θ]. (6) 
+
+RP is success on a nonempty peer set. Source comparisons use cached trajectories matched by verifier, task, incumbent assembly, seed, and rollout. The Gate first checks complete validation without infrastructure errors and the type, safety, and resource limits. Let F (c) mean that these conditions hold, NS (c) be the number of recovered source tasks, and ∆S (c) = |S (c)|−1∑︁ i∈S (c)(yci − y0 
+
+> i
+
+). Initial admission is 
+
+g(c) = 
+
+⎧⎪⎪⎨⎪⎪⎩
+
+ACTIVE , RS (c) = RP (c) = 1 , |P (c)| > 0, F (c),
+
+PROBATION , NS (c) ≥ nmin , ∆S (c) > δ min , F (c),
+
+SHADOW , schema-valid but not admitted ,
+
+REJECT , otherwise ,
+
+(7) Defaults are nmin = 1 , δmin = 0 ; exploratory candidates may enter PROBATION. Among Gate-passing candidates Q+ 
+
+> G
+
+sharing an evidence scope, select c∗ 
+
+> G
+
+= arg min lex 
+
+> c∈Q +
+> G
+
+Ψ( c) using 
+
+Ψ( c) = (︁ radm , r evid , −RS , −RP , −Rall , −∆S , C $, C GPU , L, T, K int )︁ (c). (8) 
+
+Rall is success over V(c); radm , r evid rank admission and evidence levels. The remaining terms are monetary cost, GPU time, latency, tokens, and intervention complexity. Validation evidence precedes resource tie-breakers; an absent peer contributes zero to the ranking, not positive evidence. Subsequent use updates asset statistics and status (Appendix A). 3.5 CONTINUAL EVALUATION PROTOCOL 
+
+Batch j is first executed under H(j−1) R and last executed under HjR −1. State HjR is produced after that last execution and becomes available to the next batch. Scores refer to recorded execution rounds, not an additional evaluation of the post-update state. We first freeze H0 and execute every future batch Bj before any adaptation, obtaining S(H0, B j ). The frozen trajectories of B1 are promoted directly as round-1 evidence, avoiding stochastic discrepancies from redundant execution; evolution then continues on B1 through round 5. Round 6 is the first execution of B2 under the evolved system. Since Round 1 reuses frozen trajectories, ∆(1) FE =
+
+S(H0, B 1) − S(H0, B 1) = 0 by design. Evidence of cross-batch transfer therefore begins with Batch 2; subsequent rounds on each batch measure within-batch recovery. 5Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing R1 R2 R3 R4 R5                                  
+
+> R6R7R8R9R10
+> R11 R12 R13 R14 R15
+> Batch 1
+> 20 tasks
+> Batch 2
+> 20 tasks
+> Batch 3
+> 20 tasks
+> …… ……
+> transfer transfer transfer
+> D0D2D4D6D8D10 D12 D14 D…
+> Develop -ment
+> 20 tasks
+> improvement inside one batch = S b,5 - S b,1
+> first encounter first encounter first encounter H0H1H2H3H4H5H6H7H8H9H10 H11 H12 H13 H14 H15 H16
+> Harness
+
+Figure 2: Continual evaluation schedule with a frozen baseline, first encounters, and within-batch rounds. Frozen H0 evaluates development and every future batch before adaptation. Batch 1 reuses its frozen trajectory as Round 1; later batches begin with a first encounter under the evolved state. Read-only development evaluation occurs every two rounds. For batch j, first-encounter transfer gain is 
+
+∆(j)FE = S(H(j−1) R, B j ) − S(H0, B j ). (9) Within-batch gain is ∆(j)WB = S(HjR −1, B j ) − S(H(j−1) R, B j ). The overall prequential metric counts only the first time each task is encountered by the online system; later repetitions are reported separately as learning curves and are not conflated with generalization. Let D be a fixed development set disjoint from both the evolution stream and peer bank, and write Dt = S(Ht, D). We measure D0
+
+before adaptation and then evaluate D2, D 4, . . . on the latest committed state every two rounds. These scores diagnose whether persistent updates transfer beyond the active batch and reveal performance regressions. They neither contribute to the primary metric nor drive proposal generation, validation, the Gate, checkpoint selection, or hyperparameter selection, and they are never written back to cases, KPIs, routes, components, or peer retrieval. 
+
+# 4 EXPERIMENTS AND RESULTS 
+
+4.1 EXPERIMENTAL SETUP 
+
+Tasks and evaluation. We evaluate HarnessWeaver on embodied textual interaction using the ALFWorld valid-unseen split (Shridhar et al., 2020), and on mathematical reasoning using the legacy 478/100 split distributed in an early EvoAgentBench-compatible release, derived from Omni-MATH (Gao et al., 2025; 2026). ALFWorld is scored by environment-goal completion, whereas Omni-MATH uses a pinned Omni-Judge checkpoint. Table 1 summarizes dataset sizes and batching. Section 3.5 and Figure 2 define the evaluation protocol; Appendix D gives the detailed splits and implementation settings. Table 1: Evaluation protocol and data splits. 
+
+Benchmark Evolution Batch plan Rounds/batch Development Peers ALFWorld 70 20/20/20/10 5 20 44 Omni-MATH 100 5 × 20 5 20 458 
+
+Models. The default task executor is Qwen3.5-9B, and the Weaver uses Qwen3.8-27B. The se-lectable executor pool also includes models such as GLM-5.3-Flash, Qwen3.8-Flash, and DeepSeek-V4-Flash. Appendix Tables 8, 9, and 7 give the complete model pool, role-specific generation settings, and runtime protocol, respectively. 4.2 MAIN RESULTS 
+
+6Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 0 4 8 12 16 20 24  
+
+> Completed evolution round
+> 40 60 80
+> Development (%)  ALFWorld (D0=70%) Omni-MATH (D0=40%)
+
+Figure 3: Fixed-development success; legend 
+
+D0 values are pre-adaptation references. Table 2 compares the frozen reference, single-pass external baselines, and the HarnessWeaver fam-ily. Baseline comparison uses first-encounter suc-cess over the complete stream, counting each task once. Continual methods additionally report task-weighted final-round success and its change from first encounter. Macro averages weight the two benchmarks equally. First-encounter comparisons evaluate each method on newly arriving tasks un-der its respective online update protocol, rather than matching cumulative historical interaction budgets. Full HarnessWeaver delivers substantial gains on both benchmarks. On ALFWorld, first-encounter success rises from 50.0% under frozen H0 to 58.6% (+8.6 points), and task-weighted final-round success further reaches 81.4% (+22.9 points). Figure 4 shows that Batches 2–4 improve over their respective frozen references by 5, 15, and 20 points at first encounter and finish at 75%, 90%, and 70%. On Omni-MATH, first-encounter success increases from 13.0% to 55.0% (+42.0 points) and reaches 65.0% on final rounds; Appendix Figure 8 shows first-encounter gains of 60, 75, 30, and 45 points in Batches 2–5, respectively. On Omni-MATH, adaptation couples learned model routing with task-conditioned component composition: Qwen3.7-Flash handles 446 of 500 online executions while the Weaver dynamically composes the four mathematical seed components per task. Within the HarnessWeaver family, Full serves as the complete reference configuration, retaining native-peer validation, lifecycle management, KPI feedback, and the counterfactual performance Gate; the lightweight variants selectively remove one mechanism to characterize the trade-offs among effectiveness, cost, and control strength. Appendix Table 18 reports these variants separately, with cost-and-control analysis in Section 4.4. Table 2: Success rates (%). ∆FE is first encounter minus the shared frozen reference in the first row for each benchmark; ∆WB is final minus first encounter. For frozen and single-pass methods, Final equals First and ∆WB = 0 by protocol. Green/red denotes positive/negative change. Best and second-best values in each column are bolded and underlined, respectively; ties share the same formatting.                                                            
+
+> ALFWorld Omni-MATH Macro avg. Method First ∆FE Final ∆WB First ∆FE Final ∆WB First ∆FE Final ∆WB
+> Frozen reference
+> Qwen3.5-9B + Initial Weaver 50.0 0.0 50.0 0.0 13.0 0.0 13.0 0.0 31.5 0.0 31.5 0.0
+> External baselines (matched default executor: Qwen3.5-9B)
+> DC (Suzgun et al., 2026) 55.7 +5.7 55.7 0.0 7.0 −6.07.0 0.0 31.4 −0.131.4 0.0 ACE (Zhang et al., 2025) 67.1 +17.1 67.1 0.0 11.0 −2.011.0 0.0 39.1 +7.6 39.1 0.0
+> HarnessWeaver
+> Full HarnessWeaver 58.6 +8.6 81.4 +22.9 55.0 +42.0 65.0 +10.0 56.8 +25.3 73.2 +16.4
+
+Results on the fixed development sets in Figure 3 further show that persistent updates transfer beyond the active evolution batch. ALFWorld starts from D0 = 70% and finishes at 75%. Omni-MATH rises rapidly from 40%, remains near 80% at most checkpoints, and reaches 90% at Round 24. These results align with the gains on the primary stream and indicate that HarnessWeaver’s learned updates transfer across tasks. 4.3 ABLATION STUDY 
+
+We isolate the object of adaptation with two independently rerun internal controls. Harness-only fixes the executor and permits only harness updates, whereas Model-only freezes the initial component set and permits only model-routing updates. Figure 5a shows first-encounter success of 54.3% and 48.6%, respectively, compared with 58.6% for full HarnessWeaver in Table 2. The 4.3-point gap between Harness-only and Full is smaller than the 10.0-point gap for Model-only, while Full also 7Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20          
+
+> Round
+> 020 40 60 80 100
+> Success rate (%)  Batch 1 · n=20 Batch 2 · n=20 Batch 3 · n=20 Batch 4 · n=10
+> Full No native peer No lifecycle No KPI feedback Harness-only Model-only Full frozen H0
+
+Figure 4: Round-wise ALFWorld success across six configurations. Gray dashes mark Full’s frozen reference; each batch starts with first encounter, followed by repeated evaluations of the same tasks. Full Harness-only Model-only 
+
+025 50 75 100      
+
+> Success rate (%)  Frozen H0 First Final Frozen H0 First Final
+
+025 50 75 100    
+
+> Success rate (%)
+> Full Harness-only Model-only
+> (a) ALFWorld (b) Omni-MATH
+
+Figure 5: Adaptation-surface controls on ALFWorld (70 tasks) and Omni-MATH (100 tasks). Gray, gold, and blue denote each run’s frozen reference, first-encounter success, and final-round success, respectively. achieves the highest final-round success (81.4%, versus 62.9% and 75.7%, respectively). Full leads on both metrics in these runs, supporting the design choice to retain both adaptation capabilities; the figure displays each run’s own frozen starting point to contextualize the comparison. Appendix G.2 specifies the mutable state and retained protocol of each control. On Omni-MATH, Full achieves 55%/65% first/final success, compared with 47%/56% for Model-only and 11%/9% for Harness-only (Figure 5b). Model-only substantially outperforms Harness-only, indicating a prominent role for executor selection in this environment. Together, ALFWorld and Omni-MATH illustrate complementary adaptation demands in the evaluated runs: harness adaptation plays a larger role on embodied interaction, whereas executor selection plays a larger role on mathematical reasoning, and Full outperforms both single-surface controls on both benchmarks, supporting the retention of both adaptation capabilities. 4.4 COST AND EFFICIENCY Full −Peer −LC −KPI All Full −Peer −LC −KPI All 010 20 30   
+
+> Total tokens (M)
+> ALFWorld Omni-MATH
+> Task execution Meta-agent
+
+Figure 6: Online tokens (M): execution (blue), evolution and replay (red). All = Unconditional Admission. The four variants remove native-peer validation, lifecycle transitions, KPI feedback, or the counterfactual perfor-mance Gate (Appendix G.3). Appendix Table 18 compares these cost-oriented control policies that trade off adapta-tion performance, validation expenditure, and persistent-state management, with Full retaining all controls as a reference. On ALFWorld, Source-Only Validation, Persis-tent Retention, and Unconditional Admission reduce total online tokens by 14.4%, 10.5%, and 34.0%, respectively. Relaxed control policies thus provide lighter-weight op-erating points on shorter streams, whereas Full enforces stricter admission and lifecycle safeguards (Appendix Ta-ble 18). Figure 6 and Appendix Table 16 give the corre-sponding costs. 8Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing These policies also change how accumulated experience is managed. Native peers supply applicability evidence beyond repaired source tasks; on Omni-MATH, Full reaches 55% first-encounter success versus 45% for Source-Only Validation. As skills, tools, and configurations accumulate, lifecycle management maintains execution eligibility and dependencies, addressing longer-term selection and context-budget pressure. Outcome-Agnostic Selection yields 52.4%/68.4% macro first/final success versus Full’s 56.8%/73.2%, supporting the value of historical feedback for selection. Unconditional Admission saves validation but reaches 67.1% ALFWorld final success versus Full’s 81.4%. These results motivate choosing a control policy jointly by accuracy, resource expenditure, and reuse requirements (Appendix G.3). Under the matched five-round-per-batch protocol, Table 3 compares accuracy and total online tokens across the adaptation-surface controls. On ALFWorld, Full achieves the highest first-encounter and final-round success while using 8.1% fewer total tokens than Harness-only; Model-only spends fewer tokens but trails Full by 10.0 points at first encounter and 5.7 points at final round. On Omni-MATH, Full achieves higher accuracy than both single-surface controls while using fewer total online tokens, reducing total tokens by 65.5% relative to Harness-only and by 21.9% relative to Model-only. Exact per-category token breakdowns appear in Appendix Tables 16 and 17. Table 3: Protocol-matched (five rounds/batch) accuracy (%) and total online tokens (M) for adaptation-surface controls. Best value in each column is bolded ( ↑ higher is better; ↓ lower is better).                                
+
+> ALFWorld Omni-MATH Method First ↑Final ↑Tokens (M) ↓First ↑Final ↑Tokens (M) ↓
+> Harness-only 54.3 62.9 36.2 11.0 9.0 45.6 Model-only 48.6 75.7 24.6 47.0 56.0 20.2
+> Full HarnessWeaver 58.6 81.4 33.3 55.0 65.0 15.8
+
+4.5 CHOOSING MODEL , H ARNESS , OR JOINT REVISIONS 
+
+Harness changes target procedural failures, such as repeated search, omitted subgoals, and unverified termination on ALFWorld, or premature submission, malformed answers, and omitted answer checks on Omni-MATH. Model changes target capability bottlenecks that persist despite adequate procedural support, such as recurring failures in multi-step action planning or key mathematical derivations; these motivate testing a better-suited executor rather than adding further procedural constraints. Joint changes should be compared when procedural and reasoning difficulties interact: the harness supplies search, subgoal, or answer-checking support, while the executor performs the corresponding planning and derivation. When neither single-surface revision sufficiently recovers the tasks, but a joint candidate provides stronger evidence on the same source tasks and peers while satisfying resource constraints, the system selects both changes. Logged ALFWorld trial selections include 13 routing, 7 harness, and 3 joint selections, confirming that all three surfaces are used in practice. Asset-count and lifecycle statistics are provided in Appendix D.3. 4.6 CONFIGURATION REUSE AND CROSS -T ASK TRANSFER 
+
+To examine whether retained configurations continue to be reused, we select one representative executor–component configuration from each benchmark and trace its subsequent online selections and outcomes. The ALFWorld configuration handles tasks requiring the agent to retrieve a specified object and examine it using a designated lamp; the Omni-MATH configuration handles combinatorics problems, such as counting and arrangements. Table 4 records 24 successes in 30 uses and 109 in 140, respectively. These counts include repeated-task rounds and illustrate continued reuse of the retained configurations. To further examine cross-task generalization, we cross the round-12 original harness and its retained search revision with 27B and Flash on 25 ALFWorld cooling tasks not encountered in the original run. All four configurations use the same tasks, seed, environment, and execution budgets, with online updates disabled. Original and Revised in Table 5 refer to the two harnesses, with the executor held fixed within each row. 9Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing Table 4: Two retained configurations and their recorded subsequent online use. Selections include repeated-task rounds.             
+
+> Task scope Executor Uses Successes Rate ALFWorld: examine under light 9B 30 24 80.0% Omni-MATH: combinatorics Flash 140 109 77.9%
+
+With executor identity fixed, the retained revision solves one additional task with 27B and two with Flash, increasing success point estimates by 4 and 8 percentage points. This provides evidence of harness transfer beyond the tasks used to generate and admit the revision, complementing the online reuse records. Table 5: Crossed replay on 25 tasks not encountered in the original run, with each executor held fixed.          
+
+> Executor Original Revised Change Qwen3.8-27B 17/25 (68%) 18/25 (72%) +4 pts Qwen3.7-Flash 13/25 (52%) 15/25 (60%) +8 pts
+
+4.7 CASE STUDIES       
+
+> Observed failure ALFWorld salt-shaker task
+> 9B places the object in drawer 1 instead of drawer 2, then repeats 21 actions in 30 steps.
+> Model-only
+> Executor: 9B →27B Keep the existing component assembly.
+> Harness-only
+> Keep the executor. Propose revised execution controls.
+> Joint
+> Propose a new executor together with revised execution controls.
+> Compare execution evidence on the same failure scope
+> Replay on the source failure and a matched native peer using the environment verifier.
+> Recorded selection Model-only
+> Source and peer solved; 24.5% of incumbent tokens and 21.8% of latency. Retain an ACTIVE route and exact-assembly playbook with applicability evidence.
+
+Figure 7: Three candidate intervention surfaces for the ALFWorld salt-shaker case (Appendix C.1). The reported outcome is the selected model-only update. 
+
+From a failed action sequence to a reusable configuration. The task in Appendix C.1 asks the agent to place the salt shaker beside the coffee machine in the second drawer. Despite observe-first and verify-before-finish components, 9B places it in the first drawer and repeatedly examines, opens, and closes that drawer. Repetition consumes 21 of the 30 allowed steps, and the final reward is zero. Because the tool protocol and environment remain valid, the trajectory enters adaptation as a behavioral failure. Attribution groups the wrong-goal choice and repetitive recovery into a shared mechanism, defining the failure scope for the three candidate directions in Figure 7. Validation finds that replacing 9B with 27B while retaining both components solves the source task and a same-family native peer, using 24.5% of the incumbent tokens and 21.8% of its latency. The system therefore selects the model-only revision and saves an ACTIVE routing rule and exact-assembly playbook. The retained record links the executor, existing components, applicability scope, and execution evidence for subsequent task-conditioned selection. This case makes the transition from failure diagnosis, through execution testing, to a persistent configuration explicit. 10 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 
+
+Head-to-head selection of joint and harness-only interventions. Logged validation traces also illustrate how applicability evidence and lexicographic ranking govern selection among competing candidates on the same failure scope. Table 6 compares all three candidate surfaces on a Round 20 ALFWorld pick two failure cluster (two failed source tasks and two matched native peers). All three candidates recover 1/2 source tasks, but they separate on native-peer transfer: revising only the search skill solves 0/2 peers and switching only the executor solves 1/2 peers, whereas the joint candidate combining the revised search skill with Qwen3.8-27B solves both native peers (3/4 overall) at 0.59 × incumbent per-attempt tokens and 0.81 × latency, winning selection into PROBATION under the ranking rule. Conversely, on a Round 18 pick two carry-order failure (CD-Safe), both the carry-workflow skill (Harness-only) and a competing joint candidate solve 1/1 source task and 1/1 native peer; the harness-only candidate is selected into ACTIVE under the predefined lexicographic ranking because it incurs no API monetary charge and uses fewer per-attempt tokens ( 0.82 × vs. 
+
+0.97 ×), whereas the joint candidate has lower latency ( 0.35 × vs. 0.43 ×). Appendix C.2 provides a complementary Omni-MATH recovery trace. Table 6: Head-to-head validation on the same ALFWorld Round 20 pick two failure scope (2 source tasks, 2 native peers). Ratios use the archived per-attempt resource normalization relative to the incumbent.                         
+
+> Candidate surface Source Peer Overall Tokens Latency Outcome Harness-only 1/2 0/2 1/4 0.91 ×0.80 ×Not selected Model-only 1/2 1/2 2/4 0.55 ×0.79 ×Not selected
+> Joint 1/2 2/2 3/4 0.59 ×0.81 ×Selected (PROBATION)
+
+# 5 CONCLUSION 
+
+HarnessWeaver treats task-scoped model–harness combinations as the unit of continual adaptation and experience reuse. By evaluating executor changes, harness changes, and joint changes through execution, it determines which parts of the current configuration to change or preserve, and retains validated combinations for subsequent tasks. In the completed runs, ALFWorld first-encounter success improves by 8.6 points over the frozen baseline and reaches 81.4% on task-weighted final rounds; Omni-MATH rises from 13.0% to 55.0% at first encounter and reaches 65.0% on final rounds. Across both benchmarks in the evaluated runs, Full outperforms both Harness-only and Model-only on first-encounter and final-round success—while also using fewer total online tokens than both controls on Omni-MATH—supporting the value of retaining both model-routing and harness-adaptation capabilities under evidence-constrained selection. 
+
+# LIMITATIONS 
+
+We evaluate HarnessWeaver on ALFWorld and Omni-MATH, covering environmental interaction and mathematical reasoning. Online adaptation requires candidate validation and multiple rounds of task evaluation, so expanding task streams, executor combinations, and independent repetitions incurs substantial inference and environment-interaction costs. The current experiments focus on model and harness adaptation choices, cross-task transfer, and within-batch evolution. Longer runs are needed to examine selection efficiency, maintenance costs, and performance stability as components continue to accumulate. Future work will broaden the range of tasks and executors and assess these long-term behaviors through multiple independent runs. 
+
+# REFERENCES 
+
+Tingyang Chen, Shuo Lu, Kang Zhao, Weicheng Meng, Hanlin Teng, Tianhao Li, Chao Li, Xule Liu, Jian Liang, Zhizhong Zhang, Yuan Xie, Heng Qu, Kun Shao, and Jian Luan. HarnessX: A composable, adaptive, and evolvable agent harness foundry. arXiv preprint arXiv:2606.14249 ,2026. URL https://arxiv.org/abs/2606.14249v3 .Bofei Gao, Feifan Song, Zhe Yang, Zefan Cai, Yibo Miao, Qingxiu Dong, Lei Li, Chenghao Ma, Liang Chen, Runxin Xu, Zhengyang Tang, Wang Benyou, Daoguang Zan, Shanghaoran Quan, 11 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing Ge Zhang, Lei Sha, Yichang Zhang, Xuancheng Ren, Tianyu Liu, and Baobao Chang. Omni-math: A universal olympiad level mathematic benchmark for large language models. In International Conference on Learning Representations , volume 2025, pp. 100540–100569, 2025. Xingze Gao, Chuanrui Hu, Hongda Chen, Pengfei Yao, Zhao Wang, Yi Bai, Zhengwei Wu, Yunyun Han, Xiaofeng Cong, Jie Gui, et al. Evoagentbench: Benchmarking agent self-evolution via ability transfer. arXiv preprint arXiv:2607.05202 , 2026. Songyuan Li, Ahmed M. Abdelmoniem, and Shiqiang Wang. ProgRouter: Online progress-guided orchestration for multi-agent LLM workflows under quality-cost tradeoffs. In Find-ings of the Association for Computational Linguistics: EMNLP 2026 , pp. 3272–3287. Asso-ciation for Computational Linguistics, 2026. doi: 10.18653/2026.findings-emnlp.156. URL 
+
+https://aclanthology.org/2026.findings-emnlp.156/ .Zewen Liu, Zhan Shi, Yisi Sang, Bing He, Minhua Lin, Tianxin Wei, Dakuo Wang, Benoit Dumoulin, Wei Jin, and Hanqing Lu. Adaptive Auto-Harness: Sustained self-improvement for agentic system deployment on open-ended task streams. arXiv preprint arXiv:2606.01770 , 2026. URL 
+
+https://arxiv.org/abs/2606.01770v3 .Aman Madaan, Niket Tandon, Prakhar Gupta, Skyler Hallinan, Luyu Gao, Sarah Wiegreffe, Uri Alon, Nouha Dziri, Shrimai Prabhumoye, Yiming Yang, et al. Self-refine: Iterative refinement with self-feedback. In Advances in neural information processing systems , volume 36, pp. 46534–46594, 2023. Siru Ouyang, Jun Yan, I-Hung Hsu, Yanfei Chen, Ke Jiang, Zifeng Wang, Rujun Han, Long T. Le, Samira Daruki, Xiangru Tang, Vishy Tirumalashetty, George Lee, Mahsan Rofouei, Hangfei Lin, Jiawei Han, Chen-Yu Lee, and Tomas Pfister. ReasoningBank: Scaling agent self-evolving with reasoning memory. arXiv preprint arXiv:2509.25140 , 2025. URL https://arxiv.org/ abs/2509.25140v2 .Sungho Park, Wonjoong Kim, Rongyuan Tan, Jue Zhang, Wook-Shin Han, Pengfei Gao, Chanyoung Park, Yongqiang Yao, Rao Fu, Elsie Nallipogu, Qingwei Lin, Saravan Rajmohan, and Dongmei Zhang. AutoSaddler: Automatic harness optimization with durable updates from agent execution traces. arXiv preprint arXiv:2608.23041 , 2026. URL https://arxiv.org/abs/2608. 23041v1 .Maxime Robeyns, Martin Szummer, and Laurence Aitchison. A self-improving coding agent. arXiv preprint arXiv:2504.15228 , 2025. Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion: Language agents with verbal reinforcement learning. Advances in neural information processing systems , 36:8634–8652, 2023. Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Cˆ ot´ e, Yonatan Bisk, Adam Trischler, and Matthew Hausknecht. Alfworld: Aligning text and embodied environments for interactive learning. arXiv preprint arXiv:2010.03768 , 2020. Yiheng Shu, Bernal Jim´ enez Guti´ errez, Saisri Padmaja Jonnalagedda, Yuguang Yao, Huan Sun, and Yu Su. Agentcl: Toward rigorous evaluation of continual learning in language agents. arXiv preprint arXiv:2606.02461 , 2026. Mirac Suzgun, Mert Yuksekgonul, Federico Bianchi, Dan Jurafsky, and James Zou. Dynamic cheatsheet: Test-time learning with adaptive memory. In Proceedings of the 19th Conference of the European Chapter of the Association for Computational Linguistics (Volume 1: Long Papers) ,pp. 7080–7106, 2026. doi: 10.18653/v1/2026.eacl-long.333. URL https://aclanthology. org/2026.eacl-long.333/ .Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar. Voyager: An open-ended embodied agent with large language models. arXiv preprint arXiv:2305.16291 , 2023. 12 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing Yike Wang, Huaisheng Zhu, Zhengyu Hu, Yige Yuan, Zhengyu Chen, Shakti Senthil, Hannaneh Hajishirzi, Yulia Tsvetkov, Noah A. Smith, Pradeep Dasigi, and Teng Xiao. Rethinking the evaluation of harness evolution for agents. arXiv preprint arXiv:2607.12227 , 2026. URL https: //arxiv.org/abs/2607.12227v4 .Shuhan Xue, Zixin Ding, Yichen Shen, Yinjie Wang, Zhenfei Yin, Yingcheng Wu, Yuxin Chen, Mengdi Wang, and Ling Yang. Past-bench: Benchmarking the foundations of recursive self-improvement in personal agents. arXiv preprint arXiv:2608.04003 , 2026. Chenyang Yang, Xinran Zhao, Tongshuang Wu, and Christian K¨ astner. Better harnesses, smaller models: Building 90% cheaper agents via automated harness adaptation. arXiv preprint arXiv:2607.08938 , 2026. URL https://arxiv.org/abs/2607.08938v1 .Weizhe Yuan, Richard Yuanzhe Pang, Kyunghyun Cho, Xian Li, Sainbayar Sukhbaatar, Jing Xu, and Jason Weston. Self-rewarding language models. arXiv preprint arXiv:2401.10020 , 2024. Eric Zelikman, Yuhuai Wu, Jesse Mu, and Noah Goodman. Star: Bootstrapping reasoning with reasoning. Advances in Neural Information Processing Systems , 35:15476–15488, 2022. Guibin Zhang, Leo Lu, Fangzhou Xie, Kang Zhu, Junhao Wang, Zhifei Xie, Zhaochen Yu, Zihang Liu, Zhongxiang Sun, Qiankun Li, et al. Jit-agent: Scaling harness intelligence via just-in-time harness evolution. arXiv preprint arXiv:2608.25593 , 2026a. Hangfan Zhang, Shao Zhang, Kangcong Li, Chen Zhang, Yang Chen, Yiqun Zhang, Lei Bai, and Shuyue Hu. Self-Harness: Harnesses that improve themselves. arXiv preprint arXiv:2606.09498 ,2026b. URL https://arxiv.org/abs/2606.09498v3 .Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange, and Jeff Clune. Darwin g¨ odel machine: Open-ended evolution of self-improving agents. In C. Vondrick, B. Hariharan, C. Raffel, L. Pinto, D. Yang, and A. Faust (eds.), International Conference on Learning Representations , volume 2026, pp. 104223–104294, 2026c. Jenny Zhang, Bingchen Zhao, Wannan Yang, Jakob Foerster, Jeff Clune, Minqi Jiang, Sam Devlin, and Tatiana Shavrina. Hyperagents. arXiv preprint arXiv:2603.19461 , 2026d. Qizheng Zhang, Changran Hu, Shubhangi Upasani, Boyuan Ma, Fenglu Hong, Vamsidhar Kamanuru, Jay Rainton, Chen Wu, Mengmeng Ji, Hanchen Li, Urmish Thakker, James Zou, and Kunle Olukotun. Agentic context engineering: Evolving contexts for self-improving language models. 
+
+arXiv preprint arXiv:2510.04618 , 2025. URL https://arxiv.org/abs/2510.04618v3 .Andrew Zhao, Daniel Huang, Quentin Xu, Matthieu Lin, Yong-Jin Liu, and Gao Huang. Expel: Llm agents are experiential learners. In Proceedings of the AAAI Conference on Artificial Intelligence ,volume 38, pp. 19632–19642, 2024. 13 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 
+
+# APPENDIX 
+
+Appendix A Continual Improvement Procedure . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 15 Appendix B Implementation Contract and Admission Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 15 
+
+B.1 Model Pool and Meta-Model Roles. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .15 B.2 Round Isolation and Persistence . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17 B.3 Typed Execution and Routing Constraints . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17 B.4 Evidence Eligibility and Playbook Provenance . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 B.5 Asset Ranking and Candidate Constraints . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 B.6 Paired Validation, Resource Limits, and Lifecycle . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19 
+
+Appendix C Initial Pools and Representative Execution Cases . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 
+
+C.1 ALFWorld Cases . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 C.2 Omni-MATH Cases . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22 C.3 Representative Learned Playbooks . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 
+
+Appendix D Evaluation Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 
+
+D.1 Per-Benchmark Continual-Improvement Profiles . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 25 D.2 Completed ALFWorld State and Learning Curves . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 25 D.3 Asset Growth and Lifecycle Composition . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 D.4 Model Routing and Asset Reuse Diagnostics . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 D.5 Exact Online Token Accounting . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 28 
+
+Appendix E Metric Definitions . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29 Appendix F Validity and Exclusion Rules . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 Appendix G Baseline, Control, and Ablation Matrix . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 
+
+G.1 Baseline and Ablation Protocols . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 G.2 Adaptation-Surface Control Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31 G.3 Alternative Control Policies . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 33 
+
+Appendix H Terminology . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 Appendix I Meta-Agent Prompts and Runtime Interfaces . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35 
+
+I.1 Weaver: Task-Time Executor and Component Selection . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35 I.2 Attributor: Per-Task Failure Diagnosis . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 36 I.3 Evolver: Failure-Cluster Intervention Proposals . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 36 
+
+14 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 
+
+# A CONTINUAL IMPROVEMENT PROCEDURE 
+
+Algorithm 1 summarizes the complete HarnessWeaver procedure, including frozen baselines, fast-loop execution, evidence audit, candidate generation, counterfactual validation, and atomic state updates. 
+
+Algorithm 1 Continual HarnessWeaver improvement procedure. 
+
+Require: task batches B1, . . . , B J , initial state H0, rounds per batch R, fixed development set D
+
+1: Freeze H0; evaluate all Bj and D to obtain {S(H0, B j )}Jj=1 and D0
+
+2: Preserve frozen assembly specifications, trajectories, and verified outcomes for B1
+
+3: for j = 1 , . . . , J do 
+
+4: for r = 1 , . . . , R do 
+
+5: Set t ← (j − 1) R + r − 1; snapshot ¯Ht ← Ht before execution 6: if j = 1 and r = 1 then 
+
+7: Reuse the frozen specifications, trajectories, and outcomes of B1 as round-1 evidence 8: else 
+
+9: Select (mx, A x, ρ x, p x) ← W (x, ϕ (x), ¯Ht) for each x ∈ Bj
+
+10: Compile and execute the assemblies in parallel; record trajectories and verifier outcomes 11: end if 
+
+12: Persist versioned trajectories; audit, retry transients, and quarantine engineering faults 13: Update actually used assets and write successful exact assemblies as ACTIVE playbooks 14: Attribute eligible failures and cluster them by normalized failure mechanism 15: Generate and schema-check model-only, harness-only, and joint candidates 16: Hash-deduplicate candidates; validate each on all cited sources and matched native peers 17: Assign evidence tiers and select the highest-ranked admissible candidate per evidence scope 18: Commit selected updates and lifecycle changes to form Ht+1 
+
+19: if (t + 1) mod 2 = 0 then 
+
+20: Record Dt+1 ← S(Ht+1 , D) without updating adaptation state 21: end if 
+
+22: end for 
+
+23: end for 
+
+# B IMPLEMENTATION CONTRACT AND ADMISSION DETAILS 
+
+Table 7: Protocol constants fixed before formal evaluation. Engineering settings such as concurrency, timeouts, retries, ports, and file paths are specified in the released configuration files rather than reproduced here. 
+
+Setting Value Batch size 20; final ALFWorld batch: 10 Rounds per batch 5Maximum components per assembly 8Minimum cluster support 2 (singleton confidence ≥ 0.9)Maximum component / rule / playbook ops per cluster 6 / 4 / 0 Maximum joint operations per cluster 1Maximum candidate operations retained per round 12 Validation sources all cited failures Validation peers one native matched peer per source Promotion 2 successes, win rate ≥ 0.5
+
+Demotion 3 failures and win rate < 0.35 
+
+Non-seed asset retirement never selected within 8 rounds after creation Development frequency every 2 rounds, 20 tasks, read-only 
+
+B.1 MODEL POOL AND META -MODEL ROLES 
+
+Both benchmarks share the same task-executor pool so that no benchmark receives a hand-strengthened model roster. The table gives the escalation order used in the experiments: it constrains proposal search after failure rather than forcing the first listed model on every task, and the default 15 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing executor remains local Qwen3.5-9B. An API routing rule must additionally contain a pre-execution observable predicate that cannot uniquely identify an item, and the Pro model is subject to the restricted-model gate. Table 8: Shared task-executor pool and the post-failure escalation order used in the experiments.                   
+
+> Model Access and role Routing status Qwen3.5-9B Local SGLang; default executor default Qwen3.8-27B Local SGLang; stronger executor escalation 1 Qwen3.7-Flash DashScope; requests capped at 32K context escalation 2 Qwen-Long DashScope; long-context executor escalation 3 GLM-5.3-Flash Zhipu; low-cost reasoning executor escalation 4 Qwen3.8-Flash DashScope; mid-tier executor escalation 5 DeepSeek-V4-Flash DeepSeek; stronger API executor escalation 6 DeepSeek-V4-Pro DeepSeek; high-cost fallback restricted
+
+Table 9 records the role-specific generation settings used in both primary runs. ALFWorld executors disable explicit long-form reasoning to preserve the action protocol, whereas Omni-MATH retains reasoning and uses longer output budgets. Both benchmarks share the same Weaver, attributor, Evolver, JSON-repair, and independent-Reviewer profiles. Sampling fields not explicitly fixed use the provider default and remain recorded in the resolved configuration snapshot. Table 9: Role-specific generation settings for both primary runs.                                            
+
+> Benchmark Role Model profile Mode Context Max output ALFWorld Default executor Qwen3.5-9B SGLang reasoning off 32,768 512 Strong executor Qwen3.8-27B SGLang reasoning off 32,768 512 Omni-MATH Default executor Qwen3.5-9B SGLang reasoning on 32,768 8,192 Strong executor Qwen3.8-27B SGLang reasoning on 32,768 12,288 Both Weaver Qwen3.8-27B SGLang-meta reasoning on 32,768 12,288 Per-task attributor GLM-5.3-Flash low effort 200,000 2,048 Cluster Evolver GLM-5.3-Flash high effort 200,000 8,192 JSON repair GLM-5.3-Flash low effort 200,000 8,192 Independent Reviewer Qwen3.8-27B SGLang-meta reasoning on 32,768 12,288
+
+Task execution uses temperature 0.2, one seed (0), one rollout per task, concurrency 8, and no executor retry; ALFWorld permits at most 30 environment steps, whereas Omni-MATH permits at most four solution steps. Concurrency/retries are 4/2 for per-task attribution and 3/3 for both cluster evolution and JSON repair; the Reviewer is scheduled over the validation scope. The Evolver’s 50-record failure limit exceeds the maximum of 20 tasks in a round, so it does not remove failed tasks in the formal runs. Each event excerpt is capped at 3,000 characters and the batch digest at 20,000 characters to bound context and cost and to prevent one verbose observation from crowding out evidence from other failures. These limits apply only to compact post-execution action–observation summaries: complete trajectories remain persisted, while task features, the executed model and components, steps, tokens, exit reason, and verifier outcome are retained in full, and every eligible failure still receives per-task attribution. Truncation therefore cannot alter the executed trajectories, verifier decisions, or reported metrics. Validation is configured for at least 3 and at most 12 scheduled items. All eligible cited sources remain mandatory when a source cluster is larger; the scheduling cap constrains additional validation work and cannot silently discard source evidence cited by a candidate. Task executors are separated from meta-agent roles. In the primary runs, the Weaver and independent Reviewer use local Qwen3.8-27B, whereas per-task attribution, mechanism-cluster proposal, and schema repair use role-specific GLM-5.3-Flash profiles. Equivalent DeepSeek-V4-Flash role con-figurations are retained only as preconfigured fallbacks for service unavailability; they are not used in the reported primary runs, and the two configurations are never switched or mixed within a run. GLM-4.7-Flash was not included in the selectable task-executor pool because its public free endpoint was persistently rate-limited during the experiments; Kimi variants and full GLM-5.3 were also excluded from that pool because of cost or experimental-scope constraints. The Challenge Generator 16 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing is reserved for environments without native peers. Both formal benchmarks select peers from their own frozen real-data pools and therefore do not invoke a generative challenge model in the primary runs. B.2 ROUND ISOLATION AND PERSISTENCE 
+
+At the start of execution round t + 1 , the system creates an immutable snapshot ¯Ht, which is the only state visible to tasks in that round. Auditing, learning, candidate validation, and commitment follow task execution. Round metrics record the pre-update executions; the updated component library is saved after validation and lifecycle processing. Before any adaptation, the system evaluates development and every future evolution batch under the same initial state, manifest, batch plan, seed, and verifier. The complete frozen trajectories for Batch 1 are promoted directly to the execution evidence of Round 1, avoiding a stochastic rerun solely to start self-improvement. Frozen trajectories for all later batches remain comparison-only and cannot enter retrieval, KPIs, or the Evolver. Once written, a frozen plan can be resumed only if its dataset manifest, batch size, rounds per batch, and ordered task sequence match exactly. Recovery is bounded by the last committed round and its recorded state. If complete trajectories exist but the slow loop was interrupted, only unfinished attribution, cluster proposal, or validation is resumed; the environment is not rerun, and successful cluster responses are reused independently. Case, candidate, and playbook identities are deterministic, while model-KPI history uses the round identifier as an idempotency key. A configuration or manifest mismatch fails closed instead of continuing from stale state. Each run stores its resolved configuration, dataset manifest, and ordered batch plan. Frozen evalua-tions and online rounds retain task-level terminal outcomes, aggregate metrics, versioned trajectories, and quarantine records; the slow loop additionally records per-task attribution, mechanism clusters, candidate proposals, validation outcomes, and committed state transitions. We compute S0 only from pre-adaptation frozen evaluations, SFE from the first round of each batch, and Sfinal from the last round of each batch. Runs with missing tasks, unresolved quarantine entries, or inconsistent configurations are excluded from the result tables. B.3 TYPED EXECUTION AND ROUTING CONSTRAINTS 
+
+HarnessWeaver composes only four predefined and auditable component types: prompt blocks, skills, processors, and tool toggles. The Evolver may propose additions or modifications to these structured components, but it cannot generate or execute arbitrary Python code. Components may be invoked at eight fixed stages of task execution: task start, step start, before model invocation, after model invocation, before tool invocation, after tool invocation, step end, and task end. Each processor must explicitly declare its trigger stage, the state fields it may modify, its dependencies and exclusions, and its behavior on failure. Before deployment, the compiler verifies that components are attached to compatible execution stages, required tools are registered, dependencies are satisfied, exclusion and singleton constraints are respected, and injected content remains within the context budget. When selecting an executor and components for the current task, the Weaver may read the task itself, structured features extracted before execution, type-level summaries of relevant prior tasks, historical performance statistics for assemblies that were actually used, and summaries of the evidence supporting validated assets. To prevent instance memorization and post-outcome leakage, it cannot access current or historical task identifiers, the raw text of previous tasks, complete execution trajectories, reference answers, rewards, or failure labels produced after execution. Persistent routing rules may depend only on general attributes available before execution, such as data source, environment, domain, task family, required tool profile, and dataset-provided difficulty group. A playbook stores a validated executor–component assembly. It can be invoked only when the specified executor and every listed component remain valid; the system neither silently removes unavailable components nor substitutes another executor. A model-only playbook that specifies a valid executor and no components remains a legal exact match. The same pre-execution features define the granularity of KPI sharing. New records are aggregated first within a task family of the same benchmark, falling back to domain, tool profile, and benchmark-17 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing level statistics when the family is unavailable. Online records never infer a category from a task identifier. Consequently, success, reward, tokens, latency, monetary cost, and GPU time can inform related tasks without degenerating into one KPI cell per item. B.4 EVIDENCE ELIGIBILITY AND PLAYBOOK PROVENANCE 
+
+The Evidence Auditor classifies every terminal trajectory as success, behavioral failure, protocol failure, or infrastructure failure. Invalid tool names, malformed actions, environment exceptions, and recognized service failures make a record ineligible for evolution. Such records are retained in the quarantine audit layer; they neither lower capability KPIs nor trigger attribution. Only verifier-negative executions with a valid protocol and healthy environment proceed to per-task attribution and mechanism clustering. Successful and quarantined records therefore cannot be mistaken for failures requiring repair. A deployable playbook has exactly two admission paths. First, an exact (m, C ) assembly that succeeds in an ordinary task is deterministically hashed under a reusable pre-execution scope, stored as ACTIVE, and linked to an observational-success certificate. Second, the exact model-only, harness-only, or joint assembly selected by the Validator is stored with its source/peer counterfactual certificate. If a semantically identical playbook already exists, the system augments its real-case links and certificates instead of creating a duplicate. Neither failed trajectories nor Evolver text can create a playbook directly. Thus, playbook ops =0 in Table 7 prohibits free-form, unexecuted playbooks from the meta-model; it does not disable these two evidence-backed paths. Internally, each case retains its round, pre-execution features, actual model and components, outcome, cost, compact trajectory summary, and evidence links. The Weaver, however, receives only de-identified task types, used assemblies, aggregate KPIs, distilled skill summaries, and opaque case identifiers. Raw task identifiers, historical questions, complete trajectories, and answers remain in the audit layer. This separation preserves a reviewable evidence chain without allowing task identity to become a routing feature. Formally, a Case Library record and a Playbook Store entry are 
+
+ej = ( zj , t j , ϕ j , m j , C j , y j , r j , τ j , κ j ), (10) 
+
+pk = ( ψk, m k, C k, Z k, χ k, s k), Zk ⊆ { zj }j , (11) where zj is an opaque case identifier, tj remains only in audit storage, ϕj contains pre-execution features, (mj , C j ) is the assembly actually executed, and yj , r j , τ j , κ j denote outcome, reward, trajectory reference, and resource record. For a playbook, ψk is an allow-listed scope predicate, 
+
+(mk, C k) is the exact assembly to execute, Zk contains links to real cases, χk is an observational-success or source/peer counterfactual certificate, and sk is lifecycle state. The Weaver may consume de-identified summaries of ϕj and (mj , C j ) together with Zk and χk, but not tj or historical raw tasks. A case may support multiple playbooks, and a playbook must remain traceable to one or more real cases; an unlinked language-model suggestion cannot become deployable. For atomic snapshots and consistency checks, the implementation may colocate components, rules, and playbooks in one serialized library object. This is a persistence detail and does not collapse their logical roles. The Case Library and model KPIs use separate databases, and development evaluation compares adaptation state before and after execution to verify that read-only monitoring changes no persistent state. B.5 ASSET RANKING AND CANDIDATE CONSTRAINTS 
+
+For component a, let na and sa denote counted real-task executions and successes. Let va be its validation marginal value, ha = max(0 , ∆tokens a) its nonnegative marginal token overhead relative to the incumbent, and Aa its lifecycle factor. Ranking uses Beta (1 , 1) smoothing: 
+
+ˆpa = sa + 1 
+
+na + 2 , ea = na
+
+na + 4 , wa = Aa [0 .5(1 − ea) + ˆ paea] clip(1+ va, 0.5, 1.5)(1+ ha/4000) −1.
+
+(12) Here Aa = 1 for ACTIVE, 1.1 for PROBATION with fewer than two real uses and 0.7 thereafter, and 0 for SHADOW or RETIRED. This score ranks admitted assets only and does not replace counterfactual validation. 18 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing Each candidate must cite all source evidence within its declared scope and satisfy the component schema, selectable-model constraints, operation limits, and conflict rules. A candidate may address either an entire mechanism cluster or a coherent subset defined by explicit applicability conditions. For each cluster, the Evolver may propose at most six component operations, four model-routing operations, and one joint operation; after merging, normalization, and deduplication, at most twelve candidate operations are retained per round. The Evolver cannot directly create or modify playbooks. Instead, a playbook is induced only from an assembly that succeeds in actual execution or is selected through validation, preventing unsupported assemblies from entering persistent state. Approximately valid JSON may undergo only field-level formatting repairs whose values are recoverable from the existing response; missing semantics are never invented. Structurally valid candidates proceed to independent validation after deduplication. B.6 PAIRED VALIDATION , RESOURCE LIMITS , AND LIFECYCLE 
+
+The Validator does not rerun the original harness; controls are the immutable same-round trajectories that triggered attribution. For source set S, whose members are failure evidence, recovery and mean reward improvement are 
+
+Rec( c) = ∑︂ 
+
+> i∈S
+
+I[r0 
+
+> i
+
+< θ ∧ rci ≥ θ], (13) 
+
+∆S (c) = |S| −1∑︂ 
+
+> i∈S
+
+(rci − r0 
+
+> i
+
+). (14) Strict initial admission of a failure-derived candidate requires Rec( c) = |S| , success on every peer, and satisfaction of the safety constraints. PROBATION requires at least one recovered source, 
+
+∆S (c) > 0, and the safety constraints. A probationary candidate is labeled supported if at least one peer succeeds and exploratory if peer evidence exists but all peers fail. Both may be selected for controlled trials, but supported evidence wins within an otherwise matched candidate compar-ison; neither satisfies the evidence required for ACTIVE admission. Only in the Source-Only Validation variant, positive source-only recovery is recorded separately as source only and cannot qualify for ACTIVE. For model and joint candidates, token, latency, and GPU-time ratios are capped at 2.0, 3.0, and 3.0, with additional preregistered caps on per-task and incremental API cost. Harness-only candidates use token and latency caps of 1.25 and 1.5.Passing candidates with the same source-evidence scope are ordered lexicographically by admission tier, probation evidence level, source success, peer success, overall success, source improvement, monetary cost, GPU time, latency, and tokens; a single-surface change wins an exact tie. PROBATION is promoted after at least two subsequent real successes with win rate at least 0.5. Thus, supported versus exploratory evidence affects initial competition, while promotion ultimately depends on later deployment evidence. A non-seed ACTIVE asset is demoted after at least three failures with win rate below 0.35 , and a non-seed deployable asset retires if never selected during eight rounds after creation. Online KPIs are assigned only to assets actually used, assembly credit is maintained separately for playbooks, and development evaluation is always read-only. The resource constraints are fixed hard thresholds rather than learned weights in the conceptual utility. Let Tc, L c, G c, M c be candidate tokens, latency, GPU seconds, and API charge per attempt, and let the superscript 0 denote the immutable incumbent observation. For X ∈ { T, L, G }, the implementation uses the following zero-safe ratio: 
+
+ρX (c) = 
+
+⎧⎨⎩
+
+Xc/X 0, X0 > 0,
+
+1, X0 ≤ 0 ∧ Xc ≤ 0,
+
++∞, X0 ≤ 0 ∧ Xc > 0,
+
+∆M (c) = Mc − M0. (15) Model-only and joint candidates require ρT ≤ 2, ρL ≤ 3, and ρG ≤ 3, while both Mc and ∆M (c)
+
+must remain within preregistered API-cost caps. Harness-only candidates require ρT ≤ 1.25 and 
+
+ρL ≤ 1.5. Resource terms break ties only among candidates with identical source scope and comparable evidence tier and success; they cannot compensate for a weaker admission tier. 19 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing Let nt(a), qt(a), wt(a), and ft(a) denote KPI-counted real-task executions, actual selections, wins, and failures of asset a after t completed rounds. The principal lifecycle transitions are PROBATION → ACTIVE if wt(a) ≥ 2 ∧ wt(a)/n t(a) ≥ 0.5, (16) ACTIVE → PROBATION if ft(a) ≥ 3 ∧ wt(a)/n t(a) < 0.35 , (17) 
+
+{ACTIVE , PROBATION } → RETIRED if qt(a) = 0 eight rounds after creation , (18) where seed components are exempt from automatic retirement. Explicit retirement may also follow a validated retirement proposal, unavailable model dependency, or invalidated persistent dependency, with every transition written to the append-only journal. SHADOW assets are not deployable by the Weaver and remain only for audit or subsequent evidence updates. 
+
+# C INITIAL POOLS AND REPRESENTATIVE EXECUTION CASES 
+
+Both benchmarks begin with a small set of generic, manually specified components that encode task-level execution principles rather than benchmark instances or solutions. Seed components are ACTIVE, whereas routing rules, playbooks, cases, and online KPIs are initially empty; subsequent routes and exact assemblies must therefore arise from execution and validation evidence. No seed component contains task identifiers, reference answers, or instance-specific solution traces. ALFWorld starts with nine general interaction components and Omni-MATH with four general mathematical-reasoning components. Table 10 lists the complete pools. Table 10: Complete initial component pools. PB, Skill, and Proc denote prompt block, skill, and processor.                              
+
+> Benchmark Type Component ID Purpose ALFWorld PB pb-plan-first Form and silently revise a short subgoal plan. PB pb-verify-before-finish Check every goal condition before termina-tion. PB pb-observe-first Prefer grounded observations before state changes. Skill skill-systematic-recovery Repair a failed action by identifying and changing its unmet precondition. Proc proc-obs-truncator Bound oversized observations while retain-ing their recent tail. Proc proc-progress-reminder Inject a progress check every four steps. Proc proc-repeat-guard Detect identical actions repeated in an un-changed state. Proc proc-loop-detection Interrupt longer repetition loops. Proc proc-tool-failure-guard Contain cascades following tool failures. Omni-MATH PB pb-math-decompose Identify givens, target, constraints, and a justified solution route. PB pb-math-representation-check Preserve object types, quantifiers, domains, and logical direction. PB pb-math-verify-boxed Verify decisive steps and emit one unam-biguous boxed answer. Skill skill-math-repair Locate the earliest invalid derivation step and recompute downstream results.
+
+The following cases are drawn from the completed full-method runs rather than constructed post hoc. For clarity, we summarize the task setting, executed assembly, key execution behavior, and verifier outcome. C.1 ALFW ORLD CASES 
+
+Success. In one task, the agent must take the pepper shaker by the coffee machine and place it in the second drawer. Qwen3.5-9B executes with pb-plan-first , pb-observe-first ,
+
+pb-verify-before-finish , and proc-repeat-guard . It completes the five-action chain below; the environment verifier returns success, with no repeated action or environment error. 20 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing TASK : place the pepper shaker by the coffee machine in drawer 2 
+
+⇓
+
+WEAVER : Qwen3.8-27B SGLang-meta selects the task-conditioned assembly 
+
+⇓
+
+EXECUTOR : Qwen3.5-9B 
+
+⇓
+
+HARNESS : {plan-first , observe-first , verify-before-finish , repeat-guard }⇓
+
+LOCATE : go to coffeemachine 1 
+
+⇓
+
+ACQUIRE : take peppershaker 1 from countertop 1 
+
+⇓
+
+NAVIGATE : go to drawer 2
+
+⇓
+
+PREPARE : open drawer 2
+
+⇓
+
+COMPLETE : move peppershaker 1 to drawer 2 
+
+⇓
+
+VERIFIER : SUCCESS .
+
+Failure. The failed task asks the agent to take the salt shaker beside the coffee machine and place it in the second drawer. Qwen3.5-9B uses only pb-observe-first and 
+
+pb-verify-before-finish , but places the object in the first drawer. It then repeatedly ex-amines, opens, and closes that incorrect drawer, producing 21 repeated actions within the 30-step limit (rate 0.70 ) and reward zero. Because the protocol and environment remain valid, the Evidence Auditor treats this as an evolution-eligible behavioral failure. TASK : place the salt shaker by the coffee machine in drawer 2 
+
+⇓
+
+WEAVER : Qwen3.8-27B SGLang-meta selects the task-conditioned assembly 
+
+⇓
+
+EXECUTOR : Qwen3.5-9B 
+
+⇓
+
+HARNESS : {observe-first , verify-before-finish }⇓
+
+SEARCH : open drawer 1 and inspect the countertop and shelves 
+
+⇓
+
+WRONG PLACEMENT : put the salt shaker in drawer 1 
+
+⇓
+
+LOOP : ( examine → open → close drawer 1 ) × 7
+
+⇓
+
+OUTCOME : 21 repeated actions in 30 steps , r = 0 .
+
+Recovery. The system first attributes the wrong-goal choice and subsequent repetitive recovery behavior to a common failure mechanism, then compares candidate interventions over the harness-only, model-only, and joint adaptation surfaces. Validation shows that the existing component assembly remains useful: switching only the executor to Qwen3.8-27B solves both the source task and a matched native peer. This model-only candidate uses 24.5% of the incumbent tokens and 21.8% 21 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing of its latency, passes the resource Gate, and is selected as the highest-ranked admissible intervention. The resulting route and exact reusable playbook are committed as ACTIVE assets. EVIDENCE AUDIT : valid environment + valid protocol + behavioral failure 
+
+⇓
+
+ATTRIBUTION : GLM-5.3-Flash groups wrong-goal choice and repetitive recovery 
+
+⇓
+
+HARNESS CANDIDATE : revise execution control MODEL CANDIDATE : change the executor JOINT CANDIDATE : change both surfaces 
+
+⇓
+
+EVOLVER : GLM-5.3-Flash proposes evidence-linked interventions 
+
+⇓
+
+VALIDATION : source success + matched native-peer success 
+
+⇓
+
+REVIEWER : Qwen3.8-27B SGLang-meta independently reviews the evidence 
+
+⇓
+
+SELECTION : model-only is the highest-ranked admissible intervention 
+
+⇓
+
+SELECTED ASSEMBLY : fixed harness + Qwen3.8-27B executor 
+
+⇓
+
+RESOURCE CHECK : 0 .245 × incumbent tokens , 0.218 × incumbent latency 
+
+⇓
+
+PERSISTENT UPDATE : ACTIVE ROUTE + reusable exact playbook .
+
+C.2 OMNI -MATH CASES 
+
+Success. The numbers 1, 2, . . . , 11 are arranged uniformly at random from left to right. Conditional on the middle number being larger than exactly one number to its left, the task asks for the probability that it is also larger than exactly one number to its right. In the second round, the Weaver retains all four mathematical seed components and routes the task to Qwen3.7-Flash. The resulting execution gives a complete solution in one solution step: after cancelling the common within-side ordering factor, the corresponding counts are (︁ 11 6)︁ = 462 for the left-side condition and 2(︁ 84)︁ = 140 for both conditions, yielding 140 /462 = 10 /33 . The pinned Omni-Judge accepts the answer. TASK : compute the stated conditional probability 
+
+⇓
+
+WEAVER : Qwen3.8-27B SGLang-meta selects the task-conditioned assembly 
+
+⇓
+
+EXECUTOR : Qwen3.7-Flash 
+
+⇓
+
+HARNESS : all four mathematical seed components 
+
+⇓
+
+CONDITION COUNT : Nleft =(︃ 11 6)︃ = 462 
+
+⇓
+
+JOINT COUNT : Nleft ,right = 2 (︃ 84)︃ = 140 
+
+22 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 
+
+⇓
+
+ANSWER : 140 462 = 10 33 
+
+⇓
+
+VERIFIER : OMNI -J UDGE SUCCESS .
+
+Failure. In the first round, the same task is executed by local Qwen3.5-9B with the same four mathematical seed components. Four generation attempts reach the output limit without producing a gradable final answer, yielding reasoning budget exhausted and reward zero. Because the protocol and verifier remain valid, the Evidence Auditor treats this as an evolution-eligible behavioral failure. TASK : compute the same conditional probability 
+
+⇓
+
+WEAVER : Qwen3.8-27B SGLang-meta selects the task-conditioned assembly 
+
+⇓
+
+EXECUTOR : Qwen3.5-9B 
+
+⇓
+
+HARNESS : all four mathematical seed components 
+
+⇓
+
+GENERATION : attempts 1, 2, 3, 4 each reach the output limit 
+
+⇓
+
+OUTCOME : no gradable final answer , r = 0 .
+
+Recovery. The system attributes the absence of a gradable answer to an executor-capability or generation-budget bottleneck, then compares candidate interventions over the harness-only, model-only, and joint adaptation surfaces. Validation shows that the four-component mathematical harness remains useful and that switching only the executor to Qwen3.7-Flash recovers the source task. The model-only candidate is therefore selected as the highest-ranked admissible intervention. This paired case shows that HarnessWeaver can preserve useful harness support while changing only the adaptation surface identified as the bottleneck. EVIDENCE AUDIT : valid protocol + valid verifier + behavioral failure 
+
+⇓
+
+ATTRIBUTION : GLM-5.3-Flash identifies an answer-completion bottleneck 
+
+⇓
+
+HARNESS CANDIDATE : revise mathematical support MODEL CANDIDATE : change the executor JOINT CANDIDATE : change both surfaces 
+
+⇓
+
+EVOLVER : GLM-5.3-Flash proposes evidence-linked interventions 
+
+⇓
+
+VALIDATION : the four-component harness remains useful 
+
+⇓
+
+REVIEWER : Qwen3.8-27B SGLang-meta independently reviews the evidence 
+
+⇓
+
+SELECTION : model-only is the highest-ranked admissible intervention 
+
+⇓
+
+SELECTED ASSEMBLY : fixed four-component harness + Qwen3.7-Flash executor .
+
+23 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing C.3 REPRESENTATIVE LEARNED PLAYBOOKS 
+
+A playbook stores a scoped executor–component assembly rather than a task-specific answer. Table 11 reports two frequently reused examples that remain ACTIVE in the final pools; reuse statistics are computed over the complete online runs. Table 11: Representative ACTIVE playbooks and their subsequent online reuse.               
+
+> ALFWorld playbook Scope look at obj in light .
+> Executor Qwen3.5-9B.
+> Saved components Observe-first, plan-first, and verify-before-finish.
+> Origin Created from a successful three-step assembly in Round 1.
+> Evidence base The supporting evidence later spans eight distinct successful tasks from the same interaction family.
+> Online reuse Selected 30 times and successful on 24 selections, for an online success rate of 80.0%.
+> Final status Remains ACTIVE through the final ALFWorld round.
+> Omni-MATH playbook Scope Discrete mathematics / combinatorics.
+> Executor Qwen3.7-Flash.
+> Saved components Mathematical decomposition, representation checking, final-answer verification, and mathematical repair.
+> Origin Created from a one-step judged success in Round 2.
+> Evidence base The supporting evidence later spans 31 distinct successful tasks from the same mathematical family.
+> Online reuse Selected 140 times and successful on 109 selections, for an online success rate of 77.9%.
+> Final status Remains ACTIVE through Round 25.
+
+These examples illustrate continual accumulation at the playbook layer: a successful assembly is compressed into a scoped executable asset and repeatedly invoked on later tasks from the same family. The ALFWorld playbook reuses general interaction controls with the local default model, whereas the Omni-MATH playbook couples the mathematical support components with an evidence-selected executor. Their sustained reuse and final ACTIVE status show that accumulated experience enters subsequent execution rather than remaining only as an offline record. 
+
+# D EVALUATION DETAILS 
+
+Each benchmark uses an independent run root, Living Pool, Routing Rule Store, Playbook Store, Case Library, KPI store, and journal. Tasks are first filtered to the designated split while preserving their relative manifest order, then partitioned into contiguous batches. They are not reordered by task family, difficulty, or task identifier. Frozen baselines and online rounds read the same persisted batch plan. For ALFWorld, we preserve the relative order of all 134 official valid unseen tasks and allo-cate 70 to evolution, 20 to read-only development, and 44 to the Validator-only native-peer bank; success is determined by environment goal completion. For Omni-MATH, the 100 test problems from the legacy 478/100 split form five evolution batches; 20 fixed training problems form devel-opment and the remaining 458 form the peer bank. Formal grading uses a fixed revision of the 
+
+KbsdJames/Omni-Judge checkpoint released with Omni-MATH (Gao et al., 2025). The default executor is local Qwen3.5-9B and the stronger local option is Qwen3.8-27B. The API pool contains Flash models ordered by cost and availability, while high-cost Pro models are restricted candidates. ALFWorld disables long-form reasoning, whereas mathematical tasks retain it. The primary configuration uses GLM-5.3-Flash for per-task attribution and mechanism-cluster proposal; the corresponding DeepSeek-V4-Flash role configuration is retained only as a reproducible fallback for service unavailability and is not used in the reported primary runs. 24 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing D.1 PER -B ENCHMARK CONTINUAL -I MPROVEMENT PROFILES 
+
+Main-text Figure 4 and Appendix Figure 8 separate cross-batch transfer from within-batch recovery for ALFWorld and Omni-MATH, respectively. Frozen H0 provides the pre-adaptation reference, First encounter measures transfer of persistent updates to a newly encountered batch and corresponds to the values in Table 2, and Final round measures recovery after five executions of that batch. 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25         
+
+> Round
+> 020 40 60 80 100
+> Success rate (%)  Batch 1 · n=20 Batch 2 · n=20 Batch 3 · n=20 Batch 4 · n=20 Batch 5 · n=20
+> Full No native peer No lifecycle No KPI feedback Full frozen H0
+
+Figure 8: Round-wise Omni-MATH performance for full HarnessWeaver and the three lightweight variants. Gray dashed segments denote the full method’s frozen-H0 reference. The first point in each batch is its first encounter; later points measure within-batch adaptation rather than independent test samples. Table 12 reports all 25 persisted full-method points underlying Figure 8. Each batch contains 20 tasks, so the recorded success rates change in five-point increments. Table 12: Round-wise Omni-MATH success (%). R1 is the first encounter and R5 is the final round. 
+
+Batch R1 R2 R3 R4 R5 
+
+B1 10 70 65 90 65 
+
+B2 95 95 95 95 95 
+
+B3 75 80 70 80 75 
+
+B4 45 45 55 50 60 
+
+B5 50 35 40 45 30 
+
+Figure 8 and Table 12 show that Full begins from a 13.0% average frozen reference across the five batches, yet reaches 55.0% at first encounter and 65.0% on the final rounds. At first encounter, Batches 2–5 already exceed their respective frozen references by 60, 75, 30, and 45 points, indicating that previously committed routes and harness assets transfer to batches not used to produce those updates. Further within-batch recovery is concentrated in Batch 1 (10% to 65%) and Batch 4 (45% to 60%), while Batches 2 and 3 retain their strong first-encounter performance. The curves therefore expose both cross-batch transfer and additional recovery on harder batches. Full also attains the strongest aggregate first-encounter/final-round pair among the four plotted configurations (55.0%/65.0%), compared with 45.0%/60.0% without native peers, 54.0%/64.0% without lifecycle management, and 42.0%/54.0% without KPI feedback. The largest degradation follows removal of KPI feedback, supporting the value of observed online outcomes for subsequent routing and component selection. D.2 COMPLETED ALFW ORLD STATE AND LEARNING CURVES 
+
+Table 13 provides every persisted full-method point underlying Figure 4, rather than only its endpoints. The four batches contain 20, 20, 20, and 10 tasks. Aggregates across batches are therefore task-weighted. The curves are not monotonic, motivating our separate reporting of first-encounter transfer, final recovery, and best checkpoint performance. Read-only development is 70% before adaptation and is reevaluated periodically without writing back to any adaptation state. Because these checkpoints repeatedly evaluate the same 20 tasks, they are monitoring measurements rather than unseen-test results. The online stream contains 350 task 25 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing Table 13: Round-wise ALFWorld success (%). R1 is the first encounter and R5 is the final round.                          
+
+> Batch R1 R2 R3 R4 R5
+> B195 85 85 85 85
+> B245 80 80 75 75
+> B355 65 80 85 90
+> B420 70 60 40 70
+
+executions, of which 259 succeed. This 74.0% descriptive micro-average over repeated rounds differs from both the 58.6% first-encounter metric and the 81.4% final-round metric. D.3 ASSET GROWTH AND LIFECYCLE COMPOSITION 
+
+Figure 9 traces persistent-state growth after each round, while Table 14 reports the final lifecycle composition and observed online reuse on both benchmarks. Reused counts assets selected by at least one real evolution task in a round after their creation; Uses is the corresponding number of subsequent selections. 1 5 10 15 20        
+
+> Completed evolution round
+> 010 20 30
+> Stored assets
+> (a) ALFWorld
+> 1510 15 20 25
+> Completed evolution round
+> (b) Omni-MATH
+> Components Routing rules Playbooks
+
+Figure 9: Persistent components, routing rules, and playbooks over completed evolution rounds. Counts come from the committed state snapshot after each round. Table 14: Final persistent assets and subsequent online reuse. A, P, and R denote ACTIVE, PROBA-TION, and RETIRED.                                                   
+
+> Benchmark Object Initial Final APRReused Uses ALFWorld Components 913 10 1291,924 Routing rules 012 05711Playbooks 033 11 121 9295 Omni-MATH Components 4440041,935 Routing rules 07142324 Playbooks 021 14 3415 456
+
+The final snapshots additionally retain 47 ALFWorld and 24 Omni-MATH candidate records. These records preserve proposals, validation evidence, and Gate decisions but are not deployable assets, so they are excluded from the Final and Reused columns of Table 14. ALFWorld adds four components, 12 routing rules, and 33 playbooks, whereas Omni-MATH’s persistent growth is concentrated in seven routing rules and 21 playbooks. The two benchmarks exhibit distinct but complementary accumulation patterns. On ALFWorld, the component pool grows only from nine to 13, yet components receive 1,924 subsequent selections, indicating extensive reuse of general interaction controls together with a small number of added mechanisms. Nine of the 33 learned playbooks are reused for 295 later selections, while 21 playbooks and seven routing rules are ultimately retired; lifecycle management therefore removes narrow or weakly supported assets rather than allowing unchecked pool growth. Omni-MATH retains and reuses all four seed reasoning components, with adaptation occurring primarily at the task-conditioned 26 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing routing and playbook layers: 15 playbooks are reused 456 times and 14 remain ACTIVE. This pattern is consistent with mathematical tasks sharing stable reasoning primitives while benefiting from problem-conditioned executor and assembly selection. Across both benchmarks, the persistent pool is thus not a record of every proposal: transferable assemblies are repeatedly deployed, while PROBATION and RETIRED states constrain ineffective persistence. D.4 MODEL ROUTING AND ASSET REUSE DIAGNOSTICS 
+
+Figure 10 shows the routing distribution when each batch is first encountered, and Table 15 aggregates executor selection and verified outcomes over all online rounds. Because the Weaver adaptively assigns different tasks to different executors, the rates describe realized routing rather than a random-ized comparison of model capability. Table 14 additionally shows that persistent assets enter later execution: playbooks account for 295 subsequent selections on ALFWorld and 456 on Omni-MATH. B1 B2 B3 B4         
+
+> First-encounter batch
+> 0510 15 20
+> Tasks
+> (a) ALFWorld
+> B1 B2 B3 B4 B5
+> First-encounter batch
+> (b) Omni-MATH
+> Qwen3.5-9B Qwen3.8-27B Qwen3.7-Flash Qwen-Long GLM-5.3-Flash
+
+Figure 10: Executor choices at the first encounter of each batch in the full runs. Each stacked bar reports the realized routing distribution for newly encountered tasks. Table 15: Online executor routing in the full runs. Success rates are conditional on adaptive assignment to each executor.                             
+
+> Benchmark Executor Executions Successes Success (%) ALFWorld Qwen3.5-9B 94 57 60.6 Qwen3.8-27B 226 178 78.8 Qwen3.7-Flash 30 24 80.0 Omni-MATH Qwen3.5-9B 21 29.5 Qwen3.8-27B 200.0 Qwen3.7-Flash 446 300 67.3 Qwen-Long 18 950.0 GLM-5.3-Flash 13 11 84.6
+
+The routing trajectories show that the system does not retain a single executor throughout the stream. ALFWorld begins with all 20 first-batch tasks assigned to the default Qwen3.5-9B; as online evidence accumulates, Qwen3.8-27B takes the largest share of subsequent execution and succeeds on 178 of 226 assignments (78.8%), while Qwen3.7-Flash is selected for a smaller task subset and succeeds on 24 of 30 assignments. The shift is sharper on Omni-MATH: the first batch is still dominated by local Qwen3.5-9B, but first encounters from Batch 2 onward are routed almost entirely to Qwen3.7-Flash, which ultimately handles 446 of 500 online executions and succeeds on 300. Qwen-Long and GLM-5.3-Flash remain selectively invoked, indicating that alternative executors are reserved for evidence-supported cases rather than used through uniform allocation. Together with the repeated playbook selections in Table 14, these results show that accumulated execution evidence changes both executor choice and reusable assembly selection, yielding benchmark-specific stable execution strategies. 27 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing D.5 EXACT ONLINE TOKEN ACCOUNTING 
+
+Table 16 gives the exact counters underlying Figure 6, separating task execution, evolution control, and candidate-validation replay. Evolution contains meta-agent work for attribution, proposal generation, review, and state management; Validation replay counts candidate executions on source tasks and native peers. These online counters exclude frozen-baseline and read-only development evaluations. Saving is relative to Full on the same benchmark; a negative value denotes additional total tokens. Table 16: Exact online token use for Full and the four cost-oriented variants, with evolution and validation replay reported separately.                                                    
+
+> Token category Full Source-Only Validation Persistent Retention Outcome-Agnostic Selection Unconditional Admission
+> ALFWorld Task execution 18,341,048 18,652,460 18,069,995 17,904,188 21,200,779
+> Evolution 1,374,021 1,046,825 1,050,465 1,145,860 765,628
+> Validation replay 13,591,130 8,803,764 10,704,633 12,036,207 0
+> Total 33,306,199 28,503,049 29,825,093 31,086,255 21,966,407
+> Saving vs. Full (%) 0.0 14.4 10.5 6.7 34.0
+> Omni-MATH Task execution 12,922,673 13,155,421 12,247,184 8,029,350 13,155,382
+> Evolution 1,204,207 1,522,212 1,749,358 1,729,940 1,624,764
+> Validation replay 1,625,006 2,349,269 2,770,790 4,384,708 0
+> Total 15,751,886 17,026,902 16,767,332 14,143,998 14,780,146
+> Saving vs. Full (%) 0.0 −8.1−6.410.2 6.2
+
+Table 17 completes the accounting for the remaining methods reported in the main comparison: the frozen reference, the two external baselines, and the completed internal controls. Frozen H0
+
+executes each evolution task once; DC and ACE follow their respective single-pass online protocols; Harness-only and Model-only follow the same five-round protocol as Full on both benchmarks. Method update denotes each external baseline’s experience-update cost and, for the internal controls, evolution control excluding Validator replay; Validation replay is reported separately. Table 17: Exact token use for the frozen reference, external baselines, and completed adaptation-surface controls, with method updates and validation replay separated.                                                         
+
+> Token category Frozen H0DC ACE Harness-only Model-only
+> ALFWorld Protocol one pass one pass one pass five rounds/batch five rounds/batch
+> Task execution 4,783,707 5,805,646 7,477,981 25,774,354 17,877,836
+> Method update 0155,856 627,915 859,602 740,488
+> Validation replay 0009,594,292 5,969,368
+> Total 4,783,707 5,961,502 8,105,896 36,228,248 24,587,692
+> Omni-MATH Protocol one pass one pass one pass five rounds/batch five rounds/batch
+> Task execution 3,553,990 3,351,481 4,014,321 16,921,797 13,351,519
+> Method update 0710,794 961,585 1,169,033 1,229,829
+> Validation replay 00027,548,908 5,588,273
+> Total 3,553,990 4,062,275 4,975,906 45,639,738 20,169,621
+
+The decomposition reveals how Full allocates its online budget. On ALFWorld, task execution accounts for 55.1% of total tokens, candidate-validation replay for 40.8%, and evolution control 28 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing for only 4.1%; on Omni-MATH, the corresponding shares are 82.0%, 10.3%, and 7.6%. Meta-agent reasoning itself is therefore not the dominant overhead; most additional expenditure buys executable evidence about candidate updates. All four lightweight ALFWorld variants reduce total tokens. Unconditional Admission removes validation replay and lowers the total by 34.0%, but its task-execution tokens increase by 15.6% over Full, showing that the saving comes from foregoing admission evidence rather than from shorter downstream execution. On Omni-MATH, removing native-peer validation or lifecycle management increases total use by 8.1% and 6.4%, respectively, primarily through additional replay, indicating that paired evidence and asset retirement can prevent unproductive candidates from continuing to consume resources. Outcome-Agnostic Selection and Unconditional Admission still reduce total use by 10.2% and 6.2% while retaining the continual-adaptation gains reported in the main text, providing lighter operating points. The smaller totals of the one-pass methods in Table 17 primarily reflect different exposure: Frozen, DC, and ACE execute each task once, whereas the continual methods execute five rounds per batch. Their raw totals therefore do not constitute an efficiency ranking under a matched protocol. Among the protocol-matched controls, Full uses 8.1% fewer total tokens than Harness-only on ALFWorld while achieving higher first-encounter and final-round success, and on Omni-MATH Full uses fewer total tokens than both Harness-only (65.5% less) and Model-only (21.9% less) while outperforming both on first-encounter and final-round success. Model-only uses fewer tokens on ALFWorld, but remains below Full at both endpoints; Full spends the additional validation budget to select joint model–harness updates and obtains stronger transfer and recovery. The two tables thus support complementary operating choices: lightweight variants reduce online expenditure, while Full uses controlled validation cost to support evidence-constrained configuration adaptation. 
+
+# E METRIC DEFINITIONS 
+
+Let nj = |Bj |. Weighted frozen, first-encounter, and final-round scores are 
+
+S0 =∑︁ j nj S(H0, B j )∑︁  
+
+> j
+
+nj
+
+, (19) 
+
+SFE =∑︁ j nj S(H(j−1) R, B j )∑︁  
+
+> j
+
+nj
+
+, (20) 
+
+Sfinal =∑︁ j nj S(HjR −1, B j )∑︁  
+
+> j
+
+nj
+
+. (21) Aggregate first-encounter transfer is SFE − S0, and aggregate within-batch recovery is Sfinal − SFE .Because batch sizes may differ, all aggregate results in the paper are weighted by task count rather than macro-averaged across batches. Both ALFWorld and Omni-MATH produce binary success outcomes through their fixed verifiers. For any task set D, we report the micro-average of these task-level outcomes: 
+
+S(H, D ) = 1
+
+|D|∑︂ xi∈D
+
+I[V (xi, τ i) = success] . (22) The cross-benchmark macro average weights each completed benchmark equally, rather than allowing a larger dataset to dominate. For Kb complete, protocol-valid benchmarks, 
+
+Smacro = 1
+
+KbKb∑︂ 
+
+> k=1
+
+Sk. (23) Pending or invalid runs are excluded from both numerator and denominator and remain visibly marked as missing; they are never imputed as zero. Resource records are not collapsed into a single arbitrarily weighted scalar. The system stores separate token, API-charge, GPU-second, and wall-clock fields for task and candidate executions; our cross-configuration cost comparison focuses on online tokens, which can be reconstructed consistently for every completed run. For run U, the recorded resource vector is 
+
+C(U) = (︄∑︂ 
+
+> i∈U
+
+T task  
+
+> i
+
+,∑︂ 
+
+> i∈U
+
+T meta  
+
+> i
+
+,∑︂ 
+
+> i∈U
+
+Mi,∑︂ 
+
+> i∈U
+
+Gi,∑︂ 
+
+> i∈U
+
+Li)︄ . (24) 29 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing For the completed ALFWorld run, the persisted counters contain 18,341,048 task tokens and 14,965,151 evolution-and-validation tokens, totaling 33,306,199. The meta counter includes val-idation replays, not only meta-agent text generation; these online counters exclude frozen and development evaluations. Local-model API charge is zero by construction, but this does not imply zero compute cost; latency and GPU accounting remain separate fields. Harness complexity is described by selected-component count, injected prompt tokens, deployable-asset count, and routing-rule count. Consistent with Table 14, let u+(a) denote real selections of asset a in online rounds strictly after its creation. Subsequent reuse among final persistent assets is 
+
+Reuse +(A) = ∑︁ a∈A I[u+(a) > 0] 
+
+|A| . (25) The table also reports ∑︁ a∈A u+(a) as subsequent Uses. Selection-conditional success sa/u a is reported only as a descriptive KPI. It is not interpreted as the causal contribution of asset a, because task assignment and asset choice are adaptive rather than randomized. 
+
+# F VALIDITY AND EXCLUSION RULES 
+
+A run contributes to a formal result only when every scheduled task has a terminal record, the fixed environment verifier is available, the task manifest matches the frozen batch plan, and no infrastructure or protocol quarantine remains unresolved. Infrastructure and protocol faults are not scored as task failures and do not update task history, asset KPIs, or model KPIs; they are quarantined pending rerun. Only protocol-valid behavioral failures are eligible for attribution, mechanism clustering, and candidate evolution, preventing engineering faults from contaminating the self-improvement signal. The frozen reference is executed once on every future evolution batch before any adaptation occurs; its task plan, trajectories, and metrics then remain immutable. Resumption refuses a manifest or canonical batch-plan mismatch and retains the configuration digest and original fault records. First-encounter results are therefore always compared with the same pre-adaptation H0.Development is read-only: it cannot update cases, playbooks, routing evidence, component KPIs, or model KPIs. Native peers are excluded from candidate generation, used only for candidate validation, and never become subsequent evolution tasks. The paper’s continual-improvement conclusions therefore come from prequential first-encounter evaluation against the frozen reference and subsequent rounds on the same batch, rather than from development monitoring curves. 
+
+# G BASELINE , C ONTROL , AND ABLATION MATRIX 
+
+G.1 BASELINES 
+
+External baselines are Dynamic Cheatsheet and ACE with the environment, tool protocol, and default task executor matched to our study. Each begins from an independently initialized, method-specific online state rather than reading HarnessWeaver’s seed-component pool. The reported internal results include Frozen, Harness-only, Model-only, and full HarnessWeaver. Frozen reuses the immutable per-batch baselines collected before adaptation, Harness-only and Model-only are independent runs on both ALFWorld and Omni-MATH (Figure 5), and Full is the primary experiment. Four lightweight variants remove native peers, lifecycle management, or KPI feedback, or replace the counterfactual Gate with Unconditional Admission. To ensure that comparisons reflect adaptation mechanisms rather than infrastructure differences, every baseline reads the same manifest and ordered task stream and shares the default task executor, base task input, environment adapter, tool schema, maximum interaction steps, seed, and official verifier. Method-specific memory enters the execution context only through the baseline’s defined injection path. Runs write to isolated roots and cannot read HarnessWeaver’s evolved Living Pool, playbooks, KPIs, or trajectories; each method may retain only the online state required by its own definition. External-baseline results come from protocol-matched reimplementations rather than values copied from the source papers; each reimplementation preserves the method’s defining state-update mech-anism. Frozen H0 contains only round-zero executions whose manifest, batch plan, seed, initial 30 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing component pool, verifier, and registered Qwen3.5-9B executor match the primary protocol, preventing any adapted state from entering the frozen reference. 
+
+Running task. To make the protocol differences concrete, all flows below reuse the same ALFWorld failure introduced in Appendix C.1: the agent must place the salt shaker beside the coffee machine in drawer 2, but the default executor places it in drawer 1 and repeatedly inspects the wrong drawer. Each method therefore receives the same task setting and execution evidence; what differs is the state it is allowed to update. 
+
+Dynamic Cheatsheet. Dynamic Cheatsheet processes the stream once and immediately updates a bounded textual cheatsheet after each task, using the question and answer/interaction trace without verifier labels, rewards, or reference answers; the revised sheet is available to the next task. TASK : place the salt shaker beside the coffee machine in drawer 2 
+
+⇓
+
+EXECUTION : default executor places it in drawer 1 and repeats recovery actions 
+
+⇓
+
+MEMORY INPUT : task text + interaction trace, without verifier labels or rewards 
+
+⇓
+
+DC UPDATE : Curator rewrites the bounded textual cheatsheet 
+
+⇓
+
+WHEN USED : the revised cheatsheet is available to the next task .
+
+ACE. In our evaluation, ACE uses a single-pass online protocol. After each batch, it applies the Reflector and Curator sequentially over the completed samples. The Reflector updates helpful/harm-ful/neutral counts for existing bullets, while the Curator applies localized ADD operations only. The resulting context affects the next batch and is not used to regenerate an answer for the same sample. Here, “single-pass” describes our evaluation configuration rather than the full adaptation scope supported by ACE. TASK : the same salt-shaker placement task and failed execution 
+
+⇓
+
+BATCH EVIDENCE : the completed samples in the current batch are processed in order 
+
+⇓
+
+REFLECTOR : update helpful, harmful, and neutral counts for existing bullets 
+
+⇓
+
+CURATOR : add localized experience bullets and prune to the context limit 
+
+⇓
+
+WHEN USED : the revised ACE context begins with the next batch .
+
+Thus, DC updates before the next task, whereas ACE updates only after the completed batch. The reported internal controls differ only in the permitted adaptation surface. Harness-only evolves components and their exact-assembly playbooks while fixing the executor; Model-only retains the initial harness and adapts only model routing; and Full enables both. The four policy variants remove native-peer evidence, lifecycle transitions, or KPI feedback, or allow every schema-valid candidate to bypass the counterfactual Gate. For these four lightweight variants, all settings other than the named intervention and isolated run root are inherited from Full. G.2 ADAPTATION -SURFACE CONTROL DETAILS 
+
+Harness-only. This control retains the same LLM Weaver as Full, but its task-executor allow list contains only local Qwen3.5-9B. The Evolver is restricted to the harness surface: it may add, modify, or retire components, and exact-assembly playbooks may be induced by successful executions or Validator-selected assemblies. Model-routing and joint operations are disabled. Failure attribution, source/native-peer validation, the resource Gate, KPI feedback, and lifecycle promotion, demotion, 31 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing and retirement remain enabled. The control therefore measures improvement from component composition and persistent harness assets under a fixed executor. TASK EVIDENCE : wrong drawer selection followed by a repeated recovery loop 
+
+⇓
+
+FIXED EXECUTOR : Qwen3.5-9B cannot be replaced 
+
+⇓
+
+CANDIDATE SEARCH : revise execution-control components or their exact assembly 
+
+⇓
+
+VALIDATION : replay the harness candidate on the source and matched peer 
+
+⇓
+
+PERMITTED UPDATE : component and playbook state only .
+
+Model-only. This control uses the fixed initial-harness strategy: the initial component set cannot be added to, modified, or retired, and runtime playbook induction is disabled. The Evolver is restricted to the model surface and may create scoped model-routing rules, but it cannot propose component or joint operations. Candidate executors come from the same model pool as Full and remain subject to the same source/native-peer validation, resource Gate, and lifecycle management. The control therefore measures improvement obtainable from task-conditioned executor selection alone. TASK EVIDENCE : the same wrong placement and repeated recovery loop 
+
+⇓
+
+FIXED HARNESS : the initial components cannot be changed or composed into new playbooks 
+
+⇓
+
+CANDIDATE SEARCH : route this failure scope to another executor 
+
+⇓
+
+VALIDATION : replay the routed model on the source and matched peer 
+
+⇓
+
+PERMITTED UPDATE : a scoped model-routing rule only .
+
+Full. Full HarnessWeaver retains all three adaptation surfaces. After mechanism attribution, it compares model-only, harness-only, and joint candidates under the same evidence and resource constraints, then commits the highest-ranked admissible update. TASK EVIDENCE : the same wrong placement and repeated recovery loop 
+
+⇓
+
+ATTRIBUTION : wrong-goal choice and repetitive recovery form one mechanism 
+
+⇓
+
+HARNESS CANDIDATE : revise execution control MODEL CANDIDATE : change the executor JOINT CANDIDATE : change both surfaces 
+
+⇓
+
+PAIRED VALIDATION : compare source, native-peer, and resource evidence 
+
+⇓
+
+SELECTED UPDATE : commit the highest-ranked admissible intervention .
+
+Shared protocol. On both ALFWorld and Omni-MATH, both controls use the same evolution/de-velopment/peer partitions, ordered batch plans, five rounds per batch, task prompts, environment 32 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing interfaces, and verifiers as Full, with each control evaluated against its own frozen pre-adaptation baseline (Figure 5). Development remains read-only and validation replays do not enter the primary success metric. The controls retain the same execution and validation backbone; only the failure attribution, candidate surface, and persistent state that may change differ. G.3 ALTERNATIVE CONTROL POLICIES 
+
+We evaluate four alternative control policies—Source-Only Validation, Persistent Retention, Outcome-Agnostic Selection, and Unconditional Admission—each modifying one mechanism in full Harness-Weaver. Table 18 summarizes their success rates alongside Full. The descriptions below specify the disabled functionality and the retained execution path; token savings are measured outcomes rather than guaranteed properties of a configuration. Table 18: Full and alternative control policies (%). Columns follow Table 2.                                      
+
+> ALFWorld Omni-MATH Macro avg. Method First ∆FE Final ∆WB First ∆FE Final ∆WB First ∆FE Final ∆WB
+> Full HarnessWeaver 58.6 +8.6 81.4 +22.9 55.0 +42.0 65.0 +10.0 56.8 +25.3 73.2 +16.4 Source-Only Validation 72.9 +22.9 82.9 +10.0 45.0 +32.0 60.0 +15.0 58.9 +27.4 71.4 +12.5 Persistent Retention 61.4 +11.4 88.6 +27.1 54.0 +41.0 64.0 +10.0 57.7 +26.2 76.3 +18.6 Outcome-Agnostic Selection 62.9 +12.9 82.9 +20.0 42.0 +29.0 54.0 +12.0 52.4 +20.9 68.4 +16.0 Unconditional Admission 71.4 +21.4 67.1 −4.344.0 +31.0 60.0 +16.0 57.7 +26.2 63.6 +5.9
+
+Full admission reference. Full first checks candidate structure, then replays the candidate on its failure sources and matched native peers before assigning an evidence tier and lifecycle state. RUNNING CANDIDATE : an evidence-linked repair for the salt-shaker failure 
+
+⇓
+
+ENGINEERING CHECK : schema, type, dependency, and model-availability checks 
+
+⇓
+
+EFFECT CHECK : source replay + matched native-peer replay 
+
+⇓
+
+ADMISSION : assign the supported evidence tier and lifecycle state .
+
+Source-Only Validation. Native-peer selection and execution are disabled, while candidate vali-dation on the failed source tasks is retained. Positive source recovery can provide source only 
+
+PROBATION evidence; it is not independent peer support and does not by itself qualify a candidate for ACTIVE admission. Proposal generation, KPI feedback, and subsequent lifecycle management remain enabled. SAME CANDIDATE : the salt-shaker repair passes engineering checks 
+
+⇓
+
+AVAILABLE EVIDENCE : recovery is tested on the failed source task only 
+
+⇓
+
+ADMISSION : record source-only evidence and enter controlled PROBATION 
+
+⇓
+
+LATER USE : real task outcomes can still drive lifecycle updates .
+
+Persistent Retention. Source/peer validation and candidate admission checks are retained, but accepted candidates are forced directly into ACTIVE. Automatic promotion, demotion, and retire-ment for non-use based on subsequent usage statistics are disabled. This removes ongoing status 33 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing management while retaining proposal generation and validation. KPIs remain recorded and available to the Weaver for selection. SAME CANDIDATE : the salt-shaker repair is checked on source and native peer 
+
+⇓
+
+ADMISSION : a passing candidate is written directly as ACTIVE 
+
+⇓
+
+LATER USE : no automatic promotion, demotion, or idle retirement .
+
+Outcome-Agnostic Selection. KPI feedback to the Weaver and model-pool statistics injection are disabled. Historical performance statistics are withheld from the component, routing-rule, playbook, and model-selection context, and the associated KPI-based ranking is disabled. Task execution, outcome logging, failure attribution, source/peer validation, and lifecycle management remain enabled. The intervention removes selection-time statistical feedback rather than evaluation records or all task feedback. SAME CANDIDATE : the salt-shaker repair receives the full validation Gate 
+
+⇓
+
+PERSISTENT STATE : the accepted asset retains normal lifecycle management 
+
+⇓
+
+SUBSEQUENT SELECTION : the Weaver sees no historical model or asset KPI context .
+
+Unconditional Admission. Source/peer outcome replay and the performance-based admission Gate are bypassed, and engineering-valid candidates are admitted directly as ACTIVE. Invalid schema or type operations remain rejected; components must pass a deterministic build check, and routing or joint candidates must reference a selectable model. Proposal generation and subsequent lifecycle management remain enabled. Reduced validation overhead therefore comes with weaker initial performance screening. SAME CANDIDATE : the salt-shaker repair is proposed from the same failure 
+
+⇓
+
+ENGINEERING CHECK : schema, type, build, and model availability only 
+
+⇓
+
+SKIPPED STEP : no source or native-peer outcome replay 
+
+⇓
+
+ADMISSION : an engineering-valid candidate enters ACTIVE directly .
+
+Thus the variants intervene locally at different stages: evidence acquisition, persistent-state transitions, selection-time feedback, or initial performance screening. 
+
+# H TERMINOLOGY 
+
+The main text uses functional descriptions for the implementation names below. These names refer to stored data or operations within the same execution-and-update loop. 34 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing Table 19: Implementation terminology and its role in the HarnessWeaver execution-and-update loop. 
+
+Implementation name Function Living Pool Component library containing prompts, skills, processors, and tool controls. Weaver Selects an executor and compatible harness components for each task. Evolver Proposes model, harness, or joint revisions between execution rounds. Playbook Saved executor–component configuration with applicability conditions and execu-tion evidence. Routing rule Task-conditioned executor preference. KPI Aggregated success and resource-use statistics. Case Library Execution archive used for evidence and audit. Native peer Same-family benchmark task withheld from proposal generation and used in valida-tion. Gate Candidate-admission check using execution evidence and resource constraints. SHADOW Retained candidate unavailable for task execution. PROBATION Candidate available for controlled trials. ACTIVE Asset available for regular use. RETIRED Asset excluded from deployment. 
+
+# I META -A GENT PROMPTS AND RUNTIME INTERFACES 
+
+This appendix provides the system prompts, runtime inputs, and output constraints for the Weaver, per-task attributor, and cluster Evolver. I.1 WEAVER : TASK -TIME EXECUTOR AND COMPONENT SELECTION 
+
+The system prompt is the constant WEAVER SYSTEM in harnessweaver/weaver.py . The user message starts with the instruction below and appends the JSON runtime payload. 
+
+Weaver — System prompt 
+
+You are the team Weaver (team lead) of a company of LLM agents. The Evolver maintains a shared pool of harness components, routing rules and playbooks (proven component combinations); you run the fast loop: for each incoming task you assemble a one−off team. Consult the playbooks first — if one matches this task family, follow its component list unless you have a strong reason not to. Then pick an executor model: cheap models for easy−looking tasks, strong models for hard ones, respecting routing rules, model hint fields and the dynamic selection score. Prefer the configured local preferred model when evidence does not justify another choice. Select only components whose applies to/description matches this task and never combine components with conflicting singleton group values. Select only PROBATION or ACTIVE assets; SHADOW hypotheses are registered for audit but are not deployable. Never select retired components. Optimize expected success under cost. Respond with a single JSON object and nothing else. 
+
+Weaver — User instruction                  
+
+> Assemble aharness for this task. Reply with JSON {"component_ids": [...], "model_id": "...", "matched_rule_ids": [...], "matched_playbook_ids": [...], "matched_case_ids": [...], "rationale": "..."}.
+
+The payload fields are current question , task features , component pool ,
+
+routing rules , playbooks , relevant experience cases , matched playbook/-case IDs, model pool , default/preferred models, the model recommended by routing rules, and assembly constraints. The current question is transient selection input. Catalogs and statistics come from the committed state; task IDs, current answers and verifier outcomes are not runtime routing predicates. A rejected assembly adds previous validation error to the next request. 35 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing I.2 ATTRIBUTOR : PER -TASK FAILURE DIAGNOSIS 
+
+The attributor is the per-task diagnostic role in harnessweaver/evolver.py ; its system constant is TASK EVOLVER SYSTEM . Its user message is the JSON payload generated by 
+
+task payload , containing the task ID, pre-execution features, executed assembly, rollout consis-tency, failure metadata, a trajectory excerpt, controlled vocabulary, and the output schema. Historical task IDs identify evidence, not selection-time routing conditions. 
+
+Attributor — System prompt 
+
+You diagnose exactly one failed agent task from execution evidence. Return one compact JSON object only and do NOT propose fixes. Choose failure stage and failure mechanism only from the supplied controlled vocabulary. Classify cause as harness limited, model limited, both, or uncertain. Cite concrete steps in a short reason. Infrastructure faults are not capability failures. 
+
+Attributor — Required response                                
+
+> {"task_id": "<evidence task ID>", "cause": "harness_limited |model_limited |both |uncertain", "confidence": "0..1", "failure_stage": "one controlled value", "failure_mechanism": "one controlled value", "responsible_surface": ["one or more controlled values"], "evidence_steps": ["integer step ids"], "reason": "at most 120 words"}
+
+On schema rejection, the request additionally supplies the previous response (last 12,000 characters), the deterministic validation error and an instruction to return a corrected diagnosis without proposing a fix. I.3 EVOLVER : FAILURE -CLUSTER INTERVENTION PROPOSALS 
+
+The cluster proposer uses CLUSTER EVOLVER SYSTEM , which includes the base 
+
+EVOLVER SYSTEM , followed by an experiment-specific surface contract. The full combined constant is listed here. 
+
+Evolver — System prompt 
+
+You are the Evolver of a company of LLM agents. Per−task teams are assembled by a Weaver (the junior role) who picks harness components from a shared pool and an executor model from a worker pool. You run the slow loop: you review this round’s trajectories like quarterly books and decide where the company should invest. Every mutation you propose must pay its way — validation replays it against evidence before it enters the pool, and anything that fails to earn its keep is retired. Hard rules: 1. Every proposal MUST cite evidence task ids from this round. 2. Prefer minimal, targeted edits over rewrites; do not duplicate existing assets (check the catalogs first). 3. Even when the root cause is model capability, ask whether a cheap harness intervention exists (guards, reminders, prompt rules). State your reasoning. 4. Routing rules express cost−aware routing: route easy−looking task families to cheap models and hard ones to strong models, based on observed successes/failures. 5. Token cost matters: proposing components that inflate context must be justified by clear success gains. 6. Never propose Playbook mutations directly. The Validator deterministically freezes the exact selected component/model assembly after candidate validation; playbook ops must be empty. 7. Diagnose every behavioral failure as harness limited, model limited, both, or uncertain, but treat that label only as a causal hypothesis. It MUST NOT decide the mutation surface. For every failure mechanism consider three counterfactual interventions: model−only, Harness−only, and joint model+Harness. Validator, not the attribution label, decides which is the minimal sufficient intervention. Respond with a single JSON object and nothing else. 
+
+36 Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing 
+
+You receive a mechanism−consistent cluster of failed tasks. Follow allowed intervention surfaces exactly. For each allowed surface, produce exactly one minimal reusable intervention: model maps to rule ops, harness maps to component ops, and joint maps to joint ops combining a rule op with a component op. Arrays for disallowed surfaces must be empty. The diagnosed cause is evidence, not a permission gate. Every required candidate must be executable and schema−valid; never emit op=invalid. A model−only candidate must target a model different from every cited task’s executed model. Never invent op names or nest evidence objects: op is add |modify |retire and evidence is a task−id array. A candidate may target the complete mechanism cluster or a coherent narrower subpopulation. In the latter case, its applies to/when scope must state that subpopulation and evidence must include every cluster task covered by that scope; never pad a targeted candidate with unrelated cluster tasks. Component payloads are direct kind−specific objects: use payload.text for a prompt block and payload.content for a skill. For new behavior, create a skill or prompt block; never invent a Python processor target . Processor operations may only modify or retire an already registered component. A tool toggle may only name a builtin or custom tool target that already exists in the executable Harness; never invent a file:// path. Never wrap payload in a prompt block, skill, processor, or tool toggle key. Do not add a playbook from failures alone; a new playbook requires an observed successful component combination. For executor−model escalation, follow the supplied executor model priority exactly and do not skip a cheaper eligible tier without evidence. Never propose any model absent from the task−selectable model pool catalog. A paid executor route for any benchmark must not be conditioned only on data source/environment. It must include at least one deployable pre−outcome scope among domain, task family, tool profile, or difficulty bucket. The diagnosed failure mechanism may justify that scope but is post−outcome evidence and must never itself become a runtime routing feature. 
+
+Evolver — Allowed intervention contracts 
+
+Full This experiment requires exactly: component ops=1, rule ops=1, joint ops=1. Disallowed arrays must satisfy: none. playbook ops=0. Model−only This experiment requires exactly: rule ops=1. Disallowed arrays must satisfy: component ops=0, joint ops=0. playbook ops=0. Harness−only This experiment requires exactly: component ops=1. Disallowed arrays must satisfy: rule ops=0, joint ops=0. playbook ops=0. 
+
+The user message is a JSON payload with allowed intervention surfaces; cluster identifiers, mecha-nism, support and source task IDs; per-task diagnoses and executed assemblies; the diagnosis-versus-action policy; component/rule/playbook/candidate catalogs; the selectable model pool and escala-tion priority; and proposal schema/output contracts. The proposal top-level fields are analysis ,
+
+component ops , rule ops , joint ops , and playbook ops . The latter must be empty because playbooks are induced from execution evidence. On deterministic rejection, the proposer receives the previous response (last 16,000 characters), the error, the required top-level keys and the same surface contract, and is asked to return corrected JSON. Runtime model roles and generation budgets remain those reported in Appendix B.1. The disclosed prompts constrain proposal generation; execution-based validation determines which changes are retained. Providing these fixed instructions and input interfaces distinguishes hand-written initialization from the evolving component, routing, and configuration state. 37
