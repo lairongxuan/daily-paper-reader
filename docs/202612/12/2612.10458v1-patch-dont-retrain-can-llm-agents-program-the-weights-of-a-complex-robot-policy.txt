@@ -1,0 +1,664 @@
+Patch, Don’t Retrain: Can LLM Agents Program
+the Weights of a Complex Robot Policy?
+Denis Koterov, Anukriti Singh, Kasra Torshizi, Pratap Tokekar
+Abstract—Autoresearch agents built on large language models
+(LLMs) improve software by proposing, testing, and merging
+changes to code. Recent work suggests that LLMs can also
+read and write neural network weights directly. We ask whether
+this weight-space programming extends to end-to-end robotics
+policies, such as Vision-Language-Action (VLA) models, where
+the effect of a weight change is visible through trajectories
+executed in a closed loop. Here, an agent must infer what happens
+inside the model and attribute behavioral effects to specific
+weight changes. We task LLM agents with directly editing the
+weights of a trained SmolVLA policy without gradients, using
+Git-style patches to track edits, independent checker agents to
+test claims from parallel sub-agents, and persistent memory to
+record what the agents learn. In a simulated grasping task, the
+system diagnosed and corrected the misplacement of the SO-
+101 robot arm’s base and two other numerical training setup
+errors, metrically changing the VLA model’s action outputs by
+directly editing its weights. These edits subsequently raised the
+held-out success from 15/60 to 49/60 episodes while reducing
+action jitter about fourfold; in a small exploratory hardware trial,
+its calibration edits produced grasps where the unedited policy
+missed. However, in further experiments, it failed on tasks aiming
+to make the policy reach for a cube outside its trained workspace
+or grasp a cup by its handle. We hypothesize that weight-space
+programming of a VLA succeeds when the required information
+is already present in the network.
+I. INTRODUCTION
+Recent work on “autoresearch” shows that agents based
+on frontier Large Language Models (LLMs) can propose
+experiments, run them, and use the results to decide what
+to experiment next [11, 15, 17]. The artifact that is typically
+evolved through autoresearch is usually code: an agent forms a
+hypothesis, implements it in a program, runs the experiment,
+and keeps the changes in the code only if they improve a
+target metric. Separate copies of the code let the agent test
+several hypotheses in parallel. Recent work suggests that the
+artifact need not be code: agents can also reason about, read
+and write the weights of a neural network [21]. This is referred
+to as weight-space programming. The initial weight-space
+programming results are promising. We ask whether an agent
+can improve a vision-language-action policy [3, 4, 12, 20]
+over successive rounds of editing, using the robot’s behavior
+to guide each new edit.
+Unlike language models, for VLA robot policies, the effects
+of weight edits are visible only through the trajectory. For
+instance, say the robot gripper turns toward the wrong face of
+a block. Did the policy misread the block’s orientation (failure
+in perception), or did it see the orientation correctly but turn
+the wrist too little (failure in action)? The agent has to work
+out what went wrong, decide which weights to change, and see
+Agent
+Diagnose failure
+→
+Trace cause
+→
+Edit weights
+Example patch Ignore 26 padded action channels
+W["action_in_proj"][:, 6:32] = 0
+Ten edits changed 0.5% of the weights without backpropagation.
+Fig. 1.
+The original policy closes 2.25 cm off-center and pushes the block
+away (top). On the same placement, the final policy closes 0.97 cm off-center
+and lifts the block (bottom). The center panel shows one of the ten edits
+between the two policies.
+what the robot does on its next attempt. Given the model’s size,
+the task’s complexity, and the multi-modality, the effectiveness
+of directly editing weights remains an open question and drives
+our curiosity in this paper.
+To study this, we gave a frontier agent (Claude Opus
+5.5) a trained VLA model, access to a simulator in which
+to run experiments, and tools to inspect and edit the VLA
+model weights. We force the agent to not using any gra-
+dients/backpropagation, so only weight space programming
+is at play. The agent was prompted to investigate a specific
+failure, propose a weight change “patch”, and test if the patch
+improved the failure. The “patches” are kept “git style”1: each
+builds on a parent and can be extended with new changes.
+Within this setup, sub-agents can develop several branches in
+parallel, independent checker agents re-examine every claimed
+improvement, and patches that pass review are promoted to
+the mainline (Fig. 2). The framework also lets agents keep a
+persistent record of every hypothesis they propose and what
+they learn about the model’s structure. Each patch edits only
+the policy’s weights, preserves its architecture, and can be
+inspected and reverted (Fig. 1).
+Our goal in this paper is to understand what can frontier
+model based agents achieve with weight space programming
+for VLA models. Our preliminary work uses a SmolVLA
+policy for a block grasping task to investigate four questions
+about the agent’s weight-space edits.
+• Q1: Does weight-space programming work for VLAs?
+Our preliminary results show that the agent repaired
+1Although without the ability to merge two branches together as merging
+weights is not defined.
+arXiv:2612.10458v1  [cs.RO]  7 Dec 2026
+
+
+three grasping failures (held-out success 15/60 →49/60).
+This is encouraging and motivates several additional
+experiments to investigate how effective weight-space
+programming can be for VLAs in Stage 2.
+• Q2: How does the agent attribute cause and effect?
+Our preliminary study finds that the agent starts with of-
+fline checks (inspecting weights, probing and intervening
+on internal features, replaying stored episodes), then tests
+promising edits in short closed-loop rollouts before full
+evaluation (Sec. III-B). In Stage 2, we plan to implement
+a vector-searchable tree database of the learned model
+map to better understand agents’ knowledge clustering
+and exploration patterns.
+• Q3: What can it not do? We recognize that improving a
+VLA model with no gradient-based updates has its limits.
+What are those limits? In our preliminary experiments,
+we find that the agent could not make the policy reach
+outside its workspace or do behaviors that were never in
+its demonstrations (e.g., grasp a cup by its handle). Edits
+seem to repair skills the policy partly has, not add new
+ones. In stage 2, we plan to expand this failure testing
+into more action rich tasks to see if a more learned
+environment can mean better generalization for LLM-
+weight-programs.
+The study is exploratory: it establishes feasibility on one
+checkpoint and one task family, and motivates further experi-
+ments in Section V.
+II. RELATED WORK
+Autoresearch and self-improvement. LLM agents auto-
+mate research from ideas to papers [15], tune training code
+[11], evolve algorithms [17], and recursively improve their
+own code [24]. In all of these, the object being improved is
+code or text; Takehi et al. [21] report that LLMs can also read
+and write network weights. We study this where the model is
+a robot policy and the evidence about an edit is closed-loop
+behavior.
+VLA adaptation. VLAs [3, 4, 12, 20] remain sensitive to
+changes in camera pose, background, and lighting [18]. They
+are usually adapted by fine-tuning [10, 13] or corrected by
+residual policies that add a learned correction to the policy’s
+actions. Our edits instead change existing weights and add no
+modules. We do not assume editing is cheaper than fine-tuning;
+that requires an explicit comparison.
+Interpretability and editing. Probes show where infor-
+mation is decodable [2], but decodable information is not
+necessarily used [9]; interventions test whether it is [6]. Such
+interventions can locate and edit facts in language models [16],
+and H¨aon et al. [8] steer VLAs by modifying activations at
+inference time. Ahmed et al. [1] decompose policy activations
+with a sparse autoencoder and label the resulting features
+by the robot’s kinematic state to diagnose failures. Here the
+agent performs the analysis, and its edits are persistent weight
+changes whose effect depends on subsequent observations.
+Fig. 2.
+The top panel shows the weight-space editing loop. Agents diagnose
+failures in simulation, probe the policy to form hypotheses, and test targeted
+weight edits in closed-loop rollouts. They retain edits that improve perfor-
+mance on unseen scenes and record both successful and failed experiments
+in shared memory.
+III. THE WEIGHTS EDIT LOOP
+Agents form hypotheses about how the current weights
+produce behavior, edit the weights, run experiments, analyze
+the results, and repeat. Every agent used Claude Opus 5.5
+running in T3 Code.
+Objective and constraints. The agent targets an undesir-
+able behavior: either a failure mode, such as closing on the
+wrong pair of the block’s faces, or a degradation that need
+not fail the task, such as jittery commands. It measures the
+behavior with a scalar computed from task variables along
+each trajectory, such as the block’s offset from the gripper.
+An edit changes weights but not the architecture, and is
+accepted only if it reduces this measure, raises task success
+on the target placements, and lowers success on behavior to
+be preserved by no more than a tolerance fixed in advance;
+the tolerance absorbs the noise of success rates estimated
+from finite rollouts. Because each quantity is measurable only
+through rollouts, the agent does not optimize it directly: it
+builds edits from hypotheses about the model and uses these
+conditions as acceptance tests.
+A. Agent Structure
+Roles and loops. A human sets the task and its success cri-
+teria, supplies the held-out placements, and occasionally con-
+strains the approach (e.g., ruling out open-loop gain changes);
+the human never selects designs or edits. A lead agent works
+in rounds: it studies the remaining failures of the current best
+policy and launches sub-agents in parallel with written briefs.
+In the inner loop, each builder sub-agent forms a hypothesis,
+probes the model, writes a patch, and tests it on the inexpensive
+rungs (i)–(v) of the test ladder (Sec. III-B). In the middle
+loop, claimed improvements go to a fresh checker agent that
+receives the patch, its evidence, and the builder’s claim, and
+is instructed to refute it on placements the builder did not
+use; it returns confirmed, partial, or refuted. In the outer loop,
+the lead evaluates surviving candidates, runs each promotion
+candidate once on held-out placements, and promotes the best:
+
+
+the mainline moves to that chain of patches, whose weights
+become the starting point of the next round. Fig. 6 follows
+one correction through these roles.
+Git-style patches. Each patch is a short program that names
+its parent and changes the parent’s weights; its docstring
+must state the hypothesis, evidence, expected effect, and why
+nothing else should change. Patches form a tree that branches
+but can never merge; an idea needed on another branch is re-
+implemented there. The original weights are read-only, every
+variant is rebuilt from them by replaying its chain, and each
+patch declares the units it modifies so that conflicting chains
+are refused.
+Persistent memory. A run involves far more experiments
+than fit in one agent’s context. Agents therefore append every
+experiment, positive or negative, to an experiment log with its
+evidence, and record what they learn about the network in a
+model map2: which interfaces are unsupervised, where task
+variables are decodable, and which units are in use. Agents
+read both before proposing patches.
+Rules. Patches may not use gradient-based training or new
+demonstrations, and may not replace the network’s computa-
+tion with explicit conditional logic, which agents tended to
+write in earlier unstructured attempts. State-dependent edits
+(below) are allowed because they reuse the network’s own
+units and features, are derived from measurements, and leave
+the network computing the action. Agents started from a
+library of 30 editing strategies distilled from an earlier run;
+they have the ability to add strategies but mostly worked within
+the library.
+B. Agent skills
+Edits. The promoted patches fell into three families, all
+of which change existing weights and leave the architecture
+intact.
+a) Structural: These edits set an identifiable subset of
+weights exactly, with no fitting, such as zeroing the 26 input
+columns of the action input projection that read unsupervised
+padding noise (Sec. IV-A).
+b) Routing: These edits carry a feature the model already
+computes to where it can be read downstream. In an attention
+value projection, the rank-one update W ′
+v = Wv + u (r′ −
+W ⊤
+v u)⊤with ∥u∥= 1 gives u⊤W ′
+vh = r′⊤h: the readout r′
+replaces what Wv previously wrote along u. The agent used
+this to carry the face pair from the vision-language model
+into directions of the action expert that carry little signal on
+recorded episodes, where the face pair had been only weakly
+decodable.
+c) State-dependent: These edits rewrite a few rarely
+active feed-forward units so that each applies a correction only
+in a chosen state. Each unit adds ∆yi = di silu(g⊤
+i x) (u⊤
+i x):
+the gate row gi sets when it acts (e.g., while the gripper closes)
+and keeps it silent elsewhere, the up row ui reads how much to
+correct (e.g., the gap between the target and the current plan),
+and the down column di sets where the correction is written
+2Both are distinct markdown files with a certain textual structure
+(e.g., wrist roll). Because the readouts are fitted to recorded
+activations, these edits, unlike structural ones, are not exact.
+Test ladder. Closed-loop episodes are the only reliable
+evidence but cost minutes each, so agents climb a ladder of
+increasingly expensive elimination tests to throw out the bad
+ideas quickly: (i) analysis of stored trajectories; (ii) policy-
+free physics replays that re-simulate stored episodes with a
+modified action or object state to bound what a fix could
+gain; (iii) linear probes [2], classifiers that predict a task
+variable from one layer’s features, whose probe accuracy on
+unseen scenes shows where the variable is decodable; (iv)
+interventions [6], which alter a feature for a single action
+chunk with the noise held fixed and measure how much the
+action changes, to test whether the policy uses that feature; (v)
+short closed-loop rollouts paired against the parent; and (vi)
+full evaluation suites.
+Held-out discipline. Sub-agents used one set of object
+placements to tune and select patches. The lead tested each
+patch up for promotion once on a second set of placements
+that the sub-agents could not see. The lead reused this second
+set across rounds and used its scores to decide which branch
+to develop next.
+IV. WHAT THE AGENT DID: A PRELIMINARY STUDY
+Setup. The agent was given a 450M-parameter SmolVLA
+checkpoint fine-tuned for 6k steps on 20 demonstrations of
+picking up a yellow block in MuJoCo [22], with the vision-
+language backbone frozen. SmolVLA encodes camera images
+with a SigLIP vision encoder [23], passes the image tokens
+through a connector into a language model, and an action
+expert attends to these features to generate 50-action chunks
+with ten flow-matching steps [14]. We asked the agent to
+reduce jitter, perform well without rendered shadows, and
+align the gripper before closing, without reducing success
+(lifting the block 5 cm and holding it for 1 s). Metrics were
+fixed before the first edit. Jitter is the mean absolute sec-
+ond difference of the executed (clipped) joint commands,
+1
+6(T −2)
+P
+t,j |at+1,j −2at,j + at−1,j|, over all six joints in-
+cluding the gripper and the full 18 s episode at 30 Hz. Selection
+placements are the 20 training placements (shadows on and
+off) and 40 fresh random placements that do not appear in the
+training data (shadows off); agents may use both to choose
+edits. Held-out placements are 30 other placements from the
+dataset’s evaluation set, run with shadows on and off, that are
+never used for choosing and are evaluated once per promotion
+candidate. Over four days3 the lead ran eleven rounds with
+about forty sub-agents and checkers, who wrote 66 candidate
+patches; five checkpoints were promoted, and the final policy
+carries ten patches. The run used about 22.7M tokens and 1.1K
+simulated evaluation episodes.
+A. Padding noise causes jitter
+Scanning the weight statistics of every input projection,
+the lead found that the action input projection treats 6 of
+3The PC setup used, dual RTX2080 Ti with 11GB each, could only run
+the model at 4Hz
+
+
+Fig. 3.
+Commands (joint position scaled to [−100, 100]) for one simulated
+placement before (gray) and after (blue) the padding patch. Top: the six
+commanded channels; the original wrist roll oscillates within each 50-step
+chunk (vertical lines). Bottom: per-step second difference, averaged over
+channels.
+Fig. 4.
+Grasp outcomes for original (left) and weight-edited (right)
+SmolVLA, with success on unseen placements rising from 15/60 to 49/60.
+its 32 input channels differently from the rest. It read the
+training code and confirmed that only six channels are su-
+pervised: the other 26 start as noise, evolve under an un-
+supervised velocity, and are read back at every flow step.
+Its first patch, therefore, zeroed the weights that read them
+(W["action_in_proj"][:,6:32]=0). On stored obser-
+vations with fixed noise, the patch smoothed every chunk; in
+closed loop, the wrist oscillation disappeared (Fig. 3) and held-
+out success roughly doubled (Table I).
+B. Figuring out the Orientation
+Replaying stored grasps, agents noticed that every success
+closed across the same pair of faces; the simulator showed
+that the “cube” is a 3.49 × 2.86 cm box whose long side never
+holds. Linear probes decoded the face pair from intermediate
+SigLIP layers with 99% cross-validated accuracy, yet rotating
+the box by ±90◦moved the first-chunk wrist roll by only
+a seventh of what was needed: the information was present
+but barely used. A rank-one rewrite at the vision-language
+connector fixed two failures but shifted the hand sideways and
+broke a successful grasp. The retained patch routes a box-
+side signal from cross-attention heads into a gated wrist-roll
+correction in four action-expert units; a follow-up patch cut
+wrong-face first chunks from 18 to 6 of 160 fresh placements
+(Fig. 5).
+C. Catching Position Overshoots
+Choosing the right face pair more often did not raise
+success, because the grasp point lies 1.2 cm off the roll axis:
+correcting the roll moves the hand sideways by 1.2 sin θ cm.
+Fig. 5.
+Face-pair choice before (blue) and after (green) the agent’s last face-
+pair patch. (a) One placement from above: the jaw axis moves from 79◦to
+9◦off the correct axis, and the edited policy lifts the block. (b1) The 18 of
+160 first chunks in which the parent chose the wrong face pair; (b2) chunks
+the patch broke; (b3) controls.
+TABLE I
+SUCCESS OF PROMOTED CHECKPOINTS (ONE SEED) AND MEAN JITTER.
+ON/OFF: SHADOWS; –: NOT EVALUATED.
+Selection
+Held-out
+Checkpoint
+On
+Off Fresh
+On
+Off Jitter
+Original
+9/20 10/20
+–
+8/30
+7/30
+0.85
+Padding
+16/20 14/20
+– 15/30 14/30
+0.18
+Roll + geometry 19/20 16/20 29/40 19/30 20/30
+0.20
+Position
+20/20 19/20 31/40 24/30 25/30
+0.22
+Closing
+19/20 19/20 36/40 24/30 25/30
+0.23
+Final
+20/20 19/20 36/40 25/30 24/30
+0.21
+A builder repurposed four last-layer units to offset the pan,
+shoulder, elbow, and wrist-flex commands by this amount at
+each new chunk. The checker confirmed the geometry but
+found on unseen placements that the correction overshot by
+about 1.5×: the policy keeps 58–86% of any displacement
+when it replans, so per-chunk offsets accumulate. The lead
+rescaled the patch by a fixed factor (Fig. 6).
+D. Remaining errors and outcome
+For the remaining off-center closes, replays with the true
+block offset fed back bounded the possible gain and the
+precision a readout would need. This ruled out a write into
+the vision encoder before it was built; the promoted patch
+instead reads the offset from the vision encoder’s features
+of the wrist-camera image, choosing features whose readout
+changes little when shadows are turned off. A final “centering
+close” derived from the gripper geometry stops the jaw from
+pushing the block. Held-out success rose from 15/60 to 49/60,
+and almost all of the jitter reduction came from the padding
+patch (Table I); the last three checkpoints all reach 49/60.
+E. Failure Cases
+We identified two major failure cases in the strategy of using
+an LLM to edit the weights of a VLA.
+a) Motions the policy cannot produce: for blocks further
+outside the trained workspace, no amount of agentic work with
+our framework was able to reach the desired outcome of a
+pickup. In our trials, the arm turned too little as it approached
+
+
+LEAD
+(a) Hypothesis
+BUILDER
+(b) Edit
+CHECKER
+(c) Unseen test
+LEAD
+(d) Rescale
+MAINLINE
+(e) Held-out check
+rolling the wrist swings
+the grasp point sideways
+edit offsets the arm by
+1.2 sin θ cm per chunk
+block left on the table:
+the correction overshoots
+output scaled by 0.625;
+nothing refit
+each square is one held-out
+placement; filled = held
+last-layer MLP, 2048 units
+4 units rewritten
+pan, shoulder, elbow,
+wrist-flex commands
+0
+0.5
+1
+1.5
+correction / full swing
+as built: 1.46
+scaled: 0.91
+needed: 0.89
+previous best: 15/30
+with this fix: 19/30
+Fig. 6.
+How an independent check changed an edit. (a) The grasp point lies 1.2 cm off the wrist-roll axis, so correcting the roll moves the hand sideways.
+(b) A builder rewrites 4 of the 2048 last-layer units to offset the arm by that amount. (c) On an unseen placement, a checker finds the block left on the table
+with the gripper 2.54 cm off-center: the correction overshoots. (d) The lead scales the patch’s output by 0.625 without refitting, bringing the correction close
+to what is needed. (e) Shadow-on held-out placements held before (padding only) and after promotion (one seed).
+the cube, so the gripper closed beside the cube or farther
+away. In a separate test, we tasked the framework with editing
+the same VLA to pick up a cup by its handle and found no
+clear evidence that the edits improved performance on that
+task at all. Thus, we theorize that weight-programming cannot
+introduce new behaviors or add radically new observations to
+the models yet.
+b) Performance trade-offs: As weight edits accumulated,
+some metrics that earlier patches had improved began to
+worsen. For example, pairX_c, a later descendant of pad0,
+outperformed pad0 on pickup metrics and exhibited higher
+average jitter (Fig. 3). Thus, we theorize that, though some
+behaviors can be sharpened, it comes at the cost of slowly
+deteriorating the overall performance of the model.
+V. PLANNED VALIDATION
+We plan on extending the work in Stage 2 through the
+following:
+Comparison with post-training baselines. The central
+question is how weight-space programming compares with
+gradient-based adaptation under the same budget. Starting
+from the same checkpoint, we will compare the agent with
+full and LoRA fine-tuning [10] on additional demonstrations,
+and with DAgger [19], which labels the states the policy
+itself visits with expert actions; in simulation, the scripted
+demonstrator can provide these labels. All methods receive
+a matched budget of environment episodes, and we will
+report success as a function of demonstrations, episodes, and
+compute.
+Other architectures. We will apply the agent to ACT [25],
+BAKU [7], Diffusion Policy [5], etc.
+Contact-rich and long-horizon tasks. Block grasping is
+short and involves little contact. We will add contact-rich tasks,
+such as peg insertion, and long-horizon tasks, such as opening
+a drawer and placing an object inside. These test whether a
+patch stays local when a correction in one phase affects later
+phases, and they probe the limits identified in Q3.
+Additional research questions. For each question below,
+the answer may be “no” or, more likely, “to an extent”;
+measuring that extent, and why editing stops working, is itself
+the contribution.
+• Sim-to-Real: Can we take a policy trained in simulation
+and edit it to work on physical hardware? We will train a
+policy only in simulation, deploy it on a physical SO-101
+or UR3e, and let the agent patch it from a small budget
+of real rollouts. We will compare it with fine-tuning on
+the same number of real demonstrations, using repeated,
+randomized trials and a fixed lift-and-hold criterion.
+• Robot A to robot B: Can the agent adapt a policy trained
+for one robot to another? We will transfer policies from
+an SO-101 to a UR3e and to intermediate variants of
+the SO-101 whose link lengths, joint limits, and camera
+mounts differ by controlled amounts, and measure how
+the agent’s success and editing effort scale as this gap
+grows.
+• Transfer across models: After the agent has repaired
+SmolVLA on a robot and task, does its experiment log
+and model map help it edit a different architecture, such
+as a π0-family model [3], on the same robot and task? We
+will compare the episodes and patches needed with and
+without the SmolVLA memory, and record which lessons
+transfer and which failure types are new.
+• Unlearning: Can the agent remove one skill from a multi-
+task policy without affecting the others? We will measure
+success on the removed task and on the retained tasks,
+and test whether the removed skill returns after brief fine-
+tuning.
+VI. CONCLUSION
+An LLM agent programmed a VLA’s weights, inferring
+every effect from closed-loop trajectories. It repaired three
+grasping failures in simulation, and possibly a calibration gap
+on hardware, but failed when the needed behavior lay outside
+the policy’s demonstrated action distribution. We plan to test
+whether this repair–acquisition boundary holds.
+
+
+REFERENCES
+[1] Riad Ahmed, Sujosh Nag, Moniruzzaman Akash, and
+Momotaz Begum.
+Detecting and Explaining Robot
+Policy Failures from Sparse Internal Features.
+arXiv
+preprint arXiv:2611.10400, 2026.
+[2] Guillaume Alain and Yoshua Bengio.
+Understanding
+intermediate layers using linear classifier probes. arXiv
+preprint arXiv:1610.01644, 2016.
+[3] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, et al.
+π0: A Vision-
+Language-Action Flow Model for General Robot Con-
+trol. arXiv preprint arXiv:2410.24164, 2024.
+[4] Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen
+Chebotar, Xi Chen, Krzysztof Choromanski, et al. RT-2:
+Vision-Language-Action Models Transfer Web Knowl-
+edge to Robotic Control.
+In Conference on Robot
+Learning, 2023.
+[5] Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau,
+Yilun Du, Benjamin Burchfiel, et al. Diffusion Policy:
+Visuomotor Policy Learning via Action Diffusion.
+In
+Robotics: Science and Systems, 2023.
+[6] Atticus Geiger, Hanson Lu, Thomas Icard, and Christo-
+pher Potts.
+Causal Abstractions of Neural Networks.
+In Advances in Neural Information Processing Systems,
+2021.
+[7] Siddhant Haldar, Zhuoran Peng, and Lerrel Pinto. Baku:
+An efficient transformer for multi-task policy learning,
+2024. URL https://arxiv.org/abs/2406.07539.
+[8] Bear H¨aon, Kaylene Caswell Stocking, Ian Chuang, and
+Claire Tomlin. Mechanistic Interpretability for Steering
+Vision Language Action Models.
+In Conference on
+Robot Learning, volume 305 of Proceedings of Machine
+Learning Research, pages 2743–2762, 2025.
+[9] John Hewitt and Percy Liang. Designing and Interpreting
+Probes with Control Tasks. In Conference on Empirical
+Methods in Natural Language Processing, 2019.
+[10] Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan
+Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and
+Weizhu Chen. LoRA: Low-Rank Adaptation of Large
+Language Models. In International Conference on Learn-
+ing Representations, 2022.
+[11] Andrej Karpathy.
+autoresearch: AI agents running re-
+search on single-GPU nanochat training automatically.
+https://github.com/karpathy/autoresearch, 2026. GitHub
+repository.
+[12] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted
+Xiao, Ashwin Balakrishna, Suraj Nair, et al. OpenVLA:
+An Open-Source Vision-Language-Action Model. arXiv
+preprint arXiv:2406.09246, 2024.
+[13] Moo Jin Kim, Chelsea Finn, and Percy Liang.
+Fine-
+Tuning
+Vision-Language-Action
+Models:
+Optimizing
+Speed and Success. In Robotics: Science and Systems,
+2025.
+[14] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu,
+Maximilian Nickel, and Matt Le.
+Flow Matching for
+Generative Modeling.
+In International Conference on
+Learning Representations, 2023.
+[15] Chris Lu, Cong Lu, Robert Tjarko Lange, Jakob Fo-
+erster, Jeff Clune, and David Ha.
+The AI Scientist:
+Towards Fully Automated Open-Ended Scientific Dis-
+covery. arXiv preprint arXiv:2408.06292, 2024.
+[16] Kevin Meng, David Bau, Alex Andonian, and Yonatan
+Belinkov. Locating and Editing Factual Associations in
+GPT.
+In Advances in Neural Information Processing
+Systems, volume 35, 2022.
+[17] Alexander Novikov, Ngan Vu, Marvin Eisenberger, Em-
+ilien Dupont, Po-Sen Huang, Adam Zsolt Wagner, et al.
+AlphaEvolve: A coding agent for scientific and algorith-
+mic discovery. arXiv preprint arXiv:2506.13131, 2025.
+[18] Wilbert Pumacay, Ishika Singh, Jiafei Duan, Ranjay
+Krishna, Jesse Thomason, and Dieter Fox. THE COLOS-
+SEUM: A Benchmark for Evaluating Generalization for
+Robotic Manipulation. In Robotics: Science and Systems,
+2024.
+[19] St´ephane Ross, Geoffrey J. Gordon, and J. Andrew Bag-
+nell. A Reduction of Imitation Learning and Structured
+Prediction to No-Regret Online Learning.
+In Interna-
+tional Conference on Artificial Intelligence and Statistics,
+2011.
+[20] Mustafa
+Shukor,
+Dana
+Aubakirova,
+Francesco
+Ca-
+puano, Pepijn Kooijmans, Steven Palma, Adil Zouitine,
+Michel Aractingi, Caroline Pascal, Martino Russi, An-
+dres Marafioti, Simon Alibert, Matthieu Cord, Thomas
+Wolf, and Remi Cadene. SmolVLA: A Vision-Language-
+Action Model for Affordable and Efficient Robotics.
+arXiv preprint arXiv:2506.01844, 2025.
+[21] Rikiya Takehi, Jayden Teoh, Alex Zhang, and Omar
+Khattab. Sparks of Weight-Space Programming: LLMs
+can natively read & write neural network weights. https:
+//rikiyat.github.io/blog/weight-space-programming/,
+November 2026. Blog post.
+[22] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo:
+A Physics Engine for Model-Based Control. In IEEE/RSJ
+International Conference on Intelligent Robots and Sys-
+tems, pages 5026–5033, 2012.
+[23] Xiaohua Zhai, Basil Mustafa, Alexander Kolesnikov, and
+Lucas Beyer. Sigmoid Loss for Language Image Pre-
+Training.
+In IEEE/CVF International Conference on
+Computer Vision, 2023.
+[24] Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange,
+and Jeff Clune.
+Darwin G¨odel Machine: Open-Ended
+Evolution of Self-Improving Agents.
+arXiv preprint
+arXiv:2505.22954, 2025.
+[25] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and
+Chelsea Finn. Learning Fine-Grained Bimanual Manip-
+ulation with Low-Cost Hardware. In Robotics: Science
+and Systems, 2023.

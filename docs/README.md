@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-11</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-12</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 13 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-11 10:08:37 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-12 10:51:55 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日共筛出19篇AI论文，精读7篇、速读12篇，主线集中在自我改进、递归进化与智能体优化。</p>
-<p>最值得先看两篇9分精读：HarnessWeaver用任务条件化的Harness组合与模型路由实现持续自我改进，另一篇则用Error Books控制递归自我改进中的附带退化。</p>
-<p>普通读者可先读这两篇精读，再按兴趣补看自我进化智能体选择、VLA经验蒸馏和编码智能体自动优化这三篇8分速读。</p>
+<p>今日筛选13篇AI智能体论文并精读2篇：法律智能体SELAS（9.0）与多智能体记忆系统RoMem（8.0）领衔。最值得关注法律智能体自我进化与多智能体角色记忆这两个方向。普通读者可先读这两篇精读，再按兴趣选读速读篇目。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">7 篇</strong>
+    <strong class="dpr-home-dashboard-count">2 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="HarnessWeaver: Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing">HarnessWeaver: Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing</span></li><li><span class="dpr-home-dashboard-paper-title" title="Better at Tasks, Better at Self-Improvement? Controlling Collateral Regressions in Recursive Self-Improvement via Error Books">Better at Tasks, Better at Self-Improvement? Controlling Collateral Regressions in Recursive Self-Improvement via Error Books</span></li><li><span class="dpr-home-dashboard-paper-title" title="Mini-Frontier-Lab: Can Agents Automate AI Research and Train Language Models from Scratch?">Mini-Frontier-Lab: Can Agents Automate AI Research and Train Language Models from Scratch?</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SELAS: Self-Evolving Legal Agent System">SELAS: Self-Evolving Legal Agent System</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoMem: Role-Owned Memory with Collaboration Traces for Multi-Agent Systems">RoMem: Role-Owned Memory with Collaboration Traces for Multi-Agent Systems</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>4</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -93,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">12 篇</strong>
+    <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="When Solver Progress Outruns Selection in Self-Evolving Agents">When Solver Progress Outruns Selection in Self-Evolving Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Structured Experience Distillation for VLA Self-Improvement">Structured Experience Distillation for VLA Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="StackEvolve: Autonomous Optimization of AI Systems with Coding Agents">StackEvolve: Autonomous Optimization of AI Systems with Coding Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Do AI Agent Teams Earn Their Keep? What Recursive Collective Intelligence Can Take Over from Human Oversight">Do AI Agent Teams Earn Their Keep? What Recursive Collective Intelligence Can Take Over from Human Oversight</span></li><li><span class="dpr-home-dashboard-paper-title" title="Patch, Don&#x27;t Retrain: Can LLM Agents Program the Weights of a Complex Robot Policy?">Patch, Don&#x27;t Retrain: Can LLM Agents Program the Weights of a Complex Robot Policy?</span></li><li><span class="dpr-home-dashboard-paper-title" title="CATS: Evaluating Agentic LLMs Without Rollouts via Capability-Aware Trajectory Scoring">CATS: Evaluating Agentic LLMs Without Rollouts via Capability-Aware Trajectory Scoring</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>6</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>8</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
 </section>
 </div>
 

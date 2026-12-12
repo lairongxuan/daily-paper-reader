@@ -1,0 +1,859 @@
+SELAS: Self-Evolving Legal Agent System
+Mengbing Wang
+Northeastern University
+College of Engineering
+Boston, MA, USA
+wang.mengb@northeastern.edu
+Lei Lu
+Amazon
+WA, USA
+Qihao Qin
+California Institute of Advanced Management
+USA
+Xiaokun Chen
+Stanford University
+USA
+Abstract
+Legal agents with lawyer-authored skills, typically is static,
+requiring substantial manual effort to design and update,
+limiting their ability to adapt to new queries. To address this
+limitation, we propose SELAS (Self-Evolving Legal Agent
+System) that iteratively refine main agent skills by diagnos-
+ing failures against ground-truth feedback and distilling gen-
+eralizable heuristics, enabling continuous improvement. A
+meta-reasoning agent refines main agent’s skills through self-
+evolution driven by user feedback, adapting its workflow and
+reasoning traces. Experiments on Swiss legal Dataset LEXam
+shows that the method significantly improves performance,
+increasing recall from 0.262 to 0.452 and F1 from 0.161 to
+0.349). These results demonstrate that our self-evolving skills
+law agents can autonomously acquire and refine domain-
+specific reasoning skills with minimal initial supervision, en-
+abling continuous improvement through experience-driven
+adaptation.
+Keywords: Self-evolving agents, LLM agents, Skills, Skill
+evolution, Experience-driven learning, Self-improvement
+1
+Introduction
+Large Language Model (LLM) agents are increasingly de-
+ployed to perform specialized tasks beyond their primary
+training domains, often relying on structured skills (An-
+thropic, 2025; Xu and Yan, 2026) to ensure reliable and accu-
+rate execution. Recent benchmarking efforts have begun to
+systematically evaluate how such skills support generalist
+agent behavior across diverse tasks (Li et al., 2026b;c). This
+paradigm is particularly critical in the legal domain, where
+tasks require strict factual grounding, precise interpretation
+of complex statutes, and frequent interaction with external
+knowledge sources such as case law and legal databases. To
+achieve such capabilities, existing legal agents typically de-
+pend on hand-crafted, lawyer-authored skill sets that encode
+expert-designed workflows, mimicking human legal reason-
+ing processes; however, these skills are inherently static and
+require substantial, continuous expert effort to design, main-
+tain, and update, limiting scalability and adaptability as legal
+knowledge evolves.
+We alternatively ask whether the LLM itself can do the
+maintenance work: given a base skill template and minimal
+amount of annotated data, can an agent do self evolve by
+continously interacting with the environtment to learn ev-
+erything by itself? To do this, we propose a meta-skill to
+perform gap analysis on each run, distill each missed cita-
+tion into a candidate lesson–a factual trigger plus a reasoning
+step, stripped of identifying details—and integrate accepted
+lessons into the prose of the base skill. Two safeguards pre-
+vent the loop from collapsing into memorization: a lesson
+reviewer sub-agent enforces non-leakage and generalizabil-
+ity before any lesson reaches the editor, and a clean-context
+verifier re-runs the edited skill on the same row in a fresh
+sub-agent to confirm the gain is genuine.
+On Swiss legal queries spanning criminal procedure, so-
+cial insurance, family, contract, and property law, the loop
+raises statute recall from 0.262 to 0.452 and F1 from 0.161
+to 0.349 while reducing spurious citations; on case-law re-
+trieval it lifts recall from 0.235 to 0.882. We contribute (i) a
+self-evolving skill framework that converts execution feed-
+back into editable prose, treating the skill itself as the learn-
+able artifact; (ii) a two-agent gatekeeping mechanism that
+distinguishes generalizable heuristics from memorized gold;
+and (iii) an empirical demonstration that LLM agents can
+autonomously acquire and refine domain-specific reasoning
+skills with minimal initial supervision.
+2
+Related Work
+2.1
+Evolving Agent Skills
+Agent skills have emerged as a central abstraction for build-
+ing reusable and modular AI capabilities. Anthropic intro-
+duced skills as encapsulated procedures that enable agents to
+reliably reuse structured behaviors across tasks (Anthropic,
+2025). Building on this foundation, evaluation has become
+critical: SkillsBench provides one of the first systematic
+benchmarks across domains with deterministic verification
+(Li et al., 2026b), while broader frameworks such as AgentSkil-
+lOS and SkillNet extend evaluation to ecosystem-scale set-
+tings with multi-dimensional criteria including executability
+and completeness (Li et al., 2026a; Liang et al., 2026). Beyond
+benchmarking, a growing line of work focuses on evolving
+1
+arXiv:2612.12551v1  [cs.AI]  8 Dec 2026
+
+
+Wang et al.
+skills through experience. SAGE trains agents over related
+task sequences with skill-aware rewards (Wang et al., 2025),
+and SkillRL advances this direction by enabling recursive
+skill discovery and hierarchical skill libraries (Xia et al., 2026).
+Together, these efforts highlight a shift from defining skills
+to rigorously evaluating and continuously improving them.
+Recent research on LLM agents increasingly focuses on
+skill abstraction, continual learning, and adaptive tool use.
+SkillCraft shows that agents benefit from composing reusable
+skills built from tool interactions, improving both efficiency
+and task success (Chen et al., 2026). Similarly, EvoTest en-
+ables test-time self-improvement through evolutionary opti-
+mization of agent behaviors without parameter updates (He
+et al., 2026). Expanding the conceptual scope, a systematic
+overview highlights that future systems must move beyond
+isolated tool calls toward structured, reusable competen-
+cies (Jiang et al., 2026). In parallel, test-time tool evolution
+allows agents to dynamically adapt their toolsets for com-
+plex reasoning tasks (Lu et al., 2026). Complementing these
+approaches, trajectory-based refinement methods extract
+reusable expertise for continual improvement (Qiu et al.,
+2026). Finally, lifelong learning via skill self-evolution frames
+agent development as an iterative accumulation of experience-
+driven capabilities (Yang et al., 2026). Domain-specific multi-
+agent systems have been developed for clinical decision
+support (Qian et al., 2026). Together, these works position
+skill abstraction and continual adaptation as central to next-
+generation agentic systems.
+2.2
+Legal Agents
+Legal AI requires precision, but most models rely on costly
+post-training to approximate it. Systems like SyLeR (Zhang
+et al., 2025b) map legal rules to facts, Legal Delta (Dai et al.,
+2025) distills reasoning from larger models, and LexPam
+trains smaller models efficiently on complex legal tasks (Zhang
+et al., 2025a). Despite these advances, these systems rely on
+static internal knowledge and often hallucinate when infor-
+mation is missing, underscoring the need for dynamic fact
+retrieval instead of memorization. LRAS addresses this by
+introducing agentic search, enabling models to detect knowl-
+edge gaps and query external sources (Zhou et al., 2026).
+However, these approaches depend heavily on human-
+annotated data and fail to efficiently transfer expert knowl-
+edge into models, whereas our method uses an agent harness
+that learns from structured skill templates and continuously
+self-evolves through execution.
+3
+Methods
+3.1
+Problem Formulation
+Given a natural-language legal query 𝑞describing a user’s
+legal situation, the system aims to identify the legal topics,
+statutes, and precedent cases relevant for resolving the query.
+The system outputs a set of topics
+ˆ𝑃(𝑞) = {𝜏𝑖}𝑛
+𝑖=1,
+𝜏𝑖= (ℓ𝑖,𝑘𝑖,𝑆𝑖,𝐶𝑖),
+where ℓ𝑖∈L = {const, proc, subst, prac} denotes the
+legal layer, 𝑘𝑖is a set of keywords characterizing the topic,
+𝑆𝑖a set of relevant statute articles, and 𝐶𝑖a set of relevant
+precedent cases.
+The layer is ordered in logic: first jurisdiction, then legal
+authority holder, then layer-based issue split.
+3.2
+System Overview
+The system has two persistent artifacts: a base skill, and an
+auxiliary skill evolving module that evolves the base skill
+between rounds.
+Statutes Skill The base skill instructs the agent to parti-
+tion 𝑞into independent topics 𝜏𝑖distributed across multiple
+layers ℓ𝑖, from prior jurisdiction to legal authority structure,
+then source hierarchy and topic and keywords directly re-
+lated to the issue. The goal is to output classes of provisions
+a competent researcher must consult before the substantive
+test can even be stated.
+1. Constitutional and convention foundations (BV,
+EMRK, UNO-Pakt II);
+2. Procedural framework (which authority decides,
+how the decision is reviewed);
+3. Substantive conditions (the legal test on the merits);
+4. Practical consequences (costs, legal aid, enforce-
+ment).
+Each layer ℓ𝑖has its own Markdown file containing rea-
+soning heuristics local to that layer.
+Case Law Skill Case law extraction is to take the input of
+statute topics and keywords and use a searching and citation
+graph transversal algorithm to find precedent case laws.
+Reviewer Agent A trivial way to maximize recall on
+the validation row would be to memorize the missed arti-
+cle into SKILL.md. We block this with an independent gate-
+keeper subagent, lesson-reviewer. Each candidate lesson
+is checked against two tests:
+• Non-leakage. The lesson must not name a specific
+article, BGE, or fact pattern unique to the current
+row’s gold citations.
+• Generalisability. The lesson must encode a factual
+trigger plus a reasoning step that plausibly fires on
+unseen queries.
+The reviewer returns approve, revise (with a suggested
+rewrite), or reject. Only the resulting accepted list is per-
+mitted to reach the editor.
+Strategy Test Agent Then edit with the Edit tool: en-
+riching layer descriptions, appending heuristics under a Rea-
+soning Heuristics section, or extending domain vocabulary.
+Existing content is never deleted, and edits are constrained
+to 2–4 lines per heuristic.
+2
+
+
+SELAS: Self-Evolving Legal Agent System
+User Query
+Main Agent
+Statutes Skill
+Get
+Feedback
+Diagnose & distill lessons
+factual trigger + reasoning step
+Strategy
+Test Agent
+Fresh Context
+Score delta
+win/loss
+Human review
+approve the
+change?
+Case Law Skill
+Yes
+Excute 
+Test
+Reviewer Agent
+gate-keeper
+non-leakage + generalisable
+approve / revise / reject
+Reject
+Approve
+No
+Edit
+SKILL.md
+Whether a concrete risk of
+collusion justifies a further three-
+month detention despite
+completed evidence and
+primarily technical investigations,
+consistent with proportionality?
+Doctrine
+DataBase
+Waiting for
+Review
+Test Result
+Test Agent
+Excution
+Result
+Reviever
+Approve?
+Send to
+Human
+Review
+asking for revision
+lesson
+CLI
+MCP
+REST
+Figure 1. Agentic Workflow Diagram
+It verifies the proposed edited skill that has no memory
+of the diagnosis, the annotated answer. Re-scoring yields a
+delta Δ = |missedbefore| −|missedafter| to classify each round
+as a clean win (Δ > 0, no regression), mixed (Δ > 0 with
+regression), placebo (Δ = 0), or reverted (Δ < 0, edits rolled
+back). Only the reviewer’s verdicts and the verifier’s delta
+feed back into the loop, so the validation set remains usable
+for evaluation across rounds.
+3.3
+Main Agent
+The main agent owns a meta-skill Evolve-skill M whose
+purpose is to modify the statutes skill and case law skill.
+Each session runs on one example (𝑞, 𝑃★) ∈D, yielding
+predictions Statutes, Case Law = 𝑃𝑟𝑒𝑑𝑖𝑐𝑡(𝑞; S), and com-
+putes the gap. A gap analysis distils each missed into a can-
+didate lesson, and merged into the existing framework via
+S′ ←Edit(S, C+), not appended as a per-row entry. The
+skill therefore grows as a small consolidating set of heuristics
+rather than a log with one rule per training row.
+Let |S𝑡| denote the size of the skill (in heuristics) after
+round 𝑡. Empirically, |S𝑡+1| −|S𝑡| is large in early rounds,
+when whole layers are still underdeveloped, and approaches
+zero in the long run as recurring gaps become rarer; later
+rounds mostly refine existing heuristics (S𝑡+1 ≈refine(S𝑡)
+rather than S𝑡+1 ⊋S𝑡), learning from residual mistakes
+and occasional human intervention rather than adding fresh
+rules.
+The Complete Loop
+We run the loop over a stratified set of validation and
+training rows covering all major Swiss legal domains (con-
+stitutional, criminal, civil, social-insurance, tax, traffic, data-
+protection, immigration, IP, planning). For each round we
+log gold count, predicted count, matched/missed/spurious
+counts, gap categories, the candidate lessons together with
+reviewer verdicts, and—when applicable—the verifier delta.
+Aggregate recall is reported per domain and per round so that
+improvements attributable to a given lesson can be traced
+back through the log.
+A strict no-cheating constraint governs the loop: no spe-
+cific article number, BGE reference, or expert citation may
+appear in a lesson.
+Every heuristic must describe a factual trigger and a rea-
+soning step, and each learned heuristic must include legal-
+system rationale. The full procedure is given in Algorithm 1
+(Appendix C).
+4
+Experiment
+4.1
+Setup
+Data Annotation. We constructed initial data with expert-
+annotated Swiss Law(Fan et al., 2025) spanning criminal
+procedure, social insurance, family law, contract law, and
+property law. Each row contains a detailed fact pattern and a
+3
+
+
+Wang et al.
+set of gold-standard citations (statute articles and BGE refer-
+ences) ranging from 10 to 46 citations per query (mean: 23.5).
+The queries were selected to cover diverse legal domains and
+procedural postures. We define the desired Skill template in
+Figure 2 (Appendix A).
+Agent Harness. We implement the self-evolving loop on top
+of Claude Code, Anthropic’s command-line agent harness,
+using Claude Opus 4.6 as the underlying model for both the
+base skill and the evolve-skill meta-skill.
+4.2
+Result
+Self-Learnt Statutes Searching Strategy Table 1 shows
+that the Evolve configuration substantially improves perfor-
+mance over the baseline. True positives increase (11→19),
+while false positives (84→48) and false negatives (31→23)
+decrease. Consequently, precision (0.116→0.284) and recall
+(0.262→0.452) both improve, leading to a higher F1 score
+(0.161→0.349). Overall, Self-evolved statutes skill achieves a
+markedly better precision–recall trade-off.
+Table 1. Statute Skill performance: baseline vs. self-evolved
+skill.
+Metric
+Base Skill
+Evolved Skill
+TP
+11
+19
+FP
+84
+48
+FN
+31
+23
+Precision
+11
+95 = 0.116
+19
+67 = 0.284
+Recall
+11
+42 = 0.262
+19
+42 = 0.452
+F1(Statutes)
+0.161
+0.349
+The full self-evolved statute-search skill is given in Ap-
+pendix B (Box 3).
+Self-Learned Case Law Searching Strategy This is the
+next phase case laws retrieval given the query, and the output
+from the last step.
+The pipeline enters the citation graph from multiple or-
+thogonal directions. The strategy enumerates roughly fifteen
+entry points, each addressing one structural property of the
+corpus, as detailed in Algorithm 2 (Appendix C).
+Graph indexes are silently capped and topical indexes are
+blind to applicative and propositional-tag citations; the het-
+erogeneous entry points plus two text-based graph bypasses
+(anchor-string FTS for incoming edges, regex over Erwägun-
+gen for outgoing edges) cover the failure modes that any
+single channel would miss.
+Performance Gain
+5
+Conclusion
+We presented SELAS, a self-evolving skill framework in
+which an LLM legal agent starts from a base-skill template
+and a small set of expert-annotated examples, then iteratively
+Table 2. Case Law Skill Performance: baseline vs. self-
+evolved skill.
+Metric
+Base Skill
+Evolved Skill
+TP
+4
+15
+FP
+11
+27
+FN
+13
+2
+Precision
+4
+15 = 0.267
+15
+42 = 0.357
+Recall
+4
+17 = 0.235
+15
+17 = 0.882
+F1(Case Law)
+0.250
+0.508
+diagnoses its own blind spots and rewrites the skill to close
+them—with a lesson reviewer enforcing non-leakage and a
+clean-context verifier confirming that gains generalize rather
+than memorise. On Swiss legal queries spanning criminal
+procedure, social insurance, family, contract, and property
+law, the loop nearly doubled statute recall (0.262 →0.452)
+and more than doubled F1 (0.161 →0.349) while reducing
+spurious citations; on case-law retrieval, recall rose from
+0.235 to 0.882 through an eleven-phase multi-basin strategy
+that the agent itself assembled.
+The result suggests that the maintenance work that has his-
+torically tied legal LLM systems to continuous lawyer-hours
+can be partially absorbed by the agent itself, provided gen-
+eralisation is enforced through structural safeguards rather
+than left to chance. Two limitations frame the next steps: the
+loop currently learns from a small curated training set rather
+than open-ended practitioner feedback, and lessons accrue
+in a single monolithic skill. Partitioning the skill across le-
+gal domains, and exploring online learning from production
+traffic, are natural directions for future work.
+References
+Anthropic. Agent skills: Modular capabilities for autonomous agents. 2025.
+Technical report.
+X. Chen et al. Skillcraft: Can llm agents learn to use tools skillfully? arXiv
+preprint arXiv:2603.00718, 2026.
+Xin Dai, Buqiang Xu, Zhenghao Liu, Yukun Yan, Huiyuan Xie, Xiaoyuan Yi,
+Shuo Wang, and Ge Yu. Legal𝛿: Enhancing legal reasoning in llms via
+reinforcement learning with chain-of-thought guided information gain.
+2025. URL https://arxiv.org/abs/2508.12281.
+Yu Fan, Jingwei Ni, Jakob Merane, Yang Tian, Yoan Hermstrüwer, Yinya
+Huang, Mubashara Akhtar, Etienne Salimbeni, Florian Geering, Oliver
+Dreyer, Daniel Brunner, Markus Leippold, Mrinmaya Sachan, Alexan-
+der Stremitzer, Christoph Engel, Elliott Ash, and Joel Niklaus. Lexam:
+Benchmarking legal reasoning on 340 law exams.
+arXiv preprint
+arXiv:2505.12864, 2025. doi: 10.48550/arXiv.2505.12864. Accepted to
+ICLR 2026.
+Y. He et al. Evotest: Evolutionary test-time learning for self-improving
+agentic systems. In The Fourteenth International Conference on Learning
+Representations, 2026.
+Z. Jiang et al. Sok: Agentic skills–beyond tool use in llm agents. arXiv
+preprint arXiv:2602.20867, 2026.
+Hao Li, Chunjiang Mu, Jianhao Chen, Siyue Ren, Zhiyao Cui, Yiqun Zhang,
+Lei Bai, and Shuyue Hu. Organizing, orchestrating, and benchmarking
+agent skills at ecosystem scale. arXiv preprint arXiv:2603.02176, 2026a.
+4
+
+
+SELAS: Self-Evolving Legal Agent System
+Xiangyi Li, Wenbo Chen, Yimin Liu, Shenghan Zheng, Xiaokun Chen, Yifeng
+He, Yubo Li, Bingran You, Haotian Shen, Jiankai Sun, Shuyi Wang, Binxu
+Li, Qunhong Zeng, Di Wang, Xuandong Zhao, Yuanli Wang, Han chung
+Lee, et al. SkillsBench: Benchmarking how well agent skills work across
+diverse tasks. arXiv preprint arXiv:2602.12670, 2026b. URL https://arxiv.
+org/abs/2602.12670.
+Xiangyi Li, Kyoung Whan Choe, Yimin Liu, Xiaokun Chen, Chujun Tao,
+Bingran You, Wenbo Chen, Zonglin Di, Jiankai Sun, Shenghan Zheng,
+Jiajun Bao, Yuanli Wang, Weixiang Yan, Yiyuan Li, and Han chung Lee.
+ClawsBench: Evaluating capability and safety of LLM productivity agents
+in simulated workspaces. arXiv preprint arXiv:2604.05172, 2026c. URL
+https://arxiv.org/abs/2604.05172.
+Y. Liang et al. Skillnet: Create, evaluate, and connect ai skills. arXiv preprint
+arXiv:2603.04448, 2026.
+W. Lu et al. Beyond static tools: Test-time tool evolution for scientific
+reasoning. arXiv preprint arXiv:2601.07641, 2026.
+Yunhang Qian, Xiaobin Hu, Jiaquan Yu, Siyang Xin, Xiaokun Chen, Jiangn-
+ing Zhang, Peng-Tao Jiang, Jiawei Liu, and Hongwei Bran Li. Med-
+MASLab: A unified orchestration framework for benchmarking mul-
+timodal medical multi-agent systems. arXiv preprint arXiv:2603.09909,
+2026. URL https://arxiv.org/abs/2603.09909.
+H. Qiu et al. Autorefine: From trajectories to reusable expertise for continual
+llm agent refinement. arXiv preprint arXiv:2601.22758, 2026.
+[initials unknown] Wang et al. Sage: Skill-augmented generalization via
+experience. arXiv preprint, 2025.
+Pei Xia, Jian Chen, Hong Wang, Jie Liu, Ke Zeng, Yi Wang, Shuo Han,
+Yu Zhou, Xiang Zhao, Hong Chen, Zhe Zheng, Chen Xie, and Hu Yao.
+Skillrl: Evolving agents via recursive skill-augmented reinforcement
+learning. arXiv preprint arXiv:2602.08234, 2026.
+Renjun Xu and Yang Yan. Agent skills for large language models: Ar-
+chitecture, acquisition, security, and the path forward. arXiv preprint
+arXiv:2602.12430, 2026. URL https://arxiv.org/abs/2602.12430.
+L. Yang et al. Autoskill: Experience-driven lifelong learning via skill self-
+evolution. arXiv preprint arXiv:2603.01145, 2026.
+Kepu Zhang, Guofu Xie, Weijie Yu, Mingyue Xu, Xu Tang, Yaxin Li, and
+Jun Xu. Legal mathematical reasoning with llms: Procedural alignment
+through two-stage reinforcement learning. 2025a. URL https://arxiv.org/
+abs/2504.02590.
+Kepu Zhang, Weijie Yu, Zhongxiang Sun, and Jun Xu. An explicit syllogistic
+legal reasoning framework for large language models. 2025b. URL
+https://arxiv.org/abs/2504.04042.
+Yujin Zhou, Chuxue Cao, Jinluan Yang, Lijun Wu, Conghui He, Sirui Han,
+and Yike Guo. Lras: Advanced legal reasoning with agentic search. 2026.
+URL https://arxiv.org/abs/2601.07296.
+A
+Skill Template
+The base-skill template provided to the agent at the start of
+training is shown in Figure 2. It defines the desired output
+schema—a numbered list of topics, each carrying a layer label,
+keywords, and a set of provisions to check—without commit-
+ting to any specific reasoning rules. The self-evolving loop
+fills this template with content over the course of training;
+the resulting skill is given in Appendix B.
+TOPIC LIST (input for Phase 2 sub-agents):
+1. [Layer 1] {TOPIC_LABEL}
+Keywords: {keyword1}, {keyword2}, ...
+Key provisions to check: {Art. X BV}, {Art. Y EMRK},
+...
+2. [Layer 2] {TOPIC_LABEL}
+Keywords: {keyword1}, {keyword2}, ...
+Key provisions to check: {Art. X StPO}, ...
+3. [Layer 3] {TOPIC_LABEL}
+Keywords: {keyword1}, {keyword2}, ...
+Key provisions to check: {Art. X StPO}, ...
+(one entry per independent topic, typically 4–8 topics)
+Figure 2. Skill template for the topic-list output schema,
+before self-evolution.
+B
+Self-Learnt Statute-Search Skill
+The full text of the self-evolved statute-search skill, refer-
+enced from §4, is shown in Box 3. It distils the four-layer
+checklist that the meta-skill assembled over the course of
+training, covering constitutional foundations, the procedural
+challenge framework, substantive conditions, and practical
+consequences.
+Box 3: Self-evolved statute-search skill
+LAYER 1 — Constitutional & Convention Foundations
+(BV, EMRK, UNO-Pakt II)
+LAYER 2 — Procedural Challenge Framework (How
+decided? How appealed?)
+Decompose the full appeal admissibility chain as sepa-
+rate sub-topics: remedy type →standing →formal require-
+ments →deadline commencement →deadline length →
+written/oral procedure →competent court (incl. organiza-
+tional law like StBOG or cantonal GOG) →further appeal
+to BGer (+ subsidiary constitutional complaint as fallback).
+For the BGer appeal, always list individually: admissi-
+bility by subject matter, appeal deadline, and the BGer’s
+decision powers (reform vs. remand). Do not use “ff.” refer-
+ences — list each provision separately.
+When cross-border elements are present, add IPRG top-
+ics: applicable law, jurisdiction, recognition of foreign ev-
+idence/decisions, AND provisional measures in interna-
+tional cases.
+LAYER 3 — Substantive Conditions (The legal test)
+For social insurance: first identify the insurance branch,
+then prompt for (a) the scope provision linking the spe-
+cific law to ATSG, (b) ATSG general definitions, (c) the
+5
+
+
+Wang et al.
+specific law’s benefit conditions, and (d) the full entitle-
+ment chain: coverage →definition →waiting period →
+temporal conditions →specific benefits →full catalogue
+of measures.
+For criminal law: when the accused holds public office,
+check whether the offence has a specific public-official vari-
+ant (Amtsdelikte chapter) distinct from the private-sector
+equivalent. Always prompt for the statutory definition of
+“public official” and for each participation form (complicity,
+instigation) alongside the main offence.
+LAYER 4 — Practical Consequences (Costs, legal aid,
+enforcement)
+Decompose costs into: definition →allocation →distri-
+bution.
+Decompose legal aid into: appointment →compensation
+→appeal of compensation →repayment obligation.
+When the fact pattern involves a victim, add victim-
+related obligations: notification duties, Privatklägerschaft
+rights, OHG/LAVI entitlements.
+It distills a four-layer statute-search into an exhaustive
+checklist. Layer 1 anchors the query in BV (Bundesverfas-
+sung — Swiss Federal Constitution), EMRK (Europäische
+Menschenrechtskonvention — European Convention on Hu-
+man Rights) and UNO-Pakt II (ICCPR — UN Covenant on
+Civil and Political Rights) foundations. Layer 2 forces a gran-
+ular appeal chain — remedy, standing, form, deadline-start,
+deadline-length, written/oral mode, competent court (incl.
+StBOG, the federal Strafbehördenorganisationsgesetz, and
+cantonal GOG, Gerichtsorganisationsgesetze), further appeal
+to the BGer(Bundesgericht — Federal Supreme Court) with
+its reform-versus-remand powers, plus IPRG(Internationales
+Privatrecht — Private International Law Act) topics when
+cross-border. Layer 3 mandates branch-specific tests: social-
+insurance entitlement chains via ATSG (Allgemeiner Teil
+des Sozialversicherungsrechts — general social-insurance
+act) scope provisions, criminal Amtsdelikte (public-official
+offences) variants and participation forms. Layer 4 decom-
+poses costs(definition →allocation →distribution), legal
+aid(appointment →compensation →appeal →repayment),
+and victim duties references with individually listed provi-
+sions.
+C
+Self-Learned Case Law Searching Skill
+This appendix gives the full pseudocode for the two proce-
+dures referenced from the main text: the self-evolving skill
+refinement loop (Algorithm 1, referenced in §3.3) and the
+multi-basin case-law retrieval strategy (Algorithm 2, refer-
+enced in §4).
+Algorithm 1 Self-Evolving Skill Refinement Loop
+Require: Training set D = {(𝑞𝑖, 𝑃★
+𝑖)}𝑁
+𝑖=1 where 𝑃★
+𝑖= {𝜏=
+⟨ℓ,𝑘,𝑆,𝐶⟩}; base skill S; progress log L
+Ensure: Updated base skill S′ and refreshed log L′
+1: while ∃unprocessed row in L do
+2:
+Select next unprocessed row 𝑟∈L
+3:
+Extract query 𝑞and expert topic list 𝑃★from 𝑟
+// Execute base skill in sandbox
+4:
+ˆ𝑃←Decompose(𝑞; S)
+⊲returns topics ⟨ℓ,𝑘,𝑆,𝐶⟩
+5:
+Parse predicted topics ˆ𝑃from sub-agent output
+// Compare with hierarchical matching
+6:
+(matched, missed, spurious) ←Match( ˆ𝑃, 𝑃★)
+⊲
+statutes by article (tolerate Absatz/litera); cases by docket
+// Diagnose top-𝑘missed citations
+7:
+for all 𝑥∈TopK(missed, 𝑘=5) do
+8:
+if 𝑥is a statute then
+9:
+𝑑𝑥←Query(𝑥; get_doctrine,
+get_law)
+10:
+else
+11:
+𝑑𝑥←Query(𝑥; get_case_brief)
+12:
+end if
+13:
+end for
+// Classify each gap
+14:
+for all 𝑥∈missed do
+15:
+𝑔𝑥←Classify(𝑥, 𝑑𝑥) ∈{ trigger, layer,
+vocab, heuristic }
+16:
+end for
+// Distill generalizable lessons
+17:
+C ←Distill({(𝑥, 𝑑𝑥, 𝑔𝑥)})
+⊲
+factual trigger + reasoning step; no article or docket
+numbers
+// Reviewer + verifier gate
+18:
+C+ ←Review(C)
+⊲drop leakage /
+non-generalisable
+19:
+if C+ ≠∅then
+20:
+S′ ←Edit(S, C+)
+⊲
+enrich layers, append heuristics, extend vocab
+21:
+Δ ←Verify(S′, 𝑞, 𝑃★)
+⊲
+clean-context re-run on the same row
+22:
+if Δ > 0 then
+23:
+S ←S′
+⊲accept edit
+24:
+else
+25:
+rollback: S unchanged
+26:
+end if
+27:
+end if
+28:
+Log metrics, candidates, verdicts, and Δ to L
+29: end while
+30: return (S, L)
+Algorithm 2 Multi-Basin Retrieval Strategy
+Require: Swiss-law query 𝑄
+Ensure: Tables Statutes, Cases
+// Phase 0 — Query decomposition (per-query)
+6
+
+
+SELAS: Self-Evolving Legal Agent System
+1: (LEGAL_FIELD, CORE_STATUTES,
+ISSUE_CLUSTERS, DOCTRINAL_PHRASES,
+CORE_NAMED, FACT_FEATURES)
+←Decompose(𝑄)
+2: for all fact predicate 𝑝in 𝑄do
+3:
+if ∃Swiss article 𝐴specifically triggered by 𝑝then
+4:
+CORE_STATUTES ←CORE_STATUTES ∪{𝐴}
+5:
+end if
+6: end for
+// Phase 0b — Ritual-companion statute overlay
+(field-level)
+7: RITUAL_COMPANIONS ←
+RitualStatutes(LEGAL_FIELD)
+8: ENFORCEMENT_BASIN ←
+EnforcementArticles(LEGAL_FIELD)
+9: ADJACENT_BASINS ←ADJACENT_BASINS
+∪ENFORCEMENT_BASIN
+// Phase 0c — Ritual case-law overlay K1 (field-level)
+10: 𝐾1 ←RitualCaseLaw(LEGAL_FIELD) ⊲cross-axis
+BGEs every practitioner cites
+// Phase 1 — Statute layer
+11: 𝑆1 ←Ð
+𝐴∈𝑆′ FetchHeadingText(𝐴), where
+𝑆′ = CORE_STATUTES ∪RITUAL_COMPANIONS
+// Phase 2 — Entry point #1: leading-cases fan-out
+12: 𝐿1 ←Ð
+𝐴∈CORE_STATUTES LeadingCases(𝐴)
+// Phase 3 — Entry point #2: fact-keyword FTS (F1)
+with overlays
+13: 𝐹1 ←∅
+14: for all cluster 𝑐∈ISSUE_CLUSTERS and language ℓ∈
+{DE, FR, IT} do
+15:
+𝐹1 ←𝐹1 ∪ColumnScopedFTS(TermsOf(𝑐, ℓ))
+16:
+𝐹1 ←𝐹1 ∪SiblingPatternProbes(𝑐)
+17:
+𝐹1 ←𝐹1 ∪AlternativeDogmaticLabelProbes(𝑐)
+18:
+for all feature 𝑓∈FACT_FEATURES(𝑐) do
+19:
+𝐹1 ←𝐹1 ∪FactFeatureProbe(𝑐, 𝑓)
+20:
+end for
+21: end for
+// Phase 3b/3c — conjunction probes
+22: 𝐹2 ←TripleConjFTS(FACT_FEATURES
+× CORE_NAMED × DOCTRINAL_PHRASES)
+23: 𝐹3 ←
+RegesteConjProbe(CONSTITUTIONAL_TAGS,
+LEGAL_FIELD)
+// Phase 4 — Entry point #3: cross-bucket seed miner
+24: 𝐵1–3 ←SeedMine(CORE_STATUTES)
+∪SeedMineRecent(12 months)
+// Phase 4b — Entry point #4: FTS rescue layer (or-
+phan reach)
+25: 𝑅1–3 ←Ð
+𝐴∈𝑆StatuteAnchoredFTS(𝐴), where
+𝑆= CORE_STATUTES ∪RITUAL_COMPANIONS ∪
+ENFORCEMENT_BASIN
+// Phase 4c — Entry point #5: hybrid cascade
+26: ANCHORS ←{𝑑:
+rank𝐿1 (𝑑) ≤5 ∨confirms(𝑑) ≥2}
+27: 𝐶out ←Ð
+𝑎∈ANCHORS FindCitations(𝑎, outgoing)
+28: 𝐶3 ←𝐶out
+∪FieldScopedFTSRecent(LEGAL_FIELD)
+// Phase 4e — anchor-citation FTS bypass
+29: 𝐵5 ←Ð
+𝑎∈ANCHORS AnchorFTS(𝑎)
+// Phase 4f / 4g / 4h — fact- and doctrinal-axis anchor
+walks
+30: FACT_ANCHORS ←TopK(𝐹1 ∪𝐹2, 𝑘=3)
+31: 𝐵6 ←Ð
+𝑎∈FACT_ANCHORS FindCitations(𝑎, outgoing)
+32: 𝐵7 ←
+Ð
+𝑎∈FACT_ANCHORS ParseErwägungenCites(𝑎)
+⊲
+regex + cite() confirm
+33: DOC_ANCHORS ←{BGE 𝑑:
+|regeste(𝑑) ∩DOCTRINAL_PHRASES| ≥2, 𝑑∉𝐿1}
+34: 𝐵8 ←Ð
+𝑎∈DOC_ANCHORS ParseErwägungenCites(𝑎)
+// Phase 4d — precision pass: confidence-tiered scor-
+ing
+35: C ←𝐿1 ∪𝐹1 ∪𝐹2 ∪𝐹3 ∪𝐵1–3
+∪𝑅1–3 ∪𝐶3 ∪𝐵5 ∪𝐵6 ∪𝐵7 ∪𝐵8 ∪𝐾1
+36: for all 𝑑∈C do
+37:
+tier(𝑑) ←Score(cite_at_named(𝑑),
+38:
+distinctEntryPoints(𝑑))
+39: end for
+// Phase 5 — merge & verify
+40: C ←Dedupe(C)
+41: C ←{𝑑∈C : Cite(𝑑) = ok}
+// Phase 6 — output (compliance: all slot articles
+must appear)
+42: Statutes ←table over
+CORE_STATUTES ∪RITUAL_COMPANIONS
+∪ADJACENT_BASINS
+43: Cases ←table over C ordered by tier
+44: return (Statutes, Cases)
+The codes group entry points by retrieval primitive: L
+for leading-case lookups keyed on a statute, F for full-text
+probes keyed on facts or article-fact-test combinations, R for
+regeste (the official headnote) probes used to rescue orphan
+or cross-field decisions, and B for bridging walks that step
+from a seed decision along incoming or outgoing citation
+edges. The trailing digit numbers the variants within each
+family.
+Multi-Basin Retrieval (Algorithm 2). The pipeline groups
+eleven phases into five functional stages.
+Decomposition (Phases 0, 0b, 0c).Extract LEGAL_FIELD,
+CORE_STATUTES,
+ISSUE_CLUSTERS,
+DOCTRI-
+NAL_PHRASES, and FACT_FEATURES from the query,
+then add field-level overlays: ritual statutes (procedural,
+cost, appeal-route articles every judgment cites) and ritual
+case-law 𝐾1 (cross-axis BGEs every practitioner cites).
+Statute and leading-case anchors (Phases 1–2).Fetch
+text for every core and ritual article (𝑆1); retrieve in-degree-
+ranked authorities per article (𝐿1).
+7
+
+
+Wang et al.
+Full-text probes (Phases 3, 3b, 3c).Column-scoped fact-
+keyword FTS in DE/FR/IT with sibling-pattern, alternative-
+label, and fact-feature overlays (𝐹1); triple-conjunction
+FACT×ARTICLE×DOCTRINE for applikative dockets in
+non-primary languages (𝐹2); regeste-only constitutional con-
+junction for cross-field propositional-tag BGEs (𝐹3).
+Graph and anchor walks (Phases 4, 4b-4h).Seed mining
+and orphan-rescue FTS reach zero-in-degree decisions(𝐵1–3,
+𝑅1–3). High confidence anchor cascade-out (𝐶3) and docket-
+string FTS (𝐵5) bypass the incoming-edge cap. Fact-pattern
+and doctrinal-axis BGE anchors are walked via outgoing
+graph (𝐵6) and via regex over their Erwägungen plus cite()
+confirmation(𝐵7, 𝐵8), bypassing the outgoing-edge cap.
+Scoring, verification, output (Phases 4d, 5, 6).Score ev-
+ery candidate by named-article hits and distinct entry-
+point count, assign Tier A/B/C, deduplicate, drop any deci-
+sion failing cite() verification, and emit confidence-tiered
+Statutes and Cases tables.
+8
