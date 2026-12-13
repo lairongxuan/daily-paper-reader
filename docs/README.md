@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-12</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-13</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 13 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>3</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>10</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-12 10:51:55 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-13 08:04:10 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日筛选13篇AI智能体论文并精读2篇：法律智能体SELAS（9.0）与多智能体记忆系统RoMem（8.0）领衔。最值得关注法律智能体自我进化与多智能体角色记忆这两个方向。普通读者可先读这两篇精读，再按兴趣选读速读篇目。</p>
+<p>今日扫完 13 篇（精读 3、速读 10），主线锁定“技能库自进化”：从无参考的职业技能自演化到失败驱动、回归门控的 Web 问答技能演化。</p>
+<p>最值得看的是《Reference-Free Skill-Based Self-Evolution for Professional Work》（9.0）与《EvoSkillQA》（8.0），前者讲无标注下靠技能自迭代提升专业任务，后者用失败案例驱动、以回归测试把关技能库升级；速读里《Scaling Trajectory Evolution for Long-Horizon Search Agents》（7.0）可作长程智能体训练的补充。</p>
+<p>普通读者可先读这两篇精读，再把“记录失败→改技能→加回归检查”这套小闭环套用到自己的日常工具或提示词库上。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SELAS: Self-Evolving Legal Agent System">SELAS: Self-Evolving Legal Agent System</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoMem: Role-Owned Memory with Collaboration Traces for Multi-Agent Systems">RoMem: Role-Owned Memory with Collaboration Traces for Multi-Agent Systems</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Reference-Free Skill-Based Self-Evolution for Professional Work">Reference-Free Skill-Based Self-Evolution for Professional Work</span></li><li><span class="dpr-home-dashboard-paper-title" title="EvoSkillQA: Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries">EvoSkillQA: Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning to Share, Not to Reason: What Recursive Collective Intelligence Teaches LLM Agent Groups">Learning to Share, Not to Reason: What Recursive Collective Intelligence Teaches LLM Agent Groups</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">11 篇</strong>
+    <strong class="dpr-home-dashboard-count">10 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Do AI Agent Teams Earn Their Keep? What Recursive Collective Intelligence Can Take Over from Human Oversight">Do AI Agent Teams Earn Their Keep? What Recursive Collective Intelligence Can Take Over from Human Oversight</span></li><li><span class="dpr-home-dashboard-paper-title" title="Patch, Don&#x27;t Retrain: Can LLM Agents Program the Weights of a Complex Robot Policy?">Patch, Don&#x27;t Retrain: Can LLM Agents Program the Weights of a Complex Robot Policy?</span></li><li><span class="dpr-home-dashboard-paper-title" title="CATS: Evaluating Agentic LLMs Without Rollouts via Capability-Aware Trajectory Scoring">CATS: Evaluating Agentic LLMs Without Rollouts via Capability-Aware Trajectory Scoring</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ResearchWorld: Evaluating and Improving AI Research Agents">ResearchWorld: Evaluating and Improving AI Research Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Scaling Trajectory Evolution for Long-Horizon Search Agents">Scaling Trajectory Evolution for Long-Horizon Search Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RobotArena$\infty$ 360: Open-World Robot Evaluation with Simulation-Native Agentic Scoring">RobotArena$\infty$ 360: Open-World Robot Evaluation with Simulation-Native Agentic Scoring</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>8</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span></div>
 </section>
 </div>
 

@@ -1,0 +1,583 @@
+Title: EvoSkillQA: Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries
+
+URL Source: https://arxiv.org/pdf/2612.13341v1
+
+Published Time: Wed, 09 Dec 2026 03:37:58 GMT
+
+Number of Pages: 15
+
+Markdown Content:
+# EvoSkillQA: Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries 
+
+# Wei Yuan ∗
+
+Alibaba Cloud Computing China qingwei.yw@alibaba-inc.com 
+
+# Luoxuan Weng 
+
+Alibaba Cloud Computing China wengluoxuan.wlx@alibaba-inc.com 
+
+# Qianghuai Jia 
+
+Alibaba Cloud Computing China qianghuai.jqh@alibaba-inc.com 
+
+# Feng Gu 
+
+Alibaba Cloud Computing China gufeng.gu@alibaba-inc.com 
+
+# Longyue Wang 
+
+Alibaba Cloud Computing China wanglongyue.wly@alibaba-inc.com 
+
+# Weihua Luo 
+
+Alibaba Cloud Computing China weihua.luowh@alibaba-inc.com 
+
+## Abstract 
+
+Skill libraries let web question-answering agents reuse routing, re-trieval, and answer behavior, but an accepted edit becomes shared state, risking historical regression and cross-skill interference. We therefore formulate persistent skill evolution as failure-to-change control : a failure may trigger a change proposal but cannot autho-rize admission. To address this problem, we introduce EvoSkillQA, a failure-driven, regression-gated framework with three stages: failure observation, candidate construction, and change admission. For localized repairs, EvoSkillQA induces typed prescriptive and prohibitive constraints; accumulated evidence may instead produce structural proposals. For admission, each change is instantiated as an isolated candidate library version and evaluated by replay over target, unseen-family cases (held-out members of the trigger family), historical, cluster-adjacent, and general cases, with cover-age checks for structural proposals; only accepted candidates are committed. We evaluate EvoSkillQA on a 135-skill library built from 1,275,341 web-support query occurrences from Alibaba Cloud; controlled experiments target 40 high-coverage skills. Across 120 matched re-pair tasks and three seeds, target-only whole-skill rewriting repairs more triggers than EvoSkillQA (96.67% vs. 94.72%), whereas EvoSkil-lQA raises overall replay pass from 88.35% to 94.05% and reduces historical regression from 10.58% to 5.10%. On a 400-query human-reviewed frozen benchmark, answer pass rises from 82.00% to 94.00% and hallucination falls from 5.00% to 1.75%. A separate time-isolated 20,000-query machine-evaluated audit, calibrated against the human benchmark, shows pass increasing from 85.80% to 90.22% on 19,872 completed Static–EvoSkillQA pairs. Finally, across three seeds on one fixed 160-event stream, replay-gated evolution reaches 93.08% frozen-test pass versus 88.08% without gating. Thus, failures motivate proposals, whereas replay evidence determines admission. 
+
+## CCS Concepts 
+
+• Information systems → Web searching and information discovery ; Question answering ; • Computing methodologies 
+
+→ Intelligent agents .
+
+> ∗Corresponding author.
+
+Figure 1: Target-only rewriting confuses a local fix with a safe library update. A failure motivates a typed local or struc-tural proposal; EvoSkillQA admits the resulting candidate only after replay over target (T), unseen-family (U), history (H), cluster-adjacent (A), and general (G) cases. Structural proposals additionally require operation-specific checks (C). 
+
+## Keywords 
+
+LLM agents, web search, question answering, skills, failure-driven evolution, constraint induction, regression gating, replay testing 
+
+## 1 Introduction 
+
+Large language model (LLM) agents increasingly rely on reusable 
+
+skills —modular instructions, retrieval policies, tools, or programs for recurring tasks [27, 33, 38, 44]. In routed web question answer-ing (QA), such skills jointly control routing, evidence retrieval, and answer generation. As user intents and web evidence evolve, ob-served failures motivate library updates, but each accepted edit in a shared skill library becomes persistent behavior for future queries. Routed skill libraries are coupled systems. We call skills built from related query clusters cluster-adjacent skills . A routing edit can absorb queries handled by a cluster-adjacent skill; a retrieval or generation edit can repair one failure while weakening evidence or excluding valid answers elsewhere. These effects arise with related query clusters and changing evidence quality [12, 41]. Thus, a patch that repairs the triggering query may harm library quality, while creating a skill for every outlier creates ambiguity and maintenance arXiv:2612.13341v1 [cs.CL] 8 Dec 2026 Preprint, 2026, Wei Yuan, Luoxuan Weng, Qianghuai Jia, Feng Gu, Longyue Wang, and Weihua Luo 
+
+debt. Figure 1 illustrates this gap. Fine-grained RAG evaluation likewise separates evidence quality from answer quality [5, 32], reinforcing the need to evaluate more than the revised answer to the triggering query. We formulate this gap as a failure-to-change control problem with two decisions. Proposal either selects one of six change operations— update, create, split, merge, prune, or retire—or defers candidate construction; admission accepts, rejects, or defers an instantiated candidate based on replay beyond the triggering failure. For a local-ized update, success on the triggering query (the target) is necessary but insufficient for admission. This differs from task-local prompt-evolution objectives that select updates by performance on the optimized task [6, 45]. The problem is pronounced in industrial web support. We study a multilingual technical-support QA system operated by Alibaba Cloud, where user queries concern overlapping cloud products and fine-grained operational intents, and where the supporting web evidence changes over time. The system routes each query to a specialized skill, retrieves evidence from multiple sources, and gen-erates an evidence-grounded answer. Production failures provide valuable supervision, but they are sparse and biased toward recent traffic. We therefore use a fixed replay protocol to expose historical and cross-skill side effects before an update becomes persistent behavior. Prior work has shown how to optimize prompts [29], discover and refine skills [9, 22, 24, 37, 50], route among large skill libraries [51], and organize lifecycle operations [19, 30]. These studies estab-lish that execution feedback can construct and improve reusable agent behavior. Our focus is the unresolved admission boundary in a routed production library: how to turn a failure into an auditable candidate change, identify the capabilities most exposed to that change, and decide whether it should become shared state. We introduce EvoSkillQA, a failure-driven, regression-gated con-trol loop that operationalizes these two decisions in three stages: failure observation, candidate construction, and change admission. For localized repairs, it maps a mechanism-level failure diagnosis to a typed constraint delta. Prescriptive constraints specify evidence to retrieve or answer dimensions to cover, while prohibitive con-straints exclude demonstrated confusions, unsupported claims, and disallowed behaviors. Accumulated evidence can instead trigger a structural lifecycle proposal. Each proposed change produces an isolated candidate library version. An independent admission pol-icy then evaluates it on the target, unseen-family cases (held-out members of the trigger family), historical, cluster-adjacent, and general replay partitions. Structural proposals additionally expand replay to every changed or removed routing boundary and undergo operation-specific checks. Acceptance commits a new version; re-jection retains the current library; deferral leaves the current library unchanged pending more evidence; and prior versions are retained for rollback. Cluster adjacency, descriptor similarity, routing confu-sion, and observed regressions determine the replay neighborhood, prioritizing likely collateral effects without testing every skill. Our evaluation treats a 775-query audit over all 135 skills as a full-library routing prerequisite and then addresses four questions: overall effectiveness, constraint design, lifecycle decision and admis-sion, and longitudinal evolution. It combines a 400-query human-reviewed frozen endpoint, a time-isolated 20,000-query machine-evaluated audit calibrated against the human benchmark, matched repair on 120 tasks across 40 high-coverage skills, lifecycle-action selection on 160 failure families, and matched admission on 60 can-didates. Longitudinal evolution is evaluated separately with three seeded runs over one fixed 160-event stream. On the human-reviewed frozen benchmark, EvoSkillQA raises answer pass from 82.00% to 94.00%; the calibrated machine audit shows a 4.42-point gain on 19,872 completed Static–EvoSkillQA pairs. Under matched replay, target-only whole-skill rewriting achieves a 1.95-percentage-point higher target repair rate, but EvoSkillQA raises overall pass from 88.35% to 94.05% and reduces historical regression from 10.58% to 5.10%. Among the constraint variants, prohibitive-only constraints show better unseen-family generalization than prescriptive-only constraints, whereas dual-sided constraints maximize target repair but incur more cross-skill interference than prohibitive-only constraints. For lifecycle-action selection, the full policy reaches 88.13% accuracy. In the separate same-candidate gate study, full replay reaches 95.00% decision ac-curacy and admits none of the 22 candidates adjudicated as unsafe, at higher validation cost than the no-gate baseline; this finite sam-ple is not a safety guarantee. On the fixed chronological stream, replay-gated evolution ends 5.00% above ungated evolution. Our contributions are: 
+
+• We formulate persistent skill evolution as a failure-to-change control problem, separating the evidence that triggers a change proposal from the evidence required to admit an instantiated candidate into a shared library. 
+
+• We propose EvoSkillQA, a failure-driven, regression-gated frame-work that constructs isolated candidate versions from typed con-straint updates or evidence-backed structural proposals, then gates their admission through cluster-aware partitioned replay and operation-specific checks. 
+
+• We provide an industrial evaluation with audited temporal, query-level, and semantic-family isolation, separating a full-library rout-ing prerequisite from controlled repair, lifecycle-action selection, matched admission, and chronological evolution on one fixed stream. The results show that library-aware admission improves quality on the evaluated stream and reveal how constraint polar-ity affects unseen-family generalization and cross-skill interfer-ence. 
+
+## 2 Related Work 2.1 Feedback-Driven Agent and Prompt Optimization 
+
+Prompt optimization treats natural-language instructions as an object of search or iterative revision. APE, OPRO, PromptAgent, ProTeGi, and DSPy construct, score, or refine instructions from task feedback [16, 29, 39, 42, 53]; Promptbreeder and TextGrad further cast textual feedback as an evolutionary or optimization signal [6, 45]. Self-refinement methods likewise turn critiques, tool feedback, or verbal reflections into answer or policy revisions [10, 25, 34, 49]. EvoSkillQA : Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries Preprint, 2026, 
+
+At the agent level, ReAct and Toolformer connect language-model reasoning to external actions, while SWE-agent, ADAS, and AFlow optimize broader agent–tool interfaces or workflows [11, 33, 43, 44, 46]. Their feedback loops commonly score whether a revision solves its triggering task. WebGPT, API-Bank, ToolLLM, Gorilla, and SWE-bench evaluate browsing or API use [4, 18, 26, 28, 31], and constitutional principles show that textual constraints can shape behavior [2]. In contrast, EvoSkillQA asks whether a versioned change may enter a persistent routed library after considering historical behavior and routing boundaries. 
+
+## 2.2 Skill Libraries and Lifecycle Management 
+
+Skill systems distill reusable behavior from trajectories, domain data, or recurrent workflow experience. They may store instruc-tions, executable procedures, memory items, or tool-use policies [20, 37, 40, 50]; Voyager and Generative Agents also illustrate how accumulated behavior or memory can be reused in continuing agent environments [27, 38]. In a routed web-QA library, however, a skill also defines an intent boundary and retrieval behavior. It is therefore not merely a prompt fragment: changing it can alter both which questions reach the skill and how the resulting answer is grounded. Recent work studies skill synthesis, evaluation-guided refine-ment, domain-specific evolution, and library maintenance [9, 19, 22, 24, 30]. We treat failure-driven rewriting as a baseline and fo-cus on the admission decision between a candidate and persistent deployment. The lifecycle controller chooses the operation sup-ported by accumulated evidence and evaluates its effect outside the triggering failure. This makes create, split, merge, prune, retire, and defer first-class alternatives to an automatic rewrite. Our constraint-polarity study is also motivated by evidence that prohibitive guards can generalize differently from prescriptive di-rectives [47]. Because a skill’s routing, retrieval, constraints, and tests can shadow or duplicate neighbors, we retain each candidate version, replay manifest, and admission reason. 
+
+## 2.3 Retrieval, Routing, and Evaluation for Evolving Agents 
+
+Routing and retrieval determine which skills and evidence a QA agent can act on. SkillRouter and compositional routing target scalable skill selection, while work on skill shadowing shows that expanding a library can itself create competition among other-wise useful skills [7, 35, 51]. Adaptive and corrective RAG methods similarly decide when and how retrieval should be revised in re-sponse to query or evidence quality [1, 12, 41, 48]. They motivate replay against routing-confused and cluster-adjacent skills, which are plausible recipients of an update’s side effects. Foundational RAG and dense retrieval work established the value of grounding generation in retrieved evidence [15, 17]; later meth-ods interleave retrieval with reasoning, select retrieval adaptively, and survey the resulting design space [8, 13, 36]. EvoSkillQA in-stead treats retrieval policy as a mutable skill component and tests its effects on other routed queries; context competition further motivates explicit evidence checks [21]. Fine-grained RAG evaluation separates retrieved evidence from final answer quality [5, 32]. Agent benchmarks such as AgentBench and WebArena provide broad task snapshots [23, 52], while recent skill-evaluation and benchmark analyses emphasize the need for reproducibility, leakage controls, and richer evaluation axes [3, 14]. Our protocol adds matched changes, a time-ordered stream, human-reviewed frozen endpoints, and a calibrated machine audit. 
+
+## 3 Problem Formulation 
+
+Running setting and terminology. We study a web-support as-sistant used for cloud-product questions. A query is one natural-language support request submitted by a user, often a short ques-tion, an error message, or both (for example, a question about an image-pull permission error or an unexpected bill). Queries are recorded with an event time and are de-identified before analy-sis. Historical queries are normalized and grouped into recurring product–intent clusters. A skill is the reusable operating specifi-cation built for one such cluster: it says when the skill should be selected, where to look for evidence, what an answer should cover, and which demonstrated confusions it should avoid. It is therefore more than a canned answer. The same skill is reused by many later queries, and a change to it becomes shared state for the library. For a new query, the assistant first routes it to a skill, retrieves current official evidence, and generates a grounded response. We call the retrieved pages, passages, and metadata supplied to the generator its evidence context . A failure is an answerable query for which this execution does not meet the evaluation contract: it may have been routed to the wrong skill, lack needed evidence, state an unsupported fact, omit a required answer dimension, or present an unusable response. A justified abstention on an unanswerable query is not treated as a failure. The harness stores the query, route, evidence context, answer, quality signals, and diagnosis as a failure trace. The rest of this section formalizes how such traces can propose, but do not automatically deploy, a library change. 
+
+## 3.1 Web QA Skill Library and Execution Contract 
+
+Let a historical query corpus be grouped into recurring intent clus-ters K = {𝐾 1, . . . , 𝐾 𝑚 }. For each selected cluster 𝐾 𝑖 , the system constructs a specialized web QA skill 𝑆 𝑖 whose routing descrip-tor summarizes the cluster intent and representative queries. The resulting library is L = {𝑆 1, . . . , 𝑆 𝑚 }. We represent skill 𝑆 𝑖 as 
+
+𝑆 𝑖 = (𝑑 𝑖 , 𝜋 𝑖 , 𝐶 + 
+
+> 𝑖
+
+, 𝐶 − 
+
+> 𝑖
+
+, 𝑀 𝑖 ), (1) where 𝑑 𝑖 is a routing descriptor, 𝜋 𝑖 is the shared execution method-ology, 𝐶 + 
+
+> 𝑖
+
+and 𝐶 − 
+
+> 𝑖
+
+are prescriptive and prohibitive constraint mem-ories, and 𝑀 𝑖 stores source-traceable test experiences. 𝐶 + 
+
+> 𝑖
+
+specifies official-document targets, web and document-search keywords, con-ditional follow-up retrieval, answer dimensions, and recommended formats. 𝐶 − 
+
+> 𝑖
+
+specifies product or concept confusions, unsupported facts, URLs, paths, and answering behaviors that must be avoided. Unlike fixed factual answers, these constraints describe how to obtain and compose an answer from current evidence. Given query 𝑥 , a router selects ˆ 𝑖 = 𝑟 (𝑥, L) . The selected skill controls retrieval 𝐸 = 𝜌 (𝑥, 𝜋 ˆ𝑖 , 𝐶 + 
+
+> ˆ𝑖
+
+) and generation 𝑦 =
+
+𝑓 (𝑥, 𝐸, 𝜋 ˆ𝑖 , 𝐶 + 
+
+> ˆ𝑖
+
+, 𝐶 − 
+
+> ˆ𝑖
+
+). Here 𝐸 is the evidence context described above, rather than the model’s unobserved internal context. An evaluator returns answer quality 𝑞 (𝑥, 𝑦, 𝐸 ), routing correctness when a gold Preprint, 2026, Wei Yuan, Luoxuan Weng, Qianghuai Jia, Feng Gu, Longyue Wang, and Weihua Luo 
+
+skill is available, cost 𝑐 , and a failure explanation when the answer does not pass. 
+
+## 3.2 Failure-Driven Change Decisions 
+
+Failures arrive as a time-ordered stream B = {𝑏 𝑡 }𝑇 𝑡 =1. Each 𝑏 𝑡 con-tains a query, observed answer, retrieved evidence and, when avail-able, a verified reference or human assessment. At time 𝑡 , a proposal policy chooses 
+
+𝑎 𝑡 ∈ { update , create , split , merge , prune , retire , defer }, (2) which transforms the versioned library L𝑡 into an isolated candi-date eL𝑡 +1. Update changes an attributed component of an existing skill; create covers a stable uncovered family; split separates a persistently multimodal skill; merge consolidates redundant bound-aries; prune removes subsumed constraints or examples; retire disables a redundant or harmful skill while preserving recoverable history; and defer collects more evidence. Structural operations require repeated evidence rather than a single low-confidence fail-ure. The method separates proposing a change from deciding whether to admit it: 
+
+𝑎 𝑡 = Πprop (𝑏 𝑡 , H𝑡 , L𝑡 ), (3) 
+
+𝑔 𝑡 = Πadmit ( eL𝑡 +1; 𝑉 target , 𝑉 unseen , 𝑉 history , 𝑉 adjacent , 𝑉 general ), (4) where H𝑡 is accumulated failure and library-health evidence, 𝑎 𝑡 is the proposed operation, and 𝑔 𝑡 ∈ { accept , reject , defer } is the admission decision. The proposal policy may be model-assisted; admission is grounded in held-out behavior over the target, unseen-family, historical, cluster-adjacent, and general replay sets. Thus, a repair proposed from one failure is not self-certified by only re-evaluating that triggering query. A naive updater freely rewrites 𝑆 𝑖 whenever 𝑏 𝑡 fails. We first decide whether the failure is attributable to an existing skill or indi-cates a persistent library-structure defect. For the high-frequency update path, we induce a constraint delta Δ𝐶 𝑡 = (Δ𝐶 + 
+
+> 𝑡
+
+, Δ𝐶 − 
+
+> 𝑡
+
+) from the evaluator evidence and apply only that typed patch. We seek a patch that improves the target failure while controlling four side effects: regression on historical successes, interference with cluster-adjacent skills, constraint redundancy or contradiction, and in-creased retrieval or inference cost. For candidate e𝑆 𝑖 , define: 
+
+Δ𝑄 target = 𝑄 (e𝑆 𝑖 ; 𝑉 target  
+
+> 𝑖
+
+) − 𝑄 (𝑆 𝑖 ; 𝑉 target  
+
+> 𝑖
+
+), (5) 
+
+𝑅 history = Pr   
+
+> 𝑥 ∈𝑉 history
+> 𝑖
+
+[𝑞 e𝑆 𝑖 (𝑥 ) < 𝑞 𝑆 𝑖 (𝑥 )] , (6) 
+
+𝐼 adjacent = Pr   
+
+> 𝑥 ∈𝑉 adjacent
+> 𝑖
+
+[𝑞 eL (𝑥 ) < 𝑞 L (𝑥 )] . (7) For the update path evaluated in this paper, our objective is 
+
+𝐽 (e𝑆 𝑖 ) = Δ𝑄 target − 𝜆𝑅 history − 𝜇𝐼 adjacent − 𝜂 Δ𝐶 cost − 𝜉 Ω( e𝐶 𝑖 ), (8) where Ω penalizes redundant or contradictory constraints and un-bounded skill growth. 
+
+## 4 EvoSkillQA Failure-to-Change Framework 
+
+Figure 2 illustrates our proposed three-stage control flow: Failure Observation , Candidate Construction , and Change Admission . Sec-tion 4.1 captures an online failure and attributes its mechanism. Section 4.2 converts that evidence into an isolated candidate. Sec-tion 4.3 tests the candidate with neighborhood replay before it can enter the shared library. The stage boundaries are an explicit control contract. Failure Observation records what happened during one live answer and emits a source-traceable diagnosis record 𝑧 (𝑏 ) rather than an infor-mal bad-case note. Candidate Construction turns that record into an immutable proposed library version and audit record without touching production. Change Admission consumes the candidate plus held-out replay evidence and returns one versioned decision: commit, retain, or defer. Thus a failure can create work for the library without directly mutating its live state. 
+
+## 4.1 Failure Observation 
+
+For each live query, the harness records the selected skill, retrieved evidence context, answer, evaluator dimensions, root causes, and concrete issues. This record distinguishes a wrong answer caused by missing evidence from one caused by a wrong route or an un-supported generation. It maps a failed run to a mechanism-level diagnosis 
+
+𝑧 (𝑏 ) ∈ { route , retrieve , generate , present , noise }. (9) Route covers false-positive and false-negative skill selection and product-intent confusion. Retrieve covers missing or outdated evidence, invalid URLs, and insufficient source coverage. Gener-ate covers incorrect conclusions despite available evidence and ungrounded fact composition. Present covers language mismatch, internal-reasoning leakage, and redundant or indirect answers. Noise indicates that the query was incorrectly assigned to the skill’s experience memory. 
+
+## 4.2 Candidate Construction 
+
+The observation-stage diagnosis is not itself the repair. It identi-fies which behavioral obligation was absent or which unsafe be-havior was insufficiently prohibited. Low-confidence cases are as-signed to human review or conservatively considered under multi-ple diagnoses. We evaluate diagnosis independently against double-annotated failures rather than assuming the updater’s own expla-nation is correct. The diagnosis feeds a two-timescale lifecycle policy. A localized retrieve, generate, or present defect normally selects update. Repeated coherent queries that route to the general fallback select create; persistent multimodality or bidirectional confusion can select split or merge. Subsumed constraints select prune, while a skill with no unique validated coverage and sustained redundancy can be proposed for retire. Ambiguous or low-support evidence selects defer. Except for local updates, operations require evidence accumulated across multiple families or checkpoints. 
+
+Dual-Sided Constraint Induction. Given diagnosis 𝑧 and evaluator evidence 𝑒 𝑏 , EvoSkillQA induces a constraint delta rather than a free-form rewrite: 
+
+Δ𝐶 (𝑘 ) 
+
+> 𝑏
+
+= (Δ𝐶 + 
+
+> 𝑏
+
+, Δ𝐶 − 
+
+> 𝑏
+
+) = 𝑈 𝑧 (𝑆 𝑖 , 𝑏, 𝑒 𝑏 ), 𝑘 = 1, . . . , 𝐾 . (10) Prescriptive constraints are written into seven typed sections: three parallel search strategies (official target pages, web-search key-words, and document-search keywords), supplemental retrieval EvoSkillQA : Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries Preprint, 2026, 
+
+Figure 2: Three aligned stages of EvoSkillQA. Failure Observation records an online failure trace and attributes its mechanism. Candidate Construction produces an auditable isolated library version. Change Admission replays target, unseen-family, history, cluster-adjacent, and general cases before committing, retaining, or deferring the proposed change. Structural proposals additionally require coverage checks. 
+
+paths, answer-dimension hints, and recommended presentation. Prohibitive constraints are primarily confusion guards: they state which products, regions, identifiers, billing concepts, or operational paths must not be conflated. They also prohibit hard-coding unveri-fied prices, model versions, API fields, control-panel paths, or URLs as answers. Thus the skill learns a reusable procedure for obtaining the answer, rather than memorizing the failed case’s answer. We treat the two polarities asymmetrically. Prescriptive items are evidence-seeking hints rather than a required answer template; prohibitive items act as explicit behavioral guards against demon-strated failure modes. This design aims to preserve the model’s so-lution space while excluding unsafe or repeatedly incorrect regions of behavior. It is a constraint signal, not a reinforcement-learning reward: no model weights or reward function are updated. 
+
+Candidate Consolidation and Structural Proposals. Repeated fail-ures can generate duplicate, overly specific, or contradictory con-straints. Before replay, EvoSkillQA merges semantically equivalent items, rejects case-specific facts, flags conflicts between 𝐶 + 
+
+> 𝑖
+
+and 𝐶 − 
+
+> 𝑖
+
+,and enforces per-section size budgets. Each retained item preserves its source failure and evaluator evidence for audit. Structural proposals are consolidated over semantic families rather than individual queries. Equivalent create proposals are merged; split and merge proposals must identify the affected rout-ing boundary; prune and retire proposals must demonstrate that the removed material has no unique validated coverage. The controller preserves source failures, supporting families, candidate versions, and decision reasons for audit and rollback. 
+
+## 4.3 Change Admission 
+
+Cluster-Aware Neighborhood Selection. To select cross-skill replay cases, we maintain an interference graph 𝐺 = (𝑉 , 𝐸 ). Its initial candidate edges connect skills induced from semantically adjacent query clusters; production routing confusion and observed update regressions subsequently refine those relationships. For skills 𝑆 𝑖 
+
+and 𝑆 𝑗 , the edge weight is 
+
+𝑤 𝑖 𝑗 = 𝛼𝐶 𝑖 𝑗 + 𝛽 sim (𝑑 𝑖 , 𝑑 𝑗 ) + 𝛾𝑅 𝑖 →𝑗 , (11) where 𝐶 𝑖 𝑗 is empirical bidirectional routing confusion, sim (𝑑 𝑖 , 𝑑 𝑗 )
+
+is descriptor or memory similarity, and 𝑅 𝑖 →𝑗 is the historical fre-quency with which an update to 𝑆 𝑖 regressed examples assigned to 𝑆 𝑗 . The top-ℎ weighted neighbors form 𝑁 ℎ (𝑖 ). This graph makes validation local: an update need not retest every skill, but it must test those most likely to be affected. 
+
+Partitioned Replay and Change-Admission Gate. The harness ap-plies each consolidated constraint delta to an isolated skill version and constructs 
+
+𝑉 𝑖 = 𝑉 target  
+
+> 𝑖
+
+∪ 𝑉 unseen  
+
+> 𝑖
+
+∪ 𝑉 history  
+
+> 𝑖
+
+∪
+
+Ø   
+
+> 𝑗 ∈𝑁 ℎ(𝑖 )
+
+𝑉 adjacent  
+
+> 𝑗
+
+∪ 𝑉 general . (12) The target set contains the triggering failure; the unseen set con-tains semantic-family members excluded from proposal construc-tion. The historical set contains previously successful examples for 
+
+𝑆 𝑖 . Cluster-adjacent sets contain positive examples for confused skills and boundary negatives for 𝑆 𝑖 . The general set detects over-broad specialized routing. Candidate 𝑘 is feasible only if 
+
+Δ𝑄 (𝑘 ) 
+
+> target
+
+≥ 𝛿, 𝑅 (𝑘 ) 
+
+> history
+
+≤ 𝜖 ℎ, (13) 
+
+𝐼 (𝑘 ) 
+
+> neighbor
+
+≤ 𝜖 𝑛 , Δ𝐶 (𝑘 ) 
+
+> cost
+
+≤ 𝐵. (14) Among feasible candidates, the system selects the one maximizing Eq. 8. If no candidate is feasible, the original skill is retained and the failure is queued for human review or a library-level split/merge operation. Accepted changes are committed atomically with the pre-vious version, validation records, and affected-neighbor set retained for audit and rollback. Preprint, 2026, Wei Yuan, Luoxuan Weng, Qianghuai Jia, Feng Gu, Longyue Wang, and Weihua Luo 
+
+Structural Changes and Lifecycle Monitoring. For a structural pro-posal, replay expands from one skill to every changed or removed routing boundary. A create operation must improve uncovered-family coverage without absorbing general or neighboring queries. Split and merge operations must improve boundary quality while retaining the union of historical successes. Prune and retire op-erations must preserve all unique validated behavior and remain reversible. The gate therefore evaluates a candidate library version, not only the triggering answer. Constraint accumulation and library structure are monitored across checkpoints. Repeatedly unused, subsumed, or conflicting items become prune candidates, while recurring uncovered query families trigger create proposals. Persistent multimodality, duplicate coverage, or routing confusion can trigger split, merge, or retire proposals. Every accepted operation records its trigger, supporting families, affected skills, replay manifest, decision, and previous version. This provides a complete lifecycle chain from online failure through diagnosis, proposal, validation, commit, monitoring, and rollback. 
+
+## 5 Experimental Setup 
+
+We organize the evaluation around four questions that follow the intended deployment path from end-to-end quality to persistent library maintenance: 
+
+RQ1. Overall effectiveness: Does EvoSkillQA improve independent answer quality over static and ungated alternatives? 
+
+RQ2. Constraint design: How do prescriptive, prohibitive, and dual-sided constraints trade off repair, unseen-family generalization, overconstraint, and cross-skill interference? 
+
+RQ3. Lifecycle decision and admission: Can library evidence select the appropriate lifecycle operation and prevent collateral damage when admitting a candidate? 
+
+RQ4. Longitudinal evolution: Under time-ordered failures, can gated lifecycle management accumulate gains without late-stage regression? 
+
+## 5.1 Datasets 
+
+Our in-domain source is a historical query-clustering snapshot from Alibaba Cloud: 925,507 cluster records, 1,275,341 query occurrences, and 135 specialized skills derived from historical query clusters. Each skill has 15 representative queries (2,025 rows; 2,023 unique normalized queries). We retain 40 high-coverage skills spanning 15 product or intent groups for controlled experiments. A balanced 400-query development manifest supports calibration and routing-boundary analysis only; it predates the build and is never used as a post-deployment endpoint. For independent evaluation, we export a timestamped slice from a later post-build production window. After scope, deduplication, routing-similarity, and privacy filters, 55,828 queries remain eligible. We sample 10 queries per controlled skill, yielding 400 post-build queries with zero exact normalized overlap with construction, up-date, or development data. The answer-quality layer comprises 241 adjudicated semantic families with no family overlap with construction, evolution, or gate validation. Candidate routes orga-nize annotation only; final labels are independently cross-checked. The annotation workbook records answerability, minimal answer points, official evidence, and a primary failure category separately from the routing label. 
+
+Table 1: Core industrial data assets. Frozen-test skills report candidate-routing strata/final Gold labels.                               
+
+> Asset / split Queries Skills Status Source clustering snapshot 1,275,341 135 verified Post-build routing audit 400 40 human-validated routes Full-library routing audit 775 135 675 specialized + 100 general Frozen answer test 400 40/39 241 semantic families Polarity repair tasks 120 40 three families per skill Matched replay baseline 10,080 40 120 tasks; three seeds Matched gate candidates 60 135 safety Gold + paired rules Evolution outputs 12,000 135 →151 160 events; three seeds Post-build machine audit 20,000 –time-isolated; calibrated judge
+
+## 5.2 Evaluation Protocol 
+
+Constraint-polarity study. We evaluate constraint polarity inde-pendently of a long-horizon deployment sequence. Starting from the same initialized versions of 40 skills, experimenters select three failure families per skill, yielding 120 repair tasks. Each task is evaluated under four conditions: no update ( Static ), positive-only constraints, negative-only constraints, and dual-sided constraints. Every condition uses seeds 1–3 and the same 14-item replay mani-fest: one target failure, three unseen queries from the same family, five previously successful queries, and five queries assigned to a cluster-related neighboring skill. This produces 1,440 runs and 20,160 scheduled query-level replay outputs. All conditions use Qwen-Plus , frozen skill-specific retrieval, at most six search calls, a 12,000-token budget, and the blinded evalua-tor. Six runs fail before review (timeouts or upstream errors), leaving 20,076 evaluable outputs; an intention-to-treat check counts missing outputs as failures. Retrieval depth, retrieval-ordering thresholds, and all skill-specific retrieval settings are fixed within each paired comparison and retained in the run manifest. 
+
+RQ3: lifecycle decision and admission. For operation selection, we compare a rule-only policy, an LLM that sees only the current failure, an LLM with skill history, and the full lifecycle policy with coverage, conflict, redundancy, and regression evidence. The paired gate study applies no gate, history-only gate, and full lifecycle replay to the same 60 concrete candidate changes. Across conditions, we freeze the proposed operation, candidate version, target output, replay queries, model outputs, and thresholds; only the evidence available to the admission rule changes. For each decision, we retain the previous version, candidate diff, partition-level replay outcomes, decision reason, and commit-or-retain result. Threshold sensitivity varies only 𝜏 on these same full-replay records; the matched-policy comparison uses the frozen default 𝜏 = 0.20. This prevents an easier candidate set or a different generation from being credited to the gate. 
+
+RQ2: target-only rewriting control. We additionally compare EvoSkillQA with a strong deployment-style baseline that rewrites the whole selected skill and validates only the triggering target. Both methods use the same 120 failure tasks, three seeds, and 14-partition replay manifest, yielding 5,040 outputs per method. EvoSkillQA : Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries Preprint, 2026, 
+
+RQ4: chronological evolution. The chronological study compares Static, Update-only, Lifecycle without gate, Lifecycle with history-only gate, and full EvoSkillQA over the same ordered failure stream. 
+
+Metrics. We report routing top-1 accuracy, Macro-F1, top-3 re-call, and general-query absorption; evidence recall, official-source coverage, and retrieval cost; and answer correctness, completeness, groundedness, citation correctness, hallucination, overconstraint, and overall pass. Repair analysis reports target repair rate (TRR), historical regression rate (HRR), neighbor interference rate (NIR), candidate acceptance, and validation cost. Lifecycle analysis addi-tionally reports operation-selection accuracy/Macro-F1, coverage and routing conflict, library churn, rollback frequency, and cost per accepted operation. 
+
+Annotation and statistical testing. The annotation workbook sep-arates routing, answerability, answer-key, evidence, and failure labels. The answer-quality layer labels minimal answer points, offi-cial evidence, and primary failure types. On 200 double-annotated queries, 𝜅 is 0.873 for answerability, 0.894 for evidence sufficiency, and 0.965 for semantic-family identity; on 1,000 corresponding out-puts it is 0.876–0.971 across quality labels. The remaining outputs receive one final human review after rubric calibration. The LLM evaluator is calibrated only for secondary scaling analyses and does not replace human Gold. For lifecycle operations, two annotators label 160 failure families with one of seven actions. The first 120 receive independent labels with 94.17% raw agreement ( 𝜅 = 0.928); the remaining 40 receive a second-label pass with 90.00% agreement ( 𝜅 = 0.876); disagreements are adjudicated. Gate labels are independently checked on all 60 candidates (96.67% agreement; 𝜅 = 0.927). Gate strategies use the same candidate, replay outputs, and thresholds, changing only the admission rule. Chronological evaluation sorts 160 failures by event time, repeats three generation seeds, and reruns the same 400 frozen queries at 𝐿 0, 𝐿 40, 𝐿 80, 𝐿 120, and 𝐿 160. For the polarity study, paired comparisons align outputs by task, seed, and replay item. We compute 95% confidence intervals by resampling the 120 tasks with replacement and use the exact McNe-mar test for paired binary outcomes. Because the study compares several correlated outcomes, we report the intervals as mechanism-focused evidence and avoid interpreting an isolated uncorrected 
+
+𝑝 -value as a universal advantage. All answer-generation runs use Qwen-Plus . Paired conditions share the generator, retrieval backend, retrieval ordering configura-tion, depth, and budget; the run manifest retains prompts, retrieval settings, thresholds, seed, and candidate-library version. The frozen endpoint assigns one recorded output per method–query pair, bal-ancing seeds 1–3 across queries rather than repeating every pair three times. We report calls, tokens, and latency as portable cost proxies. For the independent large-scale post-build audit, we freeze a 20,000-query manifest drawn after the library build and exclude query and semantic-family overlap with construction, evolution, and gate-validation data. The manifest contains 4,800 semantic families and is stratified as 6,000 head, 6,000 mid-frequency, 5,000 tail, and 3,000 general queries. Static, ungated lifecycle, and full EvoSkillQA use the same router, generator, retrieval snapshot, and maximum six-call budget. A separately frozen machine judge is calibrated on the 400-query human Gold benchmark (94.50% agree-ment, 𝜅 = 0.847, and 0.964 pass F1); we therefore describe this audit as machine-evaluated , rather than as a substitute for human quality assessment. 
+
+Evidence hierarchy. The 400-query endpoint supplies human Gold; the calibrated 20,000-query audit tests a larger time-isolated population; same-candidate comparison isolates the admission rule; and repeated checkpoints test one failure stream. Machine judg-ment does not replace human Gold, nor do three seeds constitute independent deployments. 
+
+## 6 Results and Analysis 
+
+Routing prerequisite. The 775-query full-library routing audit is an operational prerequisite rather than an effectiveness endpoint. Across all 135 skills, it obtains 90.45% top-1 accuracy, 89.51% Macro-F1, and 97.03% top-3 recall; tail-skill top-3 recall is 95.11%, while 96.00% of general queries are handled as non-specialized. Thus, cluster-adjacent candidates remain retrievable for the replay proto-col. 
+
+## 6.1 RQ1: Overall Effectiveness 
+
+The isolated post-build benchmark contains 400 queries, 241 seman-tic families, and 2,000 method outputs. Two annotators indepen-dently review 1,000 outputs and adjudicate 31 disagreements; the remaining 1,000 receive one final human review. The LLM judge agrees with final human overall pass on 96.9% ( 𝜅 = 0.850), sup-porting its use for the separately reported machine audit but not replacing human Gold. 
+
+Human-reviewed frozen endpoint. Table 2 answers RQ1 on the 400-query frozen benchmark. Static skills pass 82.00% of queries, while EvoSkillQA passes 94.00%, an absolute gain of 12.00 points (paired query-bootstrap 95% CI: [8.75, 15.50]). The paired outcomes contain 50 repaired failures and two regressions (exact McNemar 
+
+𝑝 < 10 −12 ). Correctness improves from 94.00% to 98.75%, and hal-lucination falls from 5.00% to 1.75%; the improvement is therefore not obtained by increasing refusal, whose measured overconstraint rate is zero for EvoSkillQA. The frozen test reproduces the constraint-polarity ordering ob-served in the larger replay study. Negative-only constraints exceed positive-only constraints by 2.75 pass-rate points (CI: [1.00, 4.75]), with 13 repaired queries and two regressions. Adding both polar-ities raises pass to 91.75%, and the complete EvoSkillQA adds a further 2.25 points over dual-sided constraints (CI: [0.50, 4.00]; 11 repairs and two regressions). The stronger endpoint performance is accompanied by lower hallucination rather than additional refusal. The gain is also positive in each adequately sized language group (Chinese, mixed Chinese–English, and English). Because sampling is balanced by candidate skill rather than traffic frequency, these sub-group results measure audit-set coverage, not production-weighted fairness. 
+
+Large-scale post-build confirmation. The large-scale post-build audit tests whether the quality effect extends beyond the controlled 40-skill repair subset. On 19,872 completed Static–Full pairs, full EvoSkillQA raises machine-evaluated pass from 85.80% to 90.22% (+4.42 points; semantic-family clustered-bootstrap 95% CI: [4.07, Preprint, 2026, Wei Yuan, Luoxuan Weng, Qianghuai Jia, Feng Gu, Longyue Wang, and Weihua Luo 
+
+Table 2: Human-reviewed answer quality on the 400-query frozen industrial test. Each method contributes one output per query. Best values are bold.                                           
+
+> Method Correct. ↑Complete. ↑Grounded ↑Citation ↑Pass ↑Halluc. ↓OverC. ↓
+> Static Skills 94.00 91.50 94.00 92.25 82.00 5.00 1.00 Positive only 96.00 92.50 94.75 93.75 86.75 3.75 3.00 Negative only 96.75 95.50 95.50 95.50 89.50 3.50 0.25 Dual sided 97.50 96.50 96.25 97.75 91.75 2.00 0.50 EvoSkillQA 98.75 97.00 96.75 98.50 94.00 1.75 0.00
+
+Table 3: 20K post-build, machine-evaluated audit. The Static– Full comparison contains 19,872 completed pairs; rates are percentages and calls are per completed query.                         
+
+> Method Pass ↑Ground. ↑Cite. ↑Halluc. ↓OverC. ↓Calls ↓
+> Static 85.80 96.52 95.84 3.22 1.28 3.15
+> No gate 87.26 96.45 96.12 3.46 1.79 4.10 Full EvoSkillQA 90.22 97.75 97.17 2.21 1.01 5.20
+
+4.76]), with 1,069 improvements and 190 regressions (exact McNe-mar 𝑝 < 10 −12 ). Groundedness and citation correctness increase by 1.23 and 1.32 points, while hallucination and overconstraint decrease by 1.01 and 0.27 points. The largest pass improvement appears on tail queries (+6.74 points); it remains positive for head (+3.61), mid-frequency (+4.13), and general (+2.74) queries. Full EvoSkillQA also exceeds ungated lifecycle by 2.97 points on 19,855 completed pairs. This is a time-isolated, calibrated machine audit rather than a production-traffic estimate. Full EvoSkillQA uses 5.20 retrieval calls and 2.71 seconds per query, versus 3.15 calls and 1.75 seconds for Static Skills. 
+
+Answer to RQ1. EvoSkillQA improves answer quality in both the human-reviewed frozen endpoint and the larger time-isolated ma-chine audit. The two evaluations support a quality gain beyond the controlled repair subset while preserving the distinction between human Gold and calibrated machine evidence. 
+
+## 6.2 RQ2: Constraint Repair–Interference Trade-off 
+
+Table 4 tests whether the improvement follows merely from rewrit-ing a failed skill. Whole-skill rewriting with target-only validation repairs 96.67% of trigger queries, 1.95 points more than EvoSkillQA. That local advantage reverses once the update is evaluated as shared state: EvoSkillQA improves unseen-family, historical, and cluster-adjacent pass by 3.06, 5.78, and 8.72 points, respectively. Overall pass rises from 88.35% to 94.05%, while historical regression falls from 10.58% to 5.10% and hallucination from 4.03% to 1.33%. The paired three-seed gain is 5.69 points (95% 𝑡 -interval: [3.47, 7.91]) and is positive in every seed. This protection costs additional retrieval: mean search calls rise from 3.07 to 5.50. Negative-only reaches 95.70% overall replay pass, 1.10 points above positive-only (95% CI: [0.16, 2.02]); it improves unseen-family pass by 2.89 points and reduces neighbor interference by 1.51 points. Dual-sided constraints repair the most targets (95.26%) but raise interference by 2.12 points. 
+
+Answer to RQ2. Prohibitive constraints provide the strongest repair–generalization balance in this study. Dual-sided constraints maximize immediate target repair, whereas target-only whole-skill rewriting underestimates shared-library harm. 
+
+## 6.3 RQ3: Lifecycle Decision and Safe Admission 
+
+RQ3a: choosing the lifecycle operation. On 160 labeled failure families, rule-only selection reaches 58.75% accuracy and 52.23 Macro-F1. Giving an LLM only the current failure raises these scores to 73.75% and 68.47. Adding the current skill and its historical cases reaches 85.63% and 82.43. The full policy, which also observes uncovered-family evidence, cross-skill routing conflict, redundancy, unique coverage, and replay risk, achieves 88.13% accuracy and 86.14 Macro-F1. The gain in Macro-F1 is important because update dominates the stream (58/160 Gold actions), whereas merge, prune, and retire each have only 14 Gold cases. Per-action F1 for the full policy ranges from 76.19 for defer to 93.81 for update, indicating that the residual difficulty is deciding when evidence is insufficient rather than always choosing a structural change. 
+
+RQ3b: admitting a candidate. On the same 60 candidates (38 safe, 22 unsafe), Figure 4(a) compares matched admission policies by reporting their decision outcomes directly. No gate accepts all 60 candidates, including all 22 unsafe changes; history-only accepts 56, including 18 unsafe changes. Full replay at the default 𝜏 = 0.20 accepts 35 candidates, with zero unsafe admissions and three safe false rejections, and reaches 95.00% decision accuracy. Its 11.00 calls (versus 2.00) are an explicit cost. The 0/35 observed unsafe rate has an 8.57% rule-of-three upper bound, not a safety guarantee. At Top-10 and 𝜏 = 0.20, the 40-skill scope misses all seven cross-library candidates; the 135-skill scope blocks six, with one miss and one false rejection, at 2.07 × audit-token cost. Top-20 finds all seven but produces three false rejections at 3.31 × cost. 
+
+Answer to RQ3. Failure-family and library evidence improve both operation selection and admission decisions. Full replay trades coverage and cost for substantially lower observed collateral risk; it is a control mechanism, not a safety proof. 
+
+## 6.4 RQ4: Longitudinal Lifecycle Evolution 
+
+Across three seeded runs of the same 160-event chronological stream (Figure 4(b)), full EvoSkillQA reaches 93.08% frozen pass (95% 𝑡 -interval: [91.79, 94.38]) versus 88.08% ([86.79, 89.38]) without a gate. The paired improvement is 5.00 points ([4.38, 5.62]) and is positive for all three seeds. Mean checkpoint quality under full re-play increases monotonically from 82.00% to 85.50%, 88.25%, 90.92%, and 93.08%. Ungated evolution rises to 88.83% at L120 and then falls to 88.08%. At L160, full replay also lowers hallucination from 5.67% to 2.58% and routing conflict from 6.50% to 2.10%. Mean historical regression EvoSkillQA : Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries Preprint, 2026, 
+
+Figure 3: Time-isolated post-build machine audit (20,000 queries; 19,872 completed Static–Full pairs). (a) EvoSkillQA improves answer pass over Static and ungated lifecycle. (b) The gain is positive in every pre-registered stratum and largest on tail queries. Table 4: Target-only whole-skill rewriting baseline on the same 120 failures, three seeds, and 14-item manifests (5,040 outputs per method). Rates are percentages.                         
+
+> Method Target ↑Unseen ↑History ↑Adjacent ↑Overall ↑Regression ↓Halluc. ↓Calls ↓
+> Whole-skill rewrite + target-only 96.67 89.63 89.00 85.28 88.35 10.58 4.03 3.07
+> EvoSkillQA (full replay) 94.72 92.69 94.78 94.00 94.05 5.10 1.33 5.50 Same 60 candidates: 38 safe / 22 unsafe
+
+No gate History only Full replay τ = 0.20  
+
+> Unsafe accepted (lower is better)
+
+# 22 18 0 
+
+> Safe rejected (lower is better)
+
+# 0 0 3 
+
+> Total accepted
+
+60/60 56/60 35/60 
+
+> Full replay: blocks all 22 unsafe changes; cost: 3 safe changes rejected
+
+(a) Matched-policy admission outcomes     
+
+> 040 80 120 160
+> Cumulative lifecycle events
+> 82 86 90 94
+> Overall pass rate (%)
+> Static 82.00%
+> 93.08% 88.08%
+
+(b) Multi-seed lifecycle evolution 
+
+> Full EvoSkillQA Lifecycle without gate
+
+Figure 4: Lifecycle-control evidence. (a) Matched-policy outcomes on the same 60 adjudicated candidates (38 safe, 22 unsafe). No gate and history-only admit 22 and 18 unsafe changes, respectively. At the default 𝜏 = 0.20 , full replay admits no unsafe changes and accepts 35/60 candidates, at the cost of rejecting three safe changes. (b) Mean frozen-test quality across three seeded runs; thin lines and shading show individual runs and their range, and segments connect checkpoint means only. 
+
+falls from 0.92% to 0.08%, and cross-skill interference from 0.42% to zero. The final library has 151 active skills under full replay versus 159 without a gate. The three seeds quantify run variance on one fixed stream. 
+
+Answer to RQ4. On this fixed chronological stream, replay-gated evolution accumulates quality through all five checkpoints, while ungated evolution improves initially and then declines. This is longitudinal evidence under one stream, not a claim of independent multi-deployment replication. 
+
+## 6.5 Cost and Error Analysis 
+
+Prescriptive feedback can overfit an answer path, while prohibitive feedback excludes a demonstrated failure region. Negative-only patches generalize best; dual-sided patches maximize immediate repair at higher interference. 
+
+Limitations. Primary repair and longitudinal experiments cover 40 high-coverage skills; the 20,000-query audit is machine-evaluated. We study one domain, 60 matched candidates, and three seeds on one stream. Zero unsafe acceptances has an 8.57% rule-of-three upper bound. Preprint, 2026, Wei Yuan, Luoxuan Weng, Qianghuai Jia, Feng Gu, Longyue Wang, and Weihua Luo 
+
+## 7 Conclusion 
+
+Shared skill libraries must learn from failures without spreading local regressions. We introduce EvoSkillQA, a failure-driven, regression-gated framework that builds traceable isolated candi-dates and admits them only after replay across target, unseen-family, historical, neighboring, and general behavior. Across 120 matched failures, EvoSkillQA raises overall replay pass from 88.35% to 94.05% and lowers historical regression from 10.58% to 5.10%. Gains are 12.00 points on the 400-query human benchmark and 4.42 on the 20,000-query machine audit. Full replay achieves 95.00% admission accuracy on 60 candidates; chronological evolution ends 5.00 points above no-gate. Repairing a bad case warrants a proposal, not deployment: pro-duction changes must also pass regression replay beyond the trig-gering query across unseen-family, historical, neighboring, and general cases, retain traceable provenance, and support explicit rollback throughout the versioned lifecycle. 
+
+## A Extended Experimental Detail 
+
+This appendix preserves the detailed audit and ablation results omitted from the page-limited conference manuscript. All rates are percentages unless otherwise noted. 
+
+## A.1 Data Assets and Annotation 
+
+Table 5: Complete industrial data audit. Frozen-test skills report candidate-routing strata/final Gold labels.                                                   
+
+> Asset / split Queries Skills Status Source clustering snapshot 1,275,341 135 verified Skill example bank 2,025 135 build-derived Explicit update log 604 –exclusion only Development/calibration 400 40 verified; non-test Post-build routing audit 400 40 human-validated routes Full-library routing audit 775 135 stratified + general Full-library interference probes 1,674 135 60 candidates; 667 families Held-out tail extension 90 18 outside controlled 40-skill subset Polarity repair tasks 120 40 three families per skill Scheduled replay outputs 20,160 40 20,076 evaluable Strong-baseline outputs 10,080 40 120 tasks; three seeds Lifecycle operation families 160 135 all double annotated Matched gate candidates 60 135 38 safe; 22 unsafe Chronological evolution outputs 12,000 135 →151 five checkpoints; three seeds Frozen answer test 400 40/39 241 families; human-reviewed
+
+Table 6: Verified routing audits. Historical runs and the post-build audit use different query pools and are not an evolution comparison. 
+
+Audit set Queries Top-1 Macro-F1 Top-3 Iteration 4 408 88.00 86.90 –Iteration 5 407 88.00 86.80 –Post-build 40-skill 400 95.25 94.39 –Full-library 135-skill 775 90.45 89.51 97.03 
+
+The post-build frozen pool contains 241 adjudicated semantic fami-lies and zero family overlap with construction, evolution, or gate-validation data. Of 400 queries, 200 are independently double an-notated. Across the corresponding 1,000 method outputs, human agreement ranges from Cohen’s 𝜅 = 0.876 for correctness to 0.971 for overall pass. The calibrated LLM evaluator agrees with final human overall-pass judgments on 96.9% of outputs ( 𝜅 = 0.850); its failure-detection precision, recall, and F1 are 83.3%, 90.7%, and 86.9%. The interference audit starts from 1,800 generated boundary probes over the same 60 candidate patches. Quality and leakage screening excludes 126 probes: 64 semantic duplicates, 34 unnatural expressions, 19 ambiguous Gold boundaries, and nine trigger-family leaks. The retained 1,674 probes cover 667 semantic families and have zero retained construction overlap or family leakage. Of 300 independently double-annotated probes, annotators agree on 289 (96.33%, Cohen’s 𝜅 = 0.900); all 11 disagreements are adjudicated. 
+
+## A.2 Strong Baseline, Admission, and Final Lifecycle State 
+
+Table 7: Strong repair baseline over 5,040 outputs per method.                   
+
+> Method Target Unseen History Adjacent Overall HRR Whole-skill + target-only 96.67 89.63 89.00 85.28 88.35 10.58 EvoSkillQA + full replay 94.72 92.69 94.78 94.00 94.05 5.10
+
+Table 8: Matched change-admission study on 60 candidate library updates. Unsafe accepted is measured against adjudi-cated safety Gold.                              
+
+> Gate Accept Cover. Acc. Unsafe Risk Calls No gate 60/60 100.00 63.33 22 36.67 2.00
+> History only 56/60 93.33 70.00 18 32.14 4.00 Full lifecycle replay 35/60 58.33 95.00 00.00 11.00 025 50 75 100
+> Accepted coverage (%)
+> 010 20 30 40
+> Deployed risk (%)
+> default τ=.20 35/60 accepted · 0 unsafe
+> +8 accepted 5 unsafe
+> τ=0.0 τ=0.1 τ=0.3 τ=0.4 τ=0.5 τ=0.6
+
+Full-replay threshold sensitivity 
+
+Figure 5: Full-replay threshold sensitivity on the same 60 candidates. Points are discrete operating settings, not sam-ples from a continuous response. The default 𝜏 = 0.20 is the last observed zero-risk point; relaxing it to 0.30 admits eight additional candidates, five of which are unsafe. EvoSkillQA : Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries Preprint, 2026, 
+
+Table 9: Final state after three seeded executions of 160 chronological failure events. Values are seed means; brackets are 95% 𝑡 -intervals.                
+
+> Method Final Pass ↑Halluc. ↓Conflict ↓HRR ↓NIR ↓
+> Lifecycle, no gate 88.08 [86.79, 89.38] 5.67 6.50 0.92 0.42 Full EvoSkillQA 93.08 [91.79, 94.38] 2.58 2.10 0.08 0.00
+
+The paired final-pass gain is 5.00 points [4.38, 5.62] and favors EvoSkillQA in all three seeds. Final skill counts are 159 for ungated lifecycle and 151 for full EvoSkillQA. Full replay records three false rejections in the 60-candidate admission study. 
+
+Table 10: Independent annotation agreement in the added studies.                 
+
+> Label set Items Raw agreement Cohen’s 𝜅
+> Full-library routing 220 96.36 0.963 Strong-baseline overall pass 150 96.00 0.828 Gate safety 60 96.67 0.927 Remaining lifecycle operations 40 90.00 0.876
+
+## A.3 Full-Library Visibility and Tail Extension 
+
+Table 11: Neighbor-universe audit on the same 60 candidate patches at Top-10 and 𝜏 = 0.20 . NIR and conflict are percent-ages; token cost is relative to the 40-skill audit reference.                             
+
+> Skills Blocked Missed False rej. Accept NIR Conflict Token ×
+> 40 07037 1.94 5.20 1.41 80 52131 0.71 3.70 1.80 135 61130 0.47 3.40 2.07
+
+At the 135-skill scope and the same threshold, Top-5 blocks four of seven cross-library candidates with no false rejection at 1.46 × token cost; Top-10 blocks six with one false rejection at 2.07 ×; and Top-20 blocks all seven with three false rejections at 3.31 ×. Candidate-bootstrap estimates give an 8.30-point decision-accuracy gain for 135-skill versus 40-skill visibility (95% interval [1.37, 15.02]) and a 2.07 × token-cost ratio [1.93, 2.20]. These are offline audit costs, not online serving costs. 
+
+Table 12: Held-out tail-skill extension over 18 skills and 90 queries. Six static failures are repaired and two static passes regress.                 
+
+> Metric Static EvoSkillQA Δpp Routing accuracy 86.67 91.11 +4.44 Overall pass 84.44 88.89 +4.44 Groundedness 91.11 92.22 +1.11 Hallucination 4.44 3.33 -1.11
+
+## A.4 Subgroup and Error Analysis 
+
+Table 13: Complete constraint-polarity ablation. Rates use evaluable outputs.                                              
+
+> Variant Eval. Pass TRR Unseen HRR NIR OverC. Halluc. Calls Static 5,012 88.63 12.57 82.59 1.84 2.07 0.09 1.36 2.11 Positive only 5,012 94.61 91.62 89.39 2.85 4.19 1.10 0.76 2.48 Negative only 5,026 95.70 91.36 92.20 2.95 2.67 0.36 0.42 2.34 Dual sided 5,026 95.38 95.26 93.13 3.12 4.74 0.92 0.40 2.65
+
+Table 14: Frozen-test pass rate by language group. The five-query “other” group is reported for completeness but is too small for interpretation. 
+
+Language Queries Static EvoSkillQA Chinese 246 79.67 92.68 Chinese–English 88 81.82 93.18 English 61 91.80 100.00 Other 5 – –
+
+The static endpoint fails 72 queries. Its largest primary categories are missing or materially incomplete answers (26), routing errors (9), URL/path hallucinations (8), product confusion (7), and factual errors (5). EvoSkillQA reduces the total to 24: eight missing-answer cases, four retrieval-insufficiency cases, three URL/path hallucina-tions, two factual errors, and two product-confusion cases remain. These are primary-error labels; an answer may contain additional defects. 
+
+## A.5 Reproducibility Records 
+
+Each frozen-test output retains the query identifier, semantic-family identifier, candidate and Gold routes, skill version, raw answer, re-trieved evidence, cited URLs, blinded human labels, adjudication result, model and retrieval configuration, search-call count, token count, latency, and provenance identifier. Each lifecycle event addi-tionally records the previous library version, diagnosed failure type, proposed operation, candidate diff, partitioned replay outcomes, admission decision, rollback or commit result, and next version. The plotting script exports the checkpoint and matched-gate tables as CSV before producing the vector figure, keeping the visualization traceable to the submitted aggregate results. Preprint, 2026, Wei Yuan, Luoxuan Weng, Qianghuai Jia, Feng Gu, Longyue Wang, and Weihua Luo 84 88 92 96 
+
+Pass rate (%) 
+
+Target Unseen History Adjacent Overall 
+
+> 96.7 94.7 89.6 92.7 89.0 94.8 85.3 94.0 88.4 94.0
+
+(a) Strong baseline by replay partition 
+
+> Whole-skill + target-only EvoSkillQA + full replay
+
+0 20 40 60 No gate History only Full replay  
+
+> 38 38 35 22 18 422
+
+(b) Gate decision composition 
+
+> Safe accepted Unsafe accepted Safe rejected Unsafe rejected
+
+0.80 0.85 0.90 0.95 1.00 
+
+Agreement 
+
+Full-library routing Strong-baseline pass Gate safety Lifecycle ops (remaining) 
+
+> 0.964 0.963 0.960 0.828 0.967 0.927 0.900 0.876
+
+(c) Independent annotation agreement 
+
+> Raw agreement Cohen's κ
+
+Figure 6: Additional evidence views. (a) Whole-skill rewriting repairs the trigger most aggressively, whereas full replay preserves unseen, historical, and adjacent partitions. (b) Full replay trades three safe rejections for eliminating observed unsafe admissions in the 60-candidate study. (c) Independent labels show high raw agreement; Cohen’s 𝜅 additionally discounts chance agreement. 40 80 135 
+
+Candidate-skill universe 
+
+02468 
+
+> Candidates (of 60)
+> 5672111
+
+(a) Neighbor-universe visibility   
+
+> Correctly blocked Missed False rejection
+
+Top-5 Top-10 Top-20 
+
+Neighbor candidate depth 
+
+02468   
+
+> Candidates (of 60)
+> 4673113
+> 1.46× token 2.07× token 3.31× token
+
+(b) Full-library Top-k trade-o ff   
+
+> Correctly blocked Missed False rejection
+
+-2 0 2 4 6
+
+Evo - Static (percentage points) 
+
+Routing accuracy Overall pass Groundedness Hallucination 
+
+> +4.44 pp +4.44 pp +1.11 pp -1.11 pp
+
+(c) Held-out tail audit (18 skills / 90 queries) 
+
+Figure 7: Incremental full-library evidence. (a) Expanding the neighbor universe reveals collateral candidates invisible to the 40-skill scope. (b) Deeper Top-𝑘 retrieval reduces misses but increases false rejection and audit cost. (c) On 18 held-out tail skills, evolution improves routing, answer pass, and groundedness while reducing hallucination. EvoSkillQA : Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries Preprint, 2026, 
+
+## Ethical Considerations 
+
+This work uses anonymized technical-support queries from an in-dustrial cloud service. Before research use, we remove or transform direct and indirect identifiers, including names, contact informa-tion, account and order identifiers, instance identifiers, network addresses, credentials, and free-text content that could reveal cus-tomer identity or infrastructure. In the current 400-query develop-ment manifest, automated identifier redaction changed 16 rows; a subsequent pattern scan found no remaining email address, IPv4 address, mobile number, access-key identifier, or long hexadecimal identifier. This automated scan does not replace manual privacy review. Access to raw data is restricted, and released artifacts will contain only data that is authorized for publication, aggregated statistics, or a separately constructed public benchmark. For the post-build routing-audit manifest, automated redaction changed 68 of 400 rows and a second scan additionally checked UUIDs and Unix/Windows user-directory paths; raw trace identifiers were hashed and omitted from the annotation workbook. This draft reports aggregate statistics and does not claim authorization to re-lease row-level industrial queries. Any public artifact must undergo the applicable organizational privacy, legal, and data-governance review before release. Automated cloud-support answers can cause financial loss, ser-vice disruption, privacy exposure, or security incidents when they contain incorrect billing, account, networking, or operational in-structions. The proposed regression gate reduces but does not elim-inate these risks. We therefore recommend source verification, cal-ibrated uncertainty, restricted execution permissions, audit logs, and human escalation for consequential actions. Skill evolution can also amplify traffic and annotation biases: frequently observed products may receive better skills than low-resource products or languages. We report language subgroups where sample sizes per-mit interpretation, but do not claim traffic-weighted product or frequency-group parity. Production deployment retains general fallback and human-review paths. 
+
+## References 
+
+[1] Akari Asai, Zeqiu Wu, Yizhong Wang, Avi Sil, and Hannaneh Ha-jishirzi. 2024. Self-RAG: Learning to Retrieve, Generate, and Cri-tique through Self-Reflection. In International Conference on Learning Representations . https://proceedings.iclr.cc/paper_files/paper/2024/hash/ 25f7be9694d7b32d5cc670927b8091e1-Abstract-Conference.html [2] Yuntao Bai, Saurav Kadavath, Sandipan Kundu, et al. 2022. Constitutional AI: Harmlessness from AI Feedback. arXiv preprint arXiv:2212.08073 (2022). https: //arxiv.org/abs/2212.08073 [3] Kexin Ding, Yang Zhou, Can Jin, Feng Tong, Mu Zhou, and Dimitris N. Metaxas. 2026. Agent Skill Evaluation and Evolution: Frameworks and Benchmarks. arXiv preprint arXiv:2606.11435 (2026). https://arxiv.org/abs/2606.11435 [4] Daniel Drouin, Cameron Xu, Ziyu Chen, et al. 2024. SWE-bench: Can Lan-guage Models Resolve Real-world GitHub Issues?. In International Conference on Learning Representations . https://arxiv.org/abs/2310.06770 [5] Shahul Es, Jithin James, Luis Espinosa-Anke, and Steven Schockaert. 2024. RA-GAS: Automated Evaluation of Retrieval Augmented Generation. In Proceedings of the 18th Conference of the European Chapter of the Association for Computational Linguistics: System Demonstrations . 150–158. doi:10.18653/v1/2024.eacl-demo.16 [6] Chrisantha Fernando, Dylan Banarse, Henryk Michalewski, Simon Osindero, and Tim Rocktäschel. 2023. Promptbreeder: Self-Referential Self-Improvement via Prompt Evolution. arXiv preprint arXiv:2309.16797 (2023). https://arxiv.org/abs/ 2309.16797 [7] Xueping Gao. 2026. Compositional Skill Routing for LLM Agents: Decompose, Retrieve, and Compose. arXiv preprint arXiv:2606.18051 (2026). https://arxiv.org/ abs/2606.18051 [8] Yunfan Gao, Yun Xiong, Xinyu Gao, et al. 2023. Retrieval-Augmented Generation for Large Language Models: A Survey. arXiv preprint arXiv:2312.10997 (2023). https://arxiv.org/abs/2312.10997 [9] Srishti Gautam, Arjun Radhakrishna, and Sumit Gulwani. 2026. SkillAxe: Sharp-ening LLM-Authored Agent Skills Through Evaluation-Guided Self-Refinement. 
+
+arXiv preprint arXiv:2606.10546 (2026). https://arxiv.org/abs/2606.10546 [10] Zhibin Gou, Zhihong Shao, Yeyun Gong, Yelong Shen, Yujiu Yang, Nan Duan, and Weizhu Chen. 2024. CRITIC: Large Language Models Can Self-Correct with Tool-Interactive Critiquing. In International Conference on Learn-ing Representations . https://proceedings.iclr.cc/paper_files/paper/2024/hash/ fef126561bbf9d4467dbb8d27334b8fe-Abstract-Conference.html [11] Shengran Hu, Cong Lu, and Jeff Clune. 2025. Automated Design of Agentic Systems. In International Conference on Learning Repre-sentations . https://proceedings.iclr.cc/paper_files/paper/2025/hash/ 36b7acf6f6010652b3f2a433774a66fe-Abstract-Conference.html [12] Soyeong Jeong, Jinheon Baek, Sukmin Cho, Sung Ju Hwang, and Jong Park. 2024. Adaptive-RAG: Learning to Adapt Retrieval-Augmented Large Language Models through Question Complexity. In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies . 7036–7050. doi:10.18653/v1/2024.naacl-long.389 [13] Zhengbao Jiang, Frank F. Xu, Luyu Gao, et al. 2023. Active Retrieval Augmented Generation. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing . 7969–7992. doi:10.18653/v1/2023.emnlp-main.495 [14] Sayash Kapoor, Benedikt Stroebl, Zachary S. Siegel, Nitya Nadgir, and Arvind Narayanan. 2024. AI Agents That Matter. arXiv preprint arXiv:2407.01502 (2024). https://arxiv.org/abs/2407.01502 [15] Vladimir Karpukhin, Barlas Oguz, Sewon Min, et al. 2020. Dense Passage Retrieval for Open-Domain Question Answering. In Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing . 6769–6781. doi:10.18653/v1/ 2020.emnlp-main.550 [16] Omar Khattab, Arnav Singhvi, Paridhi Maheshwari, Zhiyuan Zhang, Ke-shav Santhanam, Sri Vardhamanan, Saiful Haq, Ashutosh Sharma, Thomas Preprint, 2026, Wei Yuan, Luoxuan Weng, Qianghuai Jia, Feng Gu, Longyue Wang, and Weihua Luo 
+
+Joshi, Hanna Moazam, Heather Miller, Matei Zaharia, and Christopher Potts. 2024. DSPy: Compiling Declarative Language Model Calls into State-of-the-Art Pipelines. In International Conference on Learning Rep-resentations . https://proceedings.iclr.cc/paper_files/paper/2024/hash/ f1cf02ce09757f57c3b93c0db83181e0-Abstract-Conference.html [17] Patrick Lewis, Ethan Perez, Aleksandra Piktus, et al. 2020. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. In Advances in Neural Informa-tion Processing Systems , Vol. 33. 9459–9474. https://arxiv.org/abs/2005.11401 [18] Minghao Li, Yang Song, Lingxiao Li, et al. 2023. API-Bank: A Comprehensive Benchmark for Tool-Augmented LLMs. arXiv preprint arXiv:2304.08244 (2023). https://arxiv.org/abs/2304.08244 [19] Yubo Li. 2026. Dynamic Agent Skills: A Lifecycle Survey and Taxonomy of Evolving Skill Libraries. arXiv preprint arXiv:2607.10113 (2026). https://arxiv. org/abs/2607.10113 [20] Hongjun Liu, Yifei Ming, Shafiq Joty, and Chen Zhao. 2026. Harnessing LLM Agents with Skill Programs. arXiv preprint arXiv:2605.17734 (2026). https: //arxiv.org/abs/2605.17734 [21] Nelson F. Liu, Kevin Lin, John Hewitt, et al. 2024. Lost in the Middle: How Language Models Use Long Contexts. Transactions of the Association for Compu-tational Linguistics 12 (2024), 157–173. doi:10.1162/tacl_a_00638 [22] Xingyan Liu, Xiyue Luo, Linyu Li, Ganghong Huang, Jianfeng Liu, and Honglin Qiao. 2026. SkillForge: Forging Domain-Specific, Self-Evolving Agent Skills in Cloud Technical Support. In Proceedings of the 49th International ACM SIGIR Conference on Research and Development in Information Retrieval . doi:10.1145/ 3805712.3808466 Industry Track. [23] Xiao Liu, Hao Yu, Hanchen Zhang, Yifan Xu, Xuanyu Lei, Hanyu Lai, Yu Gu, Hangliang Ding, Kaiwen Men, Kejuan Yang, Shudan Zhang, Xiang Deng, Aohan Zeng, Zhengxiao Du, Chenhui Zhang, Sheng Shen, Tianjun Zhang, Yu Su, Huan Sun, Minlie Huang, Yuxiao Dong, and Jie Tang. 2024. Agent-Bench: Evaluating LLMs as Agents. In International Conference on Learn-ing Representations . https://proceedings.iclr.cc/paper_files/paper/2024/hash/ e9df36b21ff4ee211a8b71ee8b7e9f57-Abstract-Conference.html [24] Yuchen Ma, Yue Huang, Han Bao, Haomin Zhuang, Swadheen Shukla, Michel Galley, Xiangliang Zhang, and Stefan Feuerriegel. 2026. SkillGen: Verified Inference-Time Agent Skill Synthesis. arXiv preprint arXiv:2605.10999 (2026). https://arxiv.org/abs/2605.10999 [25] Aman Madaan, Niket Tandon, Prakhar Gupta, Skyler Hallinan, Luyu Gao, Sarah Wiegreffe, Uri Alon, Nouha Dziri, Shrimai Prabhumoye, Yiming Yang, Shashank Gupta, Bodhisattwa Prasad Majumder, Katherine Hermann, Sean Welleck, Amir Yazdanbakhsh, and Peter Clark. 2023. Self-Refine: Iterative Refinement with Self-Feedback. In Advances in Neural Information Processing Systems , Vol. 36. https://proceedings.neurips.cc/paper_files/paper/2023/hash/ 91edff07232fb1b55a505a9e9f6c0ff3-Abstract-Conference.html [26] Reiichiro Nakano, Jacob Hilton, Suchir Balaji, et al. 2021. WebGPT: Browser-assisted Question-answering with Human Feedback. arXiv preprint arXiv:2112.09332 (2021). https://arxiv.org/abs/2112.09332 [27] Joon Sung Park, Joseph C. O’Brien, Carrie J. Cai, Meredith Ringel Morris, Percy Liang, and Michael S. Bernstein. 2023. Generative Agents: Interactive Simulacra of Human Behavior. In Proceedings of the 36th Annual ACM Symposium on User Interface Software and Technology . 1–22. doi:10.1145/3586183.3606763 [28] Shishir G. Patil, Tianjun Zhang, Xin Wang, et al. 2023. Gorilla: Large Language Model Connected with Massive APIs. In Advances in Neural Information Processing Systems , Vol. 36. https://proceedings.neurips.cc/paper_files/paper/2023/hash/ f2a0d2c5d0f7aaf1c92c7e7a0be2eb7a-Abstract-Conference.html [29] Reid Pryzant, Dan Iter, Jerry Li, Yin Lee, Chenguang Zhu, and Michael Zeng. 2023. Automatic Prompt Optimization with “Gradient Descent” and Beam Search. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing . Association for Computational Linguistics, 7957–7968. doi:10.18653/ v1/2023.emnlp-main.494 [30] Hongji Pu, Xinyuan Song, and Liang Zhao. 2026. SkillOps: Managing LLM Agent Skill Libraries as Self-Maintaining Software Ecosystems. arXiv preprint arXiv:2605.13716 (2026). https://arxiv.org/abs/2605.13716 [31] Yujia Qin, Shihao Liang, Yining Ye, et al. 2023. ToolLLM: Facilitating Large Lan-guage Models to Master 16000+ Real-world APIs. arXiv preprint arXiv:2307.16789 
+
+(2023). https://arxiv.org/abs/2307.16789 [32] Dongyu Ru, Lin Qiu, Xiangkun Hu, Tianhang Zhang, Peng Shi, Shuaichen Chang, et al. 2024. RAGChecker: A Fine-grained Framework for Diagnosing Retrieval-Augmented Generation. arXiv preprint arXiv:2408.08067 (2024). https://arxiv. org/abs/2408.08067 [33] Timo Schick, Jane Dwivedi-Yu, Roberto Dessì, et al. 2023. Toolformer: Language Models Can Teach Themselves to Use Tools. In Advances in Neural Information Processing Systems , Vol. 36. https://proceedings.neurips.cc/paper_files/paper/ 2023/hash/d842425e4bf79ba039352da0f658a906-Abstract-Conference.html [34] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. 2023. Reflexion: Language Agents with Verbal Re-inforcement Learning. In Advances in Neural Information Processing Sys-tems , Vol. 36. https://proceedings.neurips.cc/paper_files/paper/2023/hash/ 1b44b878bb782e6954cd888628510e90-Abstract-Conference.html [35] Hongwen Song and Song Wei. 2026. More Skills, Worse Agents? Skill Shadow-ing Degrades Performance When Expanding Skill Libraries. In The ACM CAIS 2026 Workshop AgentSkills (Agent Skills ’26) . https://openreview.net/forum?id= RQuOPsCKnc [36] Harsh Trivedi, Niranjan Balasubramanian, Tushar Khot, and Ashish Sabharwal. 2023. Interleaving Retrieval with Chain-of-Thought Reasoning for Knowledge-Intensive Multi-Step Questions. In Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics . 10014–10037. doi:10.18653/v1/2023.acl-long.557 [37] Chenxi Wang, Zhuoyun Yu, Xin Xie, Wuguannan Yao, Runnan Fang, Shuofei Qiao, Kexin Cao, Guozhou Zheng, Xiang Qi, Peng Zhang, and Shumin Deng. 2026. SkillX: Automatically Constructing Skill Knowledge Bases for Agents. arXiv preprint arXiv:2604.04804 (2026). https://arxiv.org/abs/2604.04804 [38] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar. 2023. Voyager: An Open-Ended Embodied Agent with Large Language Models. arXiv preprint arXiv:2305.16291 (2023). https://arxiv.org/abs/2305.16291 [39] Xinyuan Wang, Chenxi Li, Zhen Wang, Fan Bai, Haotian Luo, Jiayou Zhang, Nebojsa Jojic, Eric Xing, and Zhiting Hu. 2024. PromptA-gent: Strategic Planning with Language Models Enables Expert-Level Prompt Optimization. In International Conference on Learning Rep-resentations . https://proceedings.iclr.cc/paper_files/paper/2024/hash/ 686a3f32067838c8dbb68da6e9e3cf69-Abstract-Conference.html [40] Zora Zhiruo Wang, Jiayuan Mao, Daniel Fried, and Graham Neubig. 2025. Agent Workflow Memory. In Proceedings of the 42nd International Conference on Machine Learning (Proceedings of Machine Learning Research, Vol. 267) . PMLR, 63897–63911. https://proceedings.mlr.press/v267/wang25bx.html [41] Shi-Qi Yan, Jia-Chen Gu, Yun Zhu, and Zhen-Hua Ling. 2024. Corrective Retrieval Augmented Generation. arXiv preprint arXiv:2401.15884 (2024). https://arxiv. org/abs/2401.15884 [42] Chengrun Yang, Xuezhi Wang, Yifeng Lu, Hanxiao Liu, Quoc V. Le, Denny Zhou, and Xinyun Chen. 2024. Large Language Models as Optimizers. In 
+
+International Conference on Learning Representations . https://proceedings.iclr. cc/paper_files/paper/2024/hash/3339f19c5fcee3ad74502947a32be9e6-Abstract-Conference.html [43] John Yang, Carlos E. Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan, and Ofir Press. 2024. SWE-agent: Agent-Computer Inter-faces Enable Automated Software Engineering. In Advances in Neural Information Processing Systems , Vol. 37. https://proceedings.neurips.cc/paper_files/paper/ 2024/hash/5a7c947568c1b1328ccc5230172e1e7c-Abstract-Conference.html [44] Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao. 2023. ReAct: Synergizing Reasoning and Acting in Language Mod-els. In International Conference on Learning Representations . https://openreview. net/forum?id=WE_vluYUL-X [45] Mert Yuksekgonul, Federico Bianchi, Joseph Boen, Sheng Liu, Zhi Huang, Carlos Guestrin, and James Zou. 2024. TextGrad: Automatic “Differentiation” via Text. 
+
+arXiv preprint arXiv:2406.07496 (2024). https://arxiv.org/abs/2406.07496 [46] Jiayi Zhang, Jinyu Xiang, Zhaoyang Yu, Fengwei Teng, XiongHui Chen, Ji-aqi Chen, Mingchen Zhuge, Xin Cheng, Sirui Hong, Jinlin Wang, Bing-nan Zheng, Bang Liu, Yuyu Luo, and Chenglin Wu. 2025. AFlow: Au-tomating Agentic Workflow Generation. In International Conference on Learn-ing Representations . https://proceedings.iclr.cc/paper_files/paper/2025/hash/ 5492ecbce4439401798dcd2c90be94cd-Abstract-Conference.html [47] Xing Zhang, Guanghui Wang, Yanwei Cui, Wei Qiu, Ziyuan Li, Bing Zhu, and Peiyang He. 2026. Do Agent Rules Shape or Distort? Guardrails Beat Guidance in Coding Agents. arXiv preprint arXiv:2604.11088 (2026). https://arxiv.org/abs/ 2604.11088 [48] Zihan Zhang, Meng Fang, and Ling Chen. 2024. RetrievalQA: Assessing Adap-tive Retrieval-Augmented Generation for Short-Form Open-Domain Question Answering. In Findings of the Association for Computational Linguistics: ACL 2024 .Association for Computational Linguistics, 6963–6975. doi:10.18653/v1/2024. findings-acl.415 [49] Andrew Zhao, Daniel Huang, Quentin Xu, Matthieu Lin, Yong-Jin Liu, and Gao Huang. 2024. ExpeL: LLM Agents Are Experiential Learners. In Proceedings of the AAAI Conference on Artificial Intelligence , Vol. 38. 19632–19642. doi:10.1609/ aaai.v38i17.29936 [50] Boyuan Zheng, Michael Y. Fatemi, Xiaolong Jin, Zora Zhiruo Wang, Apurva Gandhi, Yueqi Song, Yu Gu, Jayanth Srinivasa, Gaowen Liu, Graham Neubig, and Yu Su. 2025. SkillWeaver: Web Agents Can Self-Improve by Discovering and Honing Skills. arXiv preprint arXiv:2504.07079 (2025). https://arxiv.org/abs/2504. 07079 [51] YanZhao Zheng, ZhenTao Zhang, Chao Ma, YuanQiang Yu, JiHuai Zhu, Yong Wu, Tianze Xu, Baohua Dong, Hangcheng Zhu, Ruohui Huang, and Gang Yu. 2026. SkillRouter: Skill Routing for LLM Agents at Scale. arXiv preprint arXiv:2603.22455 
+
+(2026). https://arxiv.org/abs/2603.22455 [52] Shuyan Zhou, Frank F. Xu, Hao Zhu, Xuhui Zhou, Robert Lo, Abishek Sridhar, Xianyi Cheng, Tianyue Ou, Yonatan Bisk, Daniel Fried, Uri Alon, and Graham Neubig. 2024. WebArena: A Realistic Web Environment EvoSkillQA : Failure-Driven, Regression-Gated Evolution of Web Question Answering Skill Libraries Preprint, 2026, 
+
+for Building Autonomous Agents. In International Conference on Learn-ing Representations . https://proceedings.iclr.cc/paper_files/paper/2024/hash/ 4410c0711e9154a7a2d26f9b3816d1ef-Abstract-Conference.html [53] Yongchao Zhou, Andrei Ioan Muresanu, Ziwen Han, Keiran Paster, Silviu Pitis, Harris Chan, and Jimmy Ba. 2023. Large Language Models Are Human-Level Prompt Engineers. In International Conference on Learning Representations . https: //openreview.net/forum?id=92gvk82DE-

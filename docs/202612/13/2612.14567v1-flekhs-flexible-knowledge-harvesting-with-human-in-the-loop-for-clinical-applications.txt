@@ -1,0 +1,177 @@
+Title: FLEKHS: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications
+
+URL Source: https://arxiv.org/pdf/2612.14567v1
+
+Published Time: Thu, 10 Dec 2026 02:33:29 GMT
+
+Number of Pages: 4
+
+Markdown Content:
+# FLEKHS: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications 
+
+Jyotishka Das 
+
+CentraleSup´ elec Universit´ e Paris-Saclay 
+
+Paris, France jyotishka.das@centralesupelec.fr 
+
+Francesca Bugiotti 
+
+LISN Universit´ e Paris-Saclay 
+
+Paris, France francesca.bugiotti@lisn.fr 
+
+Paul-Henry Courn` ede 
+
+CentraleSup´ elec Universit´ e Paris-Saclay 
+
+Paris, France paul-henry.cournede@centralesupelec.fr 
+
+Installation guide: https://github.com/dasjyotishka/FLEKHS 
+
+Abstract —We present FLEKHS, which harvests a knowledge base for clinical trial applications inside a MongoDB database without a large language model. Sensitive data never leave the server, and humans keep oversight, as clinical settings require. From collections that are flat, partly nested or fully nested, FLEKHS infers containment and associative relationships through heuristics and semantic similarity, and stores them as a pseudo-graph with an inference state that records every proposal and every human decision. The inference is explainable, and the user can change thresholds, edit relationships and re-infer before validating each step. The validated knowledge base can then be used by users to convert a set of attributes and conditions into a MongoDB read-only query. 
+
+Index Terms —knowledge harvesting, schema inference, graph, relationship, human-in-the-loop, clinical trial 
+
+I. I NTRODUCTION 
+
+Modern clinical trials produce heterogeneous biological 
+
+data, from biopsies, gene profiling and flow cytometry, along-side clinical data from electronic case report forms, treatments, progression and survival. With personalized therapies, both must be monitored while the trial is running, so that the next clinical intervention can be proposed. As new instruments, panels and timepoints keep being introduced during the trial, a relational schema fixed in advance is hard to maintain. A flexible document schema can handle these changes, but leaves the relationships between entities partly declared or implicit. Data exploration, survival analysis, machine learning and AI agents, however, rely upon these relationships. Clinical data, meanwhile, must not leave the organisation’s servers, so an external large language model (LLM) that inspects the records directly carries regulatory risk. We there-fore harvest a knowledge base (KB) from the data itself, determining which entities exist, what they contain, and how they connect. The resulting KB can be used by customers (for example, a clinician exploring the trial, or an AI agent that reasons over a conceptual model rather than sensitive patient records). We present F LEKHS , which harvests this KB. From the 
+
+entities of a source, stored as MongoDB collections, it infers properties and relationships in four steps, each validated by a human. The result is a pseudo-graph and an inference state 
+
+that records what the system proposed and what the human kept, changed, or rejected. The graph is pseudo because it is stored in the database in the form of an adjacency list. Our contributions are (i) an explainable method that recovers containment and associative relationships from entities alone, using heuristics and a small local language model (SLM), (ii) a review workflow that records every human decision with its evidence, and (iii) an example of how to use the KB, turning attributes named in plain words into a validated, read-only MongoDB query. II. R ELATED WORK 
+
+Harvesting a KB from a database requires a conceptual understanding of how the data needs to be represented, and how the entities, properties and relationships are defined. 
+
+Knowledge graphs (KGs) represent entities and their rela-tionships, and are mostly built by experts. GraphRAG can let an LLM build a KG from the records [1]. Schema inference 
+
+for JSON, with a parametric algorithm, has been proposed to describe the types and nesting within a collection, but it does not relate collections to each other or attach meaning to their references [2]. Schema matching has been proposed to find associations between entities with a small language model (SLM) which can be further reranked by an LLM [3], with only the uncertain matches being deferred to a person [4]. It, however, aligns two given schemas rather than recover the references inside one, and relies on large models. Keyword search has been proposed to connect the records matching a few words through the keys of the schema, however it also exposes the records to an LLM [5]. Cloud-based LLMs may require transferring sensitive patient data to external servers, raising privacy concerns. On-premises deployment mitigates this risk but requires substantial computational resources, increasing costs. F LEKHS has been developed to perform data harvesting from schemaless databases without exposing the underlying data to an LLM. It relates entities inside and across collections efficiently with only a local SLM and heuristics. It records every decision and keeps human oversight while building an interpretable pseudo-graph in a KB. III. S YSTEM ARCHITECTURE 
+
+FLEKHS harvests a KB from a source database in a human-validated workflow (Fig. 1). arXiv:2612.14567v1 [cs.HC] 9 Dec 2026 Fig. 1. Schematic architecture of F LEKHS .
+
+A. Components  
+
+> •
+
+Source database: a MongoDB database with one col-lection per entity.  
+
+> •
+
+Inference engine: Python code that samples and counts inside MongoDB aggregation pipelines through Py-Mongo , and embeds names with all-MiniLM-L6-v2, a 90 MB SLM that runs on the CPU.  
+
+> •
+
+KB: a database KB_<source> , logically separated from the source database, that holds the Inference State of every step and the Pseudo-Graph (an adjacency list of the validated entities and their relationships).  
+
+> •
+
+Review interface: a FastAPI server that runs inference in the background and serves a React application to review and visualize the results. 
+
+B. Defining Entities and their Relationships 
+
+Every collection is a base entity , such as IMPOWER150 
+
+(Listing 1). A field whose value is an object, or a list of objects, is a sub-entity , such as IMPOWER150.GENE_DATA ,and every other field is a property . An object with more than 50 different field names is kept whole as a map . An entity is linked to each sub-entity nested in it by a containment rela-tionship of weight 1. An associative relationship A.f → B.g ,between base entities or sub-entities, states that a value of property f of entity A refers to a record of entity B through property g. Only properties holding text or whole numbers are candidates, since decimals are measurements and booleans are flags, and values are normalised before comparison (trimmed, lower case, 12 .0 ↦ → 12 ). For each candidate, we compute three scores, (1) uniqueness, (2) similarity and (3) inclusion, and compare them with their thresholds τU , τS and τI , To determine uniqueness and inclusion, we read a sample of 
+
+n(N ) = min( p% of N, m ) documents for each collection of 
+
+N documents, where p is the sampling percentage and m caps the sample size. By default, τU = 0 .3, τS = 0 .75 , τI = 0 .8,
+
+p = 10% and m = 5 ,000 . Inclusion alone needs a text property with at least δ = 5 different values in the sample. The user can change the parameters to match their tolerance for errors. Higher thresholds can lead to fewer but reliable relationships, lower ones to more hidden relationships, and larger samples can give more accurate results but slow down the inference. 
+
+(1) Uniqueness. The property g can only be referenced if its values identify the records of B (like a primary key in a fuzzy sense). Let NB be the number of documents of B, and SB the set of distinct values of g in the sample of n(NB ) documents of B. Using an occupancy-based model assuming uniform value frequencies, we define U(B.g ) = min(1 , ˆD/N B ) and estimate the number ˆD of distinct values of g in B by solving 
+
+ˆD(︂ 1 − e−n(NB )/ ˆD)︂ = |SB |, |SB | ≤ ˆD ≤ NB . (1) We consider g an identifier if U(B.g ) ≥ τU .
+
+(2) Similarity. A referencing property often has a similar name to the one it references, such as patient_id and 
+
+ID_Patient . We therefore compare the names of f and 
+
+g. Each name is split into words and embedded by the SLM, and the cosine similarity of the two embeddings S(A.f, B.g )
+
+is determined. We consider the names of f and g similar if 
+
+S(A.f, B.g ) ≥ τS .
+
+(3) Inclusion. If f references g, the values of f should appear in g. We accept a value v when v or its last part after a special character is found in g (for example, Patient/123 
+
+matches 123 ). Let SA be the set of distinct values of f in the sample of n(NA) documents of A, where NA is the number of documents of A, and F ⊆ SA the values found in SB .Since SB holds only a share c = |SB |/ ˆD of the values of g,we define 
+
+I(A.f ⊆ B.g ) = min (︃ 1, |F |
+
+c |SA|)︃ . (2) A candidate that only passes uniqueness is either strong 
+
+(w = 1 ) or weak (w = 0 .5), and is discarded otherwise: 
+
+w =
+
+⎧⎪⎨⎪⎩
+
+1 if S ≥ τS and I ≥ τI ,
+
+0.5 if (S ≥ τS and 0 < I < τ I )
+
+or (S < τ S and I ≥ τI and |SA| ≥ δ).
+
+(3) The last case applies only when f holds text, since small integers match by chance. Finally, three rules avoid redundant relationships: of A.f → B.g and B.g → A.f , only the stronger is kept; a property with a strong relationship to B
+
+loses its weak ones to other properties of B; and two properties that strongly reference the same identifier are not linked to each other, since they already join through that identifier. C. Human-in-the-loop Workflow 
+
+In Step 1 the user selects the collections (base entities). Step 2 samples each collection and proposes sub-entities, properties and containments. Steps 3 and 4 propose associations between base entities and those involving sub-entities. Each step starts once the previous one is validated, and changing a step resets the later ones. Before Steps 3 and 4, the user may change every parameter and re-infer. A Review first section displays the weak proposals first, then the strong ones, and each proposal is accompanied by a sentence explaining its scores. The user can accept, reject or change the weight of each relationship through the review interface or through a clickable adjacency matrix cell. Upon validation of the pseudo-graph, the user can export it as an adjacency matrix (CSV) or adjacency list (JSON) for further analysis. 
+
+D. Traversing the Pseudo-Graph 
+
+In Step 5 , the user, or an agent, queries the source database through the KB by naming attributes in plain words separated by commas, and conditions involving those attributes. Each attribute is matched to an entity (node) or a property through its name or, when the words differ, semantically by the SLM. The matched nodes are connected by a least-cost path over the validated relationships (edges), with cost 0 for a containment, 1 for a strong and 2 for a weak association, plus 0.5 for a reversed-directioned association. The path is translated into a read-only MongoDB query, with a $lookup for each association. The query is executed and the result can be downloaded as JSON. This simple heuristic is not a complete query engine, but shows the use of the harvested KB. An agent could extend it to natural language, recognising the attributes and conditions of a user’s question in the pseudo-graph (through named-entity recognition), and use the same mechanism to convert it to a MongoDB query. The source database is thus shielded from direct exposure to the agent. IV. I MPLEMENTATION AND DEMONSTRATION 
+
+FLEKHS runs as a local web application connected to a MongoDB server, where the user follows the four steps while the pseudo-graph develops, and then explores the data in Step 5 (Fig. 2). The three datasets below have different schema types, each imported with one collection per entity and no key, index or schema. Table I summarises, for each, what F LEKHS 
+
+proposed and what the user changed. 
+
+A. Scenario 1: Relational Data (CMI-PB) 
+
+CMI-PB [6] is a multi-omics resource from a pertussis booster vaccination cohort, relational at its source but pub-lished through its API as one JSON entity per table. It becomes 11 collections of flat documents, from SUBJECT (172) to 
+
+PBMC_GENE_EXPRESSION (41.6 million), linked only by shared values. In Step 1, the user removes the base entity 
+
+T_CELL_POLARIZATION . In Step 2, the user deselects the properties gating_definition and gating_method 
+
+proposed for the entity CELL_TYPE . In Step 3, F LEKHS 
+
+proposes nine strong associations, and the user accepts them.                                      
+
+> Listing 1. Shape of a nested IMpower150 patient document.
+> {"patient_id": ..., "clinical_data": {"sex_female": ..., "age": ..., ... }, "output": {"OS_event": ..., "PFS_event": ..., "OS_time_rebaselined (time_series)": {"BL": ..., "C2D1": ..., "C3D1": ..., "C4D1": ... }, ... }, "aggregated_data": {"ct_DNA_concentration (time_series)": {... }, ... }, "gene_data": {"TP53": {"Max of VAF (time_series)": {... } }, ... }}
+
+In Step 4, F LEKHS finds nothing more, and the user vali-dates the pseudo-graph. In Step 5, the user tests interacting with the KB by asking a query with the attributes patient sex, cell type name , and the condition cell type name = Monocytes . F LEKHS correctly matches patient sex to the property SUBJECT.biological_sex , and cell type name to the entity CELL_TYPE . Then it calculates the least-cost path between SUBJECT and CELL_TYPE by joining 
+
+PBMC_CELL_FREQUENCY to CELL_TYPE , and SPECIMEN 
+
+to SUBJECT . It then translates the user query into a MongoDB query and retrieves the results. 
+
+B. Scenario 2: Relational and Nested Data (MIMIC-IV on FHIR) 
+
+From the PhysioNet demo [7], 13 FHIR resource types were imported, one collection each. Their documents nest objects and lists, and refer to each other through compound values such as Patient/XXX . In Step 1, the user keeps three of them, MIMICPATIENT (100), MIMICENCOUNTER 
+
+(275) and MIMICORGANIZATION (1). In Step 2, the user deselects the sub-entities PRIORITY , SERVICEPROVIDER 
+
+and SERVICETYPE of the entity MIMICENCOUNTER .In Step 4, FLEKHS proposes three associations involv-ing sub-entities, two of them strong and one of them weak. As a domain expert, the user identifies that the weak association from MIMICORGANIZATION .SUBJECT to 
+
+MIMICORGANIZATION should be strong. Instead of chang-ing the weight manually, the user lowers the inclusion thresh-old, τI from 0.80 to 0.20, and observes that the weak as-sociation now becomes strong. After validating the pseudo-graph, the user tries a query in Step 5 (Fig. 2), with the attributes patient gender, encounter class code, organization name and the condition patient gender = female .Even if the attributes were a bit vague, the SLM seman-tically matches the first to MIMICPATIENT.gender , the second to MIMICENCOUNTER.CLASS.code , and the third to MIMICORGANIZATION.name . The query returns 50 of the 100 patients by traversing the graph through the validated relationships. 
+
+C. Scenario 3: Nested Data (IMpower150) 
+
+From experiments on the phase III trial NCT02366143 [8], three collections were created. The user is only interested in the collection (base entity) IMPOWER150 , which holds the Fig. 2. Step 5 of the F LEKHS interface on MIMIC-IV. The user queries the KB through attributes and conditions, gets the response along with explanation and visualization of the pseudo-graph traversed. TABLE I KB S HARVESTED FROM THE THREE DATASETS . E ACH CELL GIVES THE NUMBER IDENTIFIED BY FLEKHS , WITH THE REVISIONS MADE BY THE 
+
+HUMAN IN PARENTHESES (A DDITIONS IN GREEN , R EMOVALS IN RED , C HANGES IN ORANGE ). Entities Relationships Dataset Structure Base entities Sub-entities Properties Parameters Associations Final Validation identified identified identified identified CMI-PB [6] relational 11 ( −1) 00 59 ( −2) – 09 ✓
+
+MIMIC-IV [7] relational and nested 13 ( −10) 37 ( −5) 62 ( −6) (τI = 0 .20 ) 03 ✓
+
+IMpower150 [8] nested 03 ( −2) 40 144 – 00 ✓
+
+clinical, aggregated and gene mutation features of the 398 patients alive at Cycle 3. The collection has one document per patient whose modalities and time series are nested ob-jects (Listing 1). In Step 1, the user keeps only this base entity, then in Steps 2 to 4 accepts every proposal and validates the final pseudo-graph. In Step 5, they search for the attributes patient age, ctDNA concentration with the con-ditions age > 40 and ctDNA concentration C3 < ctDNA concentration C2 . Finally, the translated Mon-goDB query returned 222 of the 398 patients that satisfy these conditions. V. C ONCLUSION AND FUTURE WORK 
+
+FLEKHS harvests a KB inside MongoDB, recovering re-lationships between entities from three explainable criteria computed on samples, with every step reviewed and recorded, so that a resulting pseudo-graph can be trusted and audited. The scenarios show that the same KB works equally well for handling relational, mixed, and nested clinical data. In the future, an agent can interact with the pseudo-graph to translate natural language questions into a set of valid attributes and conditions, which would be used as in Step 5, to translate to a MongoDB query. Clinicians would therefore be able to interact with an agent to retrieve information from the database, get explanations on how the answer was derived while mitigating risk about confidential data exposure beyond the organization’s server. REFERENCES [1] D. Edge et al. , “From local to global: A GraphRAG approach to query-focused summarization,” arXiv preprint arXiv:2404.16130 , 2024. [2] M.-A. Baazizi, D. Colazzo, G. Ghelli, and C. Sartiani, “Parametric schema inference for massive JSON datasets,” The VLDB Journal , vol. 28, no. 4, pp. 497–521, 2019. [3] Y. Liu et al. , “Magneto: Combining small and large language models for schema matching,” PVLDB , vol. 18, no. 8, pp. 2681–2694, 2025. [4] N. Seedat and M. van der Schaar, “Bootstrapping self-improvement of language model programs for zero-shot schema matching,” in Proc. ICML , ser. PMLR, vol. 267, 2025. [5] S. Tripathi, R. Shetye, S. Qiao, and A. Jindal, “Scalable join inference for large context graphs,” arXiv preprint arXiv:2603.04176 , 2026. [6] P. Shinde et al. , “A multi-omics systems vaccinology resource to develop and test computational models of immunity,” Cell Rep. Methods , vol. 4, no. 3, 2024. [Online]. Available: https://www.cmi-pb.org/data [7] A. Bennett et al. , “MIMIC-IV clinical database demo on FHIR,” 
+
+PhysioNet , Aug. 2025, version 2.1.0. [Online]. Available: https: //physionet.org/content/mimic-iv-fhir-demo/2.1.0/fhir [8] J. Das, A. Mamann, F. Bugiotti, and P.-H. Courn` ede, “Multimodal survival analysis on hierarchical representation of clinical trial data,” in European Conference on Advances in Databases and Information Systems . Springer, 2026, pp. 117–126.

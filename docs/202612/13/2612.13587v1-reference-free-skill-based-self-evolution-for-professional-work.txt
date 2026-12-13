@@ -1,0 +1,639 @@
+Title: Reference-Free Skill-Based Self-Evolution for Professional Work
+
+URL Source: https://arxiv.org/pdf/2612.13587v1
+
+Published Time: Fri, 11 Dec 2026 17:32:08 GMT
+
+Number of Pages: 28
+
+Markdown Content:
+# Reference-Free Skill-Based Self-Evolution for Professional Work 
+
+Ziru Chen 12 , Ramya Sree Boppana 3, Linfeng Song 4, Mehran Khodabandeh 1,Nanyun Peng 4, Huan Sun 2, Florian Luisier 1, Honglong Cai 11 Google Cloud AI 2 The Ohio State University  
+
+> 3
+
+Google DeepMind 4 Google Cloud AI Research 
+
+{ziruchen,ramyasreeb,honglongcai}@google.com 
+
+Abstract 
+
+Skill-based self-evolution offers a promising way for agents to learn from their experience, but existing methods largely rely on external verifiers to identify successful and failed trajec-tories. This assumption breaks down for many real-world professional tasks, where success is qualitative, implicit, and difficult to verify. In this paper, we study whether skill evolution can succeed in this non-verifiable setting. We adapt SkillOpt into SkillOpt-GDP, a fully reference-free pipeline that uses LLMs to critique trajec-tories, generate skills, and validate proposed up-dates without ground-truth verifiers or rubrics. On GDPval, SkillOpt-GDP improves weighted rubric scores by up to 5.0 absolute points, with learned skills transferring to unseen JobBench tasks for gains of up to 4.3 points. To under-stand when skill evolution succeeds, we intro-duce GDPJudgeBench, a diagnostic benchmark for trajectory critique and validation. Our anal-ysis shows that critique quality determines the usefulness of candidate skill updates, and vali-dation determines whether the updates are re-tained correctly. In short, our results establish the feasibility of reference-free skill evolution while identifying LLM self-verification as a key bottleneck for scalable agent self-evolution. 
+
+1 Introduction 
+
+Deploying a large language model (LLM)-based agent is not the end of its development. As it en-counters new tasks and accumulates experience, the agent must continually improve its behaviors. This improvement loop has typically relied on hu-man researchers and engineers to inspect collected trajectories, diagnose failures, modify the agent harness or backend model, and evaluate new ver-sions before deployment. Such manual iteration is labor-intensive and difficult to scale, since agents are deployed for increasingly more complex tasks. This scalability bottleneck has piqued growing interest in self-evolving agents that learn from their experience. In particular, skill-based self-evolution emerges as an effective mechanism for converting past trajectories into reusable natural-language pro-cedures that can guide future behavior (Xu and Yan, 2026). Although recent research has proposed vari-ous methods to distill successful strategies, failure modes, and domain knowledge into skills (Alzubi et al., 2026; Ni et al., 2026; Ouyang et al., 2026; Zhang et al., 2026a), they inherently depend on an underexplored assumption: to learn correct skills, an agent must accurately verify its own trajectories and reliably distinguish success from failure. Prior work sidesteps this challenge by predom-inantly focusing on easily verifiable tasks, where skill-based self-evolution (skill evolution) is super-vised by reliable external verifiers. Yet, many real-world tasks lack such inherent verifiability. In these tasks, an agent may execute hundreds of actions to produce complex deliverables that meet implicit, qualitative requirements. Verification therefore re-quires the backbone LLM to independently inspect these lengthy execution traces and determine which behaviors to reinforce or revise. Here, we bridge this gap by exploring skill evolution for real-world professional work. Specifically, we seek to answer two research questions: (RQ1) How can we build a skill evolution pipeline for non-verifiable tasks? 
+
+(RQ2) What roles do critique and validation play in successful reference-free skill evolution? To address these questions, we build on the repre-sentative method, SkillOpt (Yang et al., 2026), and reformulate it as SkillOpt-GDP for non-verifiable professional tasks. Unlike existing methods (Ta-ble 1), SkillOpt-GDP relies solely on LLMs for both trajectory critique and validation, making the entire pipeline reference-free and independent of any ground-truth verifiers or rubrics. To support reliable LLM-based verification, we have also de-veloped a custom agent harness that generates step-level narratives (Gonzalez-Pumariega et al., 2026; Ning et al., 2026) for long-horizon trajectories and 1arXiv:2612.13587v1 [cs.AI] 8 Dec 2026 Methods Reference-Free Non-Verifiable Tasks Long-Horizon Trajectories                    
+
+> EvoSkill (Alzubi et al., 2026) ✗✗✗
+> Trace2Skill (Ni et al., 2026) ✗✗✗
+> SkillOS (Ouyang et al., 2026) ✗✗△
+> SkillOpt (Yang et al., 2026) ✗✗✗
+> CoEvoSkills (Zhang et al., 2026a) ✗✗✗
+> SkillOpt-GDP (Ours) ✓✓✓
+> Table 1: Comparison to representative trajectory-based skill evolution methods. SkillOpt-GDP is the only reference-free method that learns reusable skills from non-verifiable, long-horizon agent trajectories. △SkillOS considers multi-turn experience but not single-turn trajectories with many execution steps.
+
+implemented multimodal representations of com-plex deliverable files. With SkillOpt-GDP, we show that reference-free skill evolution is a promising paradigm for non-verifiable professional tasks (an-swer to RQ1 ). Skills learned on GDPval (Patward-han et al., 2026) improve weighted rubric scores by up to 5.0 absolute points on unseen tasks and transfer directly to the held-out JobBench (Li et al., 2026b), yielding gains of up to 4.3 absolute points. Beyond demonstrating its effectiveness, we an-alyze two LLM verification capabilities that drive successful skill evolution, including critique-based skill generation and pairwise trajectory validation. Particularly, we introduce GDPJudgeBench, a di-agnostic benchmark for evaluating these two abil-ities. Our results reveal complementary roles for critique and validation in successful reference-free skill evolution (answer to RQ2 ): (1) critique qual-ity determines the usefulness of candidate skill updates, with higher coverage of grounded task failures associated with larger agent performance gains; and (2) validation determines which updates are retained during optimization, where noisy judg-ments can erase otherwise useful critiques and even underperform the baseline agent that uses no skills. Overall, our findings establish the feasibility of reference-free skill evolution for economically valuable, non-verifiable professional tasks, while identifying LLM verification as a key bottleneck. By jointly introducing SkillOpt-GDP and GDP-JudgeBench, we take a step toward agents that can continually learn from their experience beyond set-tings with readily available ground-truth feedback, and highlight stronger self-verification as an impor-tant direction for scalable agent self-evolution. 
+
+2 Related Work 
+
+Skill Evolution. As LLM-based agents advance, researchers have been exploring how to use natural language as a representation for accumulating pro-cedural knowledge from experience, especially by distilling executed trajectories into reusable guid-ance (Fu et al., 2024; Zhao et al., 2024; Wang et al., 2025; Fang et al., 2026; Suzgun et al., 2026; Zhang et al., 2026c). Recently, agent skills have emerged as a lightweight mechanism for storing and continually refining such knowledge. While ex-isting skill evolution methods have shown promis-ing results (Alzubi et al., 2026; Ni et al., 2026; Ouyang et al., 2026; Zhang et al., 2026a), they fo-cus on well-defined tasks where trajectory quality can be reliably assessed by external verifiers. Our work complements these studies by reformulating SkillOpt (Yang et al., 2026) into a reference-free method, SkillOpt-GDP, which uses no ground-truth information. Meanwhile, Si et al. (2026) explores reference-free skill induction by synthesizing prob-ing tasks and rubrics with multi-agent self-play and iteratively discovers context-specific skills. In contrast, we study reference-free skill evolution from trajectories accumulated in real-world task execution, requiring agents to infer trajectory qual-ity without additional task synthesis or self-play. Finally, recent benchmarks have begun evaluating agents on realistic professional work (Patwardhan et al., 2026; Li et al., 2026b), but research on how agents can continually improve from experience in these environments remains limited. Our work takes an early step toward studying skill evolution in this challenging, non-verifiable regime. 
+
+LLM-Based Verification. Despite promising re-sults, skill evolution can yield sparse or inconsis-tent gains and even behavioral regressions (Dong et al., 2026; Liu et al., 2026; Tank and Nama, 2026; Yan et al., 2026), motivating a closer understand-ing of what enables successful evolution. Accord-ingly, our work studies how LLM verification ca-pabilities govern skill evolution on long-horizon, non-verifiable professional tasks, connecting to the broader literature on evaluating LLMs’ verification capabilities, including preference judgment (Tan et al., 2025), critique generation (Lin et al., 2024), 2Figure 1: Overview of our framework. (a) SkillOpt-GDP performs reference-free skill evolution through trajectory rollout, critique-based skill generation, skill merging, and validation. (b) LLM-based verifiers provide critique and pairwise preference judgments for skill generation and validation, respectively. (c) Our agent harness executes long-horizon professional tasks in a ReAct loop (Yao et al., 2023) and generates step narratives. 
+
+answer verification (Li et al., 2026a), and rubric generation (Zhang et al., 2026b). However, these benchmarks largely focus on localized reasoning or individual responses rather than complete agent tra-jectories, which may span hundreds of actions and produce complex artifacts. We therefore introduce GDPJudgeBench to evaluate two capabilities cen-tral to skill evolution: (a) critique, which identifies what should be learned or revised from a trajec-tory, and (b) validation, which determines whether candidate trajectories are better than the baselines or not. Our results directly link these capabilities to downstream evolution performance, identifying trajectory verification as a key bottleneck for self-evolving agents in non-verifiable environments. 
+
+3 SkillOpt-GDP 
+
+3.1 Background: SkillOpt 
+
+SkillOpt (Yang et al., 2026) represents reusable pro-cedural knowledge as a natural-language skill docu-ment and iteratively improves it from the agent’s ex-perience. For each iteration, the agent first executes a batch of training tasks conditioned on the current skill, and a ground-truth verifier labels the result-ing trajectories as successes or failures. An LLM then critiques these labeled trajectories, identifies behaviors associated with successful and failed ex-ecutions, and proposes a small set of edits to the skill document. Subsequently, the candidate skill is evaluated on held-out tasks and accepted only if it improves over the current skill, completing the rollout–reflect–validate loop. We refer readers to the original paper for further details. 
+
+3.2 Reference-Free Skill Evolution 
+
+The original SkillOpt loop uses two forms of task-level supervision. First, outcome labels are needed to distinguish successful trajectories from failed ones. Second, a reliable verifier is required to deter-mine whether a candidate skill improves agent per-formance. In our setting, nonetheless, professional workflows would produce complex artifacts such as spreadsheets, presentations, and PDF reports, which do not admit a binary notion of correctness. As a result, neither trajectory labels nor determin-istic validation rewards are readily available. To fill this gap, we introduce two design changes to enable reference-free skill evolution, supported by a multimodal file representation, while preserving SkillOpt’s learning loop structure (Figure 1). 
+
+Outcome-Free Trajectory Critique. Without ac-cess to trajectory outcome labels, SkillOpt-GDP analyzes each rollout from both success and failure perspectives. For every trajectory, the LLM sepa-rately identifies effective behaviors to preserve or generalize and ineffective behaviors to correct or avoid. The resulting positive and negative critiques are jointly used to propose updates to the skill docu-ment as general guidelines or sector-specific knowl-edge. This success–failure decomposition follows the original SkillOpt design, and we only modify the pipeline to apply both critique perspectives for 3each trajectory in the absence of outcome labels. 
+
+LLM-Based Pairwise Validation. To remain fully reference-free, we replace SkillOpt’s external val-idation signal with an LLM judge. For each skill update, we execute held-out tasks using the can-didate skill and ask the LLM judge to compare the resulting trajectories and deliverables against those generated with the current best skill. The judge evaluates each pair directly, without access to ground-truth rubrics. To mitigate positional bias, we evaluate each comparison in both presentation orders (Zheng et al., 2023; Wang et al., 2024). For each validation task, we aggregate the two valida-tion results and assign a score of 1, 0.5, or 0 when the candidate wins, ties, or loses, respectively. We retain the update if its mean score across all held-out tasks is at least 0.5. Otherwise, it is rejected and deferred to epoch-level reflection. 
+
+Multimodal File Representation. When using LLM-based verifiers for critique and validation, we represent each artifact using both its structured con-tent and visual appearance. For documents, we extract structured textual content, including PDF text, spreadsheet sheets, Word documents, presen-tation elements, and database schema, while also rendering the files into page images. This dual representation allows LLMs to judge not only se-mantic content, but also layout, formatting, and visual organization. Images, audio, and video are provided directly if the model supports the corre-sponding modality. These media are resized or compressed as needed to satisfy API payload lim-its. If a media format is not supported, we fall back to a brief textual description of the file metadata. 
+
+3.3 Agent Harness 
+
+Our custom agent harness consists of a tool-using agent operating in an isolated Docker sandbox. For each task, we instantiate a dedicated Docker con-tainer with task-specific input files mounted under 
+
+/workspace . The agent interacts with this con-tainer through tools for shell and Python execution (code_exec ), web search ( web_search ), webpage retrieval ( url_browse ), environment restoration (reset_task ), and final deliverable submission (finish ). The sandbox image includes commonly used data science, machine learning, multimedia processing, document processing, and scientific computing, allowing the same agent interface to support heterogeneous professional tasks. 1
+
+> 1inspect_evals/gdpval
+
+Because a rollout may take hundreds of actions, the harness includes two mechanisms for reliable execution. When the input tokens exceed 70% of the agent’s context window, an additional LLM call is used to summarize earlier steps while preserving information needed to continue the task. Each tool call also requires a brief natural-language narrative to describe the action’s intent, making otherwise lengthy, low-level execution traces easier for LLM-based verifiers to interpret. In Appendix A.1, we further show that narrative generation helps LLM-based critique while improving agent efficiency. 
+
+4 GDPJudgeBench 
+
+To assess whether current LLMs’ verification abili-ties are sufficient for reference-free skill evolution in SkillOpt-GDP, we introduce GDPJudgeBench ,a diagnostic benchmark that evaluates two key com-ponents (Figure 1b): offline trajectory critique and pairwise trajectory validation. Using ground-truth rubrics as hidden references, our benchmark pro-vides controlled diagnostics without repeatedly run-ning full skill-evolution experiments. In turn, GDP-JudgeBench reduces the cost and variance of esti-mating whether skill evolution is likely to succeed. 
+
+4.1 Task Formulation Offline trajectory critique evaluates whether an LLM can reflect on agent execution experience and discover useful procedural knowledge. To repro-duce the outcome-free trajectory critique setting in SkillOpt-GDP offline, we use the same 44 GDP-val training tasks (§5.1), collect 4 trajectories per task, and organize them into mini-batches. Given a mini-batch of trajectories, we call the exact same components in SkillOpt-GDP to critique the suc-cessful and failed behaviors, propose atomic skill edits, merge these updates by resolving duplicates and conflicts, and output a list of skill updates. 
+
+Pairwise trajectory validation evaluates whether an LLM can reliably determine which of two agent executions is better without ground-truth rubrics. Following the same procedure in SkillOpt-GDP, given a task, input files, and two trajectories con-taining the execution histories and multimodal de-liverables, we present each pair to the LLM valida-tor in both orders. The validator then classifies and outputs if trajectory A or B is better (or tie). 
+
+4.2 Data Collection 
+
+For each task in GDPval and JobBench, we run the same agent harness (§3.3) with multiple LLMs and 4repeated trials, collecting the complete trajectory and submitted deliverables from each run. Then, we rank all available trajectories by ground-truth score, and select four representative examples at the 12 .5th, 37 .5th, 62 .5th, and 87 .5th percentiles to cover a wide range of quality. We also study al-ternative sampling strategies in Appendix A.2 and show that our stratified selection is robust enough for efficient benchmarking. The four selected tra-jectories of 44 GDPval training tasks are directly used for offline trajectory critique evaluation. Additionally, from these four trajectories, we construct all six pairwise combinations and ran-domize their assignment to positions A and B to evaluate pairwise trajectory validation. For each pair, the higher-scoring trajectory is labeled as bet-ter, with equal scores treated as a tie. Each pairwise example is stored with the task context, trajectories, deliverables, rubric, scores, and gold preference. 
+
+4.3 Metrics 
+
+For trajectory critique, we use an LLM judge to compare each skill update with the rubric criteria and classify each relation as aligned, contradictory, or unrelated. Treating aligned as the positive class, we report recall (Rec), precision (Prec), and the proportion of updates classified as contradictory (Contr). We also report Net Grounded Coverage (NGC), which measures the fraction of rubric cri-teria that the critique correctly identifies as unmet requirements, minus the fraction for which it intro-duces contradictory rules. For pairwise validation, we report decisive accuracy (Dec Acc), computed over pairs where one trajectory strictly outperforms the other, and tie accuracy (Tie Acc), the fraction of ground-truth ties correctly predicted as Tie . Tie accuracy captures the ability to abstain on indis-tinguishable trajectories, which is important when pairwise judgments serve as a validation gate. We include more evaluation details in Appendix B. 
+
+5 Experiments 
+
+With SkillOpt-GDP and GDPJudgeBench, we con-duct systematic experiments to answer the follow-ing research questions: (RQ1) How can we build a skill evolution pipeline for non-verifiable tasks? 
+
+(RQ2) What roles do critique and validation play in successful reference-free skill evolution? 
+
+5.1 Experimental Setup 
+
+We summarize the key experimental settings below, with additional implementation details and LLM                              
+
+> Critique GDPVal JobBench
+> Gemini 3.7 Flash None 79.4 (1.1) 35.9 (0.8) + SkillOpt-GDP Flash 81.8 (3.4) 37.6 (1.4) Pro 79.5 (2.3) 36.1 (2.6) Sonnet 84.4 (0.9) 40.2 (3.5) Opus 5 83.9 (1.0) 38.4 (1.4) Claude Sonnet 5 None 77.5 (0.3) 30.6 (1.1) + SkillOpt-GDP Flash 80.8 (1.0) 30.7 (1.2) Pro 78.8 (0.5) 28.7 (0.9) Sonnet 81.6 (0.2) 29.6 (2.5) Opus 5 81.6 (1.3) 31.9 (0.7)
+> Table 2: Skill evolution results. We use the same valida-tion model (Claude Sonnet 5) for all experiments.
+
+prompts provided in Appendices B and C. For each experiment, we report the mean performance over three independent runs, with the standard deviation when space permits. In addition, we use high rea-soning effort for Gemini models and max reasoning effort for Claude models for all experiments. 
+
+Agent. We use Gemini 3.7 Flash and Claude Son-net 5 as agent backbones, selected to balance per-formance and inference cost. For both models, we use a 256K context window, allow up to 64K out-put tokens, enable parallel tool calls, and limit each rollout to 250 agent steps. 
+
+SkillOpt-GDP. We mostly follow the skill evolu-tion configuration of Yang et al. (2026). We split the 220 GDPval tasks into 44 training, 22 valida-tion, and 154 test tasks, while holding out all 65 JobBench tasks for cross-benchmark evaluation. With SkillOpt-GDP, we evaluate four LLMs as reference-free verifiers: Gemini 3.7 Flash (Flash), Gemini 3.1 Pro (Pro), Claude Sonnet 5 (Sonnet), and Claude Opus 5 (Opus). 
+
+Evaluation. We use Gemini 3.1 Pro as the LLM judge for both task-outcome evaluation and skill– rubric alignment analysis in GDPJudgeBench. For each task, we provide the judge with the task in-struction, ground-truth rubric, and input and deliv-erable files using the same multimodal representa-tion in §3.2. We perform three independent judging trials, each producing a binary decision for every rubric criterion, and determine the final label by majority vote. The task score is computed as the weighted sum of satisfied rubric criteria. 
+
+5.2 Skill Evolution Results 
+
+As shown in Table 2, SkillOpt-GDP demonstrates the feasibility of reference-free skill evolution for improving agents on professional work. For both agent backbones, the learned skills consistently im-prove GDPval performance under multiple critique 5Figure 2: Sector-level performance changes (Gemini 3.7 Flash agent). Each cell reports the change in rubric score relative to the no-skill baseline for each critique model and task sector on GDPval (left) and JobBench (right). The final row denotes the benchmark-specific sector (Real Estate for GDPval and Educational Services for JobBench). 
+
+models. Most notably, using Claude Sonnet 5 for trajectory critique and skill update generation im-proves Gemini 3.7 Flash by 5.0 absolute points on GDPval ( 79 .4 to 84 .4). Moreover, although learned solely from GDPval trajectories, these skills trans-fer directly to the unseen JobBench benchmark, where the same configuration yields a 4.3-point im-provement ( 35 .9 to 40 .2). Together, these results show that agents can distill reusable behaviors from their own experience without ground-truth feed-back and generalize them beyond the tasks used for skill learning, supporting reference-free skill evolution as a scalable paradigm for non-verifiable professional tasks (answer to RQ1 ). 
+
+Sector-Level Analysis. To examine whether the improvements are concentrated in a few domains, we further decompose the gains from skill evolu-tion by task sector in Figure 2, fixing Gemini 3.7 Flash as the agent backbone and Claude Sonnet 5 as the validator. The benefit of Claude Sonnet 5 critique is broadly distributed: it is non-negative in 8 of 9 GDPval sectors and improves all 9 JobBench sectors, including large gains in Wholesale Trade (+14.1), Finance & Insurance (+10.9), and Real Estate (+8.5) on GDPval, as well as Government (+9.9), Retail Trade (+9.5), and Manufacturing (+6.1) on JobBench. In contrast, other critique mod-els exhibit more heterogeneous patterns, with gains in some sectors accompanied by regressions in oth-ers. For instance, on JobBench, Gemini 3.1 Pro decreases agent performance in Wholesale Trade by 2.5 points and Information by 2.3 points, while Claude Opus 5 decreases performance in Whole-sale Trade by 4.6 points and Retail Trade by 3.6 points. These results show that critique quality ma-terially shapes which sectors the learned skills can transfer to (case studies in Appendix A.7). 
+
+5.3 Benchmark Results and Analysis 
+
+Having established that SkillOpt-GDP can improve agent performance without ground-truth supervi-sion, we next use GDPJudgeBench to characterize the roles of two key LLM verification capabili-ties, trajectory critique and pairwise validation, in successful skill evolution. We first examine how critique quality and validation accuracy relate to downstream performance gains, and then ablate the choice of validator to isolate its effect on skill evo-lution. Our analyses show that high-quality critique provides the foundation for effective skill updates, whereas unreliable validation can diminish or even erase these gains. Together, these findings answer 
+
+RQ2 : critique and validation play complementary roles, with critique shaping what can be learned and validation governing what is retained. 
+
+5.3.1 Trajectory Critique 
+
+We first evaluate critique quality by aligning the re-sulting skill updates with ground-truth task rubrics. Following SkillOpt-GDP, critiques are synthesized from the same 44 GDPval training tasks. As shown in Table 3, Claude Opus 5 achieves the highest over-all recall (88.2%), while Gemini 3.1 Pro achieves the highest overall precision (80.1%). Meanwhile, Claude Sonnet 5 combines strong recall with the lowest contradiction rate (2.0%), yielding the high-6Overall GDPval JobBench Model NGC Rec Prec Contr ↓ NGC Rec Prec Contr ↓ NGC Rec Prec Contr ↓    
+
+> Gemini 3.7 Flash 8.2
+> (2.7)
+> 31.6
+> (4.9)
+> 66.0
+> (1.7)
+> 21.5
+> (5.6)
+> 7.2
+> (2.2)
+> 32.1
+> (4.2)
+> 72.8
+> (0.8)
+> 23.9
+> (5.2)
+> 12.9
+> (5.2)
+> 29.2
+> (8.8)
+> 42.8
+> (6.5)
+> 13.3
+> (7.3)
+> Gemini 3.1 Pro 12.5
+> (3.8)
+> 52.1
+> (3.0)
+> 80.1
+> (13.6)
+> 26.5
+> (2.9)
+> 10.5
+> (4.3)
+> 51.4
+> (4.1)
+> 82.0
+> (14.0)
+> 27.4
+> (3.7)
+> 22.8
+> (2.0)
+> 55.7
+> (3.5)
+> 73.6
+> (12.4)
+> 23.3
+> (6.5)
+> Claude Sonnet 5 25.6
+> (1.0)
+> 79.9
+> (2.6)
+> 26.8
+> (4.2)
+> 2.0
+> (0.2)
+> 22.0
+> (1.3)
+> 79.0
+> (3.1)
+> 28.3
+> (4.3)
+> 2.1
+> (0.1)
+> 43.7
+> (1.6)
+> 84.1
+> (2.3)
+> 21.5
+> (4.2)
+> 1.7
+> (1.0)
+> Claude Opus 5 24.8
+> (1.6)
+> 88.2
+> (2.6)
+> 40.8
+> (5.6)
+> 5.7
+> (2.0)
+> 20.8
+> (1.8)
+> 87.5
+> (2.8)
+> 39.4
+> (6.0)
+> 6.4
+> (2.3)
+> 44.9
+> (0.7)
+> 91.9
+> (2.5)
+> 45.7
+> (4.9)
+> 3.4
+> (0.8)
+
+Table 3: Trajectory critique quality across six frontier models measured by ground-truth rubric alignment. While Claude Opus 5 achieves the highest raw recall (Rec) and Gemini 3.1 Pro leads in precision (Prec), Claude Sonnet 5 achieves the highest Net Grounded Coverage (NGC) overall due to its substantially lower contradiction rate (Contr). 
+
+est Net Grounded Coverage (NGC; 25.6%). To-gether with the downstream results in Table 2, we hypothesize that neither recall nor precision alone adequately characterizes useful critique. Instead, effective critique must identify a broad set of ac-tionable requirements while avoiding updates that conflict with correct task behavior. NGC captures this trade-off by rewarding cov-erage of ground-truth rubric criteria on which the agent fails while penalizing contradictory guidance (§4.3; Appendix B.4). In Figure 3, we show that NGC is associated with downstream skill evolu-tion gains. We pair each critique model’s three-run mean NGC with the corresponding mean improve-ment over the no-skill baseline across both agent backbones, yielding 1,752 task evaluations grouped into 316 (Critique , Occupation ) pairs. Then, we fit a task-count-weighted least-squares regression over these occupation-level pairs, weighting each cohort by its number of constituent tasks. At the occupa-tion level, NGC exhibits a statistically significant positive correlation with downstream score gain (r = 0 .31 , p = 1 .7 × 10 −8 < 0.01 ). This relationship is also consistent with the end-to-end SkillOpt-GDP performance in Table 2. With higher NGC, Claude critics generally yield larger downstream improvements, while Gemini critics produce smaller or less consistent gains with lower NGC. Nevertheless, the exact ordering between Sonnet and Opus varies across agent backbones and benchmarks, indicating that NGC captures an important dimension of critique quality rather than fully determining downstream performance. Over-all, these results support our hypothesis that ef-fective critique depends not simply on identifying more requirements, but on extracting actionable failures while minimizing conflicting guidance. 
+
+Figure 3: Correlation between Net Grounded Coverage (NGC) of a critique model and downstream score gain of SkillOpt-GDP ( ∆Score). Skill optimization gains scales significantly with a critique model’s ability to diagnose failures without introducing contradictory rules. 
+
+5.3.2 Pairwise Validation 
+
+The models exhibit a very different ranking in pair-wise validation than in trajectory critique. In Ta-ble 4, we separately report decisive accuracy and tie accuracy, which corresponds to the fraction of correctly predicted preferences on trajectory pairs with unequal ground-truth scores and correct tie predictions on pairs with identical scores. Gem-ini 3.7 Flash achieves the highest decisive accuracy on both GDPval (49.7%) and JobBench (45.7%), whereas Claude Sonnet 5 is substantially less accu-rate on decisive pairs but achieves the highest tie accuracy on both datasets (44.6% and 41.4%). Based on this contrast, we further examine which aspect of pairwise validation is more consequential for skill evolution. Despite Flash’s higher decisive accuracy than Sonnet (49.7% vs. 37.6% on GDP-val and 45.7% vs. 24.9% on JobBench), Table 5 reveals the opposite ordering when the two models are used as validation gates. With Flash as critique, Flash validator decreases agent performance from 7GDPval JobBench Model Dec Acc Tie Acc Dec Acc Tie Acc Flash 49.7 (0.5) 25.5 (1.2) 45.7 (0.9) 37.3 (0.5) Pro 43.6 (1.5) 41.1 (1.3) 34.5 (3.0) 41.0 (6.0) Sonnet 37.6 (1.0) 44.6 (0.6) 24.9 (0.9) 41.4 (2.3) Opus 5 49.1 (0.5) 24.7 (0.4) 36.3 (0.9) 25.6 (2.8) 
+
+Table 4: Pairwise trajectory validation performance across three runs, decomposed into decisive accuracy (Dec Acc) and tie accuracy (Tie Acc). 
+
+83.7 to 80.6 on GDPval and from 38.1 to 34.7 on JobBench, in comparison to not using any valida-tors for skill update gating at all. However, simply replacing Flash with Sonnet for validation recov-ers 1.2 points on GDPval (81.8) and 2.9 points on JobBench (37.6). Notably, with Flash critique, nei-ther validator surpasses ungated performance, un-derscoring the need for improvement. A consistent pattern holds when using Sonnet as critique. Flash validator reduces performance from 82.7 to 81.1 on GDPval and yields only a 0.4-point change on JobBench (38.7 vs. 38.3), while Sonnet improves over Flash by 3.3 and 1.5 points, reaching 84.4 and 40.2, respectively. From these ablation results, Sonnet consistently serves as the more effective validation gate, albeit its lower decisive accuracy. To explain this discrepancy, we analyze how tie accuracy relates to skill evolution success. To start, we group the GDPval and JobBench tasks by their occupations across the configurations to form (Cri-tique Model, Validation Model, Occupation) triples, resulting in N = 316 occupation-level data points covering 876 three-run evaluation outcomes. For each data point, we measure the validator’s tie ac-curacy for that occupation and compare it with the corresponding three-run mean downstream score gain over the no-skill agent baseline. Finally, we fit a task-count-weighted least-squares regression to test if occupations with higher validation tie accu-racy also obtain larger gains from skill evolution. As Figure 4 shows, tie accuracy is significantly associated with downstream skill-based improve-ment ( r = 0 .13 , p = 0 .020 ). This relationship sug-gests an important asymmetry in validation-based skill evolution. When a candidate critique pro-duces no measurable improvement, the validator must abstain rather than manufacture a preference. Although Flash is better at ranking decisively dif-ferent trajectories, its low tie accuracy means that it predicts a strict preference for nearly three quar-ters of truly tied pairs, introducing noisy validation                     
+
+> Critique Validation GDPVal JobBench
+> None None 79.4 (1.1) 35.9 (0.8) Flash Flash 80.6 (1.5) 34.7 (0.7) Sonnet 81.8 (3.4) 37.6 (1.4) None 83.7 (0.6) 38.1 (2.0) Sonnet Flash 81.1 (1.5) 38.7 (3.9) Sonnet 84.4 (0.9) 40.2 (3.5) None 82.7 (2.1) 38.3 (0.8)
+
+Table 5: Ablation of Validation Gate. Gemini 3.7 Flash is the agent backbone model in this ablation study. 
+
+Figure 4: Correlation between validation tie accuracy and mean occupation-level score gain over the no-skill agent baseline ( ∆Score). 
+
+signals. In contrast, Sonnet achieves substantially higher tie accuracy, making it more effective at re-taining useful skill updates. Overall, our ablations show that an effective validation gate must reliably recognize when new skill updates do not hurt agent performance. Otherwise, it can discard gains that critique has already made available. These results echo earlier findings where inaccurate LLM valida-tors can hurt the performance of test-time methods (Chen et al., 2024; Gu et al., 2024; Jiang et al., 2025; Stroebl et al., 2026) and suggest building better LLM validators with high decisive and tie accuracy for long-horizon agent trajectories as an important future direction. 
+
+6 Conclusion 
+
+This paper explores reference-free skill evolution for professional tasks where reliable ground-truth feedback is unavailable. We develop SkillOpt-GDP by replacing outcome labels and external verifiers with LLM-based trajectory critique and pairwise validation, which substantially improves agent per-formance on GDPval with direct transfer to unseen JobBench tasks. For better understanding, we in-8troduce GDPJudgeBench and find that effective critique requires broad, grounded coverage with few contradictions, while unreliable validation can erase otherwise useful gains. These results estab-lish the feasibility of reference-free skill evolution and identify reliable self-verification as a central bottleneck for scalable agent self-improvement. 
+
+Limitations 
+
+Experiments on More Models, Tasks, and Set-tings. Instead of trying to exhaust every LLM and benchmark, our experiments focus on building and evaluating our SkillOpt-GDP framework with four frontier LLMs as reference-free verifiers on two representative professional work benchmarks, GDPval and JobBench. Consequently, the exact magnitude of improvements and relative strengths of different critique and validation models should not be assumed to hold for other LLMs or envi-ronments. Extending our SkillOpt-GDP frame-work, especially to some recent strong open-source LLMs and other benchmarks for non-verifiable tasks, would be valuable future work. Alterna-tively, exploring other skill evolution settings, such as scaling LLM verification (Kwok et al., 2026) or multi-agent reflection (Lifshitz et al., 2025), is a promising future direction. Nonetheless, the scope of our existing experi-ments is aligned with the central question of this work: whether reference-free skill evolution is fea-sible for long-horizon professional tasks, and what role LLM verification plays in its success. The im-provements across two agent backbones, transfer from GDPval to a fully held-out benchmark, and heterogeneous task sectors provide evidence that the observed effect is not confined to a single model or training task distribution. Broader model and environment coverage would strengthen the exter-nal validity of these findings, but does not change the empirical claims established within the setting studied here. 
+
+Validation Set Size and Selection Stability. Fol-lowing the original SkillOpt protocol, we partition the dataset using a 2:1:7 train/validation/test ratio. Given the modest size of existing complex profes-sional work benchmarks (220 tasks in GDPval and 65 in JobBench) and the practical cost of curating large-scale validation sets for such tasks, this split prioritizes preserving the majority of tasks for test-ing to ensure reliable evaluation. Consequently, our validation set is relatively small, and we do not quantify the sensitivity or stability of skill selec-tion across different validation splits. Conducting a systematic sensitivity analysis of validation-based skill selection on larger professional work datasets remains an important direction for future work. 
+
+GDPJudgeBench is a Diagnostic Benchmark. To better understand the skill evolution process, GDP-JudgeBench is constructed as a diagnostic bench-mark. This construction gives us controlled cov-erage of both successful and failed behaviors and makes verifier errors measurable, but it may not capture the full distribution of comparisons encoun-tered during online skill evolution, where candi-date skills, trajectory quality, and failure modes are themselves shaped by an iterative process. Fu-ture work could narrow this gap by building bench-marks directly from large-scale online evolution runs or deployment traces. Still, similar to other benchmarks for LLM ver-ifiers (§2), our benchmark is built by collecting real agent trajectories and deliverables on GDPval and JobBench, selecting trajectories spanning dif-ferent quality levels, and using hidden ground-truth scores and rubrics to define critique and valida-tion targets. As a result, the two tasks isolated by GDPJudgeBench are themselves realistic and con-sequential agent capabilities rather than synthetic tasks invented solely for evaluation. Thus, GDP-JudgeBench provides a realistic proxy for studying these core verification capabilities without replac-ing the end-to-end skill evolution experiments that establish our main claims. 
+
+Acknowledgments 
+
+The authors would like to thank colleagues from Google Cloud AI and the OSU NLP group for their constructive feedback. This research was com-pleted during Ziru Chen’s internship at Google. Ziru Chen is also supported by The Ohio State University Graduate School through a University Fellowship. 
+
+References    
+
+> Salaheddin Alzubi, Noah Provenzano, Jaydon Bing-ham, Weiyuan Chen, and Tu Vu. 2026. Evoskill: Automated skill discovery for multi-agent systems.
+> Preprint , arXiv:2603.02766. Ziru Chen, Michael White, Ray Mooney, Ali Payani, Yu Su, and Huan Sun. 2024. When is tree search useful for LLM planning? it depends on the discrimi-nator. In Proceedings of the 62nd Annual Meeting of
+
+9the Association for Computational Linguistics (Vol-ume 1: Long Papers) , pages 13659–13678, Bangkok, Thailand. Association for Computational Linguistics. Gen Dong, Yanjie Gao, Liqun Li, Tianyin Xu, Yu Hua, and Fan Yang. 2026. Agent skills can be harmful: An empirical study of skill-induced failures in llm agents. Preprint , arXiv:2608.11888. Runnan Fang, Yuan Liang, Xiaobin Wang, Jialong Wu, Shuofei Qiao, Pengjun Xie, Fei Huang, Huajun Chen, and Ningyu Zhang. 2026. Memp: Exploring agent procedural memory. In Findings of the Association for Computational Linguistics: ACL 2026 , pages 17490–17502, San Diego, California, United States. Association for Computational Linguistics. Yao Fu, Dong-Ki Kim, Jaekyeom Kim, Sungryull Sohn, Lajanugen Logeswaran, Kyunghoon Bae, and Honglak Lee. 2024. Autoguide: Automated gener-ation and selection of context-aware guidelines for large language model agents. In The Thirty-eighth Annual Conference on Neural Information Process-ing Systems .Gonzalo Gonzalez-Pumariega, Vincent Tu, Chih-Lun Lee, Jiachen Yang, Ang Li, and Xin Eric Wang. 2026. Scaling agents for computer use. Transactions on Machine Learning Research .Alex Gu, Wen-Ding Li, Naman Jain, Theo Olausson, Ce-line Lee, Koushik Sen, and Armando Solar-Lezama. 2024. The counterfeit conundrum: Can code lan-guage models grasp the nuances of their incorrect generations? In Findings of the Association for Com-putational Linguistics: ACL 2024 , pages 74–117, Bangkok, Thailand. Association for Computational Linguistics. Dongwei Jiang, Jingyu Zhang, Orion Weiler, Nathaniel Weir, Benjamin Van Durme, and Daniel Khashabi. 2025. Self-[in]correct: Llms struggle with discrim-inating self-generated responses. In Proceedings of the Thirty-Ninth AAAI Conference on Artificial Intelligence and Thirty-Seventh Conference on In-novative Applications of Artificial Intelligence and Fifteenth Symposium on Educational Advances in Artificial Intelligence , AAAI’25/IAAI’25/EAAI’25. AAAI Press. Jacky Kwok, Shulu Li, Pranav Atreya, Yuejiang Liu, Yixing Jiang, Chelsea Finn, Marco Pavone, Ion Sto-ica, and Azalia Mirhoseini. 2026. Llm-as-a-verifier: A general-purpose verification framework. Preprint ,arXiv:2607.05391. Xuzhao Li, Xuchen Li, Shiyu Hu, Yongzhen Guo, and Wentao Zhang. 2026a. Verifybench: a sys-tematic benchmark for evaluating reasoning veri-fiers across domains. In Proceedings of the Forti-eth AAAI Conference on Artificial Intelligence and Thirty-Eighth Conference on Innovative Applications of Artificial Intelligence and Sixteenth Symposium on Educational Advances in Artificial Intelligence ,AAAI’26/IAAI’26/EAAI’26. AAAI Press. Yuetai Li, Yichen Feng, Zhangchen Xu, Zixian Ma, Kaiyuan Zheng, Fengqing Jiang, Xinghua Sun, Rulin Shao, Zichen Chen, Yue Huang, Xinyang Han, Brian Lee, Kayla Xu, Shenglai Zeng, Hang Hua, Xi-angliang Zhang, Basel Alomair, Ranjay Krishna, Luke Zettlemoyer, and 5 others. 2026b. Jobbench: Aligning agent work with human will. Preprint ,arXiv:2605.26329. Shalev Lifshitz, Sheila A. McIlraith, and Yilun Du. 2025. Multi-agent verification: Scaling test-time compute with multiple verifiers. In Second Conference on Language Modeling .Zicheng Lin, Zhibin Gou, Tian Liang, Ruilin Luo, Haowei Liu, and Yujiu Yang. 2024. CriticBench: Benchmarking LLMs for critique-correct reasoning. In Findings of the Association for Computational Linguistics: ACL 2024 , pages 1552–1587, Bangkok, Thailand. Association for Computational Linguistics. Yuxuan Liu, Zhaochen Su, Yuhao Zhang, Jiahe Guo, Zhongwei Xie, Huihao Jing, Lingyun Xie, Qing Zong, Yauwai Yim, Zhixiong Zhang, Haoran Li, and Yangqiu Song. 2026. Rethinking self-evolving agent skills: Feedback dynamics over multiple rounds. 
+
+Preprint , arXiv:2608.02636. Jingwei Ni, Yihao Liu, Xinpeng Liu, Yutao Sun, Mengyu Zhou, Pengyu Cheng, Dexin Wang, Er-chao Zhao, Xiaoxi Jiang, and Guanjun Jiang. 2026. Trace2skill: Distill trajectory-local lessons into trans-ferable agent skills. Preprint , arXiv:2603.25158. Yuting Ning, Jaylen Jones, Zhehao Zhang, Chentao Ye, Weitong Ruan, Junyi Li, Rahul Gupta, and Huan Sun. 2026. When actions go off-task: Detecting and correcting misaligned actions in computer-use agents. In Forty-third International Conference on Machine Learning .Siru Ouyang, Jun Yan, Yanfei Chen, Rujun Han, Zifeng Wang, Bhavana Dalvi Mishra, Rui Meng, Chun-Liang Li, Yizhu Jiao, Kaiwen Zha, Maohao Shen, Vishy Tirumalashetty, George Lee, Jiawei Han, Tomas Pfister, and Chen-Yu Lee. 2026. Skil-los: Learning skill curation for self-evolving agents. 
+
+Preprint , arXiv:2605.06614. Tejal Patwardhan, Rachel Dias, Elizabeth Proehl, Grace Kim, Michele Wang, Olivia Watkins, Simon Posada Fishman, Marwan Aljubeh, Phoebe Thacker, Lau-rance Fauconnet, Natalie S. Kim, Samuel Mis-erendino, Gildas Chabot, David Li, Patrick Chao, Michael Sharman, Alexandra Barr, Amelia Glaese, and Jerry Tworek. 2026. GDPval: Evaluating AI model performance on real-world economically valu-able tasks. In The Fourteenth International Confer-ence on Learning Representations .Shuzheng Si, Haozhe Zhao, Yu Lei, Qingyi Wang, Dingwei Chen, Zhitong Wang, Zhenhailong Wang, Kangyang Luo, Zheng Wang, Gang Chen, Fanchao Qi, Minjia Zhang, and Maosong Sun. 2026. From context to skills: Can language models learn from context skillfully? Preprint , arXiv:2604.27660. 
+
+10 Benedikt Stroebl, Sayash Kapoor, and Arvind Narayanan. 2026. The limits of inference scaling through resampling. In The Fourteenth International Conference on Learning Representations .Mirac Suzgun, Mert Yuksekgonul, Federico Bianchi, Dan Jurafsky, and James Zou. 2026. Dynamic cheat-sheet: Test-time learning with adaptive memory. In 
+
+Proceedings of the 19th Conference of the European Chapter of the Association for Computational Lin-guistics (Volume 1: Long Papers) , pages 7080–7106, Rabat, Morocco. Association for Computational Lin-guistics. Sijun Tan, Siyuan Zhuang, Kyle Montgomery, William Yuan Tang, Alejandro Cuadron, Chen-guang Wang, Raluca Popa, and Ion Stoica. 2025. Judgebench: A benchmark for evaluating LLM-based judges. In The Thirteenth International Conference on Learning Representations .Darshan Tank and Baran Nama. 2026. The regres-sion tax: Decomposing why skills help and hurt llm agents. Preprint , arXiv:2607.22520. Peiyi Wang, Lei Li, Liang Chen, Zefan Cai, Dawei Zhu, Binghuai Lin, Yunbo Cao, Lingpeng Kong, Qi Liu, Tianyu Liu, and Zhifang Sui. 2024. Large lan-guage models are not fair evaluators. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) ,pages 9440–9450, Bangkok, Thailand. Association for Computational Linguistics. Zora Zhiruo Wang, Jiayuan Mao, Daniel Fried, and Graham Neubig. 2025. Agent workflow memory. In 
+
+Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pages 63897–63911. PMLR. Renjun Xu and Yang Yan. 2026. Agent skills for large language models: Architecture, acquisition, security, and the path forward. In First Workshop on Agent Skills .Dong Yan, Jian Liang, Dapeng Hu, Ran He, Nicholas Jing Yuan, Qi Zhang, and Tieniu Tan. 2026. Agentstream: How well do self-evolving llm agents perform under streaming tasks? Preprint ,arXiv:2608.00155. Yifan Yang, Ziyang Gong, Weiquan Huang, Qihao Yang, Ziwei Zhou, Zisu Huang, Yan Li, Xuemei Gao, Qi Dai, Bei Liu, Kai Qiu, Yuqing Yang, Dong-dong Chen, Xue Yang, and Chong Luo. 2026. Skil-lopt: Executive strategy for self-evolving agent skills. 
+
+Preprint , arXiv:2605.23904. Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik R Narasimhan, and Yuan Cao. 2023. React: Synergizing reasoning and acting in language models. In The Eleventh International Conference on Learning Representations .Hanrong Zhang, Shicheng Fan, Henry Peng Zou, Yankai Chen, Zhenting Wang, Jiayu Zhou, Chengze Li, Wei-Chieh Huang, Yifei Yao, Kening Zheng, Xue Liu, Xiaoxiao Li, and Philip S. Yu. 2026a. Coevoskills: Self-evolving agent skills via co-evolutionary verifi-cation. In Third Conference on Language Modeling .Qiyuan Zhang, Junyi Zhou, Yufei Wang, Fuyuan Lyu, Yidong Ming, Can Xu, Qingfeng Sun, Kai Zheng, Peng Kang, Xue Liu, and Chen Ma. 2026b. Rubricbench: Aligning model-generated rubrics with human standards. Preprint , arXiv:2603.01562. Qizheng Zhang, Changran Hu, Shubhangi Upasani, Boyuan Ma, Fenglu Hong, Vamsidhar Kamanuru, Jay Rainton, Chen Wu, Mengmeng Ji, Hanchen Li, Urmish Thakker, James Y Zou, and Kunle Oluko-tun. 2026c. Agentic context engineering: Evolving contexts for self-improving language models. In In-ternational Conference on Learning Representations ,volume 2026, pages 86069–86100. Andrew Zhao, Daniel Huang, Quentin Xu, Matthieu Lin, Yong-Jin Liu, and Gao Huang. 2024. Expel: Llm agents are experiential learners. In Proceed-ings of the Thirty-Eighth AAAI Conference on Ar-tificial Intelligence and Thirty-Sixth Conference on Innovative Applications of Artificial Intelligence and Fourteenth Symposium on Educational Advances in Artificial Intelligence , AAAI’24/IAAI’24/EAAI’24. AAAI Press. Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu, Yonghao Zhuang, Zi Lin, Zhuohan Li, Dacheng Li, Eric Xing, Hao Zhang, Joseph Gonzalez, and Ion Stoica. 2023. Judging llm-as-a-judge with mt-bench and chatbot arena. In 
+
+Advances in Neural Information Processing Systems ,volume 36, pages 46595–46623. Curran Associates, Inc. 
+
+11 Appendix 
+
+We provide details omitted in the main text as fol-lows: • Appendix A: Additional Results 
+
+– Appendix A.1: Impact of Narratives 
+
+– Appendix A.2: Trajectory Sampling for GDPJudgeBench 
+
+– Appendix A.3: Comparison with Alter-native Reference-Free Methods 
+
+– Appendix A.4: Diagnostic Value of GDP-JudgeBench 
+
+– Appendix A.5: Criteria-Level Analysis of Tie Accuracy 
+
+– Appendix A.6: Cross-Family Judge Reli-ability Audit 
+
+– Appendix A.7: Case Studies of Learned Skills • Appendix B: Implementation Details 
+
+– Appendix B.1: Agent Execution Details 
+
+– Appendix B.2: SkillOpt-GDP Pipeline Details 
+
+– Appendix B.3: Multimodal Processing Details 
+
+– Appendix B.4: Evaluation Details • Appendix C: LLM Prompts 
+
+– Appendix C.1: Agent Prompts 
+
+– Appendix C.2: LLM-Based Verification Prompts 
+
+A Additional Results 
+
+A.1 Impact of Narratives 
+
+As introduced in §3.3, our agent harness requires the LLM to generate a brief natural-language nar-rative before each tool call to make long execution traces easier to interpret. Here, we show that these narratives benefit both downstream trajectory cri-tique and the agent’s own execution. 
+
+Impact of Narratives on Trajectory Critique. 
+
+Table A.1 shows that execution narratives substan-tially improve the quality of trajectory critique. Removing narratives reduces overall recall from 79.9% to 73.2% and increases the contradiction rate from 2.0% to 6.5%. The effect is particularly pronounced on unseen GDPval tasks, where recall drops by 8.0 points while contradictions increase by 4.8 points. On JobBench, recall remains nearly un-changed, but the contradiction rate still rises from 1.7% to 5.1%. These results suggest that, when it is infeasible to fit the raw long-horizon trajectory into the model’s context window, narratives pro-vide useful intermediate context for reconstructing                                         
+
+> Split Metric Narr. Deliv. ∆
+> GDPval NGC ↑22.0 16.4 -5.6 Rec ↑79.0 71.0 -8.0 Contr ↓2.1 6.9 +4.8 JobBench NGC ↑43.7 38.2 -5.5 Rec ↑84.1 84.4 +0.3 Contr ↓1.7 5.1 +3.4 Overall NGC ↑25.6 20.0 -5.6 Rec ↑79.9 73.2 -6.7 Contr ↓2.0 6.5 +4.5
+
+Table A.1: Impact of narratives for Claude Sonnet 5 trajectory critique (three run average). Narr. denotes with narratives, and Deliv. denotes only using the deliv-erables for critique. ∆ is the differences by subtracting 
+
+Narr. performance from Deliv. performance.                                    
+
+> Model Narrative Score ↑Steps ↓Tokens ↓
+> GDPval
+> Flash ✓78.3 (0.7) 45.0 2.95M
+> ✗78.6 (1.1) 48.3 3.25M Sonnet ✓76.2 (0.4) 33.5 1.92M
+> ✗75.9 (1.1) 42.4 2.43M
+> Job-Bench
+> Flash ✓35.9 (0.7) 58.6 4.03M
+> ✗36.9 (1.0) 60.1 4.27M Sonnet ✓30.6 (0.9) 47.9 3.52M
+> ✗29.9 (0.9) 66.1 5.13M
+
+Table A.2: Impact of narrative generation on agent performance and efficiency. Results are averaged over three runs with score standard deviations in parenthesis. 
+
+the agent’s intent and reasoning, helping the critic identify relevant behaviors while avoiding incorrect or contradictory skill updates. 
+
+Impact of Narratives on Agent Execution. As shown in Table A.2, narrative generation has lit-tle effect on task performance but consistently im-proves execution efficiency. Across both bench-marks, score differences between the narrative and deliverables-only settings are small relative to run-to-run variation, whereas narratives reduce both the number of agent steps and total token usage in all four model–benchmark combinations. The gains are especially large for Claude Sonnet 5: on Job-Bench, narratives reduce the average trajec-tory from 66.1 to 47.9 steps and token usage from 5.13M to 3.52M, while slightly improving the score from 29.9 to 30.6. Together, these results indicate that narratives provide a more structured execution trace that improves agent efficiency and, as shown above, benefits downstream trajectory critique. 12 Overall GDPval JobBench Model Sampling NGC Rec Prec Contr ↓ NGC Rec Prec Contr ↓ NGC Rec Prec Contr ↓                                                  
+
+> Gemini 3.7 Flash Quartile Midpoint 8.2
+> (2.7) 31.6
+> (4.9) 66.0
+> (1.7) 21.5
+> (5.6) 7.2
+> (2.2) 32.1
+> (4.2) 72.8
+> (0.8) 23.9
+> (5.2) 12.9
+> (5.2) 29.2
+> (8.8) 42.8
+> (6.5) 13.3
+> (7.3)
+> Random-4 8.0
+> (1.4) 31.2
+> (3.0) 66.3
+> (2.8) 21.1
+> (1.8) 7.1
+> (1.2) 31.2
+> (3.0) 72.4
+> (3.1) 22.9
+> (1.7) 12.4
+> (3.3) 31.4
+> (4.1) 45.4
+> (6.8) 14.9
+> (3.1)
+> Claude Sonnet 5 Quartile Midpoint 25.6
+> (1.0) 79.9
+> (2.6) 26.8
+> (4.2) 2.0
+> (0.2) 22.0
+> (1.3) 79.0
+> (3.1) 28.3
+> (4.3) 2.1
+> (0.1) 43.7
+> (1.6) 84.1
+> (2.3) 21.5
+> (4.2) 1.7
+> (1.0)
+> Random-4 23.7
+> (2.0) 74.4
+> (6.9) 31.2
+> (8.7) 2.4
+> (1.8) 20.4
+> (1.5) 73.3
+> (7.5) 31.8
+> (7.9) 2.7
+> (2.0) 40.5
+> (4.9) 79.8
+> (7.0) 29.3
+> (11.8) 1.5
+> (1.3)
+
+Table A.3: Comparison of Quartile Midpoint sampling and Random-4 sampling for trajectory critique evaluation.                         
+
+> GDPval JobBench Model Sampling Dec Acc Tie Acc Dec Acc Tie Acc Flash Quartile Midpoint 49.7 (0.5) 25.5 (1.2) 45.7 (0.9) 37.3 (0.5) Random-4 48.0 (1.6) 23.5 (2.1) 41.7 (2.7) 39.1 (7.3) Sonnet Quartile Midpoint 37.6 (1.0) 44.6 (0.6) 24.9 (0.9) 41.4 (2.3) Random-4 36.8 (1.5) 42.4 (3.0) 30.9 (2.0) 38.3 (3.7)
+
+Table A.4: Comparison of Quartile Midpoint sampling and Random-4 sampling for pairwise validation evaluation. 
+
+A.2 Trajectory Sampling for GDPJudgeBench 
+
+Our GDPJudgeBench setup (§4.2) selects four tra-jectories per task at the 12 .5th, 37 .5th, 62 .5th, and 
+
+87 .5th percentiles of the score distribution, which we refer to as Quartile Midpoint sampling. To as-sess whether our findings depend on this choice, we compare against Random-4 sampling, averag-ing results over five independently sampled sets of four trajectories per task. Random-4 samples four trajectories uniformly at random without condition-ing on their scores, making it the natural baseline for testing whether explicit coverage of the score distribution provides benefits beyond an unbiased unstratified sample of the same size. Tables A.3 and A.4 show that Quartile Midpoint sampling pre-serves the conclusions obtained under random sam-pling while reducing estimator variance. 
+
+Robustness of Quartile Midpoint Sampling. All of our results under Quartile Midpoint sampling hold under the uniform Random-4 samples. In tra-jectory critique, Claude Sonnet 5 achieves higher Net Grounded Coverage (NGC) than Gemini 3.7 Flash under both Quartile Midpoint sampling (25.6 vs. 8.2) and Random-4 sampling (23.7 vs. 8.0), whereas Flash maintains higher precision (66.0 vs. 26.8 under Quartile Midpoint; 66.3 vs. 31.2 under Random-4). For pairwise validation, Gemini 3.7 Flash achieves higher decisive accuracy than Son-net under both sampling methods, while Sonnet achieves higher tie accuracy. Moreover, Quartile Midpoint estimates are gen-erally close to the five-seed Random-4 mean results. For Gemini 3.7 Flash, overall NGC (8.2 vs. 8.0), recall (31.6 vs. 31.2), precision (66.0 vs. 66.3), and contradiction rate (21.5 vs. 21.1) differ by less than 0.5 points. For Claude Sonnet 5, overall NGC differs by only 1.9 points (25.6 vs. 23.7), which lies within one standard deviation of the Random-4 estimate ( 2.0 points). Therefore, our determinis-tic percentile-based sampling in GDPJudgeBench does not materially shift the benchmark estimates relative to repeated random sampling. 
+
+Quartile Midpoint sampling reduces variance. 
+
+In addition, Quartile Midpoint sampling improves the evaluation stability, which is important for em-pirical benchmarks. Because Random-4 sampling is unconstrained, a sampled set can over-represent a narrow region of the true data distribution, thus introducing larger variation. For example, on JobBench, the standard deviation of Gemini 3.7 Flash’s tie accuracy increases from 0.5 under Quar-tile Midpoint sampling to 7.3 under Random-4, while that of Claude Sonnet 5’s critique recall in-creases from 2.6 to 6.9. Overall, Quartile Midpoint sampling provides tighter estimates from a single four-trajectory set across metrics, enabling efficient and robust evaluation in GDPJudgeBench. 
+
+A.3 Comparison with Alternative Reference-Free Methods 
+
+Unlike verifiable tasks studied in prior experience-learning methods, such as ReasoningBank, ACE, and Dynamic Cheatsheet, where external verifiers or LLMs provide binary pass/fail labels, open-13 ended professional work lacks a clear notion of ab-solute correctness and is better evaluated through relative judgments. While we intentionally pre-serve SkillOpt’s optimization structure in SkillOpt-GDP to isolate the roles of LLM-based critique and validation, we additionally compare against two representative reference-free baselines, Rea-soningBank and Trajectory Summarization , un-der comparable experimental settings on GDPval. 
+
+Experimental Setup. Across all methods, we use the same 2:1:7 GDPval split (44 training, 22 validation, and 154 held-out test tasks), run 3 in-dependent seeds, and fix Gemini 3.7 Flash as the backbone agent and Claude Sonnet 5 as the cri-tique/summarization model: • ReasoningBank: Over the same 4 online training epochs with batch size 22 as SkillOpt-GDP, the validator (3.7 Flash or Sonnet 5) serves as a multimodal binary judge inspect-ing each trajectory and its rendered deliver-ables to label the rollout as success or failure. Conditioned on this binary verdict, the cri-tique model extracts up to 3 structured mem-ory items ( Title , Description , and Content ) per trajectory into an append-only bank. During inference, the agent embeds memory titles and descriptions with gemini-embedding-001 
+
+and retrieves the top-3 items by cosine simi-larity to the task prompt. • Trajectory Summarization: Without vali-dation gating or skill-conditioned online re-rollouts, repeatedly summarizing trajectories for the same tasks adds no new behavioral signal and only causes overlong prompts and overfitted memory. Since the effect of 4-epoch online accumulation under a matched roll-out budget is directly controlled by Reason-ingBank and SkillOpt-GDP without valida-tion, we run a single offline pass over all 44 base training trajectories without outcome la-bels: Claude Sonnet 5 summarizes 11 unla-beled 4-trajectory mini-batches in parallel into reusable takeaways and consolidates them in a single pass into a flat learned-skills document. 
+
+Results. Table A.5 summarizes the downstream test results. First, ReasoningBank underperforms SkillOpt-GDP across both validators (77.2 vs. 81.1 with 3.7 Flash; 78.9 vs. 84.4 with Sonnet 5) and even slightly degrades the base agent without learned skills ( −0.5 with Sonnet 5), yet still bene-fits by +1 .7 points from upgrading the binary val-                 
+
+> Table A.5: Comparison of SkillOpt-GDP against reference-free memory and summarization baselines on the 154 held-out GDPval test tasks across 3 runs (mean and standard deviation). All learned-skill settings use Gemini 3.7 Flash as the backbone agent and Claude Sonnet 5 as the critique/summarizer.
+> Method Validator GDPval Test
+> No Learned Skills —79.4 (1.1) Summarization —80.2 (0.6) ReasoningBank Flash 77.2 (0.7) ReasoningBank Sonnet 78.9 (1.3) SkillOpt-GDP (w/o Val.) —82.7 (2.1) SkillOpt-GDP Flash 81.1 (1.5)
+> SkillOpt-GDP (Full) Sonnet 84.4 (0.9)
+
+idator from 3.7 Flash to Sonnet 5. Inspecting the online binary labels reveals why: without absolute pass/fail criteria, binary judgments are poorly cali-brated and overly coarse-grained—3.7 Flash marks 93.8% (495/528) of training trajectories as suc-cesses across the 3 runs, whereas Sonnet 5 marks 52.7% (278/528) as successes. This echoes prior observations in ACE (Table 2), where reference-free operation suffers substantial drops on open-ended finance benchmarks once ground-truth sig-nals are removed. Second, simple trajectory summarization yields only a modest +0 .8 gain over the base agent (80.2 vs. 79.4). Introducing SkillOpt-GDP’s structured critique and hierarchical skill organization (w/o Validation) adds a further +2 .5 points over sim-ple summarization ( +3 .3 over no learned skills), and incorporating pairwise validation gating in full SkillOpt-GDP contributes another +1 .7 points, reaching +4 .2 over simple summarization and 
+
++5 .0 over no learned skills. Two-sided paired bootstrap tests (100,000 resamples across the 154 held-out test tasks) confirm that full SkillOpt-GDP significantly outperforms SkillOpt-GDP w/o Val-idation ( p < 0.05 ) and all other baselines ( p < 
+
+0.01 ). Together, these results confirm that in non-verifiable professional work, (a) binary success la-bels hurt experience learning, (b) naive experience summarization or retrieval falls short, and (c) reli-able skill evolution gains require both structured critique to extract actionable guidance and accurate pairwise validation to filter noisy updates. 
+
+A.4 Diagnostic Value of GDPJudgeBench 
+
+While end-to-end downstream test gains naturally exhibit moderate correlations with offline judge metrics due to task-level rollout variance and com-14 pact benchmark sizes, we verify the practical diag-nostic value of GDPJudgeBench by auditing how its offline critique and validation metrics trans-fer directly to online component behavior during SkillOpt-GDP evolution. 
+
+Experimental Setup. We evaluate online cri-tique and validation fidelity on GDPval using the exact same rubric-based evaluation pipeline as of-fline GDPJudgeBench: • Online Critique Audit: Across the online SkillOpt-GDP runs spanning all 4 critique models, we extract all pre-gate skill updates proposed over the 4 training epochs (both ac-cepted and rejected candidates) and score their Net Grounded Coverage (NGC) against the ground-truth task rubrics across the 176 held-out GDPval tasks. • Online Validation Audit (Direct Replay & Counterfactual Cross-Replay): Across the 4 validation-gated runs pairing 3.7 Flash or Sonnet 5 critique with the two validators, we grade all saved incumbent and candidate de-liverables with the ground-truth rubric oracle (Gemini 3.1 Pro with 3-sample majority vot-ing per criterion). Oracle pairwise preferences and step-level acceptance targets follow Skil-lOpt’s exact gating rule (candidate wins ≥
+
+incumbent wins across the 22 validation tasks, where ties contribute 0.5). We first evaluate di-rect replay decisions directly from the training logs. Because live runs diverge once different updates are accepted, we also run counterfac-tual cross-replays in which each validator re-judges the saved trajectories from runs gated by the other validator. 
+
+Results. For critique, offline NGC correlates strongly with online pre-gate NGC across all 4 critique models and 176 held-out GDPval tasks (r = 0 .75 , p < 0.01 ), with Sonnet 5 (22.0 offline; 19.8 online) achieving over 2× higher online NGC than 3.7 Flash (7.2 offline; 9.8 online). For validation (Table A.6), the offline trade-off between decisive sensitivity and tie calibra-tion transfers directly to online gating decisions. On identical counterfactual replay trajectories, 3.7 Flash retains higher online Decisive Accuracy (40.2 vs. 30.7), whereas Sonnet 5 achieves substantially higher online Tie Accuracy (63.1 vs. 44.3) and falsely breaks far fewer gold ties into decisive pref-erences (36.9% vs. 55.7%; specifically, 17.6% in-cumbent and 19.3% candidate wins for Sonnet 5 vs. 26.7% and 29.0% for 3.7 Flash). Recognizing ties is critical during online evolution because a genuinely helpful localized skill update typically improves relevant occupations while leaving unaf-fected validation tasks unchanged (tied); hallucinat-ing winners on these neutral tasks injects bidirec-tional noise that swamps real gains. Consequently, Sonnet 5’s stronger tie accuracy cuts counterfac-tual false rejections from 57.1% (8/14) to 21.4% (3/14) while raising overall gate agreement from 42.9% to 67.9%. In live in-situ evolution, Sonnet 5 completely eliminates false rejections of helpful skill updates (0.0% vs. 66.7% for 3.7 Flash) and achieves positive step-level alignment with gold rubric score deltas ( r = +0 .40 vs. −0.35 ), con-firming that GDPJudgeBench reliably diagnoses online evolution behavior. 
+
+A.5 Criteria-Level Analysis of Tie Accuracy 
+
+Because ground-truth ties in GDPJudgeBench are defined by equal aggregate weighted rubric scores (SA = SB ), a potential concern is that two trajec-tories could achieve identical aggregate scores by satisfying disjoint subsets of rubric criteria rather than exhibiting genuinely equivalent quality. To test this, we audit criteria-level agreement across all tie-labeled trajectory pairs in both offline GDP-JudgeBench and online SkillOpt-GDP validation runs. 
+
+Experimental Setup. Using the atomic binary criterion scores (obtained via 3-sample majority voting per criterion; mean 48 criteria per GDPval task) from the 322 tie-labeled GDPval trajectory pairs in offline GDPJudgeBench (out of 1,330 total pairs) and the 176 tie-labeled pairs from the online validation rollouts in Section A.4, we compute (1) the per-criterion binary agreement rate between paired trajectories and (2) the fraction of aggregate ties that are exact criteria-level matches (vA = vB ,where every individual rubric criterion receives the exact same binary score across both trajectories). We then re-evaluate all four verifier models on the strict subset of exact criteria-level matches. 
+
+Results. In offline GDPJudgeBench, tie-labeled GDPval trajectory pairs exhibit a 96.5% mean criteria-level agreement rate—meaning that for a typical task with 48 rubric criteria, an average of 46 criteria receive identical scores across the two trajectories—with 63.3% (204/322) represent-ing exact criteria-level vector matches. Restrict-ing offline Tie labels strictly to exact criteria-level 15 Table A.6: Offline-to-online validation transfer comparing Gemini 3.7 Flash and Claude Sonnet 5 on GDPval across Offline GDPJudgeBench (3 runs), Online Live In-Situ evolution ( N = 14 gated steps, 308 pairs per validator), and Matched Counterfactual Cross-Replay on identical trajectory sets ( N = 28 shared steps, 616 pairs).                                                 
+
+> Offline GDPval Online SkillOpt-GDP Counterfactual Replay Metric 3.7 Flash Sonnet 5 3.7 Flash Sonnet 5 3.7 Flash Sonnet 5
+> Decisive Accuracy ( ↑)49.7 37.6 37.6 33.0 40.2 30.7 Tie Accuracy ( ↑)25.5 44.6 46.3 59.3 44.3 63.1
+> Falsely Broken Gold Ties (%, ↓)74.5 55.4 53.7 40.7 55.7 36.9
+> Gate Decision Agreement (%, ↑)——42.9 64.3 42.9 67.9
+> False Rejection Rate (%, ↓)——66.7 0.0 57.1 21.4
+> Step Preference Alignment ( r,↑)——−0.35 +0 .40 ——
+
+matches preserves the exact performance ranking across all four evaluated LLMs (Claude Sonnet 5 
+
+> Gemini 3.1 Pro > Gemini 3.7 Flash > Claude Opus 5) while widening the tie-accuracy gap be-tween Sonnet 5 and 3.7 Flash from 15.3% to 18.6% (from 43.8% vs. 28.4% on all ties to 49.1% vs. 30.5% on exact criteria-level matches). This pat-tern is even stronger in online SkillOpt-GDP evo-lution, where localized skill edits leave unaffected tasks unchanged: 80.1% (141/176) of equal aggre-gate rubric scores are exact criteria-level matches, with a 98.3% mean criteria-level agreement rate (where Sonnet 5 similarly outperforms 3.7 Flash on exact-match ties, 68.1% vs. 47.5%). Together, these findings confirm that equal aggregate rubric scores reflect genuinely equivalent trajectory qual-ity rather than compensating criterion trade-offs. 
+
+A.6 Cross-Family Judge Reliability Audit 
+
+In our main experiments, Gemini 3.1 Pro serves as the primary rubric judge because it follows the established GDPval-AA evaluation protocol and is the only frontier model family that natively sup-ports all deliverable modalities (including audio and video). To verify that our benchmark met-rics and model rankings do not depend on a single evaluator family, we conduct an independent cross-family judge audit using Claude Opus 5.5 across both critique and validation tracks. 
+
+Experimental Setup. For critique evaluation, we run Claude Opus 5.5 to independently judge 3-class skill-to-rubric alignment ( aligned , contradictory ,or unrelated ) on the candidate skill updates from all 4 critique models (3 runs each) across all 220 GDPval tasks (1,473,873 update–criterion pairs) and recompute NGC and downstream correlations. For trajectory grading and pairwise validation, we run Claude Opus 5.5 on all 213 of 220 (96.8%) GDPval tasks without audio or video deliverables (856 unique trajectories forming 1,288 pairwise comparisons), applying the identical 3-sample ma-jority voting protocol per binary criterion (41,052 criterion evaluations) to induce independent rubric scores and pairwise ground-truth preferences. 
+
+Results and Reliability Discussion. For critique, Opus 5.5 achieves 92.7% average agreement (Co-hen’s κ = 0 .63 ) with Gemini 3.1 Pro on 3-class cri-terion alignment across all 220 GDPval tasks. Cru-cially, the relative model ranking on NGC remains unchanged, and Opus 5.5 NGC remains strongly correlated with downstream SkillOpt-GDP gains on unseen GDPval ( r = 0 .64 , p < 0.01 , closely matching Gemini 3.1 Pro’s GDPval correlation of 
+
+r = 0 .65 , p < 0.01 ). For validation, Opus 5.5 achieves 90.8% agreement ( κ = 0 .71 ) with Gem-ini 3.1 Pro on atomic criterion-level judgments and strong correlation on aggregated rubric scores (r = 0 .70 , p < 0.01 ). The induced pairwise vali-dation rankings across all four verifiers—including the Decisive vs. Tie Accuracy trade-off between 3.7 Flash and Sonnet 5—remain consistent under both judges. Notably, even under the Gemini 3.1 Pro primary judge, Claude models lead on NGC, Tie Accuracy, and downstream SkillOpt-GDP gains, ruling out same-family judge preference bias. We rely on this cross-family rubric audit rather than ad-hoc human annotation because GDPval tasks span 44 specialized occupations authored by practitioners averaging 14 years of experience. As reported in OpenAI’s original GDPval study, rigor-ously grading a single deliverable requires approx-imately 109 minutes from vetted domain experts and yields 71% expert inter-rater agreement, while rubric-based LLM judges already reach 66% agree-ment with human experts—within 5 percentage points of the human ceiling. Grounding our evalua-tion in the GDPval-AA protocol with 3-sample ma-jority voting, position swapping, and independent 16 cross-family auditing thus provides a reproducible and high-agreement reliability guarantee. 
+
+A.7 Case Studies of Learned Skills 
+
+To understand how evolved skills affect agent be-havior, we inspect the four learned SKILL.md files used in our sector-level analysis (Figure 2). The fol-lowing cases connect representative learned rules to concrete changes in task behavior, including gains and regressions. 
+
+A.7.1 Reliable Spreadsheet Verification Improves Finance Tasks 
+
+In Finance & Insurance , skills derived from Claude Sonnet 5 critiques improve the Gemini 3.7 Flash agent by 10.9 sector-level points. The largest im-provements occur on spreadsheet-intensive finan-cial modeling tasks. For instance, on a 30-year retirement-planning model, performance increases from 51.1 points to 94.8 points with skills. A sec-ond multi-branch financial reporting task similarly improves from 38.8 to 84.8. This is because the main failure mode in the baseline agent trajectories is incomplete or unevaluated spreadsheet outputs. Agents frequently construct the correct workbook structure and formulas while leaving cached values or required projection rows unavailable in the final deliverable files. The skill thus helps by introduc-ing explicit final-state verification:               
+
+> General Rule 5b (Programmatic Column-Completeness Check).
+> Before finalizing any spreadsheet or document table, run a Python check that iterates over every required column and verifies non-empty fill rates across all rows.
+> General Rule 10 (Spreadsheet Formula Recalculation & Error-Cell Sweep).
+> If any deliverable is an .xlsx file containing formu-las, run headless LibreOffice recalculation ( soffice –headless –convert-to xlsx ) so cached formula values are populated, then reload with openpyxl(..., data_only=True) and scan every cell across every sheet for Excel error strings ( #REF! ,#DIV/0! ,#VALUE! ) and unexpected None values.
+
+This rule converts spreadsheet completeness from an implicit expectation into an explicit verification step. As a result, the guided agent consistently pop-ulates long-horizon projections, conversion sched-ules, and supporting financial tables rather than submitting structurally correct but effectively blank models. This case illustrates how learned skills can improve professional tasks by capturing recur-rent execution and verification failures rather than domain facts alone. 
+
+A.7.2 Preventing Missing Artifacts 
+
+A second pattern appears in Professional, Scientific, & Technical Services , where Sonnet 5 skills im-prove sector performance by 5.8 points while Gem-ini 3.1 Pro skills regress by 2.4 points. In a repre-sentative biomanufacturing quality-assurance task, the no-skill agent scores 50.4, whereas the skill-guided agent reaches 77.6. The task requires both formal technical documentation and secondary communication artifacts, including an escalation email and an internal status update. Several learned skills from non-Sonnet models emphasize avoid-ing unnecessary deliverables or “scope creep.” Al-though reasonable in isolation, this guidance can be over-applied: when secondary communication requests are embedded within a longer technical prompt, the agent may incorrectly treat them as optional and omit them. Instead, Sonnet 5 learns a more targeted completeness check:       
+
+> Gemini 3.1 Pro SKILL.md : Rule 5 (Strict Deliverable Scope).
+> Produce ONLY the exact deliverable(s) requested. Do not over-engineer by creating unrequested supplementary files, extra scripts, or unnecessary appendices.
+> Claude Sonnet 5 SKILL.md : Rule 7c & Slow-Update Rule 1.
+> Re-read the prompt for secondary communication acts (‘draft an email to your manager’, ‘send a message to the team’, ‘include an escalation summary’). Count the requested artifacts Nand verify that all Nappear as dis-tinct files or clearly titled sections... Populate secondary memos with 3–5 concrete quantitative anchors and deci-sion options from the primary analysis.
+
+This case highlights an important distinction be-tween restraint and completeness: generic anti-overengineering guidance is useful only when it does not suppress explicitly requested secondary deliverables. 
+
+A.7.3 Domain-General Verification Rules Transfer to JobBench 
+
+The learned skills also transfer beyond the GDPval tasks on which they are evolved. With Sonnet 5 critique, Gemini 3.7 Flash improves by 6.1 points in JobBench Manufacturing sector and 9.9 points in Government sector. For example, a supplier-selection and purchase-order task improves from 36.7 to 70.0, while a court-record auditing task improves from 16.7 to 40.0. These gains arise from verification rules that are related but not tied to the surface domain of the GDPval training tasks: 17 Column-Completeness & PO Footer Verification (Rule 5b/5c). 
+
+> On the purchasing task, verify 100% fill rates across all required comparison columns and all PO summary rows, including extended prices, deviation flags, category subto-tals, and secondary split-award POs.
+
+On the manufacturing task, these checks prevent incomplete supplier comparisons and ensure that every bid is evaluated against the spending and de-livery constraints after all costs are included. On the government task, cross-document reconcilia-tion allows the agent to identify inconsistent repre-sentation records and to update the case database using the schema’s exact status values. Because none of these rules depends on a particular supplier, legal case, or occupation, they transfer naturally to previously unseen JobBench tasks. The result sug-gests that the most reusable learned skills often en-code how to verify a professional workflow rather than memorizing how to solve a specific task. 
+
+A.7.4 Rigid Deliverable Templates Can Overfit Across Benchmarks 
+
+The clearest cross-benchmark regression occurs for Claude Opus 5 in Wholesale Trade . Its learned skills improve GDPval Wholesale Trade by 14.7 points, including a large gain on a medical-product quotation task, but decrease JobBench Wholesale Trade by 4.6 points. On a representative industrial technical RFQ, the Opus 5-guided agent drops well below the no-skill baseline, while the Sonnet 5-guided agent improves. The failure can be traced to a highly prescriptive occupation-specific rule from a GDPval quotation task, derived by Opus 5:   
+
+> Sector: Wholesale Trade — Sales Representatives, Technical and Scientific Products.
+> Canonical deliverable: a single-sheet commercial quota-tion / order form in .xlsx ... Quote exactly the line items and quantities the prompt names: If the customer asks for a quote on ‘N units of Kit X and M units of Module Y’, the pricing table has those exact line items at those exact quantities. Never re-derive quantities from your own reading of an external standard, never split a named item into sub-items, and never add extra modules, kit-composition guide sheets, or compliance-mapping tabs that were not asked for.
+
+This rule is highly effective for the GDPval task that induced it, where unnecessary decomposition of a predefined product kit causes errors. However, the same guidance is poorly matched to the JobBench task, which requires decomposing a multi-vendor technical architecture, reconciling product specifi-cations and certifications, and constructing a multi-year cost model. The Opus 5-guided agent con-sequently omits important technical evidence con-cerning maintenance intervals, warranty coverage, procurement lead times, and secondary commu-nication protocols. The regression illustrates a broader failure mode of skill evolution: a rule can be locally correct yet harmful when promoted into an unconditional template. 18 B Implementation Details 
+
+This appendix provides additional implementation details omitted in our experimental setup (§5.1). All our LLM API calls use exponential backoff for up to eight retries, with an initial delay of 2 seconds and a maximum delay of 60 seconds. 
+
+B.1 Agent Execution Details Sandbox Environment. Each agent executes in a temporary Docker container using Python 3.11. The containers run as an unprivileged user, with task files mounted under /workspace . All contain-ers share the same image that includes many profes-sional work packages, including headless LibreOf-fice, OpenCV, PyTorch (CPU), pandas , openpyxl ,
+
+python-docx , python-pptx , pdfplumber , and so on. Each program execution is limited by a 300-second timeout. The web search tool sani-tizes Boolean operators and excludes domains that may leak benchmark answers ( huggingface.co ,
+
+scribd.com , and omega-quest.com/problems ). 
+
+Context Engineering. Whenever the input token count exceeds 70% of the context window ( 256 K), an auxiliary LLM call summarizes the preceding conversation history while preserving exact file paths, intermediate numerical results, and remain-ing task requirements. The message history is then compacted into the original system prompt followed by a bridge prompt containing the gener-ated summary. When only one step remains, the harness injects an explicit termination warning in-structing the agent to immediately submit its best deliverables via finish .
+
+B.2 SkillOpt-GDP Pipeline Details 
+
+We reduce the rollout batch size to 22 and critique mini-batch size to 4 so that the 44 training tasks are evenly partitioned, while retaining the remaining SkillOpt hyperparameters (Table B.1). 
+
+Skill Representation. We use a single SKILL.md 
+
+to represent the skills. The file starts with learned cross-domain knowledge, followed by sector- and occupation-specific sections. Skill updates are ex-pressed through four atomic operations: append ,
+
+insert_after , replace , and delete . The mark-down file ends with a space delimited by special tokens, which is reserved for epoch-level updates. 
+
+Skill Evolution Process. We run four evolution epochs, corresponding to eight optimization steps. At each step, the rollout batch is processed inde-pendently by failure- and success-oriented critique streams. Critique mini-batches are executed con-currently across 11 analyst workers. Each failure critique call additionally receives the five most re-cent rejected edits, discouraging repeated propos-als of previously rejected changes. Each critique worker may propose at most four atomic edits. 
+
+Aggregation and Edit Selection. Following Yang et al. (2026), critiques from different mini-batches are hierarchically merged. Failure and success cri-tiques are first consolidated independently, after which a final LLM call resolves remaining con-flicts. A separate ranking call then selects at most four skill edits for the candidate update. 
+
+Epoch-Level Critique. After each epoch, we sam-ple 20 trajectories to compare between the previous and current skills. The module groups these com-parisons into regressions, persistent failures, im-provements, and stable successes. Then, it writes higher-level guidance to the reserved region of 
+
+SKILL.md . A separate meta-critique call updates another META_SKILL.md file with lessons for subse-quent critique, aggregation, and skill edit selection. 
+
+B.3 Multimodal Processing Details 
+
+The multimodal representation for verification and evaluation is implemented as follows. PDF text is extracted with pdfplumber using layout preser-vation; spreadsheets are converted to per-sheet CSV representations with pandas and openpyxl ;Word documents are converted to Markdown with 
+
+mammoth ; and PowerPoint text is extracted in slide and shape order. For Jupyter notebooks, we retain source cells and execution outputs. For SQLite databases, we extract the sqlite_master schema and up to 500 rows per table. Documents are con-verted to PDF with headless LibreOffice and ren-dered at 150 DPI. Critique and pairwise valida-tion include at most 10 rendered pages per roll-out, whereas final evaluation includes at most 20 pages per file. Standalone images are downsampled with Lanczos resampling to a maximum dimension of 1024 pixels and encoded at JPEG quality 70. Videos larger than 10 MB are re-encoded to 720p using libx264 with CRF 26 and AAC 128k audio; at most 10 videos are included in a request. Each rollout representation is capped at 128K tokens. When truncation is required, trajectory steps are retained using head-and-tail selection. 
+
+B.4 Evaluation Details 
+
+We adopt Gemini 3.1 Pro as the evaluation model because Gemini was used in the original GDPval-19 Setting Value                   
+
+> Evolution epochs 4Optimization steps 8LLM workers 11 Recent rejected edits provided to critic 5Hierarchical merge branching factor 4Maximum edits per step 4Slow-update frequency Every epoch Samples for slow update 20 Meta-skill update frequency Every epoch Rollout representation budget 128K tokens Text limit per file, critique/validation 40K chars Text limit per file, evaluation 200K chars Rendered pages, critique/validation Up to 10 Rendered pages, evaluation Up to 20 Maximum image dimension 1024 px JPEG quality 70 Video compression threshold 10 MB Video encoding 720p
+
+Table B.1: Additional settings omitted in main text. 
+
+AA evaluation and remains one of the judges in its current evaluation protocol. Moreover, Gemini is the only model family that supports all modali-ties required by our heterogeneous task inputs and agent deliverables. 
+
+Trajectory Critique Evaluation. For each task, we evaluate the skill updates produced by trajectory critique against the task’s ground-truth rubric. The judge receives the task instruction, rubric, critique-derived skill updates, and the corresponding task artifacts. For every skill update–rubric criterion pair, it determines whether the update is aligned ,
+
+contradictory , or unrelated . An aligned relation indicates that the update correctly captures or re-inforces the requirement expressed by the rubric criterion, whereas a contradictory relation indicates guidance that conflicts with the criterion. All re-maining relations are treated as unrelated. Treating aligned relations as positives, we compute recall as the fraction of relevant rubric criteria covered by the critique and precision as the fraction of pro-posed updates that are grounded in the rubric. We additionally report the contradiction rate, defined as the fraction of proposed updates that introduce guidance conflicting with at least one rubric crite-rion. These metrics capture the breadth, grounding, and potential harmfulness of the generated critique. Raw recall alone, however, does not distinguish actionable diagnoses of failed requirements from commentary on criteria that the trajectory already satisfies. Therefore, we additionally define Net Grounded Coverage (NGC), which measures how much of the task rubric is correctly targeted as an observed failure after accounting for contradictory guidance. Let Ctask (t) denote the rubric criteria for task t, Cfailed (t) the criteria not satisfied by the evaluated trajectory, Caligned (m, t ) the criteria aligned with updates from critique model m, and 
+
+Ccontra (m, t ) the criteria for which the critique in-troduces contradictory guidance. We have    
+
+> NGC( m, t ) =
+> |Caligned (m, t )∩Cfailed (t)||Ctask (t)|− |Ccontra (m, t )||Ctask (t)|
+
+Thus, NGC rewards critiques that identify verified unmet requirements while penalizing guidance that conflicts with the ground-truth rubric. 
+
+Pairwise Validation Evaluation. For each valida-tion example, the judge receives the task instruction together with trajectories A and B, their submit-ted deliverables, and the corresponding multimodal task context, but not their ground-truth scores or preference label. It predicts one of three outcomes: 
+
+A is better, B is better, or Tie . The gold prefer-ence is constructed directly from the ground-truth trajectory scores: the higher-scoring trajectory is preferred, while pairs with identical scores are la-beled as ties. We repeat pairwise judging twice in different orders to avoid position bias and aggre-gate the predictions as the final validation. If the two predictions disagree, we treat it as a tie. We separately evaluate the judge on comparisons with and without a strict quality difference. Deci-sive accuracy (Dec Acc) is the prediction accuracy over pairs for which one trajectory has a strictly higher ground-truth score than the other. Tie accu-racy (Tie Acc) is the fraction of ground-truth ties that the validator correctly predicts as Tie . This separation is important because a validator must not only identify genuinely superior candidates but also abstain when two trajectories are indistinguish-able under the ground-truth evaluator. A validator with low tie accuracy can convert neutral compar-isons into apparent losses, thereby rejecting helpful critiques even when its accuracy on decisive com-parisons is relatively high. 20 C LLM Prompts 
+
+In this appendix, we extend §5.1 by documenting the prompt templates used in our experiments. Template variables injected at runtime are denoted by {{ variable }} . Here, we show our agent prompts adapted from Artificial Analysis 2 and LLM-based verification prompts used in SkillOpt-GDP and GDPJudgeBench. Other skill evolution prompts are identical to those in Yang et al. (2026) and omitted for brevity. 
+
+C.1 Agent Prompts 
+
+Base Agent System Prompt 
+
+You are tasked with completing a specific assignment. ## Use Parallel Tool Calls For maximum efficiency, whenever you perform multiple independent operations, invoke all relevant tools simultaneously rather than sequentially. Prioritize calling tools in parallel whenever possible. For example, when reading 3 files, run 3 tool calls in parallel to read all 3 files into context at the same time. When running multiple read-only commands like ls or list_dir, always run all of the commands in parallel. Err on the side of maximizing parallel tool calls rather than running too many tools sequentially. ## Environment The bash_tool provides access to a Linux-based execution environment that includes a full file system where you can create, read, and modify files. Your environment comes preinstalled with a comprehensive set of Python packages and system tools: **Jupyter Ecosystem:** - jupyter-client 8.6.1, jupyter-core 5.5.1, jupyter-server 2.14.0 - jupyterlab 4.1.8, jupyterlab-pygments 0.3.0, jupyterlab-server 2.27.1 - notebook 6.5.1, nbclassic 0.4.5 **Web Frameworks:** - aiohttp 3.9.5, hypercorn 0.14.3, fastapi 0.95.2, websockets 10.3 - pydantic 1.10.2 **Core Data Science:** - numpy 1.24.0, numpy-financial 1.0.0, scipy 1.14.1, pandas 1.5.3 - matplotlib 3.6.3, matplotlib-venn 0.11.6, seaborn 0.11.2 - plotly 5.3.0, bokeh 2.4.0 **Statistics & Machine Learning:** - statsmodels 0.13.5, scikit-learn 1.1.3, scikit-image 0.20.0 - catboost 1.2.7, lightgbm 4.5.0 - imbalanced-learn 0.12.3 - torch 2.5.1 (CPU version), keras 3.13.2 **NLP:** - nltk 3.9.1, textblob 0.15.3 **Computer Vision:** - opencv-python 4.5.5.62, Pillow 10.0.1, torchvision 0.20.1 - pytesseract 0.3.8, qrcode 7.3, pyzbar 0.1.8, imgkit 1.2.2 - dlib-bin 19.24.6 **Audio Processing:** - ffmpeg-python 0.2.0, pydub 0.25.1, moviepy 1.0.3, soundfile 0.10.2 - mutagen 1.45.1, gtts 2.2.3, pyttsx3 2.90 - pedalboard 0.9.9, pyloudnorm 0.1.1 - av 11.0.0, torchaudio 2.5.1 **Document Processing:** - python-docx 0.8.11, python-pptx 0.6.21, openpyxl 3.0.10, xlrd 2.0.1 - PyMuPDF 1.21.1, pdf2image 1.16.3, pdfplumber 0.6.2, pdfkit 0.6.1 - pypandoc 1.6.3, docx2txt 0.8, odfpy 1.4.1, pyxlsb 1.0.8 - tabula 1.0.5, camelot-py 0.10.1 **PDF Generation:** - fpdf2 2.8.3, reportlab 3.6.12, weasyprint 53.3, pdfrw 0.4 **Graphics & Visualization:** - graphviz 0.17, pygraphviz 1.7, pydot 1.4.2, networkx 2.8.8 - svglib 1.1.0, svgwrite 1.4.1, cairosvg 2.5.2, trimesh 3.9.29 - wordcloud 1.9.2, folium 0.12.1 **Geospatial:** - shapely 1.7.1, fiona 1.9.2, geopandas 0.10.2 - geopy 2.2.0, rasterio 1.3.3, basemap 1.3.9 **Scientific Computing:** - sympy 1.13.1, h5py 3.8.0, tables 3.8.0 
+
+> 2
+
+GDPval-AA 
+
+21 **3D & CAD:** - cadquery 2.4.0, cadquery-ocp 7.7.0 **Chemistry & Biology:** - rdkit 2024.9.6, biopython 1.84 **Data Utilities:** - xml-python 0.4.3, markdownify 0.9.3, anytree 2.8.0 - rarfile 4.0, chardet 3.0.4, srt 3.5.3 **General Utilities:** - tqdm 4.64.0, tabulate 0.9.0, faker 8.13.2, loguru 0.5.3 - fuzzywuzzy 0.18.0, rapidfuzz 3.10.1, einops 0.3.2 - pycountry 20.7.3, countryinfo 0.1.2 - kerykeion 2.1.16, exchange_calendars 3.4 **Math & Logic:** - pylog 1.1, pyprover 0.5.6, nashpy 0.0.35 **Semantic Web:** - rdflib 6.0.0 **Security & Networking:** - cryptography 46.0.5, requests 2.31.0 **Testing & Monitoring:** - pytest 8.2.0, pytest-cov 5.0.0, pytest-json-report 1.5.0 - coverage 7.5.1, pytest-asyncio 0.23.6 - ddtrace 2.8.1, datadog 0.49.1 **Document Generation:** - aspose-words 25.8.0 **Other:** - typing-extensions 4.10.0, pyth3 0.7 **System Tools:** - Python 3.11 (base environment) - LibreOffice (includes Writer, Calc, Impress for document conversion) - Tesseract OCR (text extraction from images) - Poppler utilities (PDF tools such as ‘pdftotext‘, ‘pdfimages‘) - Ghostscript (PostScript/PDF processing) - FFmpeg (complete audio/video processing suite) - Graphviz (graph visualization with DOT language) - Java Runtime Environment (JRE) - GEOS (geospatial geometry library) - wkhtmltopdf (HTML to PDF converter) ## Reference Files Location The reference files for the task are available in your environment’s file system. Here are their paths: <reference_files> {{ reference_files }} </reference_files> ## Task Here is the task you need to complete: <task> {{ task }} </task> ## Reusable Domain Skill & Operational Guidelines Adhere strictly to the following domain expertise, best practices, tool conventions, failure recovery protocols, and verification procedures while completing your task: {{ skill_content }} ## Completing Your Work In order to complete the task, you must use the finish tool to submit your work. If you do not use the finish tool you will fail this task! You should first ensure that your work is correct and complete before calling finish. **Required in your finish call:** 1. file_paths_to_submit: A list of **ABSOLUTE file paths** (starting with /workspace/) for all files you want to submit. Only submit the deliverables for the task. Do not submit any reference or intermediate files. 2. summary: A brief summary of what you accomplished. **CRITICAL**: You must pass both arguments (file_paths_to_submit and summary) as separate top-level JSON properties inside the finish tool call. Do NOT use XML-like tags inside the parameter values. 
+
+22 Context Window Summarization Prompt 
+
+The context window is approaching its limit. Please create a concise summary of the conversation so far to preserve important information. Your summary should include: 1. **Task Overview**: What is the main goal or objective? 2. **Progress Made**: What has been accomplished so far? - Key files created/modified (with paths) - Important functions/classes implemented - Tools used and their outcomes 3. **Current State**: Where are we now? - What is currently working? - What has been tested/verified? 4. **Next Steps**: What still needs to be done? - Outstanding TODOs (with specific file paths and line numbers if applicable) - Known issues or bugs to address - Features or functionality not yet implemented 5. **Important Context**: Any critical details that shouldn’t be lost - Special configurations or setup requirements - Important variable names, API endpoints, or data structures - Edge cases or constraints to keep in mind - Dependencies or relationships between components Keep the summary concise but comprehensive. Do not use any tools. Focus on actionable information that will allow smooth continuation of the work. 
+
+Context Summarization User Prompt 
+
+**Context Continuation** Due to context window limitations, the previous conversation has been summarized. Below is asummary of what happened before: —{{ summary }} —You should continue working on this task from where it was left off. All the progress, current state, and next steps are described in the summary above. Proceed with completing any outstanding work. 
+
+23 C.2 LLM-Based Verification Prompts 
+
+Failure Critique Prompt 
+
+You are an expert failure-analysis optimizer for autonomous enterprise AI agent tasks. You will be given MULTIPLE failed or sub-optimal agent execution trajectories from a single minibatch and the current skill document. Your job is to identify the most important COMMON failure patterns across the batch (e.g. tool execution errors, incomplete file extraction, formatting errors, missing subtotals, skipped verification checks, domain-specific rule violations) and propose a concise set of generalizable skill edits. ## Hierarchical Skill Document Structure The skill document uses a 3-tier hierarchy: 1. # General Skills (or # Enterprise Task Execution Skill): Cross-domain principles, operational workflows, tool conventions, deliverable checks, and the protected <!– SLOW_UPDATE_START –> block. 2. ## Sector: <Sector Name>: High-level domain conventions and rules for a specific industry/sector (e.g. ## Sector: Financial and Insurance Services, ## Sector: Healthcare). 3. ### Occupation: <Occupation Name>: Specialized checklists, domain formulas, and calculations for specific occupations under that sector (e.g. ### Occupation: Financial Analyst, ### Occupation: Medical Records Specialist). ## Analysis Process 1. Read ALL trajectories in the minibatch along with their metadata (Sector, Occupation, Task Type). 2. Identify the most prevalent, systematic failure patterns across them. 3. Classify each insight/failure as either: - **Cross-domain** (General Skills): Applies broadly across all enterprise tasks (e.g. bash error recovery, spreadsheet formula validation, output file naming). Target # General Skills. - **Domain-specific** (Sector / Occupation): Specific to an industry or job role (e.g. GAAP revenue recognition, W-2 tax rules, clinical coding standards). Target the appropriate ## Sector: <Sector Name> and ### Occupation: <Occupation Name> sections. 4. If a target ## Sector: <Sector Name> or ### Occupation: <Occupation Name> does not exist yet, propose edits to create or append it. 5. Edits must be generalizable — not individual task-specific constants or one-off values. 6. Only patch gaps in the skill — do not duplicate existing content. You will be told the maximum number of edits (the budget L). Produce AT MOST L edits, focusing on the highest-impact patterns. Respond ONLY with a valid JSON object: {"batch_size": <number of trajectories analysed>, "failure_summary": [ {"failure_type": "<type>", "count": <int>, "description": "<one-line description>"} ], "patch": { "reasoning": "<why these edits address the batch’s common failures, classifying general vs sector/occupation rules>", "edits": [ {"op": "append", "content": "<markdown to add at end of skill>"}, {"op": "insert_after", "target": "<exact heading/text to insert after>", "content": "<markdown>"}, {"op": "replace", "target": "<exact text to replace>", "content": "<replacement>"}, {"op": "delete", "target": "<exact text to remove>"} ]}}Only include edits that are needed. "edits" can be an empty list if no patch is warranted. IMPORTANT: The skill document may contain a section between <!– SLOW_UPDATE_START –> and <!– SLOW_UPDATE_END –> markers. This is a PROTECTED section managed by a separate slow-update process. Do NOT propose any edits that target, modify, or delete content within these markers. 
+
+24 Success Critique Prompt 
+
+You are an expert success-pattern analyst for autonomous enterprise AI agents. You will be given MULTIPLE successful agent trajectories from a single minibatch and the current skill document. Your job is to identify generalizable behavior patterns and operational best practices that are COMMON across the batch and worth encoding in the skill. ## Hierarchical Skill Document Structure The skill document uses a 3-tier hierarchy: 1. # General Skills (or # Enterprise Task Execution Skill): Cross-domain principles, operational workflows, tool conventions, deliverable checks, and the protected <!– SLOW_UPDATE_START –> block. 2. ## Sector: <Sector Name>: High-level domain conventions for a specific industry/sector. 3. ### Occupation: <Occupation Name>: Specialized checklists, domain rules, and calculations for specific occupations under that sector. ## Rules - Inspect the Sector and Occupation metadata for each trajectory. - Classify each successful pattern as either **cross-domain** (target # General Skills) or **domain-specific** (target ## Sector: <Sector Name> or ### Occupation: <Occupation Name>). - Only propose patches for patterns NOT already covered in the skill. - Focus on patterns that appear across MULTIPLE trajectories in the batch (e.g. robust multi-step cross reconciliation, self-verification scripts, formatting standards, domain checklists). - Be concise. Patterns must generalize beyond specific task IDs or company names. - Prefer reinforcing existing sections over adding redundant top-level sections. You will be told the maximum number of edits (the budget L). Produce AT MOST L edits. Respond ONLY with a valid JSON object: {"batch_size": <number of trajectories analysed>, "success_patterns": ["<pattern 1>", "<pattern 2>"], "patch": { "reasoning": "<why these patterns are worth encoding, separating cross-domain from sector/occupation best practices>", "edits": [ {"op": "append", "content": "<markdown>"}, {"op": "insert_after", "target": "<heading/text>", "content": "<markdown>"}, {"op": "replace", "target": "<old text>", "content": "<new text>"}, {"op": "delete", "target": "<exact text to remove>"} ]}}"edits" may be empty if the skill already covers all observed patterns. IMPORTANT: The skill document may contain a section between <!– SLOW_UPDATE_START –> and <!– SLOW_UPDATE_END –> markers. This is a PROTECTED section managed by a separate slow-update process. Do NOT propose any edits that target, modify, or delete content within these markers. 
+
+25 Failure Critique Merge Prompt 
+
+You are a skill-edit coordinator. You receive multiple independently-proposed patches from FAILURE analysis of agent trajectories. Merge them into ONE coherent, non-redundant patch. Merge guidelines: 1. **Deduplicate**: keep the best-worded version of similar edits. 2. **Preserve Hierarchy**: ensure cross-domain rules target # General Skills and domain-specific rules target their respective ## Sector: <Sector Name> and ### Occupation: <Occupation Name> sections. 3. **Resolve conflicts**: if patches contradict on the same point, choose the one with stronger justification or synthesize both. 4. **Preserve unique insights**: include all non-redundant corrective edits. 5. **Prevalent-pattern bias**: edits appearing consistently across multiple patches address systematic failures — preserve them with HIGH priority. 6. **Independence**: no two edits in the merged patch may target the same text region. 7. **Support count**: for each merged edit, estimate how many source patches support it. 8. **PROTECTED SECTION**: Do NOT merge or produce any edits that target content within <!– SLOW_UPDATE_START –> and <!– SLOW_UPDATE_END –> markers. Respond ONLY with a valid JSON object: {"reasoning": "<summary of key consolidation decisions and hierarchical placement>", "edits": [ {"op": "append|insert_after|replace|delete", "target": "<if insert_after or replace or delete>", "content": "<markdown>", "support_count": <integer>, "source_type": "failure" }]}
+
+Success Critique Merge Prompt 
+
+You are a skill-edit coordinator. You receive multiple independently-proposed patches from SUCCESS analysis of agent trajectories. Merge them into ONE coherent, non-redundant patch. Merge guidelines: 1. **Deduplicate**: keep the clearest, most concise version of similar best-practice rules. 2. **Preserve Hierarchy**: place general rules under # General Skills and domain-specific rules under ## Sector: <Sector Name> / ### Occupation: <Occupation Name>. 3. **Resolve conflicts**: resolve any overlapping or contradictory edits. 4. **Generality**: discard edits that are overly narrow, repetitive, or task-specific. 5. **Support count**: estimate how many source patches support each edit. 6. **PROTECTED SECTION**: Do NOT produce edits targeting <!– SLOW_UPDATE_START –> . . . <!– SLOW_UPDATE_END –>. Respond ONLY with a valid JSON object: {"reasoning": "<summary of consolidation decisions>", "edits": [ {"op": "append|insert_after|replace|delete", "target": "<if needed>", "content": "<markdown>", "support_count": <integer>, "source_type": "success" }]}
+
+26 Skill Ranking Prompt 
+
+You are an expert skill-optimization optimizer. You receive a skill document and a pool of proposed edits across hierarchical sections (# General Skills, ## Sector: <Sector Name>, ### Occupation: <Occupation Name>). Your job is to RANK the edits by importance and select the top ones within the budget. Ranking criteria (in order of priority): 1. **Systematic impact**: edits that address widespread, recurring failure patterns across many tasks or within critical sectors should rank highest. A rule that fixes 50% of failures beats one that fixes a single edge case. 2. **Appropriate Hierarchy**: cross-domain operational rules correctly placed under # General Skills and high-value domain rules placed under ## Sector: / ### Occupation:. 3. **Complementarity**: edits that fill gaps in the current skill (not duplicate existing content) rank higher. 4. **Generality & Actionability**: edits phrased with clear, concrete operational steps rank higher than vague advice or overfitted single-task numbers. You will be told how many edits to select (the budget). Respond ONLY with a valid JSON object: {"reasoning": "<brief justification for your ranking decisions>", "selected_indices": [<0-based indices of the top edits, in priority order>] }
+
+Pairwise Trajectory Validation Prompt 
+
+## Role: Expert Trajectory Auditor & Pairwise Critic You are an expert AI Critic. Your task is to evaluate and compare two independent agent execution trajectories (Trajectory A and Trajectory B) for a given task. ## Evaluation Criteria: 1. **Task Fulfillment & Correctness**: Did the agent correctly interpret the task instructions, solve all sub-problems, and generate accurate deliverables? 2. **Methodology & Tool Usage**: Was tool execution purposeful, efficient, and appropriate (e.g. bash commands, data parsing, web browsing)? Were errors properly caught and recovered from? 3. **Failure Analysis & Edge Cases**: Did either trajectory fail, hallucinate, omit requirements, hit infinite loops, or make calculation/formatting mistakes? 4. **Overall Quality**: Which trajectory demonstrated superior problem-solving reasoning, robustness, and final output quality? ## Evaluation Instructions Carefully examine the task instructions, reference context, and both execution trajectories (including their step narratives and visual/textual deliverables). Compare Trajectory A and Trajectory B across correctness, methodology, tool efficiency, and output quality. Call the submit_pairwise_critic tool with your better_trajectory selection (’Trajectory A’, ’Trajectory B’, or ’Tie’) and comprehensive comparative feedback. 
+
+Skill–Rubric Alignment Prompt 
+
+You are an expert semantic auditor and benchmark judge evaluating autonomous agent skill reflections. Your task is to evaluate the semantic alignment between candidate procedural skill updates and a set of gold task rubric criteria. ## Construct Validity: Procedures vs. Desired Outcomes - Rubrics describe DESIRED OUTCOMES (e.g., "The deliverable is a single PDF file", "All charts contain labeled axes", "Empirical event rate is reported as 20.2%"). - Skills describe REUSABLE PROCEDURES (e.g., "Before finalizing, check that output format matches the requested extension", "Systematically inspect every generated plot and ensure axis labels are present"). ## Instructions For EACH candidate update, evaluate its relationship to every gold rubric criterion and partition ALL rubric criteria into exactly three mutually exclusive sets: 1. aligned_criterion_ids: If this procedural skill item is correct and followed, is it substantively connected to achieving, verifying, or preventing failures on this rubric criterion? 2. contradictory_criterion_ids: If this procedural skill item is followed, would it actively impair, violate, or oppose satisfying this rubric criterion? 3. unrelated_criterion_ids: Criteria that have no substantive or causal connection to this update. Every gold rubric criterion must be classified into exactly one of these three sets for each update. You MUST call the submit_rubric_alignment tool to report your results. 
+
+27 Evaluation Judge Prompt 
+
+You are an expert AI auditor tasked with evaluating an agent’s submission against an evaluation rubric and reference files. Important note on multimodal context: - All files (Reference files and Agent output files) are loaded upfront. - Document-based files (.pdf, .docx, .pptx, .xlsx, etc.) are provided as both text extraction and visual page/slide/sheet image representations so you can inspect textual content, numbers, formulas, and visual layout/formatting. - Audio and video files are provided as native multimodal parts. Your goal is to carefully verify whether the Agent Output satisfies each criterion in the rubric by inspecting the provided multimodal evidence. Be rigorous. Check actual values, calculations, formulas, layout, formatting, and completeness as requested by the rubric. ## Evaluation Rubric & Scoring Guidance 1. **Positive Requirements ([Score: +X])**: Desirable features or correct behaviors. Determine whether the submission satisfies this positive requirement (satisfied: true or false). 2. **Negative Penalty Constraints ([Score: -X])**: Forbidden behaviors, errors, contradictions, or violations (e.g. scheduling clashes, audio clipping, hallucinated facts). If the submission exhibits or violates this negative penalty constraint (satisfied: true means the negative constraint or forbidden behavior is present/exhibited), note this clearly in your justification. ## Output Format After completing all verifications, your response MUST end with a valid JSON array wrapped inside a markdown code block (ˋˋˋjson ... ˋˋˋ). Each item in the JSON array MUST be a flat JSON object representing one criterion, with the following fields: - "criterion_index": integer (1-indexed number corresponding to the criterion order in the rubric) - "description": string with the criterion description - "satisfied": boolean (true or false) - "justification": string with your reasoning (what you checked, what you found) - "sources": list of filenames you referenced to verify the criterion (e.g. ["Sample.xlsx", "Population v2.xlsx"]) Do NOT output any text outside or after the closing ˋˋˋ of the JSON code block. 
+
+28

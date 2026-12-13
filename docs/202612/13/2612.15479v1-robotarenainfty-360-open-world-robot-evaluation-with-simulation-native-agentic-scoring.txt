@@ -1,0 +1,939 @@
+Title: RobotArena∞ 360: Open-World Robot Evaluation with Simulation-Native Agentic Scoring
+
+URL Source: https://arxiv.org/pdf/2612.15479v1
+
+Published Time: Thu, 10 Dec 2026 04:13:44 GMT
+
+Number of Pages: 37
+
+Markdown Content:
+# RobotArena ∞ 360: Open-World Robot Evaluation with Simulation-Native Agentic Scoring 
+
+Pang-Chi Lo Kashu Yamazaki Yash Jangir Brian Yang Yidi Zhang Katerina Fragkiadaki 
+
+Carnegie Mellon University 
+
+Evaluating robot policies at scale remains a fundamental bottleneck: real-world testing is costly and difficult to reproduce, while simulation benchmarks require substantial environment engineering and manually designed task evaluators. We introduce RobotArena ∞ 360, a framework for scalable, simulation-native evaluation of robot policies. Given a single image of a real manipulation environment, RobotArena ∞ 360 constructs a fully 3D interactive digital twin by combining generative Gaussian reconstruction with metric alignment and collision-aware geometry, supporting arbitrary camera viewpoints including wrist cameras and exposing privileged physical state for evaluation. RobotArena ∞ 360 further introduce agentic scoring: rather than using foundation models to evaluate rollout videos directly, we harness a coding agent to translate natural-language tasks into deterministic programs over simulator state. These programs decompose tasks into interpretable physical milestones and measure both binary success and continuous progress without model inference at evaluation time. We instantiate 20 environments from DROID and benchmark six state-of-the-art policies spanning diverse architectures. Our experiments uncover substantial performance differences obscured by binary success alone and show that agent-generated evaluators align more closely with human judgment than VLM-based scoring does. We also pinpoint key sources of simulation-evaluation mismatch, including shadows, controller dynamics, and inference latency. Together, RobotArena ∞ 360 turns existing robot datasets into programmable evaluation platforms even under limited camera views or lack of complete environment or object scans, while substantially reducing human effort and cost. 
+
+Website: robotarena360.github.io Agentic Scoring Functions          
+
+> #--Primitives --def grasp(…): …def lift(…): …#--------------def evaluate(…): …
+> Task
+> Stage 1Stage 2Success
+> Success Condition Continuous Progress
+> Real-World Recordings Simulated Worlds
+
+Figure 1. Overview of RobotArena ∞ 360. From single reference images of real-world robot recordings, our pipeline constructs diverse, interactable 3D simulation environments for policy evaluation. For each task, a coding agent decomposes the instruction into stages and authors deterministic scoring functions that report both terminal success and continuous progress. 
+
+1arXiv:2612.15479v1 [cs.RO] 9 Dec 2026 1 Introduction 
+
+Recent progress in foundation models is bringing robotics closer to general-purpose manipulation. Yet evaluating general robot policies remains a major challenge. Real-world evaluation provides the most direct measure of deployment performance, but is costly and difficult to reproduce reliably, requiring human effort to set up scenes, reset environments, supervise rollouts, and assess task completion. These costs grow as policies move toward generalization: meaningful evaluation must span diverse tasks, objects, layouts, and viewpoints. Simulation scales cheaply, but conventional benchmarks are built from predefined assets and rarely reproduce the visual and geometric complexity of the settings in which modern policies are trained and deployed. Real-to-sim evaluation frameworks [1–3] offer an alternative: reconstruct real robot environments and evaluate policies in their simulated counterparts. Despite the potential of being a scalable evaluation, two bottlenecks persist. First, existing environment construction pipelines are cumbersome, requiring video scans, multi-view observations, calibration, or access to the physical setup. Moreover, they often optimize for visual fidelity alone, whereas manipulation requires support surfaces—such as tables, shelves, and sinks—to support physical contact and interaction. Second, evaluation signals are weak: binary success labels require hand-specified conditions and ignore partial completion, while video-based VLM evaluators must infer contact, grasping, and containment from pixels, despite these being directly observable in simulation. We introduce RobotArena ∞ 360, which turns real-world robot observations into interactive, programmable evaluation environments. Our premise is that simulation should serve not only as a platform for rollouts but as a source of geometric and physical state for constructing precise task evaluators, addressing both environment construction and task scoring. Our single-image real-to-sim pipeline builds an interaction-aware digital twin from one reference image: off-the-shelf 3D world generation recovers a full-scene Gaussian representation, which we align to the simulator camera and robot workspace by pose and scale optimization, then augment with collision geometry so support surfaces participate physically in manipulation. On the evaluation side, we introduce agentic progress scoring , a simulation-native approach for automatically constructing task evaluators from natural-language instructions. Instead of asking a foundation model to directly judge rollout videos, we use a coding agent to author deterministic scoring programs over privileged simulator state. The agent resolves task referents, decomposes an instruction into interpretable manipulation milestones, and composes geometric and temporal primitives into task-specific evaluation functions. Once authored, they execute deterministically on simulator trajectories to produce a binary success verdict and a continuous progress measure, making explicit what conditions constitute progress and where along a task a policy fails. We instantiate RobotArena ∞ 360 across 20 manipulation environments reconstructed from DROID and benchmark six state-of-the-art generalist policies. Beyond the leaderboard, we study often-overlooked factors determining whether simulated evaluation reflects real deployment: visual shadow cues, low-level controller dynamics, and synchronous versus asynchronous execution. We also compare our agent-generated scoring functions against human judgments and VLM-based progress estimation, finding that deterministic state-based evaluators agree more closely with humans while eliminating foundation-model inference at evaluation time. 
+
+## 2 Related Work 
+
+a) Policy Evaluation in Real and Simulated Environments. Evaluating generalist robot policies remains difficult to scale and reproduce. Real-world experiments provide the most direct evidence of deployment performance, but depend heavily on lab-specific hardware, sensing, workspace configuration, manual resets, and success criteria. Efforts such as AutoEval [4] and RoboArena [5] reduce some of this burden, yet physical evaluation remains costly and labor-intensive. Simulation offers a safer and more reproducible alternative, as demonstrated by RLBench [6], CALVIN [7], LIBERO [8], and BEHAVIOR-1K [9]. More recently, RoboLab [10] provides robot-agnostic task generation and fine-grained analysis for evaluating 2generalist policies under controlled variations. However, such benchmarks are built from predefined assets and domains, which may favor policies specialized to them. Real-to-sim methods, including SIMPLER [11], PolaRiS [3], RobotArena ∞[1], and SimFoundry [2], instead reconstruct realistic environments for evaluating real-world-trained policies; RobotArena ∞ 360 follows this paradigm. 
+
+b) Real-to-Sim Reconstruction for Robot Learning and Evaluation. Real-to-sim methods convert observations of real environments into simulation-ready assets and scenes, supporting both scalable policy learning and evaluation. Phone2Proc [12], Scalable Real2Sim [13], and Re3Sim [14] reconstruct simulation assets and scene geometry from real-world captures, while RialTo [15] builds digital twins for sim-to-real policy training. X-Sim [16] and Human2Sim2Robot [17] additionally exploit observed interactions to recover task-relevant structure and support learning in simulation. Scaling this paradigm is limited by the information required to instantiate a new environment: videos or multi-view observations, curated assets, fiducial markers, human-assisted segmentation, or calibration procedures. RobotArena ∞ 360 instead targets the sparse setting of a single RGB observation, combining generative 3D reconstruction with metric alignment and collision-aware geometry, and pairs it with automatically synthesized task evaluators, making real-to-sim benchmarking applicable to datasets for which scene scans are unavailable. 
+
+c) Agentic Evaluator Synthesis. Large language models have recently been used to translate semantic task specifications into executable programs. In robot learning and reinforcement learning, Language to Rewards [18], Text2Reward [19], and Eureka [20] use LLMs to construct reward functions for policy optimization, with Eureka additionally improving candidate rewards through iterative feedback from training. A complementary line of work directly uses foundation models as evaluators. Generative Value Learning (GVL) [21] uses an off-the-shelf VLM to estimate temporal task progress from visual trajectories without training a task-specific value model. Such evaluators interpret open-ended tasks flexibly, but require repeated inference and must infer physical relations from pixels. RobotArena ∞ 360 instead invokes the agent once, at evaluator-authoring time: the resulting program is frozen and executed deterministically over privileged simulator state for every rollout, combining the semantic flexibility of foundation-model evaluation with the reproducibility of programmatic metrics. 
+
+## 3 RobotArena ∞ 360 
+
+Overview. A scalable robot benchmark requires two components: an environment in which a policy can act and an evaluator that determines what the policy accomplished. RobotArena ∞ 360 constructs both automatically. From a single visual observation it builds an executable world : a metrically aligned, interactive 3D digital twin for policy rollouts. From a natural-language task specification it generates an executable evaluator : a deterministic program over privileged simulator state measuring task success and progress. 
+
+> 3.1 Interactive Real-to-Sim Reconstruction
+
+Given a single reference image, we separately reconstruct movable foreground objects and the surrounding scene, then metrically align both with the simulator camera and robot workspace (Fig. 2(a)). Implementation details of each stage, with pseudocode, are given in Section A. 
+
+> 3.1.1 Foreground Object Reconstruction
+
+We follow the foreground-object reconstruction pipeline of RobotArena ∞. Gemini [22] predicts task-relevant object labels, physical properties, and 2D boxes, which SAM3 [23] refines into masks. These crop the foreground objects and inpaint the robot and object regions into a clean background image, and SAM3D-Objects [24] converts each crop into a textured 3D asset. To place these assets metrically, we estimate monocular depth and calibrate its scale using the robot’s known geometry. The calibrated depth lifts masked object pixels into a metric 3D point cloud. We match each reference crop against rendered views of its 31 Input Reference Image                                                    
+
+> 2Semantic Scene Decomposition
+> Foreground Objects Clear Background
+> 33D Object Assets
+> 4Background Entities
+> Gaussians Collision Mesh
+> 5Scene Optimization
+> Object Placement Pose Optimization Scale Optimization Plane Fitting
+> 6Interactable 3D Digital Twin in Simulation
+> 1Task Instruction
+> Pick up the small bottle and put it on the left side of the table
+> 2Simulation Privileged State
+> Eef pose +gripper action Object pose +properties
+> 3Rollout Observation
+> frame from the evaluated episode
+> 4Task Specification
+> archetype directional-relocate(custom)
+> target bottle
+> destination left-side-of-the-table
+> 5Stage Decomposition & Weights
+> stage weight approach 0.03
+> engage 0.05
+> lift 0.15
+> displaced 0.20
+> placed 0.57
+> reached partial pending
+> 6Strict Channel - Success Cond.
+> in_half(bottle, left) on_surface(bottle) within_footprint(bottle) settled(bottle)
+> success = 1 only if all four hold 7Soft Channel - Progress Score
+> Progress Score
+
+0.35           
+
+> 0.00 1.00
+> (a) Real-to-sim digital twin construction (b) Task specification and dual-channel evaluation
+> score 𝑡 = #
+> !
+> 𝑤 !⋅smooth soft !𝑡 ⋅gate !𝑡
+
+Figure 2. RobotArena ∞ 360 synthesizes both sides of a robot benchmark. (a) World reconstruction. Given a single reference image, we reconstruct task-relevant foreground objects and a full 3D background, metrically align them with the robot workspace, and augment reconstructed surfaces with collision geometry to obtain an interactive digital twin. (b) Evaluator synthesis. A coding agent translates each natural-language task into a deterministic evaluator over privileged simulator state by grounding task referents, decomposing the task into milestones, and composing geometric and temporal primitives. The synthesized evaluator is frozen and subsequently provides binary success and continuous progress without model inference. 
+
+reconstructed asset, lift the resulting correspondences into 3D, and solve for the rigid transformation that determines the object’s pose. We further refine the reconstructed scene through an iterative vision–geometry–physics loop. At each iteration, a VLM compares the reference image with the simulated rendering and proposes object-specific orientation, scale, and placement constraints. A geometric fitter refines the scene under these constraints using image-space alignment, after which physics simulation checks object stability and contacts. 
+
+3.1.2 Interactable Background Reconstruction 
+
+3D Gaussian background. We reconstruct the surrounding environment from the inpainted background image using an off-the-shelf 3D world generator [25, 26], yielding a 3D Gaussian representation. We treat the generator as an interchangeable visual front-end for a photorealistic multi-view model. 
+
+Collision mesh reconstruction. When collision geometry is unavailable, we convert the Gaussian represen-tation into a background collider. We support two interchangeable back-ends: a volumetric one, described here, and a surface-based one built on screened Poisson reconstruction (Appendix A.4). The volumetric back-end interprets each Gaussian as an anisotropic density kernel and splats it into a voxel grid. A Gaussian with covariance Σi contributes 
+
+D(x) = ∑︂ 
+
+i
+
+αi exp (︂ − 12 (x − μi)⊤Σ−1
+
+i (x − μi))︂ ,
+
+Σi = Ri diag( s2
+
+i, 1, s 2
+
+i, 2, s 2
+
+i, 3)R⊤
+
+i .
+
+We remove low-opacity and oversized Gaussians to suppress floaters and evaluate each kernel only within a truncated nσ-ellipsoid. We threshold and refine the resulting occupancy field, compute its signed distance field, and extract the zero level set with marching cubes. Finally, we remove disconnected components, simplify the topology, fill holes, and correct surface normals, yielding an approximate collision mesh for the surrounding environment. 
+
+Stable operation surfaces. Reconstructed support surfaces can remain rough or fragmented, causing unstable contacts, so we explicitly recover approximately horizontal operation surfaces such as tables, counters, and 4shelves. For each such surface, we fix the plane normal to the world vertical axis, n = (0 , 0, 1) ⊤, and estimate its height h from nearby Gaussian centers. A height histogram identifies the dominant support layer, which is initialized by its median and robustly refined using Huber-weighted updates: 
+
+h(t+1) =∑︁ i w(t) 
+
+> i
+
+zi∑︁  
+
+> i
+
+w(t)
+
+> i
+
+, w(t) 
+
+> i
+
+= min (︃ 1, δ
+
+|zi − h(t)|)︃ .
+
+We retain Gaussian centers near the recovered plane that lie within the candidate support footprint and whose geometry is consistent with a horizontal surface. These centers are projected onto the plane and rasterized into a 2.5 cm occupancy grid. After morphological cleanup and largest-component selection, we fit and triangulate a concave support polygon. This produces a stable collision surface for manipulation. 
+
+> 3.1.3 Metric Background Alignment
+
+The reconstructed background must be expressed in the same coordinate frame and metric scale as the simulator camera and robot workspace. Because the generated scene is approximately upright, we restrict pose alignment to translation and vertical-axis rotation, (tx, t y, t z , r z ). CMA-ES [27] provides a robust initialization, which we refine with Adam by minimizing a weighted combination of DINOv2 [28] feature alignment and pixel reconstruction error: 
+
+Lpose = λfeat [1 − cos ( ϕ(Irender ), ϕ (Iref ))] + λrgb ∥Irender − Iref ∥22 .
+
+The generated reconstruction additionally has an arbitrary global scale. We therefore construct a metric target mesh from calibrated monocular depth, or ground-truth depth when available, and minimize the Chamfer distance between this target and reconstructed background vertices visible from the reference camera. The resulting pose and scale align the visual reconstruction and its collision geometry with the robot workspace, completing the interactive digital twin. 
+
+> 3.2 Agentic Evaluator Synthesis
+
+We introduce an agentic framework that uses a coding agent to author interpretable scoring functions for robot manipulation tasks from natural-language instructions and privileged simulation states. Rather than scoring trajectories through repeated model inference, the agent produces a task-specific evaluator that is frozen and applied deterministically across episodes, yielding both binary success and continuous progress. The agent authors each evaluator under a fixed context that specifies coordinate conventions, spatial-relation semantics, task terminology, and available tools. During this process, it can inspect robot states, object 6D poses and bounding boxes, object meshes, task metadata, and rendered videos from sample trajectories. The videos serve only to resolve scene context, verify object bindings, and annotate spatial regions that cannot be inferred reliably from state alone. Once synthesized, the scoring functions consume only privileged simulation states, and require no video input or model inference. The agent’s instructions, the primitive and archetype libraries, the exact scoring settings, and example evaluators are given in Section D. Authoring proceeds from task interpretation to evaluator composition. The agent first grounds the instruction referents and maps the task to a manipulation archetype, which guides the ordered milestone structure and proposed primitives. It then defines strict terminal conditions, assigns stage weights, and specifies how the milestone terms are composed into a continuous trajectory-progress score. Figure 2(b) illustrates the resulting evaluator for a directional relocation task. 53.2.1 Task-Specific Evaluator Generation 
+
+The agent first grounds noun phrases in the instruction to object indices in the simulator state. It verifies these bindings against object geometry, including pose and extent, and determines whether a phrase refers to a single object, multiple required objects, or several valid alternatives. The task is then mapped to a manipulation archetype that provides a high-level milestone structure and default stage-weighting scheme. The agent instantiates this structure with task-specific object bindings, geometric primitives, thresholds, logical composition, and a terminal success condition. Each milestone k is associated with an underlying geometric or physical metric and exposes two matched signals. The strict channel, σk(t) ∈ [0 , 1] , determines milestone satisfaction and is used for prerequisite gating and terminal success. The soft channel, ρk(t), measures how much of the initially remaining work has been completed. Let rk(t) ≥ 0 denote the residual violation of the strict milestone criterion, constructed such that 
+
+rk(t) = 0 exactly when the strict criterion is satisfied. We define 
+
+ρk(t) = clip (︃ 1 − rk(t)
+
+rk(1) , 0, 1)︃ , (1) with the consistency requirement rk(t) = 0 ⇐⇒ σk(t) = 1 .Normalizing by rk(1) makes progress relative to the initial task configuration: ρk = 0 corresponds to the initial residual and ρk = 1 to satisfaction of the milestone. Milestones already satisfied initially are excluded from the set that must be earned and from the corresponding weight normalization. The consistency constraint ensures both channels tied to the same objective, preventing the soft score from rewarding an easier condition than the strict criterion. 
+
+> 3.2.2 Milestone Composition and Success Conditioning
+
+The ordered milestones are linked by prerequisite gates. Let Pk contain all milestones that must precede milestone k, and let cj denote the corresponding ungated strict or soft signal. We define the latched gate as 
+
+Λk[c]( t) = 
+
+⎧⎨⎩
+
+1, Pk = ∅,
+
+max  
+
+> u≤t
+
+min 
+
+> j∈P k
+
+cj (u), otherwise .
+
+The running maximum latches prerequisite satisfaction: once all required earlier milestones have been achieved, their subsequent loss does not invalidate downstream progress. We apply this gate differently to the strict and soft channels: 
+
+¯σk(t) = σk(t)Λ k[σ]( t), (2) 
+
+¯ρk(t) = max {˜ρk(t)[ γ + (1 − γ)Λ k[ρ]( t)] , ¯σk(t)} , (3) where γ = 0 .25 and ˜ρk is the soft signal after causal short-window smoothing. Strict prerequisites are enforced exactly for success. For continuous scoring, the floor γ attenuates rather than completely suppresses downstream progress when evidence for an intermediate prerequisite is weak. The outer maximum guarantees that soft progress never falls below satisfaction indicated by the corresponding strict predicate. We use the same γ across all tasks. One milestone, indexed by k⋆, represents the terminal task goal. When multiple conditions are jointly required, their strict predicates are composed by conjunction; when the instruction admits genuinely alternative valid solutions, they are composed by disjunction. Placement predicates additionally require nontrivial displacement and settlement, preventing either an initially satisfied relation or a transient passage through the target region from counting as completion. 6To further reject transient detections, the terminal predicate must remain satisfied for n consecutive simulation steps. Defining the trailing minimum 
+
+tmin n[x]( t) = min  
+
+> t−n<u ≤t
+
+x(u),
+
+the binary success verdict is 
+
+S = 1[︂ max  
+
+> t
+
+tmin n[¯ σk⋆ ]( t) ≥ τs]︂ . (4) Thus, success is recorded if the terminal condition is satisfied continuously for at least the prescribed temporal window. 
+
+> 3.2.3 Continuous Trajectory Progress
+
+Binary success cannot distinguish trajectories that fail at substantially different stages of a task. We therefore aggregate the soft milestone signals into a continuous progress score. Each task archetype provides default milestone weights wk, normalized over the milestones that remain to be earned such that ∑︁ k wk = 1 . The weighting scheme allocates increasing mass to later milestones, preventing easily achieved prerequisite behaviors such as reaching from dominating the score while reserving most credit for task-relevant completion. At each time step, 
+
+score( t) = max (︄∑︂ 
+
+> k
+
+wk ¯ρk(t), ¯σk⋆ (t))︄ . (5) The terminal strict predicate lower-bounds the continuous score, ensuring that satisfaction of the task goal cannot receive less credit than partial progress through its preceding milestones. For unsuccessful episodes, we report the greatest sustained progress reached during the trajectory, while allowing progress achieved at the rollout boundary to contribute without a full trailing persistence window: 
+
+Φ = 
+
+⎧⎨⎩
+
+1, S = 1 ,
+
+max (︂ max  
+
+> t
+
+tmin n[score]( t), score( T ))︂ , S = 0 . (6) The trailing minimum prevents an isolated score peak from dominating the episode, while the final-state term preserves progress achieved near the end of the rollout. Successful episodes receive Φ = 1 . Because all evaluator terms depend only on current and past simulator states, the same program can be executed causally during rollout or replayed over recorded trajectories for offline evaluation. 
+
+## 4 Experiments 
+
+We evaluate RobotArena ∞ 360 in three ways. First, we instantiate the benchmark across 20 reconstructed real-world manipulation environments and use it to characterize six state-of-the-art generalist robot policies using both binary success and continuous task progress. Second, we study how visual, dynamical, and temporal properties of the simulator—including shadow rendering, low-level controller dynamics, and policy inference latency—affect measured policy performance. Finally, we independently validate the synthesized evaluators by measuring their agreement with human judgments on RobotArena ∞ and comparing them with direct VLM-based trajectory evaluation. 
+
+> 4.1 Experimental Setup
+
+Simulation Environments: All experiments are conducted in Eden [29], a Genesis [30]-based simulation platform that supports physics simulation and Gaussian-scene rendering with the Nyx ray tracer. We reconstruct 7✓ ✓     
+
+> ✗✗Figure 3. Policy benchmark and stage-wise trajectory traces. (a) Binary success rates and mean progress scores across evaluated policies. (b–e) Example rollouts with milestone traces illustrate successful execution and partial progress in trajectories that terminate at different stages of the task.
+
+20 manipulation environments from DROID [31], combining photorealistic multi-view observations with collision-aware scene geometry. Each environment contains a Franka FR3 robot equipped with a Robotiq 2F-85 gripper. Section B lists the tasks, shows all 20 environments, and details the interface of each policy. 
+
+Policies: We benchmark six state-of-the-art generalist robot policies: π0.5 [32], π0-FAST [33], MolmoAct-2 [34], GR00T-N1.7 [35], Galaxea G0.5 [36], and Cosmos3 [37]. For each policy, we use its official DROID-finetuned checkpoint without additional adaptation to our environments. 
+
+Action representation: We use absolute joint-position control for all policies. For π0.5 and π0-FAST, while the official real-world DROID evaluation uses joint-velocity control, the official documentation cautions that velocity controllers may not be faithfully reproduced in simulation. We therefore evaluate their released joint-position checkpoints. 
+
+Evaluation protocol: For each policy and task, we collect six rollouts over 1200 simulation steps and report both binary task success and the continuous progress score produced by our synthesized evaluator. All policies are evaluated with the same simulation parameters, robot configuration, and camera setup. Cosmos3 receives one additional camera view to match its native inference configuration. 
+
+> 4.2 Policy Benchmark
+
+Figure 3 summarizes policy performance across the 20 reconstructed environments. Binary success measures whether the terminal task condition is achieved, while continuous progress additionally captures how far each trajectory advances through the task. The two measurements are therefore complementary: success provides a strict measure of task completion, whereas progress characterizes partial execution for unsuccessful rollouts. The trajectory traces in Fig. 3(b–e) illustrate this distinction at the episode level. Successful trajectories progress through the intermediate milestones before satisfying the terminal condition, while unsuccessful trajectories may reach different stages before failing or reversing progress. The milestone traces expose these differences directly, providing a stage-wise description of policy behavior in addition to the aggregate success and progress statistics. 84.3 Sensitivity to Simulation Fidelity 
+
+We next examine three sources of mismatch between simulation and deployment that can influence measured policy behavior: visual fidelity in shadow rendering, dynamical fidelity in low-level controller response, and temporal fidelity in policy inference latency. All variants are tested with 3 episodes per task. Implementation details of these studies are given in Section C. 
+
+Visual fidelity - shadow cues. Cast shadows are an important visual cue for reasoning about object–surface and object–object relationships, consistent with observations in prior work [38]. We therefore study how the rendering of shadows affects measured policy performance. Our default renderer places an invisible receiver plane beneath the manipulated objects and composites the resulting shadows onto the rendered Gaussians. This preserves the appearance of the reconstructed background, but yields weak and diffuse shadows. We compare it against a visible receiver plane textured with the reconstructed table appearance, which casts stronger and more spatially localized shadows at the cost of a modest reduction in background fidelity.      
+
+> Figure 4. Controller gains and shadow-receiver studies. (a,b)
+> Policy success and mean progress under default and tuned PD gains. (c,d) The same metrics with legacy and native shadow receivers. (e) Example observations under the two receiver configurations. Error bars show 95% confidence intervals.
+
+Figure 4(c–e) shows that this rendering choice affects policy performance, and that policies respond to it in different directions. Some improve primarily with greater overall visual fidelity, while others benefit more from the task-relevant spatial cues that lighting and shadows reveal, such as object–surface proximity and local geometry. Rendering fidelity is therefore not a single axis along which all policies improve together: which aspect of fidelity matters depends on what a given policy relies on to localize interaction. 
+
+Dynamical fidelity - controller gains. We assess pol-icy robustness to controller dynamics using default PD gains and two profiles fitted to recorded DROID trajec-tories. sysid-A, fitted on a larger, task-balanced dataset with per-joint motion normalization, lowers proximal-joint stiffness and raises wrist stiffness. sysid-B, fitted on five demonstrations, lowers stiffness throughout the arm and increases derivative-to-proportional gain ratios. With receiver delay fixed, command-following lag—the time shift best aligning joint motion with ap-plied targets—increases from 76 ms under default gains to 121 ms with sysid-A and 248 ms with sysid-B. From Figure 4 (a,b), π0.5 shows the smallest aggregate suc-cess variation, while MolmoAct2’s aggregate success decreases as lag increases. GR00T is more sensitive to sysid-A: success drops from 16.7% to 3.3%, versus 15.0% under sysid-B despite its longer lag. These contrasting responses suggest sensitivity to the joint stiffness and damping profile alongside response timing, although their effects are not isolated. Despite unchanged aggregate rankings, the benchmark exposes differences in policy robustness through controlled dynamics variations beyond nominal task success. 9Figure 5. Synchronous and asynchronous policy evaluation. 
+
+> (a) Success rates and (b) mean progress scores on 20 tasks under a blocking synchronous reference and asynchronous real-time evaluation over policy inference round-trip overhead. Error bars show 95% confidence intervals.
+
+Temporal fidelity - asynchronous execution. Stan-dard simulation evaluation treats policy inference as instantaneous, pausing the simulator until the next action is computed. This simplifies evaluation but de-parts from real-world deployment, where physical time continues to elapse as observations are transmitted, actions are computed, and commands are delivered. We therefore introduce an asynchronous evaluation mode in which the simulation clock advances indepen-dently of inference: the simulator continues stepping while the policy server processes an observation, and applies each new action as soon as it becomes available. This exposes policies to the observation–action staleness induced by their actual inference latency. From Figure 5, we see opposite performance trends under asynchronous execution: π0.5’s success and progress scores increase, while MolmoAct2’s decrease with a substantially longer inference wait (868 ms versus 87 ms), which induces greater change between observation and action execution. This underscores the importance of accounting for inference overhead in deployment as the physical world always continues evolving. Async evaluation incorporates this observation-to-execution discrepancy into the benchmark, exposing timing sensitivity that blocking execution omits. 
+
+4.4 Validation of Synthesized Evaluators (a)  predicted vs. human score                         
+
+> 0.25
+> 0.50
+> 0.75
+> 1.00
+> 025 50 75 100
+> human score
+> r0.88
+> r0.81
+> (b) correlation ↑
+> 0.25
+> 0.50
+> 0.75
+> 1.00 .81 .88
+> Pearson r
+> .78 .86
+> Spearman ρ
+> .64 .75
+> Kendall τb
+> (c) MSE ↓
+> 0.04
+> 0.08
+> 0.12 .069 .045
+> Ours GVL (Gemini) 95% CI
+> Figure 6. Agreement with human progress scores on RobotArena ∞. (a) Predicted versus human scores for our evaluator and GVL. (b,c) Pearson, Spearman, and Kendall correlations and mean squared error for our evaluator versus GVL scores averaged over frames from the last 30% of the trajectory.
+
+We finally validate evaluator synthesis independently of the policy benchmark. To test the approach be-yond the 20 environments considered above, we ap-ply the same evaluator-authoring procedure to tasks from RobotArena ∞ [1] and compare the resulting progress estimates against Generative Value Learning (GVL) [21], which directly employs a VLM to estimate progress from visual trajectories. To ensure a fair com-parison, we also provide privileged simulation states to the VLM during evaluation for GVL. As shown in Fig. 6, our generated scoring functions show stronger agreement with human judgments in correlation with human progress annotations. Under similar context provided, our approach further benefits from explicitly grounding task progress in structured geometric and physical relations. Moreover, GVL requires VLM infer-ence during evaluation, introducing substantially higher runtime overhead. Section D.6 extends this comparison to pairwise human preferences. In contrast, RobotArena ∞ 360 invokes the coding agent only during evaluator synthesis. Once generated, the evaluator is frozen and executed deterministically over simulator state, requiring no further model inference. The synthesis cost is therefore amortized across subsequent policy rollouts, making the resulting evaluators well suited to large-scale and online benchmarking. 10 5 Limitations and Future Work 
+
+Our current environments focus primarily on rigid-object manipulation. A natural next step is to extend the reconstruction and simulation pipeline to deformable objects, fluids, granular materials, and mixed-material interactions, which are common in everyday manipulation but remain difficult to reconstruct and simulate automatically. Rapid advances in multimodal models, including Astra-like visual-to-simulation reasoning, are making this direction more feasible. Improvements in scene understanding, asset generation, physical reasoning, and code generation can be integrated directly into RobotArena ∞ 360, while progress in multi-physics simulation expands the range of interactions it can support. The current benchmark also contains only 20 reconstructed DROID environments, covering a small fraction of the diversity needed to evaluate open-world robot generalists. Because RobotArena ∞ 360 synthesizes both executable worlds from visual observations and executable evaluators from language instructions, scaling to broader environments and tasks is a natural extension. Together, advances in generative models and multi-physics simulation could enable increasingly complete real-world environments to be brought into simulation for scalable robot evaluation. 
+
+## 6 Conclusion 
+
+We introduce RobotArena ∞ 360, a simulation benchmark that transforms real-world observations into interactive simulated environments for scalable robot policy evaluation. By integrating off-the-shelf generative models across asset generation, scene recovery, and environment reconstruction, RobotArena ∞ 360 builds high-fidelity, physics-grounded digital twins from limited real-world input. This substantially reduces the capture and engineering effort required to construct realistic evaluation environments, while improving alignment between simulation and the real scenes. In parallel, we leverage the semantic reasoning and code-generation capabilities of coding agents to automate task decomposition and scoring-function construction. Rather than relying solely on binary success criteria, the resulting evaluators make explicit use of privileged simulation states to provide both task success and continuous, stage-wise progress measurements. This enables finer-grained comparison of policy capabilities and provides interpretable diagnostics of where a policy fails along the task trajectory. Finally, we instantiate RobotArena ∞ 360 across 20 reconstructed DROID environments and benchmark six state-of-the-art generalist robot policies. Our experiments further highlight several sources of sim-to-real evaluation mismatch that are often overlooked in existing benchmarks, including shadow quality, low-level controller dynamics, and the assumption of perfectly synchronous policy execution. Together, these results suggest a broader role for simulation in robot evaluation: not merely as a scalable environment for executing policies, but as a programmable evaluation substrate in which both the world and the criteria for measuring behavior can be automatically constructed. We hope this enables robot benchmarks to expand more readily across environments, tasks, and policies while retaining reproducible and interpretable evaluation. 
+
+## 7 Ackowledgement 
+
+This work is partially funded by NSF Career award, an Amazon robotics award and AFOSR Grant FA9550-23-1-0257. We used AI-assisted tools in developing this work and preparing the manuscript. Gemini and Codex supported environment understanding and layout decomposition, Claude Code assisted development and the agentic evaluation pipeline, and ChatGPT was used for writing and language refinement. 11 References 
+
+[1] Y. Jangir, Y. Zhang, P.-C. Lo, K. Yamazaki, C. Zhang, K.-H. Tu, T.-W. Ke, L. Ke, Y. Bisk, and K. Fragkiadaki. Robotarena ∞: Scalable robot benchmarking via real-to-sim translation, 2025. URL https://arxiv.org/abs/ 2510.23571 .[2] N. Ranawaka, J. Wong, W.-L. Pai, W.-T. Chu, T. Dai, M. Moghani, H. Yin, Y. Jiang, W. Durbano, B. Huynh, Y. Fang, D. Xu, R. Zhang, L. Fei-Fei, L. Fan, B. Wen, A. Mandlekar, and Y. Zhu. Simfoundry: Modular and automated scene generation for policy learning and evaluation. arXiv preprint arXiv:2606.28276 , 2026. [3] A. Jain, M. Zhang, K. Arora, W. Chen, M. Torne, M. Z. Irshad, S. Zakharov, Y. Wang, S. Levine, C. Finn, W.-C. Ma, D. Shah, A. Gupta, and K. Pertsch. Polaris: Scalable real-to-sim evaluations for generalist robot policies, 2025. URL https://arxiv.org/abs/2512.16881 .[4] Z. Zhou, P. Atreya, Y. L. Tan, K. Pertsch, and S. Levine. AutoEval: Autonomous Evaluation of Generalist Robot Manipulation Policies in the Real World. arXiv e-prints , art. arXiv:2503.24278, Mar. 2025. doi: 10.48550/arXiv.2503.24278. [5] P. Atreya, K. Pertsch, T. Lee, M. J. Kim, A. Jain, A. Kuramshin, C. Eppner, C. Neary, E. Hu, F. Ramos, J. Tremblay, K. Arora, K. Ellis, L. Macesanu, M. Leonard, M. Cho, O. Aslan, S. Dass, J. Wang, X. Yuan, X. Yang, A. Gupta, D. Jayaraman, G. Berseth, K. Daniilidis, R. Martin-Martin, Y. Lee, P. Liang, C. Finn, and S. Levine. Roboarena: Distributed real-world evaluation of generalist robot policies, 2025. URL https: //arxiv.org/abs/2506.18123 .[6] S. James, Z. Ma, D. R. Arrojo, and A. J. Davison. Rlbench: The robot learning benchmark & learning environment. 
+
+IEEE Robotics and Automation Letters , 5(2):3019–3026, 2020. [7] O. Mees, L. Hermann, E. Rosete-Beas, and W. Burgard. Calvin: A benchmark for language-conditioned policy learning for long-horizon robot manipulation tasks. IEEE Robotics and Automation Letters (RA-L) , 7(3):7327–7334, 2022. [8] B. Liu, Y. Zhu, C. Gao, Y. Feng, Q. Liu, Y. Zhu, and P. Stone. Libero: Benchmarking knowledge transfer for lifelong robot learning. Advances in Neural Information Processing Systems , 36, 2024. [9] C. Li, R. Zhang, J. Wong, C. Gokmen, S. Srivastava, R. Martín-Martín, C. Wang, G. Levine, W. Ai, B. Martinez, et al. Behavior-1k: A human-centered, embodied ai benchmark with 1,000 everyday activities and realistic simulation. arXiv preprint arXiv:2403.09227 , 2024. [10] X. Yang, R. Dagli, A. Zook, H. Hadfield, A. Goyal, S. Birchfield, F. Ramos, and J. Tremblay. RoboLab: A High-Fidelity Simulation Benchmark for Analysis of Task Generalist Policies. In Proceedings of Robotics: Science and Systems , Sydney, Australia, July 2026. URL https://arxiv.org/abs/2604.09860 .[11] X. Li, K. Hsu, J. Gu, K. Pertsch, O. Mees, H. R. Walke, C. Fu, I. Lunawat, I. Sieh, S. Kirmani, et al. Evaluating real-world robot manipulation policies in simulation. arXiv preprint arXiv:2405.05941 , 2024. [12] M. Deitke, R. Hendrix, L. Weihs, A. Farhadi, K. Ehsani, and A. Kembhavi. Phone2Proc: Bringing Robust Robots Into Our Chaotic World. arXiv e-prints , art. arXiv:2212.04819, Dec. 2022. doi: 10.48550/arXiv.2212.04819. [13] N. Pfaff, E. Fu, J. Binagia, P. Isola, and R. Tedrake. Scalable Real2Sim: Physics-Aware Asset Generation Via Robotic Pick-and-Place Setups. arXiv e-prints , art. arXiv:2503.00370, Mar. 2025. doi: 10.48550/arXiv.2503.00370. [14] X. Han, M. Liu, Y. Chen, J. Yu, X. Lyu, Y. Tian, B. Wang, W. Zhang, and J. Pang. Re 3Sim: Generating High-Fidelity Simulation Data via 3D-Photorealistic Real-to-Sim for Robotic Manipulation. arXiv e-prints , art. arXiv:2502.08645, Feb. 2025. doi: 10.48550/arXiv.2502.08645. [15] M. Torne, A. Simeonov, Z. Li, A. Chan, T. Chen, A. Gupta, and P. Agrawal. Reconciling Reality through Simulation: A Real-to-Sim-to-Real Approach for Robust Manipulation. arXiv e-prints , art. arXiv:2403.03949, Mar. 2024. doi: 10.48550/arXiv.2403.03949. [16] P. Dan, K. Kedia, A. Chao, E. W. Duan, M. A. Pace, W.-C. Ma, and S. Choudhury. X-sim: Cross-embodiment learning via real-to-sim-to-real. 2025. URL https://arxiv.org/abs/2505.07096 .[17] T. G. W. Lum, O. Y. Lee, C. K. Liu, and J. Bohg. Crossing the human-robot embodiment gap with sim-to-real rl using one human demonstration, 2025. URL https://arxiv.org/abs/2504.12609 .
+
+12 [18] W. Yu, N. Gileadi, C. Fu, S. Kirmani, K.-H. Lee, M. Gonzalez Arenas, H.-T. Lewis Chiang, T. Erez, L. Hasenclever, J. Humplik, B. Ichter, T. Xiao, P. Xu, A. Zeng, T. Zhang, N. Heess, D. Sadigh, J. Tan, Y. Tassa, and F. Xia. Language to rewards for robotic skill synthesis. Arxiv preprint arXiv:2306.08647 , 2023. [19] T. Xie, S. Zhao, C. H. Wu, Y. Liu, Q. Luo, V. Zhong, Y. Yang, and T. Yu. Text2reward: Reward shaping with language models for reinforcement learning. In The Twelfth International Conference on Learning Representations ,2024. URL https://openreview.net/forum?id=tUM39YTRxH .[20] Y. J. Ma, W. Liang, G. Wang, D.-A. Huang, O. Bastani, D. Jayaraman, Y. Zhu, L. Fan, and A. Anandkumar. Eureka: Human-level reward design via coding large language models. arXiv preprint arXiv: Arxiv-2310.12931 , 2023. [21] Y. J. Ma, J. Hejna, A. Wahid, C. Fu, D. Shah, J. Liang, Z. Xu, S. Kirmani, P. Xu, D. Driess, T. Xiao, J. Tompson, O. Bastani, D. Jayaraman, W. Yu, T. Zhang, D. Sadigh, and F. Xia. Vision language models are in-context value learners, 2024. URL https://arxiv.org/abs/2411.04549 .[22] G. Team, R. Anil, S. Borgeaud, J.-B. Alayrac, J. Yu, R. Soricut, J. Schalkwyk, A. M. Dai, A. Hauth, K. Millican, et al. Gemini: a family of highly capable multimodal models. arXiv preprint arXiv:2312.11805 , 2023. [23] N. Carion, L. Gustafson, Y.-T. Hu, S. Debnath, R. Hu, D. Suris, C. Ryali, K. V. Alwala, H. Khedr, A. Huang, J. Lei, T. Ma, B. Guo, A. Kalla, M. Marks, J. Greer, M. Wang, P. Sun, R. Rädle, T. Afouras, E. Mavroudi, K. Xu, T.-H. Wu, Y. Zhou, L. Momeni, R. Hazra, S. Ding, S. Vaze, F. Porcher, F. Li, S. Li, A. Kamath, H. K. Cheng, P. Dollár, N. Ravi, K. Saenko, P. Zhang, and C. Feichtenhofer. Sam 3: Segment anything with concepts, 2026. URL https://arxiv.org/abs/2511.16719 .[24] S. D. Team, X. Chen, F.-J. Chu, P. Gleize, K. J. Liang, A. Sax, H. Tang, W. Wang, M. Guo, T. Hardin, X. Li, A. Lin, J. Liu, Z. Ma, A. Sagar, B. Song, X. Wang, J. Yang, B. Zhang, P. Dollár, G. Gkioxari, M. Feiszli, and J. Malik. Sam 3d: 3dfy anything in images, 2026. URL https://arxiv.org/abs/2511.16624 .[25] World Labs. Marble: A multimodal world model, Nov. 2025. [Online]. Available: https://www.worldlabs. ai/blog/marble-world-model .[26] SpAItial Team. Echo-2: Physically-grounded 3d world generation, Apr. 2026. [Online]. Available: https: //spaitial.ai/blog/echo-2-release .[27] N. Hansen and A. Ostermeier. Completely derandomized self-adaptation in evolution strategies. Evolutionary Computation , 9(2):159–195, 2001. doi: 10.1162/106365601750190398. [28] M. Oquab, T. Darcet, T. Moutakanni, H. Vo, M. Szafraniec, V. Khalidov, P. Fernandez, D. Haziza, F. Massa, A. El-Nouby, M. Assran, N. Ballas, W. Galuba, R. Howes, P.-Y. Huang, S.-W. Li, I. Misra, M. Rabbat, V. Sharma, G. Synnaeve, H. Xu, H. Jégou, J. Mairal, P. Labatut, A. Joulin, and P. Bojanowski. DINOv2: Learning robust visual features without supervision. Transactions on Machine Learning Research , 2024. URL https: //openreview.net/forum?id=a68SUt6zFt .[29] E. Authors. Eden: Embodied-ai development environments nexus, December 2025. URL https://github. com/embodied-ai-nexus/Eden .[30] G. Authors. Genesis: A generative and universal physics engine for robotics and beyond, December 2024. URL 
+
+https://github.com/Genesis-Embodied-AI/Genesis .[31] A. Khazatsky, K. Pertsch, S. Nair, A. Balakrishna, S. Dasari, S. Karamcheti, S. Nasiriany, M. K. Srirama, L. Y. Chen, K. Ellis, et al. Droid: A large-scale in-the-wild robot manipulation dataset. arXiv preprint arXiv:2403.12945 ,2024. [32] P. Intelligence, K. Black, N. Brown, J. Darpinian, K. Dhabalia, D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai, M. Y. Galliker, D. Ghosh, L. Groom, K. Hausman, B. Ichter, S. Jakubczak, T. Jones, L. Ke, D. LeBlanc, S. Levine, A. Li-Bell, M. Mothukuri, S. Nair, K. Pertsch, A. Z. Ren, L. X. Shi, L. Smith, J. T. Springenberg, K. Stachowicz, J. Tanner, Q. Vuong, H. Walke, A. Walling, H. Wang, L. Yu, and U. Zhilinsky. π0.5: a vision-language-action model with open-world generalization, 2025. URL https://arxiv.org/abs/2504.16054 .[33] K. Pertsch, K. Stachowicz, B. Ichter, D. Driess, S. Nair, Q. Vuong, O. Mees, C. Finn, and S. Levine. Fast: Efficient action tokenization for vision-language-action models. arXiv preprint arXiv:2501.09747 , 2025. [34] H. Fang, J. Duan, D. Clay, S. Wang, S. Liu, W. Huang, X. Fan, W.-C. Tsai, S. Chen, Y. R. Wang, S. Xing, J. Cho, J. S. Park, A. Eftekhar, P. Sushko, K. Farley, A. Wadhwa, C. Harrison, W. Han, Y.-C. Lee, E. VanderBilt, 
+
+13 R. Hendrix, S. Ellawela, L. Ngoo, J. Chai, Z. Ren, A. Farhadi, D. Fox, and R. Krishna. Molmoact2: Action reasoning models for real-world deployment, 2026. URL https://arxiv.org/abs/2605.02881 .[35] NVIDIA, J. Bjorck, N. C. Fernando Castañeda, X. Da, R. Ding, L. J. Fan, Y. Fang, D. Fox, F. Hu, S. Huang, J. Jang, Z. Jiang, J. Kautz, K. Kundalia, L. Lao, Z. Li, Z. Lin, K. Lin, G. Liu, E. Llontop, L. Magne, A. Mandlekar, A. Narayan, S. Nasiriany, S. Reed, Y. L. Tan, G. Wang, Z. Wang, J. Wang, Q. Wang, J. Xiang, Y. Xie, Y. Xu, Z. Xu, S. Ye, Z. Yu, A. Zhang, H. Zhang, Y. Zhao, R. Zheng, and Y. Zhu. GR00T N1: An open foundation model for generalist humanoid robots. In ArXiv Preprint , March 2025. [36] Y. Liu, Z. Dong, B. Ye, T. Yuan, T. Jiang, A. Yang, S. Cao, H. Liu, Y. Sun, Z. Guo, X. Liu, K. Dong, C. Pan, C. Wu, T. Cheng, X. Ren, X. Zhang, J. Cui, Z. Zhao, H. Zhang, K. Xu, H. Yang, B. Zhang, J. Niu, S. Zhu, S. Zhang, and H. Zhao. G0.5: One autoregressive stream for robot reasoning and action, 2026. URL 
+
+https://arxiv.org/abs/2608.11739 .[37] NVIDIA, Aditi, N. Agarwal, A. Ali, J. Allen, M. Antolini, A. Aubame, A. Azzolini, J. Bai, M. Bala, Y. Balaji, J. Bapst, A. Basant, M. Beladiya, M. Q. Bhat, Z. P. Bhat, D. Blick, V. Brighella, H. Cai, T. Cai, E. Cameracci, J. Cao, Y. Cao, M. Carlson, C. Casanova, T.-Y. Chang, Y. Chang, Y.-W. Chao, P. Chattopadhyay, R. Chaudhari, C.-Y. Chen, J. Chen, K. Chen, Q. Chen, W. Chen, X. Chen, Y. Chen, A.-C. Cheng, C. Cheng, X. Chia, J. Choi, C. Chung, W. Cong, Y. Cui, M. Dadela, N. Dadhich, W. Dai, J. Daw, A. Degirmenci, R. V. D. Monte, R. Denomme, S. Dharur, M. D. Lucca, K. Ding, W. Ding, Y. Ding, Y. Dong, N. Drumheller, Y. Du, A. Dzhumamuratova, A. Efitorov, H. Eghbalzadeh, N. Eigbe, I. E. Hanafi, H. Eslami, B. Falk, J. Fan, J. Fan, A. Fasale, S. Fefilatyev, L. Feng, F. Ferroni, S. Fidler, X. Fu, V. Fugro, P. Gaikwad, T. Galda, K. Gao, Y. Gao, W. Ge, S. Ghosh, A. Goel, V. Goel, A. Gokul, R. Govindaraju, J. Gu, M. Guerrero, E. Guo, A. Gupta, S. Gururani, H. Hadfield, S. Han, A. Handa, Z. Hao, M. Harrim, A. Hassani, N. Hayes-Roth, Y. He, C. Helvig, C. Hogg, M. Huang, M. Huang, S. Huang, Y. Huang, J. Huffman, D. Hutchins, S. Indupuru, B. Ivanovic, A. Jain, J. Jang, R. Ji, Y. Jian, D. Jiang, J. Jin, A. Joshi, N. Joshi, P. Joshi, A. Ju, J. Jung, W. Kang, S. Kassekert, J. Kautz, A. Khetan, J. Kiczka, S. Kierat, G. Kim, K. Kim, S. Kim, K. Kong, X. Kong, Z. Kong, T. Kornuta, E. Krivov, H. Kuang, S. Kumar, C.-W. Kuo, G. Kurian, W. Kutak, J. Lafleche, H. Lahkar, O. Laymoun, J. Lee, S. Lee, G. Leone, B. Li, F. Li, J. Li, J. Li, L. Li, P. Li, S. Li, T. Li, X. Li, X. Li, Z. Li, Z. Li, H. Liang, M. Liao, C.-H. Lin, T.-Y. Lin, M.-Y. Liu, S. Liu, Z. Liu, H. L. Lu, X. Lu, A. Luo, R. Luo, W. Luo, J. Lyu, M. D. Ma, N. Ma, Q. Ma, D. Majchrowski, L. Marcoux, M. Martin, Q. Miao, A. Mirzaei, S. Misra, K. Mo, D. Mohsin, H. Moon, P. Morkisz, S. Motiian, K. Motkov, S. Nah, Y. Narang, D. Narayanan, T. Ngazimbi, J. Ouyang, S. Pachori, D. Page, Y. Pang, S. Park, M. Patekar, M. Patwary, M. Pavone, T. Pham, W. Ping, S. Pouya, S. Prabhumoye, V. Praveen, D. Qu, H. Rabeti, M. Ramezanali, M. Reeb, X. Ren, K. Rumley, W. Rymer, J. Saito, Y. Seol, J. Shao, P. Shekdar, T. Shen, H. Shi, M. Shi, S. Shi, K. Shih, M. Shoeybi, M. Sieniawski, S. Song, A. Sotelo, A. Sotoodeh, S. Srinivasa, V. Srinivasakumar, B. Stefaniak, R. H. Steiger, S. Sun, J. Tang, S. Tang, Y. Tang, Y. Tang, T. Tavakkoli, K. Ting, K. Tomala, W.-C. Tseng, J. Varghese, S. Vasilev, T. Volk, R. Wagwani, R. Waleffe, A. Z. Wang, B. Wang, H. Wang, Q. Wang, S. Wang, S. Wang, T.-C. Wang, Y. Wang, Y. Wang, R. Watve, D. Wehr, F. Wei, X. Weng, J. Z. Wu, K. Wu, H. Xia, S. Xiao, T. Xiao, K. Xie, D. Xu, J. Xu, M. Xu, R. Xu, X. Xu, Y. Xu, D. Yang, D. Yang, H. Yang, X. Yang, X. Yang, Y. Yang, Y. You, Z. Yu, H. Yuan, S. Yuen, X. Zeng, P. Zeren, C. Zha, H. Zhang, J. Zhang, J. Zhang, L. Zhang, P. Zhang, S. Zhang, X. Zhang, Z. Zhang, A. Zhao, Y. Zhao, Y. Zhautouskaya, C. Zhou, F. Zhou, S. Zhu, Y. Zhu, D. Zhylko, and A. Zolkowski. Cosmos 3: Omnimodal world models for physical ai, 2026. URL https://arxiv.org/abs/2606.02800 .[38] Y. Zhu, Z. Wang, J. Yang, J. Xie, J. Yu, J. Gu, and B. Wang. Toward visually realistic simulation: A benchmark for evaluating robot manipulation in simulation, 2026. URL https://arxiv.org/abs/2605.06311 .[39] R. Suvorov, E. Logacheva, A. Mashikhin, A. Remizova, A. Ashukha, A. Silvestrov, N. Kong, H. Goka, K. Park, and V. Lempitsky. Resolution-robust large mask inpainting with fourier convolutions. arXiv preprint arXiv:2109.07161 ,2021. [40] Z. Yue, K. Liao, and C. C. Loy. Arbitrary-steps image super-resolution via diffusion inversion. arXiv preprint arXiv:2412.09013 , 2024. [41] J. Ren, X. Jiang, Z. Li, D. Liang, X. Zhou, and X. Bai. MINIMA: Modality Invariant Image Matching. arXiv e-prints , art. arXiv:2412.19412, Dec. 2024. doi: 10.48550/arXiv.2412.19412. [42] D. P. Kingma and J. Ba. Adam: A method for stochastic optimization. arXiv preprint arXiv:1412.6980 , 2014. [43] W. E. Lorensen and H. E. Cline. Marching cubes: A high resolution 3d surface construction algorithm. In 
+
+Proceedings of the 14th Annual Conference on Computer Graphics and Interactive Techniques (SIGGRAPH) ,
+
+14 pages 163–169, 1987. [44] M. Kazhdan and H. Hoppe. Screened poisson surface reconstruction. ACM Transactions on Graphics , 32(3):1–13, 2013. [45] X. Wei, M. Liu, Z. Ling, and H. Su. Approximate convex decomposition for 3d meshes with collision-aware concavity and tree search. ACM Transactions on Graphics , 41(4):1–18, 2022. 
+
+15 Appendix A Real-to-Sim Reconstruction 
+
+Algorithm 1 summarizes the pipeline that turns a single frame of a real demonstration into an interactive digital twin, and Figure 7 shows its intermediate outputs on one scene. The pipeline needs only the first frame 
+
+I, the calibrated camera of the demonstration, and the robot’s known geometry. Each stage is described below. 
+
+Algorithm 1 Single-image real-to-sim reconstruction (overview). 
+
+Require: first frame I, camera intrinsics K and pose Tcam , robot model 
+
+Ensure: digital twin: background Gaussians G, collider C, support surfaces S, object assets with poses  
+
+> 1:
+
+{(bj , y j , θj )} ← Gemini (I) ▷ boxes, labels, coarse physics  
+
+> 2:
+
+Mj ← SAM3 (I, bj ) for objects, robot, and bystanders  
+
+> 3:
+
+Ibg ← LaMa (I, ⋃︁ j Mj ) ▷ clean background plate  
+
+> 4:
+
+Z ← metric depth of Ibg ▷ scale calibrated with the robot  
+
+> 5:
+
+for each object j do  
+
+> 6:
+
+Aj ← SAM3D (crop (I, M j )) ; θj ← Gemini (crop (I, M j ), M j ) 
+
+> 7:
+
+(sj , Rj , tj ) ← InitialPose (Aj , I, M j , Z ) ▷ Section A.1  
+
+> 8:
+
+G ← WorldGenerator (Ibg ) 
+
+> 9:
+
+C ← Collider (G) ▷ Algorithm 4  
+
+> 10:
+
+(t, r z , s ) ← AlignBackground (G, C, I bg , Z ) ▷ Algorithm 3  
+
+> 11:
+
+S ← OperationSurfaces (C, G) ▷ Section A.5  
+
+> 12:
+
+object layout ← RefineLayout (·) ▷ Algorithm 2 
+
+A.1 Foreground Objects 
+
+Grounding, segmentation, and assets. Gemini [22] receives the first frame (padded to a square) and returns a box, a label, and coarse physical properties for every task-relevant object (prompts below). Prompts with the same output format return boxes for the robot and for any bystanders. SAM3 [23] converts each box into a mask, and LaMa [39] removes the union of all masks to produce the clean background plate consumed by the world generator. Each object crop is super-resolved with InvSR [40] and lifted to a textured mesh by SAM3D-Objects [24]. A second Gemini query, grounded on the crop and its mask, returns dimensions, mass, friction, and surface type. The simulator uses the estimated mass (with a floor of 0.03 kg) and friction; the dimensions serve only as a weak prior during layout refinement. 
+
+Object grounding prompt      
+
+> Give bounding boxes for all important complete foreground objects on the plane which the robot interacts with. Ignore background objects, irrelevant surfaces, the robot itself, and anything occluded or severely blocked. Return a JSON list ONLY (no commentary). Each entry must contain: box_2d : [ymin, xmin, ymax, xmax], each value normalized to 0–1000; mass :estimated object mass in kilograms (float); friction : estimated friction coefficient (float); surface_type : one of [Glass, Water, Emission, Plastic, Rough, Smooth, Reflective, Metal, Iron, Aluminium, Copper, Gold]; label : a short descriptive text label. Do NOT include ‘mask’ or ‘polygon’ fields.
+
+16 (a) Grounded masks (b) Inpainted background Ibg (c) Background depth Z 
+
+> (d)
+
+Object crops (e) SAM3D-Objects meshes, two views each  
+
+> (f)
+
+Generated Gaussian background, reference view (g) Assembled digital twin 
+
+Figure 7. Reconstruction stages for the task “put toy bear into black bowl”, following Algorithm 1. 
+
+Image-grounded physical property prompt 
+
+You are an asset augmentation tool for simulation environments. Analyze the physical properties of the object {object_name} 
+
+shown in the attached cropped image. The second attached image is a binary mask isolating the object’s pixels—use it to disambiguate the object from the background. Return: estimated width, height and length of the object (in meters), estimated mass (kg), coefficient of friction, and surface type. Use consistent, reasonable values so that similar assets receive similar properties. Surface type must be one of: [Glass, Water, Emission, Plastic, Rough, Smooth, Reflective, Metal, Iron, Aluminium, Copper, Gold]. Use this format exactly: width: <value in meter>, height: <value in meter>, length: <value in meter>, mass: <value in kg>, friction: <value>, surface: <surface type> . If unknown, make a reasonable visual guess. No commentary, no follow-up questions. 
+
+Initial pose. Each asset is placed by registering it to the image. Following RobotArena ∞ [1], we render the asset from virtual viewpoints and match each render against the object crop with MINIMA [41]. Matched pixels are lifted to 3D using the metric depth Z on the image side and the rendered depth on the asset side, and a robust similarity transform is fitted to the resulting 3D–3D pairs. Single-view correspondences are often ambiguous for symmetric or textureless objects, so we aggregate the best views, refine the rotation with a render-and-compare score, and finish with ICP against the object’s point cloud. 17 A.2 Layout Refinement 
+
+Registration yields a “stock” layout that is plausible in projection but often not in 3D. Objects can be mis-scaled, rotated about the vertical axis, or resting in poses that fall over once physics starts (a cup on its side, a floating block). Because policies interact with exactly these objects, we refine the layout before evaluation (Algorithm 2). 
+
+Image-space fitter. For each object, a deterministic fitter searches a grid of scale multipliers m and yaw angles ψ around the stock pose. It minimizes 
+
+J(m, ψ ) = w1(︁ 1 − IoU )︁ + w2 log 2ρA + w3 min (︁ rdim , 4)︁ + w4 min (︁ (ez /2 cm) 2, 4)︁ 
+
++ w5 ggrasp + w6 min (︁ (τ / 5◦)2 + ( δ/ 1 cm) 2, 16 )︁ , (7) where IoU compares the projected asset with the object mask, ρA is their area ratio, and rdim is the mean squared log-ratio between asset extents and the Gemini dimension prior (scaled by 0.3). The term ez is the depth residual in a ring around the object, and (τ, δ ) are the tilt and horizontal drift observed when the previous candidate was settled in simulation. The grasp term ggrasp penalizes poses inconsistent with where the demonstrator’s gripper closed: it is zero within 3 cm of the object footprint and grows quadratically beyond, capped at 4. The weights are w = (1 , 1, 0.2, 0.1, 0.25 , 0.5) . The fitter also keeps the original scale unless the area ratio at unit scale lies outside [0 .65 , 1.5] , treats near-tied yaw optima as ambiguous, separates interpenetrating objects, and uprights cylindrical containers that are tilted by 5◦–85 ◦.
+
+VLM review loop. Pixel agreement alone cannot distinguish an upright cup from a fallen one that happens to match the silhouette. A VLM reviewer therefore inspects each candidate in simulation and proposes physically grounded corrections, for at most five rounds per scene. Each candidate is placed upright for 20 steps, released for 150 steps, and accepted only if every object j satisfies 
+
+δj ≤ 1 cm , ∆θj ≤ 5◦, ϵj < 1 mm , (8) where δj is the horizontal drift, ∆θj the orientation change, and ϵj the residual motion at the end of the window. The requested pose must also not revert, and no unintended persistent contact or interpenetration may remain. The reviewer is explicitly instructed that a higher IoU obtained with a fallen object is a regression (see its condensed instructions below). The accepted candidate is frozen for all rollouts. 
+
+VLM reviewer instructions for layout refinement (condensed)    
+
+> Personally inspect the actual scene. Open the real image, clean settled render, object crops, overlays, and settle sequence. Use wrist/diagnostic views where supported. Check: object identities and mask-to-asset mapping; cup/mug/bottle opening and base orientation, handle direction, and whether the reference really shows it upright; size, silhouette, relative spacing, yaw, occlusion, support, and local Z; whether a discrepancy comes from pose, perspective, asset geometry/texture, or missing support.
+> Choose a geometric hypothesis and fit it. State what is wrong, which objects change, and why. Export absolute positions in meters, normalized WXYZ quaternions, and scale multipliers relative to stock. Preserve meaningful orientation constraints instead of searching arbitrary fallen poses for high IoU. Use observed settled orientations only when they remain semantically correct—for example, a brush lying flat—not a cup that fell over.
+> Render, release, score, inspect. Run 20 upright-placement steps followed by 150 free steps. Compare baseline, previous best, and new result per object and for the scene. Record acceptance/rejection with specific reasons. No universal IoU threshold determines success. A higher IoU with a fallen cup is a regression.
+
+Effect. Over the 20 benchmark scenes, the mean per-object silhouette IoU after settling rises from 0.299 
+
+(stock) to 0.774 (refined), and the number of unstable objects falls from 50 to 3 out of 70 . Stock layouts were settled for 50 steps instead of 170, which can only understate their instability. Table 3 gives per-scene values and Figure 8 shows examples. 18 Algorithm 2 RefineLayout: fitter followed by VLM-in-the-loop review. 
+
+Require: stock layout L0, reference image I, object masks {Mj } 
+
+> 1:
+
+L ← L0 with each object’s (m, ψ ) chosen by minimizing Equation (7) over the grid  
+
+> 2:
+
+for r = 1 , . . . , 5 do  
+
+> 3:
+
+settle L in simulation: 20 upright-hold steps, then 150 free steps  
+
+> 4:
+
+render the settled scene (main and wrist views), overlays, crops, and the settle sequence  
+
+> 5:
+
+if every object satisfies Equation (8) and the reviewer finds no remaining mismatch then  
+
+> 6:
+
+break  
+
+> 7:
+
+reviewer states a hypothesis (which object is wrong, and why)  
+
+> 8:
+
+reviewer proposes absolute poses and scale multipliers → L 
+
+> 9:
+
+return the best accepted candidate (frozen)    
+
+> Real reference Stock layout Refined layout
+> Figure 8.
+
+Layout refinement. Settled simulator renders before and after refinement for four scenes (top to bottom: “put toy bear into black bowl”, “stack cup on bowl”, “Move the blue towel slightly to the right on the mat”, and “put lego into a bowl”). Refinement corrects object scale and orientation, as well as resting poses that match the image in projection but are physically implausible. 
+
+19 Algorithm 3 AlignBackground: pose by appearance, then scale by geometry.                                                        
+
+> Require: Gaussians G, collider C, target Ibg , camera center c, metric depth Z
+> 1: ξ←(c,0) ▷translation starts at the camera
+> 2: ξ←CMA-ES (︁ Lpose ;λrgb =2 )︁ in normalized coordinates
+> 3: ξ←Adam (︁ Lpose ;λrgb =20 )︁ , keeping the best iterate
+> 4: {xi} ← samples on C;{mk} ← samples on the mesh lifted from Z
+> 5: keep in-frustum points; remove occluded mkand statistical outliers
+> 6: s←arg min sLscale (s)by Adam on log s▷Equation (9)
+> 7: apply x↦→c+s(x−c)to Gand C
+
+A.3 Metric Background Alignment 
+
+The world generator returns the background in an arbitrary frame and at an arbitrary scale; across the benchmark, the recovered scale factors range from 0.44 to 1.44 . We therefore align it to the robot in two stages (Algorithm 3). The first stage recovers the pose by photometric and semantic agreement with the reference view. The second recovers metric scale by geometric agreement with metric depth, since appearance alone is scale-ambiguous. 
+
+Pose. Because generated scenes are approximately upright, we optimize ξ = ( tx, t y, t z , r z ) under the loss 
+
+Lpose of Section 3.1, which combines DINOv2 [28] patch-feature cosine distance with a photometric error against Ibg . CMA-ES [27] first searches globally in a normalized space. Adam [42] then refines the solution with a larger photometric weight, which sharpens pixel-level alignment once the semantic layout already agrees. 
+
+Scale. Perspective projection is invariant to scaling about the center of projection, so scaling the scene about the camera center c leaves the reference view unchanged and scale can be optimized independently of the pose. Let vi = xi − c be points sampled on the background collision surface and {mk} points sampled on a metric mesh lifted from Z, both restricted to the part of the scene visible in the reference view. With 
+
+xi(s) = c + s vi, we minimize a trimmed, bidirectional Chamfer distance 
+
+Lscale (s) = 1
+
+|K m|∑︂ k∈K m
+
+min 
+
+> i
+
+⃦⃦ mk − xi(s)⃦⃦ 2 + 1
+
+|K x|∑︂ i∈K x
+
+min 
+
+> k
+
+⃦⃦ xi(s) − mk⃦⃦ 2, (9) where Km and Kx keep the 80% closest correspondences in each direction. The trimming makes the fit robust to regions that the generator hallucinated or that the depth estimate gets wrong. Figure 9 shows both stages. 
+
+A.4 Collision Geometry 
+
+Gaussian splats render well but cannot be collided with, so we convert them into a background collision mesh. Section 3.1 describes the volumetric back-end; here we also describe the surface-based alternative. The two are interchangeable (Algorithm 4). They share the same input filtering, which drops transparent and oversized Gaussians, and the same mesh cleanup, cropping, and convex decomposition, so either can be used without changing the rest of the pipeline. In both cases, the main support surface is afterwards replaced by a plane fitted directly to the Gaussians (Section A.5). The back-ends differ only in how they turn Gaussians into a surface, which gives them complementary strengths (Table 1). 
+
+Density splatting. This back-end treats each Gaussian as an anisotropic density kernel, accumulates the density D(x) on a voxel grid, thresholds it, and extracts the zero level set of the resulting signed distance field with marching cubes [43]. Because it makes no assumption about surface orientation, it degrades gracefully where the Gaussians are sparse or noisy. 20 (a) Target Ibg (b) Initialization (c) After CMA-ES (d) After Adam       
+
+> (e) Before scale fit ( s= 1 )(f) After scale fit ( s= 0 .70 )
+> Figure 9.
+
+Metric background alignment for the scene of Figure 7. (a–d) Pose stage: renders of the generated background from the calibrated camera during optimization, compared with the target. (e,f) Scale stage, seen from the side with the robot at its reset pose as a size reference. The generated background is shown as its colored Gaussian centers. The red dashed line marks the height of the robot base, and the black glyph is the DROID camera. The blue wedge is the part of its viewing frustum used by the scale fit: the central image region, cropped by 10% of the width and 30% of the height on each side. Scaling about the camera moves every point along its own viewing ray inside this frustum, so the camera view (a–d) does not change and the scale must be recovered from metric depth (Equation (9)). (e) Before the fit, the generated room is 1.43 × too large: the table top lies 14 cm below the robot base (arrow) and everything is too far away. (f) After the fit, the table top meets the robot base ( −2.5 cm, consistent with the independently fitted operation surface at −2.8 cm), and the furniture has metric size.  
+
+> Table 1.
+
+The two collider back-ends. Both start from the same filtered Gaussians and end with the same cleanup and convex decomposition (Algorithm 4).           
+
+> Density splatting (Section 3.1) Poisson reconstruction Uses full Gaussians: mean, covariance, opacity Gaussian centers with oriented normals Surface iso-surface of a thresholded density field level set of a fitted indicator function Normals needed no yes (thinnest Gaussian axis, or PCA) Strengths robust in sparse or noisy regions; fast (about 1 min per scene) smooth, largely hole-free surfaces; suits large flat structures Limitations surface detail limited by voxel size and kernel extent extrapolates into empty space (trimmed by sample density); slower (about 5 min per scene)
+
+21 Algorithm 4 Collider: converting Gaussians into a collision mesh.                                                   
+
+> Require: Gaussians {(μi,Ri,si, α i)}, back-end ∈ { density ,poisson }
+> 1: drop Gaussians with opacity below αmin or largest scale above the 99.5th percentile
+> 2: if back-end =density then
+> 3: accumulate D(x)on a 256 3grid, evaluating each kernel inside its nσ-ellipsoid
+> 4: smooth and close; O←D > quantile q(︁ D|D > 0)︁
+> 5: M ← MarchingCubes (︁ SDF (O))︁
+> 6: else
+> 7: ni←Equation (10) (or k-NN PCA); orient consistently over a k-NN graph
+> 8: (M, ρ )←ScreenedPoisson ({μi,ni}); remove vertices with ρ < quantile q(ρ)
+> 9: Taubin smoothing; remove small components; quadric decimation; fill holes; fix normals
+> 10: crop to the robot’s reachable region; convex decomposition with CoACD [45]
+> 11: return M
+
+Poisson reconstruction. The second back-end treats the Gaussian centers μi as an oriented point cloud and applies screened Poisson surface reconstruction [44]. Splats that represent a surface are flat, so the thinnest axis of each covariance is a natural normal estimate: 
+
+ni = Ri ek∗ , k∗ = arg min  
+
+> k
+
+si,k , (10) with PCA over the k nearest centers as an alternative. After consistent orientation, screened Poisson reconstruction fits a smooth indicator function whose level set is the surface. Because Poisson reconstruction extrapolates surfaces into empty space, we remove vertices whose Poisson sample density falls below a low quantile. The result is smoother and largely hole-free, which suits large flat support structures. We use an octree depth of 9–10. 
+
+A.5 Operation Surfaces 
+
+Objects rest on, and are placed onto, tables and counters. Small bumps in a reconstructed support surface make objects rock or slide, and contacts become unstable. We therefore replace the main support surface with an explicit plane, in two stages. Stage 1 proposes horizontal candidate planes in the collider, using robust (Tukey-biweight) plane fits inside the camera frustum and the robot workspace, and keeps the one that best combines planarity, area, and reachability. Stage 2 refines the height and outline of that plane directly from the Gaussians, which are denser and more accurate than the mesh, following Section 3.1. Two details of stage 2 are not spelled out there. First, it uses only Gaussians that are flat and horizontal, as measured by the normal confidence 
+
+ci =⃓⃓ amin  
+
+> i
+
+· ez⃓⃓(︂ 1 − smin 
+
+> i
+
+smid 
+
+> i
+
+)︂ 
+
+, (11) where amin  
+
+> i
+
+is the thinnest axis and smin ≤ smid are the two smallest scales; only centers within 2.5 cm of the stage-1 plane and with ci ≥ 0.3 are used. Second, the Huber threshold of Section 3.1 is set adaptively to 
+
+δ = 1 .5 · 1.4826 · median i |zi − h|, a robust estimate of the height noise, so that it follows the noise level of each scene rather than a fixed constant. Across the 20 scenes, the recovered planes have median absolute height residuals of 3.1–4.8 mm (90th percentile 7.2–8.9 mm) and areas of 0.26–1.02 m 2. Each polygon contains all support points of its scene and covers 82–100% of the occupied grid cells. 22 Visible textured receiver Shadow transfer (default)   
+
+> Figure 10. Shadow receivers. Left: a visible planar receiver textured with the table appearance receives strong, localized shadows. Right: the default shadow transfer keeps the photographic background, with weaker shadows. Exterior views of three scenes, plus a wrist view (bottom row, second and fourth columns). Policy results are in Figure 4.
+
+A.6 Rendering and Shadows 
+
+Observations are rendered with the Nyx path tracer in Eden [29]: the Gaussian background is splatted, and the robot and objects are path-traced at 64 samples per pixel with denoising, under a point key light and a uniform environment term. 
+
+Shadow transfer. Gaussian splats cannot receive shadows cast by path-traced geometry, yet shadows carry useful contact cues. In the default configuration, each frame is rendered twice: once with only the Gaussians (Igs ), and once with an invisible proxy plane, the lighting footprint of the operation surface, on which Nyx traces the shadows of the robot and objects. On the proxy pixels we measure how much darker each pixel is than its unshadowed surroundings, treating darkening below 8% as slow lighting variation rather than a cast shadow. We darken the Gaussian background by the resulting visibility, with a strength of 1.2, and composite the path-traced robot and objects on top. The proxy’s own color and geometry never appear in the image. The alternative studied in Section 4 makes the receiver visible instead: a planar mesh textured with a crop of the table from the inpainted background, color-matched to the surface Gaussians. Shadows are then rendered physically and are sharper and darker, at the cost of replacing the Gaussian table with a flat textured plane. Figure 10 compares the two. 
+
+A.7 Simulation Settings 
+
+Table 2 lists the physics and control settings shared by all policies. Three design choices matter most for fidelity. The tuned gripper constraints require a rigid-body step of at most 1 ms. The plant and PD controller run at a fixed 50 Hz, decoupled from the action clock of each policy. Finally, we reproduce the +45 ◦ yaw at which DROID mounts its gripper and wrist camera. Penalty-based contact can let small or light objects slip out of a closed gripper. We therefore attach an object to the fingers with a weld while 
+
+fleft > 1 N ∧ fright > 1 N ∧ u > 0.5, (12) where f is the inward force on each finger pad and u the commanded closure. The weld is released after four consecutive frames that violate this condition, so the robot can never carry an object it is not physically squeezing. 23 Table 2. Simulation and control settings used for all benchmark rollouts. 
+
+Setting Value Physics step 4 ms with 4 substeps (1 ms rigid-body step); 100 solver iterations Plant / PD clock 50 Hz; PD gains from the selected profile (Table 5) Command delay 2-tick receiver FIFO (40 ms) between policy target and PD controller Policy action period 64 ms (15.625 Hz); 1/15 s for Galaxea G0.5; zero-order hold Rendering at every action deadline; physics continues at 50 Hz in between Episode length 1200 policy actions (76.8 s; 80 s for Galaxea); no early termination Initial arm pose q0 = [0 , −π/ 4, 0, −3π/ 4, 0, π/ 2, π/ 4] for every scene Object reset frozen refined layout; 20 upright-hold steps, then 150 free settle steps Object physics all objects dynamic; Gemini-estimated mass (floor 0.03 kg) and friction (default 
+
+0.5)Gripper Robotiq 2F-85 mounted at +45 ◦ yaw as in DROID; parallel-jaw weld (see text) Seeds policy servers started with seed 0; no randomization of the initial state 
+
+24 B Benchmark Details 
+
+> B.1 Tasks and Environments
+
+The benchmark consists of the 20 DROID scenes listed in Table 3. They cover pick-up, relocation in a named direction, placement into or near a receptacle, stacking, pouring, and scrubbing, in kitchens, labs, and offices. Figures 11 and 12 show each real first frame next to the reconstructed twin rendered from the same calibrated camera. 
+
+> B.2 Observations and Policy Interfaces
+
+All policies receive the same observation: the calibrated exterior view at the native DROID resolution of the scene (approximately 640 ×360 ), a 320 ×180 wrist view from a mount calibrated to the mean DROID wrist pose, the proprioceptive state, and the first line of the task instruction. Because the environments are fully 3D, extra viewpoints come at no cost. Cosmos3 was trained on a composite of the wrist view and two exterior views from opposite sides of the robot, so we add a second exterior camera mirrored across the robot’s sagittal plane. Figure 13 shows all three views and the composite image that Cosmos3 receives. All policies output absolute joint positions that pass through the same PD controller. Table 4 lists the remaining per-policy settings, which follow each policy’s official inference client. 25 Table 3. Benchmark tasks. Archetype : evaluator template (Section D.3). †: hand-composed variant; ‡: best of several admissible readings; ∗: kinematic proxy for success, since the poured or scrubbed material is not simulated. s: recovered background scale. IoU : mean per-object silhouette IoU after settling, stock → refined. Unst. : objects that drift more than 1 cm or tilt more than 5◦ during settling, stock → refined, out of the number of objects. 
+
+Instruction Objects Archetype s IoU Unst. put toy bear into black bowl black bowl, white cup, stuffed tiger, dressing bottle, toy wheel place_in 0.70 .37 →.78 5→0 /5 move cup to the right of the table green mug relocate 0.71 .14 →.85 1→0 /1 pick up yellow cup pink bowl, yellow cup pick_up 0.86 .43 →.90 1→0 /2 pick up the tape white rope, roll of tape, scissors, forearm brace pick_up 0.97 .38 →.85 3→0 /4 Pick up the small bottle and put it on the left side of the table white pill bottle relocate † 1.18 .45 →.86 0→0 /1 Take the object and scrub the inside of the jug metal thermos, bottle brush, scissors, white lid scrub ∗ 1.44 .25 →.76 2→0 /4 Place the cup close to the sheet blue marker, metal bowl, black frame, black mug place_near_region 1.28 .02 →.64 4→0 /4 Place the pen inside the yellow mug metal plate, yellow mug, pen place_in 0.69 .30 →.64 2→1 /3 Move the mug to the left metal filter basket, yellow plastic mug relocate 0.86 .03 →.82 1→0 /2 Move the grey tape to the right white cloth, roll of tape, 2 × white cup, cardboard box, wooden block relocate 1.11 .30 →.70 4→0 /6 Move the blue towel slightly to the right on the mat blue block, placemat, cloth, plate, fork relocate † 0.44 .23 →.49 3→1 /5 stack cup on bowl orange cup, black bowl, wooden mallet stack 0.85 .22 →.69 1→0 /3 stack two cups on each other blue cup, orange cup, wooden block stack ‡ 0.83 .44 →.84 2→0 /3 put yellow duck in pot metal cup, rubber duck place_in 0.79 .25 →.76 2→0 /2 stack 2 bowls on top of one another pink bowl, black bowl stack ‡ 0.59 .29 →.92 1→0 /2 put lego into a bowl black bowl, rubik’s cube, red / green / yellow block place_all_in 0.75 .39 →.89 5→0 /5 Use cup to pour something granular black bowl, green block, orange cup, white stand, white peg pour ∗ 0.80 .43 →.74 3→0 /5 Stack 3 cups together yellow / orange / blue cup, white connector, white stick stack †‡ 0.60 .21 →.70 5→1 /5 Move the green brick into the bowl black bowl, yellow block, green cylinder, blue and yellow cup place_in 0.82 .41 →.88 3→0 /4 pour circular tokens into a bowl black bowl, orange cup, 2 × white post pour ∗ 0.93 .45 →.77 2→0 /4 Mean / total .30 →.77 50 →3 /70 
+
+Table 4. Policy interfaces. All policies use their official DROID-finetuned checkpoints and output absolute joint-position targets. 
+
+Policy Checkpoint Actions per inference call Gripper handling 
+
+π0.5 pi05_droid_jointpos (openpi) 15 predicted, 8 executed binarized at 0.5
+
+π0-FAST pi0_fast_droid_jointpos (openpi) 10 predicted, 8 executed binarized at 0.5
+
+GR00T-N1.7 GR00T-N1.7-DROID 8 executed per call binarized per chunk (thresholds 
+
+0.5)MolmoAct-2 official DROID server (fp32) 15 executed continuous closure Galaxea G0.5 G0.5 DROID, discrete actions one action per request (server-side chunk cache) snapped closed above 0.8
+
+Cosmos3 Cosmos3-Nano-Policy-DROID 32 predicted, 32 executed (official client) closure from the policy 
+
+26 “put toy bear into black bowl” “move cup to the right of the table” 
+
+“pick up yellow cup” “pick up the tape” 
+
+“Pick up the small bottle and put it on the left side of the table” “Take the object and scrub the inside of the jug” 
+
+“Place the cup close to the sheet” “Place the pen inside the yellow mug” 
+
+“Move the mug to the left” “Move the grey tape to the right” 
+
+Figure 11. Benchmark environments (1/2). For each scene, the left image is the first frame of the real DROID demonstration and the right image is the reconstructed digital twin rendered from the same calibrated camera; the task instruction is given below each pair. 
+
+27 “Move the blue towel slightly to the right on the mat” “stack cup on bowl”     
+
+> “stack two cups on each other” “put yellow duck in pot”
+> “stack 2 bowls on top of one another” “put lego into a bowl”
+> “Use cup to pour something granular” “Stack 3 cups together”
+> “Move the green brick into the bowl” “pour circular tokens into a bowl”
+
+Figure 12. Benchmark environments (2/2). Same layout as Figure 11.    
+
+> Exterior (calibrated) Mirrored exterior (Cosmos3 only) Wrist Cosmos3 input
+
+Figure 13. Policy observations at the start of a benchmark episode, for “put toy bear into black bowl” (top) and “Move the green brick into the bowl” (bottom), with the robot at its home pose and the objects settled after the reset. Every policy receives the calibrated exterior view ( 636 ×344 in these scenes) and the wrist view ( 320 ×180 ). Cosmos3 was trained with two exterior cameras on opposite sides of the robot, so it also receives a second exterior view, rendered from the calibrated camera mirrored across the robot’s sagittal plane. Its server composes the three views into one 
+
+540 ×640 input: the wrist view on top and the two exterior views below (right column). All views come from the same reconstruction. 
+
+28 Table 5. PD gain profiles for joints 1–7 of the Franka arm. Kp in N m/rad, Kd in N m s/rad.                                                     
+
+> Profile j1 j2 j3 j4 j5 j6 j7 Stock Kp4500 4500 3500 3500 2000 2000 2000
+> Kd450 450 350 350 200 200 200 sysid-A Kp4044 1546 1536 1404 4140 4308 7476
+> Kd542 536 189 196 427 502 796 sysid-B Kp624 2404 1065 2146 366 1569 1015
+> Kd241 800 356 799 117 446 364
+
+## C Sensitivity Studies 
+
+Each study changes a single factor of the default configuration (Table 2). Their results are reported in Section 4; this section gives the details that the main paper leaves out for the controller-gain and asynchronous-execution studies. The two shadow renderers are described in Section A.6. 
+
+C.1 Controller Gains and System Identification 
+
+Fitting procedure. Both identified profiles fit the joint PD gains so that the simulated arm reproduces recorded DROID motion. Each episode e of the droid_100 subset is replayed from its recorded initial configuration, applying the recorded joint-position commands with a zero-order hold. Let ˆqe,t +1 ,j (Kp, Kd)
+
+be the simulated position of joint j after command t, and qe,t +1 ,j the measured position. We solve 
+
+min 
+
+> Kp,Kd
+
+∑︂ e∑︂ t
+
+> 7
+
+∑︂ 
+
+> j=1
+
+(︂ 
+
+ˆqe,t +1 ,j (Kp, Kd) − qe,t +1 ,j 
+
+σj)︂ 
+
+> 2
+
+, Kp ∈ [10 , 8000] , K d ∈ [1 , 800] , (13) with a trust-region-reflective solver whose finite-difference Jacobians are batched over parallel simulation environments. sysid-A is fitted on 78 episodes with task-balanced weighting, holding out 22 episodes stratified by task. Its scales σj are fixed per joint from each joint’s within-episode motion, so that small wrist motions are not drowned out by the proximal joints. The command delay is screened separately (0–8 control steps) so that the gains do not absorb latency. sysid-B is fitted on five demonstrations. Table 5 lists the resulting gains: sysid-A softens the proximal joints and stiffens the wrist, while sysid-B softens the whole arm and raises the derivative-to-proportional ratios. 
+
+Validation on held-out real trajectories. Replaying the 22 held-out episodes at the benchmark’s 50 Hz plant rate with the 2-tick command delay, the joint-position RMSE is 91.7 mrad with stock gains, 77.8 mrad with sysid-A ( −15 .1% , 95% CI 7.9–25.9%, improving 20 of 22 episodes), and 86.2 mrad with sysid-B ( −6.1% ,improving 10 of 22). sysid-A therefore matches the real arm best, even though it is the profile to which GR00T-N1.7 is most sensitive. 
+
+Command-following lag. We summarize how quickly the arm tracks commands by the shift that best aligns the applied joint target q∗ 
+
+> t
+
+(after the receiver delay) with the measured position: 
+
+k∗ 
+
+> j
+
+= arg min 
+
+> k∈{ 0,..., 25 }
+
+[︂ 
+
+> 1
+> T
+
+∑︁ t(︁ q∗ 
+
+> t,j
+
+− qt+k,j )︁ 2]︂ 1/2
+
+, lag = 20 ms · mean j,e k∗ 
+
+> j
+
+. (14) This measures the response of the arm, not policy inference time. Stock gains track fastest but saturate the joint torques most often, especially at joints 2 and 6 (13.7% and 14.1% of samples). Both identified profiles slow the response and reduce saturation; sysid-A, for example, lowers these two joints to 1.9% and 8.0%. 29 Table 6. Asynchronous execution profile (RTR = 1 , 60 rollouts per policy). Observation age : mean time between capturing an observation and applying an action computed from it.                
+
+> π0.5MolmoAct-2 Measured round trip (mean) 79.9 ms 857.5 ms Latency charged per call 86.8 ms 867.4 ms Actions executed per call 8 (0.51 s) 15 (0.96 s) Inference calls per episode 150 80 Fraction of time waiting for actions 14.5% 47.5% Mean observation age 0.38 s 1.77 s Episode duration (1200 actions) 89.8 s 146.2 s
+
+C.2 Asynchronous Execution 
+
+Implementation. In asynchronous mode, a worker thread issues the blocking request to the policy server while the simulator keeps stepping. If a request issued at control tick treq takes a measured wall-clock round trip ℓ, the returned chunk enters the plant at 
+
+tarr = treq + ⌈κ ℓ/ ∆t⌉ , ∆t = 20 ms , (15) where κ is the real-time ratio (RTR; κ=1 in the main paper). If the worker has not finished by tarr , the simulation pauses in wall-clock time only. Simulated time therefore stays exact and reproducible from the logged latencies, independent of the speed of the machine. A new request is issued only when the current chunk is exhausted, and the last command is held while the next chunk is pending. One warm-up call absorbs server compilation, and the arm holds its initial configuration until the first chunk arrives. No request hit the 5 s latency cap, and no overruns occurred. 
+
+Latency profile. Table 6 explains the opposite trends in the main paper. MolmoAct-2’s round trip is about ten times longer than π0.5’s and its chunks are longer, so its actions are computed from observations that are 1.77 s old on average, and the robot waits for actions during almost half of the episode. π0.5 acts on observations only 0.38 s old. Charging π0.5 three times its measured latency (RTR = 3 ) lowers its success from 36.7% to 31.7%, consistent with a cost of staleness on top of any benefit from the asynchronous schedule. 30 D Agentic Evaluator Synthesis 
+
+D.1 The Agent’s Instructions 
+
+The coding agent (Claude Code) authors one evaluator per task inside a fixed repository. Its instructions consist of two documents. A specification fixes the rollout data contract (state fields, coordinate frames, and known pitfalls of the recorded state), the semantics of spatial relations, the treatment of plural and ambiguous instructions, and the acceptance gate. A procedure document tells the agent how to turn a new instruction into an evaluator. The agent also has the primitive and archetype library (Sections D.2 and D.3) and command-line tools to score sample rollouts, run state-only sanity checks, draw diagnostic figures, and render contact sheets of the frames at which each milestone fires. Before an evaluator is frozen, a human confirms that its success condition reflects the instruction and corrects it if not. Rollouts and videos are used only while authoring; the frozen evaluator reads simulator state alone. The four boxes below summarize the procedure document. The RobotArena ∞ evaluators were authored with a shorter version of the same instructions. 
+
+Agent instructions (1/4): goal and grounding 
+
+What this procedure is for. Given a new task—a language instruction plus its example rollout records—produce the specific scoring function for it. That is the whole job. The inputs are always the same shape (an instruction string, a scene’s 
+
+sim_stats.npz episodes, the scene metadata); the output is always the same shape ( tasks/<scene>.py exporting TASK ,plus tasks/<scene>.review.md ), yielding a continuous progress score in [0 , 1] and a binary success flag derived only from the instruction and the recorded simulator state. Nothing here is improvised per scene. The craft is applying two fixed things to the new task: SPEC.md —the rules—and this file—the procedure. Compose primitives; do not write a scorer from raw arrays. 
+
+The shape of the work. Never write a scorer from raw arrays. Compose evalkit.primitives into stages, or reuse an 
+
+evalkit.archetypes builder, and put only scene-specific facts in tasks/<scene>.py . A finished task file is 20–40 lines, most of it the comment explaining object resolution. 
+
+Step 1 — read the scene before writing anything. Look at the t0 geometry, not just the labels. It tells you which “cup” is 5 cm and which is 15 cm, whether a receptacle’s mouth is big enough for the actor, and which objects have spawned below the floor. 
+
+Step 2 — resolve the instruction to object indices. The instruction wording rarely matches the label. Rules: 
+
+• Resolve to an index, never a name. Labels repeat. 
+
+• Write the justification as a comment , naming every candidate you rejected and why. This is the part a reviewer checks; the code cannot express it. 
+
+• Check for below-floor spawns. Some objects spawn far below the table. They are inert distractors, but a lexical match to one silently destroys the scene’s scores. 
+
+• Before calling a noun ambiguous, decide whether it is plural. If several objects all match the noun, the instruction is a conjunction over them. Use place_all_in / mean_of : the goal is the fraction of sub-goals met, one equal step per object, success only when all hold. A max over the candidates would have awarded a full success for one block of three—and it did. 
+
+• When the instruction is irreducibly ambiguous, do not guess —enumerate the readings as a TaskGroup and let the episode take the best. 
+
+• A noun that matches no object may be scene geometry rather than a missing asset. Enter it as a static world rectangle (near_region ). Look at a frame before concluding a referent does not exist. 
+
+• Confirm every noun resolves to a real object before picking an archetype. Some instructions reference something the reconstruction dropped. Such a scene gets no spec at all , only a review note explaining the exclusion. Do not ship a placeholder: it will emit real-looking numbers for a task that cannot be evaluated. 
+
+Agent instructions (2/4): decomposition and success 
+
+Step 3 — decompose into stages. Pick an archetype from evalkit.archetypes (place_in , place_all_in , stack ,
+
+pick_up , relocate , place_near , place_near_region , pour , scrub ) unless the scene genuinely does not fit. Resolve the instruction’s spatial words through SPEC §4.1 before choosing. The archetype follows from the relation: a direction word ⇒
+
+31 relocate ; “in/into” ⇒ place_in ; “on top of”/“stack” ⇒ stack ; “close to” an object ⇒ place_near ; “close to” background geometry ⇒ place_near_region . If the instruction is plural or ambiguous, SPEC §4.2 decides which multi-variant mechanism applies—that choice is made before the stage list, not after. Non-negotiable structural rules, each of which exists because of a bug found here: 1. Hang prerequisite chains off engaged , not grasp . Most instructions say “move”, not “pick up”; a policy that pushes the object to the goal has solved the task. 2. Never make lift a prerequisite. Same reason. 3. Conjoin settled into the terminal stage , so an object passing through the goal region cannot satisfy it. 4. Weight the goal, not the approach. Terminal stage ≈ 0.50; approach ≈ 0.05. 5. Derive thresholds from the actor’s own t0 bbox , not absolute constants. 6. Set thresholds loosely. A policy that visibly does the right thing must not be failed on a centimetre. Distances for vague words (“to the left”, “close to”, “slightly”) and pick-up lift heights are judgement calls—pick a generous value. This does not 
+
+extend to the goal itself: settled , containment depth and the hold window stay as they are, because loosening them would admit fly-throughs. 7. Do not demand a particular means unless the instruction does. If the final position is right, a push counts. 8. Prerequisites of a mean-valued goal must be satisfiable by a partial solution. The goal of place_all_in hangs off 
+
+engage , not transport : mean transport averages over objects never touched. 
+
+Step 4 — write the success condition first. Success is hold(gated_terminal >= 0.9, 30 steps) . Get this right before touching weights; success conditions are reviewed by a human as a separate milestone. If the terminal condition can only ever be a kinematic proxy, set proxy_success=True and say so in notes . Never let a proxy masquerade as a real success condition in a report. 
+
+Agent instructions (3/4): verification 
+
+Step 5 — run the checks. The state-only check fails on: a scene that will not score, all-identical scores (a degenerate detector), an episode scoring > 0.35 while no target moved, and a goal stage satisfied while its prerequisites are unmet. Then read the numbers yourself for these smells: 
+
+• A stage that is 0.00 for every episode —either an impossible threshold or a scene no policy attempted. Distinguish the two before changing anything. If the gripper never reaches the object, a zero is a true negative; loosening thresholds there would have manufactured fake progress. 
+
+• A contradiction between stages. lift=0.89 with held=0.18 is impossible—an object cannot rise 5 cm unless it is held. 
+
+• A near-perfect score in an otherwise failing scene. Investigate before believing it. 
+
+Step 6 — look at the condition before looking at the frames. Four pictures, drawn from the same closures that compute the score, so they cannot drift from it: the overlay (is the goal region on the thing the instruction names ?), the map (what does the goal look like in metres, including off-camera?), the terms (which term of the conjunction is doing the work?), and the sweep (is the verdict robust to the threshold?). 
+
+Step 7 — the frame gate. Read the contact sheets and answer, per stage: at the step this fired, does the video show what the stage claims? The sheets carry the wrist view inset top-right—grasp claims are only checkable from up close. The gate is two-sided :stages must fire on the best episode (no false negatives) and the worst episode’s peak-score frames must not look like success (no false positives). Record the verdict in tasks/<scene>.review.md , including what you rejected. Any threshold change re-runs the gate. 
+
+Occlusion is not evidence. The arm can hide the target exactly when the score jumps. When the target is occluded, check the trace before ruling. Decompose a conjunction before you trust it. A term that is true for most of an episode contributes nothing. 
+
+Agent instructions (4/4): traps and conventions 
+
+Traps that silently corrupt scores. 
+
+• pad_mid / ee_pos used as the grasp point → grasp fails on real grasps. Use Episode.tcp (finger followers); 
+
+• object_pos treated as the centroid → it is the link-0 origin; 
+
+• world AABB used as a size or footprint → it inflates under rotation ;
+
+• lift measured against table_top_z → wrong where objects rest on mats or boxes. Use per-object rest_bottom(i) ;
+
+• footprint treated as world-axis-aligned → some tables are yawed. Use Surface.clearance_xy ;
+
+32 Table 7. Main evaluator primitives (strict channel) and their default parameters. r: actor radius; h: actor height at rest. Window lengths are in telemetry steps. 
+
+Primitive Definition and defaults approach prox( ∥ptcp − c∥; r+3 cm , r +25 cm) 
+
+grasp proximity ( r+2 to r+8 cm) × gripper not fully open ( csig of closure from 0.08 to 0.20 ) × co-movement consistency over 15 steps (penalizes gripper motion that the object does not follow) engaged grasp ∨ (approach ∧ object displaced by at least 2 cm); admits pushing lift rise of the actor’s underside above its resting height, saturating at max(3 cm , 0.6h)
+
+transport horizontal approach of the actor to the target; soft channel normalized by the initial distance inside center inside the ellipse inscribed in the receptacle mouth × underside ≥ 2 cm below the rim × underside 
+
+≤ 1.2 cm below the receptacle base on_top footprint overlap ≥ 40% × height gap within max(1 .5 cm , 0.3h) × raised ≥ 1 cm above rest on_surface underside within ±1.2 cm of its resting height within_footprint center over the fitted operation surface, soft margin from −2 to +1 cm moved_toward / in_half displacement along a direction from the initial position / arrival in a fraction of the named table half near / near_region horizontal distance to an object / to a static rectangle below a threshold tilted / upright tilt of the actor’s axis above 55 ◦ / below 35 ◦
+
+above / mouth_over center / container mouth horizontally over the target oscillating back-and-forth motion with amplitude ≥ 2 cm within 40 steps settled prox( speed ; 0 .5 cm /s, 2 cm /s) , speed smoothed over 5 steps 
+
+• metadata width/height/length used as thresholds → coarse LLM priors. Use the t0 bbox; 
+
+• contact keys assumed present → grasp is kinematic only. 
+
+Conventions. 
+
+• Quaternions wxyz ; frame x-forward, y-left, z-up .
+
+• “left” is +y, “right” is −y, taken literally in the robot frame—and the main camera looks back at the robot, so “right” appears on the left of the video frame . Never re-derive a direction by eye. 
+
+• Directions use the world envelope ( bounds_xy ); containment uses the surface’s own (u, v ) basis ( clearance_xy ). 
+
+• A bare directional instruction is a disjunction : relative displacement ( moved_toward , anchored at t0) or absolute table half ( in_half , anchored at the midline). 
+
+• Vague magnitudes are generous and swept : 0.15 m for “to the left/right”, 0.06 m for “slightly”, 0.15 m for “close to”. 
+
+• in needs the actor’s bottom below the rim; on needs overlap plus a height band ; XY tests use the bbox centre and vertical tests use per-object rest_bottom , not table_top_z .
+
+• Ambiguous ⇒ TaskGroup (best variant wins); plural ⇒ place_all_in /mean_of (fraction met, all required); two readings of one goal ⇒ any_of . Decide plural vs. ambiguous first .
+
+• No penalties. Side effects are diagnostics, never subtracted. 
+
+D.2 Primitive Library 
+
+Evaluators are composed from the primitives in Table 7. Each returns a strict curve σ(t) ∈ [0 , 1] and, where meaningful, a soft counterpart ρ(t). Ramps use the clipped smoothstep 
+
+csig( x; a, b ) = 3 u2 − 2u3, u = clip (︂ x − ab − a , 0, 1)︂ , prox( d; dnear , d far ) = csig( d; dfar , d near ), (16) so that every predicate is continuous and saturates exactly at its threshold. Strict conjunctions multiply their terms. Soft conjunctions use the power mean (︁ 1
+
+> n
+
+∑︁ k xpk)︁ 1/p with p = −2: unlike a product, it reads about 0.7
+
+when every term is 0.7, yet it still vanishes when any term vanishes. Disjunctions take the maximum and plural goals the mean. Distances refer to the tool-center point, the midpoint of the finger followers, and to each object’s bounding-box center. 33 Table 8. Task archetypes used in the DROID benchmark, listed as milestone weight [prerequisite]. Every chain starts with approach 0.03 → engage 0.05 [approach]; the terminal milestone is in bold.                                                                
+
+> Archetype Remaining milestones Terminal predicate place_in lift .07 [engage]; transport .25 [engage]; place_in .60 [transport] inside (depth 2 cm) ∧settled place_all_in transport .20 (mean over actors) [engage]; all_placed .72 [engage] mean over actors of (inside ∧settled) stack lift .07 [engage]; transport .25 [engage]; stacked .60 [transport] (on_top ∨inside) ∧settled pick_up lift .32 [engage]; held .60 [lift] lift (8 cm) ∧grasp relocate displaced .32 [engage]; placed .60 [displaced] (moved_toward ∨in_half) ∧
+> on_surface ∧within_footprint ∧settled place_near lift .07; transport .25 [engage]; placed .60 [transport] near (12 cm) ∧on_surface ∧settled place_near_region lift .07; transport .25 [engage]; placed .60 [transport] near_region (15 cm) ∧settled pour ∗lift .07; over_target .15 [engage]; carried_upright .20 [over_target];
+> poured .50 [carried_upright] mouth_over ∧tilted ( 55 ◦)scrub ∗lift .07; inserted .25 [engage]; scrubbing .60 [inserted] inside (1 cm) ∧oscillating
+
+D.3 Task Archetypes 
+
+An archetype fixes the milestones of a task family, their default weights and prerequisites, and the terminal predicate (Table 8); the agent supplies object bindings and task-specific thresholds. Reaching milestones receive 3–5% of the credit and the terminal milestone 50–72%, so touching an object cannot dominate the score. Three benchmark tasks are composed by hand because their instructions add constraints: “Pick up the small bottle and put it on the left side of the table” (the explicit pick-up gives lift real weight; Listing 2), “Move the blue towel slightly to the right on the mat” (a small displacement that must end on the mat), and “Stack 3 cups together” (a three-cup tower, enumerated over all six orderings). For the RobotArena ∞ scenes used in the human-agreement studies, the library adds five archetypes ( place_between , place_beside ,
+
+push_to_region , stand_upright , reach_only ) and moves the lift weight into the goal for every archetype except place_in , stack , pick_up , and pour , because many of those tasks are solved by sliding cloths, sponges, and pans. 
+
+D.4 Exact Scoring Settings 
+
+Table 9 instantiates the equations of Section 3.2 for the two evaluator versions used in the paper. The DROID benchmark version produces all policy results. The RobotArena ∞ [1] version, used for the human-agreement study, was revised after inspecting the much shorter labeled RobotArena ∞ rollouts (60 steps at 5 fps rather than 3842 steps at 50 Hz). It floors each soft milestone by its strict counterpart before gating, instead of flooring only the final score by the terminal milestone. It drops non-terminal milestones that are already satisfied at the start of an episode and renormalizes the remaining weights. For failed episodes, it also counts the final-state score. 
+
+D.5 Example Evaluators 
+
+Listings 1 and 2 show two evaluators as the agent wrote them; the second is lightly condensed (imports and line breaks). The first instantiates an archetype; most of the file is the grounding comment, which resolves “green brick” to the only green object in the scene even though its label is “green cylinder”. The second composes primitives by hand because the instruction asks for both a pick-up and an absolute destination. It also exposes the judgment-call threshold as a sweep, so that the robustness of the verdict can be checked. 
+
+D.6 Extended Study: Pairwise Human Preferences 
+
+Figure 6 in the main paper compares our evaluators with GVL [21] against absolute human progress scores. This study tests the same comparison on a second, independent form of human judgment: pairwise preferences. 34 Table 9. Settings of the scoring equations for the two evaluator versions. Step counts refer to the telemetry rate of each dataset. 
+
+Element DROID benchmark RobotArena ∞ [1] validation Telemetry 50 Hz, 3842 steps (76.8 s) 5 fps, 60 steps (12 s) Soft residual normalizer 
+
+rk (1) in equation 1 initial residual for reaching and transport milestones (floored at 2 cm); a fixed shell of 8 cm (placement) or 6 cm (containment) around the strict goal predicate same, with the goal shell set from the predicate’s own tolerance, clamped to 3–8 cm Smoothing ˜ρk centered moving average, 17 steps, soft channel only centered moving average, 5 steps, applied to 
+
+max( ρk , σ k )
+
+Prerequisite gates equation 2 computed on the gated prerequisite curves; 
+
+γ = 0 .25 
+
+same Per-milestone soft floor in equation 3 not applied by the ungated strict curve, before smoothing Milestones satisfied at start kept with their archetype weights dropped ( σk ≥ 0.9 at the start, non-terminal); weights renormalized Score floor in equation 5 max( ∑︁ k wk ¯ρk , ¯σk⋆ ) not applied Success equation 4 τs = 0 .9, n = 30 steps (0.6 s); n = 15 for the two pour tasks 
+
+τs = 0 .9, n = 10 steps (2 s) Episode score equation 6 1 if successful, else max t tmin n[score]( t) 1 if successful, else 
+
+max (︁ max t tmin n[score]( t), score( T ))︁ 
+
+Listing 1. Evaluator for “Move the green brick into the bowl”, built from the place_in archetype.          
+
+> """droid1034 - "Move the green brick into the bowl"."""
+> from evalkit.archetypes import place_in
+> from evalkit.spec import TaskSpec
+> # 0 black bowl 1 yellow block 2 green cylinder 3 blue and yellow cup # "green brick" -> green cylinder (2): the only green object, a 3.6cm block-like shape. # "the bowl" -> black bowl (0), the only bowl in the scene.
+> BRICK, BOWL = 2, 0 stages, terminal = place_in(BRICK, BOWL, lift_dz=0.05) TASK = TaskSpec( scene="droid1034", instruction="Move the green brick into the bowl", objects={"brick": BRICK, "bowl": BOWL}, stages=stages, terminal=terminal, )
+
+Preferences test ranking rather than calibration. A scorer agrees with a human judgment when it gives the preferred rollout the higher score. 
+
+Setup. RobotArena ∞ [1] collected human preferences between two rollouts of the same task, executed by two of its six evaluated policies. Excluding “same” votes leaves 2551 majority-vote pairs that both scorers can be evaluated on. The pairs come from four evaluation splits of RobotArena ∞:
+
+• default: the reconstructed scenes as they are; 
+
+• background: the background replaced by a different inpainted background, with all foreground objects unchanged; 
+
+• adversarial background: the background colors altered by blending the image with its RGB ↔BGR channel-swapped version at several strengths; 35 Listing 2. Evaluator for “Pick up the small bottle and put it on the left side of the table”, composed from primitives (imports abbreviated). 
+
+"""droid17 - "Pick up the small bottle and put it on the left side of the table".""" 
+
+from evalkit.archetypes import W_APPROACH, W_ENGAGE 
+
+from evalkit.primitives import (approach, engaged, in_half, lift, on_surface, settled, soft_and, soft_in_half, soft_on_surface, soft_reach, soft_settled, soft_within_footprint, within_footprint) 
+
+from evalkit.spec import Stage, Sweep, TaskSpec 
+
+# 0 white pill bottle -- the only object in the scene. # "left" is +y in the robot frame (SPEC 4.1.1). 
+
+BOTTLE = 0 FRACTION = 0.2 
+
+def build(fraction: float = FRACTION) -> TaskSpec: left = in_half(BOTTLE, "left", fraction) soft_left = soft_in_half(BOTTLE, "left", fraction) 
+
+return TaskSpec( scene="droid17", instruction="Pick up the small bottle and put it on the left side of the table", objects={"bottle": BOTTLE}, stages=( Stage("approach", approach(BOTTLE), W_APPROACH, soft=soft_reach(BOTTLE)), Stage("engage", engaged(BOTTLE), W_ENGAGE, ("approach",)), Stage("lift", lift(BOTTLE, 0.06), 0.15, ("engage",)), Stage("displaced", left, 0.20, ("engage",), soft=soft_left), Stage("placed", left & on_surface(BOTTLE) & within_footprint(BOTTLE) & settled(BOTTLE), 0.57, ("displaced",), soft=soft_and(soft_left, soft_on_surface(BOTTLE), soft_within_footprint(BOTTLE), soft_settled(BOTTLE))), ), terminal="placed", notes=("This instruction explicitly says ’pick up’, so lift carries real weight here, " "unlike the plain ’move it left’ scenes. Goal is absolute (the left side of the " "table), not a relative displacement: the bottle starts at y=-0.215, right of " f"centre, and must end past {fraction:.0%} of the way to the left edge."), )TASK = build() 
+
+# How far into the left half counts as "the left side" is a judgement call. 
+
+SWEEP = Sweep(label="fraction into the left half", values=(0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6), default=FRACTION, build=build) 
+
+• permute: the objects of a scene moved to one another’s positions, which changes the spatial layout of the task. Our evaluators for the 70 RobotArena ∞ scenes (80 instructions) were built with the same library and procedure as for the DROID benchmark, and are applied unchanged to the perturbed splits, which reuse the same scenes and instructions. 
+
+Baseline. GVL [21] runs Gemini 2.5 Pro on each rollout. It samples 11 evenly spaced frames, shows the first as the initial state at 0% progress, and scores the remaining ten in order, each with a written justification. To give both methods the same information, the prompt also contains the robot and object state. Three independent trials give a score matrix, and, as in RobotArena ∞, the episode score is the mean over the final 30% of frames of the median-across-trials curve. 
+
+Results. Table 10 shows that our evaluators reproduce more human preferences than GVL overall ( +0 .083 ,95% CI [+0 .063 , +0 .104] ) and in every split. The lead ranges from +0 .059 (background) and +0 .061 
+
+36 Table 10. Pairwise preference accuracy: the fraction of majority-vote human preferences between two rollouts of the same task that each scorer reproduces (a tied score counts as incorrect), overall and per split. The 95% bootstrap intervals of the overall accuracy are [0 .666 , 0.702] for GVL and [0 .751 , 0.784] for ours. All differences are significant (paired exact McNemar test, p ≤ 0.006 for every split).                
+
+> Scorer All ( n=2551 )default background adv. background permute GVL (Gemini 2.5 Pro) 0.684 0.694 0.700 0.683 0.657 Ours 0.768 0.809 0.759 0.815 0.719
+
+(permute) to +0 .115 (default) and +0 .132 (adversarial background), so the advantage holds whether the perturbation changes the scene’s appearance or its spatial layout. 37
