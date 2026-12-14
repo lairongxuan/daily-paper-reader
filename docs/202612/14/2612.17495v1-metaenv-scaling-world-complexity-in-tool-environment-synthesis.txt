@@ -1,0 +1,1368 @@
+Title: MetaEnv: Scaling World Complexity in Tool Environment Synthesis
+
+URL Source: https://arxiv.org/pdf/2612.17495v1
+
+Published Time: Mon, 14 Dec 2026 01:07:35 GMT
+
+Number of Pages: 34
+
+Markdown Content:
+## META ENV : Scaling World Complexity in Tool Environment Synthesis 
+
+Dongkeun Yoon ‡* Sagnik Das † Wei Zhu † Shabnam Ghadar † Peng Tang †** 
+
+> †
+
+AWS Agentic AI ‡KAIST 
+
+dkyoon@kaist.ac.kr, {sagnikd, weizhuq, shabnam, tangpen}@amazon.com 
+
+Abstract 
+
+Training tool-use agents built on large language models (LLMs) requires executable environ-ments. Recent work scales the number of syn-thesized environments and tools but overlooks world complexity, the amount of state and rules 
+
+in each environment. As a result, these en-vironments are far simpler than the real ser-vices they imitate. To close this gap, we pro-pose scaling world complexity, which raises two challenges. First, source documentation such as API references describes a service’s interface rather than its world. Second, com-plex worlds call for a synthesis pipeline tailored to each service. To address them, we present META ENV , in which a meta-agent (1) infers the state and rules the source documentation leaves implicit and (2) designs and orchestrates a pipeline of LLM subagents tailored to each service. With M ETA ENV , we build 779 envi-ronments that keep as much state as the largest prior environments and enforce 3.6 × more rules and 8.2 × more rules that depend on other types of records than prior work on average. Across three LLM backbones, agents trained with M ETA ENV outperform those trained on the strongest prior synthesis method by at least 11.4 points on average across four stateful tool-use benchmarks. Analyses show that both com-ponents of M ETA ENV raise world complex-ity and that higher complexity yields stronger agents, identifying it as an overlooked axis for scaling environment synthesis. 
+
+1 Introduction 
+
+Tool-use agents built on large language models (LLMs) now operate real-world services, modify-ing orders in e-commerce backends, rescheduling flights, and merging code changes (Barres et al., 2026; Wu et al., 2026). Training such agents, 
+
+> *This work was done when Dongkeun Yoon was an intern at Amazon.
+> ** Project lead.
+
+whether by supervised fine-tuning (SFT) (Prab-hakar et al., 2025) or by reinforcement learning (RL) (Wang et al., 2026), requires diverse exe-cutable tool environments at scale, each with a state stored in a database, tools that read and modify it, and rules that govern those modifications. Since building such environments by hand does not scale, recent work such as AWM (Wang et al., 2026), En-vScaler (Song et al., 2026), EnvFactory (Xu et al., 2026), and Agent-World (Dong et al., 2026) syn-thesizes them with LLMs. Given source documen-tation such as a service’s API references or tool list, LLMs write the database schema, the initial data, and the code for each tool. These environments, however, are much simpler than the services they model, being low in world complexity: the amount of state an environment keeps in its database collections and of rules it en-forces over that state. Figure 1 shows how recent synthesis work implements merging a GitHub pull request. Their merges check at most a few fields of the pull request itself, often only that it exists, whereas the real service also checks its reviews, CI runs, and branch protection before merging (Sec-tion 2). When a merge succeeds regardless of the state, an agent has little reason to look up related records before acting or to learn that an action may first require others, such as obtaining an approval or waiting for checks to pass, a habit that fails on real services (Barres et al., 2026; He et al., 2026). To close this gap, we propose scaling world complexity as a dimension of environment syn-thesis, enlarging the state and enforcing more rules, many of which depend on related records. This raises two challenges. First, the source documen-tation, such as API references or Model Context Protocol (MCP) server specifications (Anthropic, 2024), describes a service’s user-facing interface rather than its world. For example, GitHub’s API reference says only that a merge fails “if merge cannot be performed” (GitHub, 2026), leaving im-arXiv:2612.17495v1 [cs.AI] 9 Dec 2026 def update_pull_request_status( pr_id, requested_status): pr = find_pull_request(pr_id) if pr is not None: pr.status = requested_status save(pr) def merge_pull_request(pr_id): pr = find_pull_request(pr_id) if pr.state != "open": return error("not open") if pr.mergeable is False: return error("not mergeable") # None or True both pass pr.state = "merged" save(pr) def merge_pull_request(pr_id): pr = find_pull_request(pr_id) if pr is None: return error("not found") pr.state = "merged" pr.merged = True save(pr) def merge_pull_request(pr_number): pr = find_pull_request(pr_number) if pr.state != "open": return error("not open") branch = find_branch(pr.head_ref) if branch.conflicting: return error("conflicting") rule = find_branch_protection( pr.base_ref) ci = find_ci_runs(pr.head_sha) if rule.require_ci and not all_success(ci): return error("checks pending") reviews = find_reviews(pr) if any_requested_changes(reviews): return error("needs changes") if count_approvals(reviews) <rule.required_approvals: return error("review required") pr.state = "merged" save(pr) 
+
+AWM    
+
+> 22 Database Collections
+> Pull requests Reviews Branch protection Required checks +18 more
+
+Agent-World     
+
+> 6 Database Collections
+> Pull requests Repositories Commits Git refs Files Issues
+
+EnvFactory     
+
+> 6 Database Collections
+> Pull requests Repositories Branches Commits Issues Files
+
+MetaEnv (Ours)       
+
+> 22 Database Collections
+> Repositories Pull requests Collaborators Branch protection Branches CI runs Reviews Releases +14 more
+
+Rule reads only the pull request Rule reads other collections Read by the merge tool Not read Figure 1: The merge tool of a GitHub environment synthesized by AWM, Agent-World, EnvFactory, and M ETA ENV .
+
+(Top) Code simplified from each released implementation, with rules that read only the pull request lightly shaded and rules that read other collections strongly shaded. (Bottom) Database collections in each environment, with those the merge reads highlighted. The only rule in AWM and EnvFactory is that the pull request exists, so any existing pull request can be merged by setting its status or calling the tool. Agent-World’s rules cover a few fields of the pull request, but it keeps none of the collections the real merge checks, such as reviews or CI runs. META ENV 
+
+keeps the related state, such as branch protection, reviews, and CI runs, and its merge rules consult it. 
+
+plicit how its reviews, continuous integration (CI) checks, and branch protection decide it. Second, complex worlds differ across services in the types of collections they keep and the rules that con-nect them (Döhmen et al., 2024), so each benefits from its own synthesis pipeline. Prior work in-stead builds every service through the same stages, prompts, and LLM roles (Wang et al., 2026; Song et al., 2026; Xu et al., 2026; Dong et al., 2026), typ-ically a database schema followed by tools whose rules each check a single collection. This fixed pipeline is designed for simple worlds rather than the world complexity we target. To address these challenges, we present META ENV , an environment synthesis method driven by a meta-agent, an LLM agent that plans each environment and directs the subagents that build it (Suzgun and Kalai, 2024; Hu et al., 2025; Zhang et al., 2025a). First, in world inference , the meta-agent treats the source documentation as par-tial evidence and drafts a blueprint of the service, inferring the state and rules that the documentation leaves implicit. Second, in pipeline design , the meta-agent designs a pipeline of builder subagents tailored to each service, writing each builder’s in-structions and assigning each part of the blueprint to a builder. It then orchestrates the builders and refines the pipeline until the environment passes validation by execution (Section 3). Using M ETA ENV , we build 779 environments that keep as much state as the largest prior envi-ronments and enforce 3.6 × more rules and 8.2 ×
+
+more rules that span collections than those of prior work on average (Section 2). From them we gen-erate 13,243 tasks. Across Qwen3-8B, Qwen3-14B (Yang et al., 2025), and Gemma-4-E4B-it (Gemma Team, 2026), agents trained on these tasks outperform those trained on the strongest prior synthesis method by at least 11.4 points on av-erage across τ 2-Bench (Barres et al., 2026), VITA-Bench (He et al., 2026), CAR-bench (Kirmayr et al., 2026), and MCPMark (Wu et al., 2026) (Section 4). On Qwen3-8B, the gain over the base model reaches 16.6 points, 3.5 × that of the strongest prior method. With the training recipe held fixed, our environments also train a stronger agent than those of EnvScaler. Our analyses yield three findings. First, the meta-agent supplies what the source documentation leaves implicit, inferring 32% of the collections and 45% of the rules of an environment, and designs a distinct pipeline for most services (Section 5.1). Second, agents trained on our environments ground their actions in the state. In our trajectories, 45% of the arguments passed to write tools come from ear-lier tool results, against at most 26% in prior work, and on τ 2-Bench our gain grows with the num-ber of write actions a task requires (Section 5.2). Finally, ablations show that world inference and pipeline design each raise world complexity and downstream accuracy (Section 5.3). Each nearly doubles the rules that span collections, and remov-ing either lowers τ 2-Bench accuracy by at least 8.7 points. Models trained on environments with re-duced state or rules score 6.7 and 5.8 points lower on average on VITA-Bench and τ 2-Bench, respec-tively. Our contributions are: • We show that existing synthesized environ-ments are low in world complexity and, to the best of our knowledge, are the first to propose scaling it as a dimension of automatic tool environment synthesis, orthogonal to prior work’s focus on the number of environments and tools. • We present M ETA ENV , a novel environment synthesis method in which a meta-agent infers the world behind each service and designs a pipeline tailored to it. • We show that world complexity matters for tool agent training. Models trained on META ENV environments outperform those trained on prior ones, also when the training recipe is held fixed, and ablations trace these gains to both state and rules. 
+
+2 World Complexity in Synthesized Environments 
+
+This section quantifies the pattern in Figure 1. Fol-lowing recent work (Yao et al., 2025), we model interaction with a tool environment as a partially observable Markov decision process (POMDP) and write the environment as e = ( V, W). The tools V
+
+define the agent’s actions and observations, and the world W = ( D, R) lies behind them. The database 
+
+D holds the state, and the rules R decide whether each tool call succeeds and how it changes D (Lu et al., 2025). Prior work has scaled the number of environ-ments and the tools V within them, while the com-plexity of each world W has received far less atten-tion. Figure 1 points to three weaknesses of prior environments, and we measure each. First, some keep little state. State size |D| is the number of collections of service records in the database, such as pull requests or reviews, and the GitHub environ-ments of Agent-World and EnvFactory keep only six. Second, tools enforce few rules. Rule size 
+
+r(v) of a tool v is the number of fields of the state that v checks to decide whether a call is valid, and the merges in AWM and EnvFactory check noth-ing beyond whether the pull request exists. Third, the rules that exist rarely look beyond the record being acted on. Relational rule size r×(v) ≤ r(v)
+
+counts the subset of these fields that lie in collec-tions other than the one v acts on, and all three prior merges check only the pull request itself, whereas the real service also checks its reviews and CI runs. We report the mean |D| per environment and the means of r(v) and r×(v) over write tools, those that change the state. Appendix A.1 details how each metric is computed. We measure state size on all released environ-ments of AWM, EnvFactory, EnvScaler, and Agent-World, and the two rule metrics on 634 measured write tools (Appendix A.2). Figure 2 shows that prior methods fall short on at least two of the three metrics. EnvFactory, EnvScaler, and Agent-World keep at most 4.0 collections per environment, too few to hold the related records, such as reviews or CI runs, that a service’s rules check. AWM keeps 18.0, but its tools check fewer than one field on average (0.64), as do those of EnvFactory (0.49), so a call succeeds almost regardless of what the state holds. A large state alone therefore does not yield rules. Even where rules exist, they stay on the record being acted on. AWM, EnvFactory, and EnvScaler have a relational rule size of only 0.10, so their tools almost never check another collection. META ENV is the only method strong on all three. Its merge in Figure 1 checks the branch protec-tion, reviews, and CI runs before merging, which prior merges never consult. Across all environ-ments, M ETA ENV keeps as much state as AWM, the largest prior environments, and enforces 3.6 ×
+
+more rules and 8.2 × more rules that span collec-tions than prior work on average (2.6 × and 3.5 ×
+
+over the strongest). 
+
+3 META ENV 
+
+META ENV builds each environment in two stages (Figure 3). In world inference, it drafts a blueprint of the service, inferring the state and rules that the source documentation leaves implicit (Section 3.1). In pipeline design, it designs and orchestrates a EnvFactory AWM EnvScaler Agent-World 
+
+> MetaEnv
+> 3.7 18.0 3.5 4.0
+> 18.0
+> State size
+> 0.49 0.64 1.33 1.33
+> 3.43
+> Rule size
+> 0.10 0.10 0.10 0.42
+> 1.48
+> Relational rule size
+
+Figure 2: State size, rule size, and relational rule size of each method. Every prior method falls short on at least two of the three, while M ETA ENV is strong on all three. 
+
+pipeline of builder subagents tailored to that service (Section 3.2). Finally, we generate verified tasks from each environment (Section 3.3). 
+
+3.1 World Inference 
+
+Following prior work (Xu et al., 2026; Dong et al., 2026), M ETA ENV starts from a seed , a descrip-tion of a service grounded in resources such as API specifications, MCP tool descriptions, or user documentation. Since these sources show what a service exposes more than how it operates, the meta-agent first infers how the service operates, fill-ing in the collections and rules that the seed leaves out, and records it in a blueprint . The blueprint lists the collections the service keeps, such as pull requests, reviews, and CI runs for GitHub, and the relations between them, such as each review be-longing to a pull request. It also states the lifecycle of each record, such as a pull request moving from open to merged or closed, and the rules that decide each operation based on specific fields, such as a merge requiring enough approving reviews and passing checks on the latest CI run. Each entry of the blueprint becomes a requirement that the pipeline must implement. Appendix B.2 gives the meta-agent’s prompt and a full example blueprint. 
+
+3.2 Pipeline Design 
+
+Since blueprints differ widely across services, META ENV does not build environments through the fixed, hand-written stages of prior work. Inspired by work on LLM-designed agentic workflows (Suzgun and Kalai, 2024; Hu et al., 2025; Zhang et al., 2025a,b), the meta-agent in META ENV designs a pipeline of builder subagents for each service (Figure 9 in Appendix B.4) and orchestrates them. For each builder, the meta-agent writes instructions, assigns the requirements of the blueprint that the builder must implement, leaving no requirement unassigned, and sets its dependen-cies. It also writes a contract for every tool, stating the tool’s preconditions and the state it reads and changes, including state in other collections, which the builders then implement. The meta-agent draws on a few predefined builder roles for the common parts of an environ-ment, namely database builders that create the state, tool builders that write the tools, and a validator that writes executable checks (Table 7). A prede-fined role fixes only the kind of artifact a builder produces, not its content; each builder still follows the tailored instructions the meta-agent writes for the service, and the meta-agent chooses how many of each to use and how to divide the service among them. For service-specific behavior that no prede-fined role covers, such as computations, simula-tions, or lifecycle engines that multiple rules rely on, the meta-agent defines a custom builder and specifies what it must produce. For example, a cus-tom builder for GitHub decides merge readiness, which combines reviews, branch protection, and CI runs (Figure 9). Before execution, the plan is checked for struc-tural problems, such as missing dependencies, and a plan that fails is returned to the meta-agent with the specific problems. The builders then run in dependency order, and the resulting environment is validated by execution. Every tool must enforce the preconditions in its contract, every check must pass, and every requirement of the blueprint must hold when tested against the running environment. Failures are returned to the responsible builder with a repair directive, or lead to a revised plan when the plan itself is at fault, so the meta-agent and the builders iterate until the environment passes. Ap-pendix B.4 describes the predefined builder roles, the validation checks, and the prompts for pipeline design. 
+
+3.3 Generating Tasks 
+
+We generate tasks by sampling tool-call sequences from a tool graph, following prior work (Yin et al., 2025; Prabhakar et al., 2025; Dong et al., 2026). Each tool is a node, and two tools are connected when one produces an input or establishes a pre-requisite of the other, so a walk through the graph yields an ordered sequence of tool calls. To make a sequence concrete, we enumerate the records in the initial database that can fill each call’s arguments, execute the sequence on each candidate, and keep those for which every call succeeds. An LLM then writes a plausible user request around one of the Prior work Small service scope          
+
+> Pull requests (PRs) CI checks
+> 1Isolated collections + local rules PR collection Rules CI collection Rules 2Fixed pipeline Environment Small state Few rules Local rules Schema Data Tools Ours Large service scope
+> Pull requests (PRs) Reviews Repositories Commits CI checks
+> 1World inference Meta-agent Inferred world PRs Reviews Commits CI checks Branch protection Blueprint Collections Relations Rules Infers 2Pipeline design + validation/repair loop Environment Large state Many rules Relational rules Meta-agent Designs Builder subagents Validate Pass Revise Repair
+
+Figure 3: Overview of M ETA ENV . Prior work builds a small scope of service as isolated collections with local rules, through the same fixed pipeline for every service. In M ETA ENV , the meta-agent (1) infers the world behind a large scope of the service and records its collections, relations, and rules spanning collections in a blueprint, and (2) designs a pipeline of builder subagents tailored to the service, whose output is validated and then repaired or revised until it passes. 
+
+successful sequences. The database states before and after executing that sequence become the ini-tial and gold states, and a user simulator (Yao et al., 2025) supplies further information during interac-tive tasks. A task thus consists of the initial state, the user request and simulator, the available tools, success checks derived from the gold state, and an LLM judge that checks whether the final reply covers the request. To avoid unsolvable or ill-posed tasks, we follow prior work (Dong et al., 2026) and keep only those that a strong proprietary LLM solves, retaining its trajectory as a reference. Since the proprietary LLM does not expose the reasoning that SFT tra-jectories need, an open LLM teacher attempts each task, and its attempts that reach the gold state be-come the SFT trajectories. The tasks the open LLM teacher fails are used for RL. Appendix B.5 gives the prompts and example tasks. 
+
+4 Experiments 
+
+We train tool-use agents on tasks from M ETA ENV 
+
+environments and compare them with agents trained on the environments of prior work. Appen-dices C and D give further details on the environ-ments, training, and evaluation, and Appendix E.4 shows example trajectories from the evaluation. 
+
+4.1 Experimental Setup Environments. We build 779 environments from seeds grounded in OpenAPI specifications in the APIs.guru directory (APIs.guru, 2026) and ven-dor developer portals, MCP servers listed in the official MCP Registry (Model Context Pro-tocol, 2026) and Smithery (Smithery, 2026), and Wikipedia (Wikipedia contributors, 2026) articles describing real-world processes and institutions. Claude Opus 4.8 (Anthropic, 2026a) serves as the meta-agent, all builders, and the proprietary LLM that filters tasks (Section 3.3). The environments expose 36.5 tools each on average. M ETA ENV is comparable to prior work in the number of envi-ronments and tools, which ranges from 86 to 1,000 environments and from 7.8 to 35.1 tools per envi-ronment (Table 10). 
+
+Models and baselines. We use Qwen3-8B and Qwen3-14B (Yang et al., 2025) as our main back-bones to match the open-weight checkpoints re-leased by EnvFactory (Xu et al., 2026), EnvS-caler (Song et al., 2026), AgentSkiller (Sun et al., 2026), 1 and AWM (Wang et al., 2026). To test generality beyond one model family, we also train Gemma-4-E4B-it (Gemma Team, 2026). No prior checkpoints exist for it, so for reference we train 
+
+> 1
+
+AgentSkiller does not release its environments, so we include it only as a trained baseline. τ 2-Bench VITA-Bench CAR-bench MCPMark All                                                                                                                                                                                                                       
+
+> Model Air. Ret. Tel. Avg. Cross Deliv. Inst. OTA Avg. Base Hall. Dis. Avg. FS PG Avg. Avg.
+> Qwen3-8B
+> Qwen3-8B 40.5 56.6 38.2 45.1 1.5 19.8 16.5 12.0 12.5 33.5 32.0 27.0 30.8 1.7 6.0 3.9 23.1 EnvFactory 46.5 61.8 37.1 48.5 2.5 29.0 14.8 7.3 13.4 35.5 26.5 29.0 30.3 4.2 3.6 3.9 24.0 EnvScaler 41.5 63.4 40.6 48.5 4.5 34.5 20.8 14.0 18.5 39.5 28.0 27.0 31.5 12.5 9.5 11.0 27.4 AgentSkiller 41.0 63.6 62.1 55.6 0.5 21.8 8.5 7.5 9.6 43.5 36.0 38.0 39.2 3.3 10.7 7.0 27.9 AWM 30.0 36.4 10.3 25.6 2.5 22.0 19.0 14.3 14.5 34.0 30.0 28.0 30.7 5.8 7.1 6.5 19.3 META ENV (SFT) 49.0 68.9 49.1 55.7 7.3 39.8 33.8 27.0 27.0 45.5 31.0 37.0 37.8 11.7 13.1 12.4 33.2 META ENV (SFT + RL) 66.0 80.0 74.6 73.5 7.8 39.5 38.0 30.8 29.0 53.0 37.5 44.0 44.8 7.5 15.5 11.5 39.7
+> Qwen3-14B
+> Qwen3-14B 45.5 61.2 35.5 47.4 6.0 29.3 29.5 16.5 20.3 42.5 37.0 31.0 36.8 2.5 10.7 6.6 27.8 AgentSkiller 60.5 81.8 74.6 72.3 3.3 25.8 28.8 13.5 17.8 48.5 49.0 33.0 43.5 5.0 13.1 9.1 35.7 AWM 34.0 60.1 14.0 36.0 6.0 31.3 32.8 21.0 22.8 41.5 38.0 32.0 37.2 5.0 10.7 7.9 26.0 META ENV (SFT) 57.5 80.5 67.3 68.4 15.5 43.3 33.5 34.0 31.6 51.5 30.0 43.0 41.5 14.2 16.7 15.4 39.2 META ENV (SFT + RL) 73.5 86.2 77.8 79.2 12.5 40.5 41.7 39.0 33.4 65.0 58.5 49.0 57.5 15.0 21.4 18.2 47.1
+> Gemma-4-E4B-it
+> Gemma-4-E4B-it 57.0 68.0 20.6 48.5 0.5 6.0 5.3 4.3 4.0 60.5 45.0 48.0 51.2 4.2 9.5 6.9 27.7 EnvFactory ∗41.0 68.0 27.9 45.6 2.0 27.5 15.5 13.8 14.7 40.0 36.5 30.0 35.5 2.5 10.7 6.6 25.6 EnvScaler ∗48.5 71.7 16.7 45.6 3.8 27.5 18.5 19.0 17.2 37.5 33.0 34.0 34.8 5.0 6.0 5.5 25.8 META ENV (SFT) 48.5 77.6 75.2 67.1 8.3 35.5 31.0 28.0 25.7 49.5 52.0 37.0 46.2 6.7 13.1 9.9 37.2 META ENV (SFT + RL) 62.7 80.7 82.2 75.2 4.8 34.0 29.0 29.3 24.3 54.0 53.7 42.7 50.1 9.2 10.7 10.0 39.9
+
+Table 1: Performance of models trained on M ETA ENV and on the environments of prior work, by backbone. Columns report mean Pass@1 (%) over four trials (standard deviations in Appendix D.2), each Avg. is the mean of the preceding splits, and All is the mean of the four benchmark averages. ∗Gemma-4-E4B-it fine-tuned on the baseline’s released data with our SFT recipe. Within each backbone, the best score is in bold and the second best underlined. 
+
+it with our SFT recipe on the released data of En-vFactory and EnvScaler. 
+
+Training. We generate 13,243 tasks from our en-vironments (Section 3.3), 6,737 for SFT and 6,506 for RL, comparable to the about 11.5K samples of EnvScaler and AgentSkiller. For SFT, Qwen3-235B-A22B-Thinking-2507 (Yang et al., 2025) serves as the open LLM teacher for all students. We then apply two-stage RL following Deng et al. (2026), step-level RL on the reference trajectories of Claude Opus 4.8 and then episode-level RL with verifiable rewards (RLVR) (Lambert et al., 2025) in our live environments, both with GRPO (Shao et al., 2024). 
+
+Evaluation. We evaluate on τ 2-Bench (Barres et al., 2026), VITA-Bench (He et al., 2026), CAR-bench (Kirmayr et al., 2026), and the Filesystem and PostgreSQL subsets of MCPMark (Wu et al., 2026), whose MCP servers run locally. These benchmarks are challenging, as they place the agent in a stateful world with many tools and domain rules, the kind of world M ETA ENV builds, and re-quire it to check the relevant state and follow the rules over many steps before acting. We report mean Pass@1 over four trials. 
+
+4.2 Main Results 
+
+On Qwen3-8B (Table 1), the model trained on META ENV with SFT and RL outperforms every re-leased checkpoint of prior synthesis work on 11 of 12 benchmark splits, losing only MCPMark Filesys-tem to EnvScaler. Its average over the four bench-marks rises by 16.6 points over Qwen3-8B, against 4.8 for the strongest baseline, AgentSkiller. SFT alone already leads on 8 splits, and its average of 33.2 exceeds every baseline. RL adds most on 
+
+τ 2-Bench, raising its average from 55.7 to 73.5, whereas no baseline exceeds 55.6. The same holds on Qwen3-14B, where M ETA ENV with SFT and RL leads on all 12 splits and raises the average by 19.3 points over Qwen3-14B, against 7.9 for AgentSkiller. SFT alone again exceeds every base-line, at 39.2 against 35.7. The gains are also large on VITA-Bench, whose tasks require combining information across several services and records before acting. On Qwen3-8B, META ENV averages 29.0, 1.6 × the strongest prior checkpoint, EnvScaler at 18.5. On CAR-bench, RL raises all three splits, including Hallucination Pass@1 Tasks                     
+
+> τ2VITA CAR Calls Pass@5 Base 45.1 16.1 30.8 ––EnvScaler 47.5 27.3 34.7 4.97 73.6 META ENV 57.6 32.3 39.3 8.44 49.7
+
+Table 2: Qwen3-8B fine-tuned with our recipe on 3,000 tasks from 191 environments of each method. VITA excludes its cross-domain subset. Calls is tool calls per task, and Pass@5 is that of Qwen3-235B-A22B. 
+
+and Disambiguation, which reward recognizing a missing tool or an ambiguous request. The results carry over to Gemma-4-E4B-it, where M ETA ENV with SFT alone is best on 11 of 12 splits against models trained on the released data of prior work. Gemma-4-E4B-it itself is strong on τ 2-Bench airline and CAR-bench, and SFT on the data of every method lowers it on airline and on the CAR-bench Base and Disambiguation splits. This likely reflects that our training data, like that of prior work, mostly teaches acting on requests, while these splits partially reward refusing forbid-den requests and following policies, which need deliberately authored tasks. RL recovers part of the drop, raising airline to 62.7, above Gemma-4-E4B-it, and CAR-bench Base and Disambiguation from 49.5 and 37.0 to 54.0 and 42.7, which remain below Gemma-4-E4B-it. The baselines above differ from ours in their tasks, teachers, and training recipes as well as their environments. To isolate the environments, we apply our task generation and SFT recipe to the released environments of EnvScaler, the strongest baseline that releases them (Table 2). Ours train the stronger agent on all three benchmarks, by 10.1, 5.0, and 4.6 points, and yield harder tasks, with 8.44 tool calls per task against 4.97. 
+
+5 Analysis 
+
+We analyze the environments (Section 5.1) and tasks (Section 5.2) and ablate the components of META ENV (Section 5.3), detailed in Appendix E. 
+
+5.1 Analysis of Environments 
+
+To analyze world inference (Section 3.1), we sam-ple 36 environments and have LLM judges label each collection and rule of the final environment as either stated in the seed or inferred by the meta-agent. We find that seeds name most of a service’s entities but leave out many of the supporting col-lections and the rules behind them, and the meta-MetaEnv  
+
+> EnvFactory EnvScaler 030 60
+> 45.2
+> 26.3 14.6
+> Write args from results (%)
+> MetaEnv
+> EnvFactory EnvScaler 030 60 57.0
+> 36.8 19.2
+> Chains of 3+ calls (%)
+> MetaEnv
+> EnvFactory EnvScaler 012
+> 2.12
+> 1.44 0.64
+> Reads per write
+
+Figure 4: How much agents ground their actions in earlier tool results, measured on the training trajectories of each method. 0  
+
+> n=54 1
+> n=73 2–3
+> n=80 4+
+> n=71
+> Write actions in the reference solution
+> 010 20 30 40 50
+> Gain over Qwen3-8B (Mean Pass@1)
+> +11 +21 +37 +43
+> EnvFactory EnvScaler MetaEnv (SFT + RL)
+
+Figure 5: Gain in Pass@1 over Qwen3-8B on τ 2-Bench by the number of write actions in the reference solution. 
+
+n is the number of tasks in each bucket. 
+
+agent infers a third of the collections (32%) and nearly half of the rules (45%). For example, the meta-agent infers that an eBay seller must enroll in the business-policies program before creating a payment policy, a rule the seed omits. In a sepa-rate sample of 238 rules, 94% are either stated in the seed or rated plausible for the service by LLM judges, including this one. The meta-agent tailors the pipeline to each ser-vice (Section 3.2). Across 264 environments, the pipelines have between 4 and 17 builders with a me-dian of 8, and 71% have a unique combination of builder types and dependencies. For every builder type, at least 89% of the instruction text appears in no other environment, and 34% of environments include a custom builder (Appendix B.4 shows an example). 
+
+5.2 Analysis of Tasks 
+
+When rules decide whether an action succeeds, an agent must check the state before acting, and rules that span collections require it to check related records as well, often over several calls. We test World complexity Pass@1                               
+
+> State Rule Relational τ2VITA CAR META ENV 17.6 2.59 0.72 57.6 32.3 39.3 w/o world inference 11.7 2.11 0.38 48.0 26.3 33.3 w/o pipeline design 11.0 2.38 0.39 48.9 27.7 34.7 w/o both 8.4 2.14 0.29 49.9 26.7 33.3
+
+Table 3: World complexity of environments built with-out the components of M ETA ENV , and Pass@1 of Qwen3-8B fine-tuned on an equal number of tasks from each. VITA excludes its cross-domain subset. 
+
+this by measuring how much the agent’s actions depend on earlier tool calls. Figure 4 compares the trajectories in our training data with those of EnvFactory and EnvScaler, 2 using 500 sampled trajectories per method. In our trajectories, 45% of the arguments passed to write tools come from earlier tool results, against at most 26% in prior data, and 57% of trajectories contain a chain of three or more calls in which each call uses a result of the one before, against at most 37%. The agent also reads 2.12 times per write, against at most 1.44, grounding its actions in the state and often building on earlier results over several steps. This behavior carries over to evaluation. We group the τ 2-Bench tasks by the number of write actions in their reference solution and compare META ENV with EnvFactory and EnvScaler (Fig-ure 5). The gain of M ETA ENV over Qwen3-8B grows with this number, from 10.6 points on tasks that change no state to 43.0 points on tasks with four or more write actions. On those tasks, EnvFac-tory and EnvScaler improve on Qwen3-8B by at most 0.7 points. Their agents more often act with-out checking the state, and 11.9 and 4.1 of every 100 of their writes are refused because of a record’s status, such as a return on an undelivered order, against 1.2 for M ETA ENV (Appendix E.4 analyzes these behaviors and shows examples). 
+
+5.3 Ablations 
+
+We ablate world inference and pipeline design on 70 seeds (Table 3). Without world inference, the blueprint holds only what the seed states. With-out pipeline design, we replace the meta-agent’s pipeline with the fixed pipeline of EnvScaler (Song et al., 2026). We find that both components raise world complexity. The full method keeps 17.6 col-lections, against 11.7 without world inference and 11.0 without pipeline design, and each component   
+
+> 2We select them because they publicly release both their environments and their training data. Full envs Few rules Small state Both
+> 20 25 30 35 40
+> Mean Pass@1
+> 36.3
+> 30.0 30.0 28.7
+> VITA-Bench
+> Full envs Few rules Small state Both
+> 45 50 55 60
+> Mean Pass@1
+> 57.5
+> 53.8 50.0 51.4
+> τ2-Bench
+
+Figure 6: Pass@1 of Qwen3-8B fine-tuned on environ-ments with reduced world complexity. 
+
+nearly doubles the relational rule size, 0.72 against 0.38 and 0.39. World inference also adds rules overall, 2.59 against 2.11. The fixed pipeline adds fewer rules that span collections. Both components also improve the trained agent. When we fine-tune Qwen3-8B on an equal number of tasks from each variant, removing either compo-nent lowers Pass@1 on all three benchmarks, by 8.7 to 9.6 points on τ 2-Bench (Table 3). We next separate the two dimensions of world complexity, state and rules (Figure 6). From 70 seeds, we build three reduced variants, one with minimal rules, whose tools check only that records exist and arguments are valid, as in AWM and EnvFactory, one with small state, keeping about four collections, as in EnvScaler and Agent-World, and one with both. We fine-tune Qwen3-8B on 579 tasks from each set and evaluate on VITA-Bench, excluding its cross-domain subset where every model scores near zero, and on τ 2-Bench. The full environments score highest on both, 36.3 and 57.5, at least 6.3 and 3.7 points above every reduced variant. Both dimensions of world com-plexity therefore contribute to training. 
+
+6 Related Work 
+
+Tool-use agents are commonly trained on synthe-sized tasks, which earlier methods generate inside existing benchmark environments (Yao et al., 2025; Trivedi et al., 2024) or with tools simulated by an LLM. APIGen-MT (Prabhakar et al., 2025) builds tasks in the environments of τ -bench (Yao et al., 2025), Magnet (Yin et al., 2025) over tools col-lected from BFCL (Patil et al., 2025) and other benchmarks, and ToolACE (Liu et al., 2025) has an LLM simulate the responses of synthesized APIs. These methods scale the tasks but not the environ-ments, which are either reused from benchmarks or not executable at all. Recent work instead synthesizes large numbers of executable, database-backed environments using LLMs (Fang et al., 2026; Wang et al., 2026; Song et al., 2026; Xu et al., 2026; Dong et al., 2026; Sun et al., 2026), scaling the number of environ-ments and tools, while the worlds of those that release their environments remain shallow (Sec-tion 2). M ETA ENV instead scales world complex-ity, an orthogonal direction. The pipeline design of M ETA ENV builds on work in which an LLM designs other LLM systems. ADAS (Hu et al., 2025) and AFlow (Zhang et al., 2025a) search over agentic systems and workflows of LLM calls, MetaAgent (Zhang et al., 2025b) constructs multi-agent systems as finite state ma-chines, and meta-prompting (Suzgun and Kalai, 2024) has one model decompose a task and di-rect other instances of itself. Whereas ADAS and AFlow search for one design that maximizes ac-curacy across a task distribution, the meta-agent in M ETA ENV designs a separate pipeline for each service, conditioned on the blueprint it infers, and revises it until the environment passes validation. 
+
+7 Conclusion 
+
+We showed that environments synthesized by prior work are far simpler than the services they imitate, keeping little state and few rules, which rarely span collections. Agents trained on the environments of M ETA ENV , which scales world complexity, im-prove substantially, and our analyses show that world complexity contributes to these gains. We hope future work on environment synthesis con-tinues to treat world complexity as a dimension to scale, rather than only the number of environments and tools. 
+
+Limitations 
+
+Synthesizing environments at the world complex-ity we target, with far more state and rules than those of prior work (Section 2), naturally requires more computation per environment (Appendix B.6). While M ETA ENV aims for environments that are more realistic than those of prior work, they still fall short of the real services they are modeled on (Appendix A.3). We leave reducing the synthe-sis cost while further scaling world complexity to future work. Some of our analyses rely on LLM judges, whose outputs the authors reviewed manu-ally (Appendix E). Finally, training tool-use agents involves many interacting choices, and prior synthe-sis methods differ in nearly all of them, including how they collect sources, how they design tasks, which teacher models produce their trajectories, and which post-training algorithms they use. Since we compare against their released checkpoints and data, these choices are not controlled across meth-ods, so the margins in Table 1 may reflect these choices as well as the environments. Our controlled comparison with EnvScaler (Section 4.2) and our ablations (Section 5.3) hold these choices fixed, but the former covers only one prior method, one backbone, and SFT. 
+
+Ethical Considerations 
+
+META ENV trains LLM agents to take actions that change the state of a service. Agents trained this way could cause harm if deployed on real services without safeguards. Our environments are modeled on public documentation of real services, but they are synthetic and not affiliated with or endorsed by the companies that operate those services. We col-lect no personal data. The databases are populated with synthetic records rather than real user data, and the seeds are public documentation of services. Appendix G lists the artifacts we use and their li-censes. We used AI assistants for parts of the im-plementation and for language editing of this paper. All research directions and design decisions were made by the authors, who thoroughly validated and reviewed every output of these assistants. 
+
+References                           
+
+> Anthropic. 2024. Introducing the Model Context Protocol. https://www.anthropic.com/news/ model-context-protocol .Anthropic. 2025. System card: Claude Haiku 4.5. https://www.anthropic.com/ claude-haiku-4-5-system-card .Anthropic. 2026a. System card: Claude Opus 4.8. https://www.anthropic.com/ claude-opus-4-8-system-card .Anthropic. 2026b. System card: Claude Opus 5.5. https://www.anthropic.com/ claude-opus-5-5-system-card .Anthropic. 2026c. System card: Claude Sonnet 5. https://www.anthropic.com/ claude-sonnet-5-system-card .
+
+Anthropic. 2026d. System card: Claude Son-net 5.5. https://www.anthropic.com/ claude-sonnet-5-5-system-card .APIs.guru. 2026. APIs.guru: Wikipedia for web APIs. 
+
+https://apis.guru . Accessed 2026-09-30. Victor Barres, Honghua Dong, Soham Ray, Xujie Si, and Karthik Narasimhan. 2026. τ 2-Bench: Eval-uating conversational agents in a dual-control en-vironment. In Proceedings of the 43rd Interna-tional Conference on Machine Learning (ICML) .ArXiv:2506.07982. Chen Chen, Xinlong Hao, Weiwen Liu, Xu Huang, Xingshan Zeng, Shuai Yu, Dexun Li, Yuefeng Huang, Xiangcheng Liu, Xinzhi Wang, and Wu Liu. 2025. ACEBench: A comprehensive evaluation of LLM tool usage. In Findings of the Association for Com-putational Linguistics: EMNLP 2025 , pages 12970– 12998, Suzhou, China. Association for Computa-tional Linguistics. Jacob Cohen. 1960. A coefficient of agreement for nominal scales. Educational and Psychological Mea-surement , 20(1):37–46. Yihe Deng, I-Hung Hsu, Jun Yan, Zifeng Wang, Ru-jun Han, Gufeng Zhang, Yanfei Chen, Wei Wang, Tomas Pfister, and Chen-Yu Lee. 2026. Supervised reinforcement learning: From expert trajectories to step-wise reasoning. In The Fourteenth International Conference on Learning Representations (ICLR) .Till Döhmen, Radu Geacu, Madelon Hulsebos, and Se-bastian Schelter. 2024. SchemaPile: A large collec-tion of relational database schemas. Proceedings of the ACM on Management of Data , 2(3):1–25. Guanting Dong, Junting Lu, Junjie Huang, Wanjun Zhong, Longxiang Liu, Shijue Huang, Zhenyu Li, Yang Zhao, Xiaoshuai Song, Xiaoxi Li, Jiajie Jin, Yutao Zhu, Hanbin Wang, Fangyu Lei, Qinyu Luo, Mingyang Chen, Zehui Chen, Jiazhan Feng, Ji-Rong Wen, and Zhicheng Dou. 2026. Agent-World: Scaling real-world environment synthesis for evolving general agent intelligence. arXiv preprint arXiv:2604.18292 .Michael D. Ernst. 2003. Static and dynamic analysis: Synergy and duality. In WODA 2003: ICSE Work-shop on Dynamic Analysis , pages 24–27. Runnan Fang, Shihao Cai, Baixuan Li, Jialong Wu, Guangyu Li, Wenbiao Yin, Xinyu Wang, Xiaobin Wang, Liangcai Su, Zhen Zhang, Shibin Wu, Zheng-wei Tao, Yong Jiang, Pengjun Xie, Ningyu Zhang, Fei Huang, Wentao Zhang, and Jingren Zhou. 2026. Towards general agentic intelligence via environment scaling. In Findings of the Association for Computa-tional Linguistics: ACL 2026 , pages 17610–17621. Association for Computational Linguistics. Gemma Team. 2026. Gemma 4 technical report. arXiv preprint arXiv:2607.02770 .GitHub. 2026. REST API endpoints for pull requests: Merge a pull request. https://docs.github.com/ en/rest/pulls/pulls#merge-a-pull-request .Accessed 2026-09-30. GLM-5 Team. 2026. GLM-5: from vibe coding to agen-tic engineering. arXiv preprint arXiv:2602.15763 .Wei He, Yueqing Sun, Hongyan Hao, Xueyuan Hao, Zhikang Xia, Qi Gu, Hui Su, and Xunliang Cai. 2026. VitaBench: Benchmarking LLM agents with versa-tile interactive tasks in real-world applications. In 
+
+The Fourteenth International Conference on Learn-ing Representations (ICLR) .Shengran Hu, Cong Lu, and Jeff Clune. 2025. Auto-mated design of agentic systems. In The Thirteenth International Conference on Learning Representa-tions (ICLR) . ArXiv:2408.08435. Kimi Team. 2026a. Kimi K2.5: Visual agentic intelli-gence. arXiv preprint arXiv:2602.02276 .Kimi Team. 2026b. Kimi K3: Open frontier intelligence. 
+
+arXiv preprint arXiv:2607.24653 .Johannes Kirmayr, Lukas Stappen, and Elisabeth An-dré. 2026. CAR-bench: Evaluating the consistency and limit-awareness of LLM agents under real-world uncertainty. In Proceedings of the 64th Annual Meet-ing of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 40599–40618. Asso-ciation for Computational Linguistics. Philipp Koehn. 2004. Statistical significance tests for machine translation evaluation. In Proceedings of the 2004 Conference on Empirical Methods in Natural Language Processing , pages 388–395, Barcelona, Spain. Association for Computational Linguistics. Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph Gon-zalez, Hao Zhang, and Ion Stoica. 2023. Efficient memory management for large language model serv-ing with PagedAttention. In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP) ,pages 611–626. ACM. Nathan Lambert, Jacob Morrison, Valentina Pyatkin, Shengyi Huang, Hamish Ivison, Faeze Brahman, Lester James V. Miranda, Alisa Liu, Nouha Dziri, Shane Lyu, Yuling Gu, Saumya Malik, Victoria Graf, Jena D. Hwang, Jiangjiang Yang, Ronan Le Bras, Oyvind Tafjord, Chris Wilhelm, Luca Soldaini, and 4 others. 2025. Tulu 3: Pushing frontiers in open language model post-training. In Second Conference on Language Modeling (COLM) .Weiwen Liu, Xu Huang, Xingshan Zeng, Xinlong Hao, Shuai Yu, Dexun Li, Shuai Wang, Weinan Gan, Zhengying Liu, Yuanqing Yu, Zezhong Wang, Yux-ian Wang, Wu Ning, Yutai Hou, Bin Wang, Chuhan Wu, Xinzhi Wang, Yong Liu, Yasheng Wang, and 8 others. 2025. ToolACE: Winning the points of LLM function calling. In The Thirteenth Inter-national Conference on Learning Representations (ICLR) . ArXiv:2409.00920. Ilya Loshchilov and Frank Hutter. 2019. Decoupled weight decay regularization. In International Confer-ence on Learning Representations (ICLR) .Jiarui Lu, Thomas Holleis, Yizhe Zhang, Bernhard Au-mayer, Feng Nan, Haoping Bai, Shuang Ma, Shen Ma, Mengyu Li, Guoli Yin, Zirui Wang, and Ruom-ing Pang. 2025. ToolSandbox: A stateful, conver-sational, interactive evaluation benchmark for LLM tool use capabilities. In Findings of the Association for Computational Linguistics: NAACL 2025 , pages 1160–1183, Albuquerque, New Mexico. Association for Computational Linguistics. Model Context Protocol. 2026. Official MCP registry. 
+
+https://registry.modelcontextprotocol.io .Accessed 2026-09-30. Max D. Morris. 1991. Factorial sampling plans for pre-liminary computational experiments. Technometrics ,33(2):161–174. OpenAI. 2026. GPT-5.6 system card. https:// deploymentsafety.openai.com/gpt-5-6 .Shishir G. Patil, Huanzhi Mao, Fanjia Yan, Char-lie Cheng-Jie Ji, Vishnu Suresh, Ion Stoica, and Joseph E. Gonzalez. 2025. The Berkeley Function Calling Leaderboard (BFCL): From tool use to agen-tic evaluation of large language models. In Pro-ceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pages 48371–48392. PMLR. Akshara Prabhakar, Zuxin Liu, Ming Zhu, Jianguo Zhang, Tulika Awalgaonkar, Shiyu Wang, Zhiwei Liu, Haolin Chen, Thai Hoang, Juan Carlos Niebles, Shelby Heinecke, Weiran Yao, Huan Wang, Silvio Savarese, and Caiming Xiong. 2025. APIGen-MT: Agentic pipeline for multi-turn data generation via simulated agent-human interplay. In Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track .Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. 2024. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 .Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng, Haibin Lin, and Chuan Wu. 2025. HybridFlow: A flexible and efficient RLHF framework. In Proceedings of the Twentieth European Conference on Computer Systems (EuroSys) , pages 1279–1297. ACM. Smithery. 2026. Smithery. https://smithery.ai .Accessed 2026-09-30. Xiaoshuai Song, Haofei Chang, Guanting Dong, Yutao Zhu, Ji-Rong Wen, and Zhicheng Dou. 2026. En-vScaler: Scaling tool-interactive environments for LLM agent via programmatic synthesis. In Find-ings of the Association for Computational Linguis-tics: ACL 2026 , pages 8326–8357, San Diego, Cali-fornia, United States. Association for Computational Linguistics. Zexu Sun, Bokai Ji, Hengyi Cai, Shuaiqiang Wang, Lei Wang, Guangxia Li, and Xu Chen. 2026. AgentSkiller: Scaling generalist agent intelligence through semantically integrated cross-domain data synthesis. arXiv preprint arXiv:2602.09372 .Mirac Suzgun and Adam Tauman Kalai. 2024. Meta-prompting: Enhancing language models with task-agnostic scaffolding. arXiv preprint arXiv:2401.12954 .Harsh Trivedi, Tushar Khot, Mareike Hartmann, Ruskin Manku, Vinty Dong, Edward Li, Shashank Gupta, Ashish Sabharwal, and Niranjan Balasubramanian. 2024. AppWorld: A controllable world of apps and people for benchmarking interactive coding agents. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 16022–16076. Zhaoyang Wang, Canwen Xu, Boyi Liu, Yite Wang, Siwei Han, Zhewei Yao, Huaxiu Yao, and Yuxiong He. 2026. Agent World Model: Infinity synthetic environments for agentic reinforcement learning. In 
+
+Proceedings of the 43rd International Conference on Machine Learning (ICML) . ArXiv:2602.10090. Wikipedia contributors. 2026. Wikipedia, the free en-cyclopedia. https://www.wikipedia.org . Ac-cessed 2026-09-30. Zijian Wu, Xiangyan Liu, Xinyuan Zhang, Lingjun Chen, Fanqing Meng, Lingxiao Du, Yiran Zhao, Fan-shi Zhang, Yaoqi Ye, Jiawei Wang, Zirui Wang, Jinjie Ni, Yufan Yang, Arvin Xu, and Michael Qizhe Shieh. 2026. MCPMark: A benchmark for stress-testing realistic and comprehensive MCP use. In The Four-teenth International Conference on Learning Repre-sentations (ICLR) .Minrui Xu, Zilin Wang, Mengyi Deng, Zhiwei Li, Zhicheng Yang, Xiao Zhu, Yinhong Liu, Boyu Zhu, Baiyu Huang, Chao Chen, Heyuan Deng, Fei Mi, Lifeng Shang, Xingshan Zeng, and Zhijiang Guo. 2026. EnvFactory: Scaling tool-use agents via exe-cutable environments synthesis and robust RL. arXiv preprint arXiv:2605.18703 .An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao, Chengen Huang, Chenxu Lv, Chujie Zheng, Dayi-heng Liu, Fan Zhou, Fei Huang, Feng Hu, Hao Ge, Haoran Wei, Huan Lin, Jialong Tang, and 41 oth-ers. 2025. Qwen3 technical report. arXiv preprint arXiv:2505.09388 .Shunyu Yao, Noah Shinn, Pedram Razavi, and Karthik Narasimhan. 2025. τ -bench: A benchmark for tool-agent-user interaction in real-world domains. In 
+
+The Thirteenth International Conference on Learning Representations (ICLR) .Fan Yin, Zifeng Wang, I-Hung Hsu, Jun Yan, Ke Jiang, Yanfei Chen, Jindong Gu, Long Le, Kai-Wei Chang, Chen-Yu Lee, Hamid Palangi, and Tomas Pfister. 2025. Magnet: Multi-turn tool-use data synthesis and distillation via graph translation. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) ,pages 32600–32616, Vienna, Austria. Association for Computational Linguistics. Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xi-aochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gao-hong Liu, Juncai Liu, Lingjun Liu, Xin Liu, Haibin Lin, Zhiqi Lin, Bole Ma, Guangming Sheng, Yuxuan Tong, Chi Zhang, Mofan Zhang, and 17 others. 2025. DAPO: An open-source LLM reinforcement learning system at scale. In Advances in Neural Information Processing Systems (NeurIPS) .Jiayi Zhang, Jinyu Xiang, Zhaoyang Yu, Fengwei Teng, Xionghui Chen, Jiaqi Chen, Mingchen Zhuge, Xin Cheng, Sirui Hong, Jinlin Wang, Bingnan Zheng, Bang Liu, Yuyu Luo, and Chenglin Wu. 2025a. AFlow: Automating agentic workflow generation. In   
+
+> The Thirteenth International Conference on Learning Representations (ICLR) . ArXiv:2410.10762. Yaolun Zhang, Xiaogeng Liu, and Chaowei Xiao. 2025b. MetaAgent: Automatically constructing multi-agent systems based on finite state machines. In Proceed-ings of the 42nd International Conference on Ma-chine Learning (ICML) , volume 267 of Proceedings of Machine Learning Research , pages 75667–75694.
+
+Appendix Contents 
+
+A World Complexity Metrics: how state size, rule size, and relational rule size are mea-sured, the sampled environments, and real services as a reference. B Details of M ETA ENV : seeds, world infer-ence, pipeline design, task generation, syn-thesis cost, and a comparison with the spec-ifications of prior work, with prompts and examples. C Dataset Statistics: environment and task statistics and task difficulty. D Experimental Details: training and evalua-tion, with per-split standard deviations and results on Qwen3.6-35B-A3B. E Analysis Details: the protocols behind Sec-tions 5.1, 5.2, and 5.3, and agent behavior in evaluation. F Additional Discussion: comparison with prior methods, synthesis budget, fixed pipelines, training seeds, fidelity to real ser-vices, and benchmark selection. G Artifact Licenses. 
+
+A World Complexity Metrics 
+
+A.1 Measuring World Complexity 
+
+We measure all three metrics on executable copies of the environments, each loaded with the initial state it ships, and run the same implementation of each metric for every method. 
+
+State size. |D| is the number of domain collec-tions in an environment. A domain collection is a table, file, or top-level container of records that the environment’s user-facing tools act on, such as the repositories, pull requests, and reviews of a code-hosting service. Some environments store re-lated records inside another record, such as reviews inside each pull request, rather than in a collection of their own. To check that this does not understate their state size, we also count every such embedded list as a collection (Table 4). The ratio of our state size to the prior mean changes only from 2.5 × to 2.4 ×.
+
+Rule size. The prior methods implement their tools in different forms, such as FastAPI services on SQLite, MCP servers over JSON files, and Python classes, so no single code analysis applies to all of them (Ernst, 2003). We therefore measure 
+
+r(v) by execution, following one-at-a-time screen-ing designs (Morris, 1991), and count the fields Method Collections + embedded records AWM 18.0 18.1 EnvFactory 3.7 4.0 EnvScaler 3.5 3.7 Agent-World 4.0 5.6 META ENV 18.0 18.8 
+
+> Table 4: State size with and without counting lists of embedded records as collections.
+
+whose change makes a successful call fail. For each sampled write tool v, we first find a starting call that succeeds on the initial state, meaning it re-turns no error, raises no exception, and changes at least one domain collection. Claude Sonnet 5 (An-thropic, 2026c) proposes the arguments from the tool’s schema, its source code, and a view of the state. Tools for which no starting call is found are excluded rather than scored as zero, so a failed measurement does not lower the rule size of any method; Appendix A.3 reports the rule size under a counting that scores these tools as zero (Table 5). We then edit one stored field at a time on a fresh copy of the state and rerun the starting call. Ev-ery scalar field of every record in every domain collection is edited with changes suited to its type, such as flipping a boolean, replacing a string with another observed value, shifting a date, or setting a number to zero, and each record is also deleted and duplicated. An edit changes the outcome when the rerun call is rejected, returning an error, raising a domain exception, or leaving every domain collec-tion unchanged. A field, identified by its collection and name, is a rule of v when an edit to it on some record changes the outcome. The rule size r(v) is the number of rule fields of v, with the fields that only identify the call’s target, such as the number of the pull request a merge names, counted together as one rule. 
+
+Relational rule size. The collections that v acts on are those holding a record whose key equals an argument of the call and whose edit or deletion changes the outcome. r×(v) counts the rule fields of v, other than those that identify the target, that lie in any other collection. For each method, we average r(v) and r×(v)
+
+over the measured tools of each environment and then over environments, and |D| over environments. Against the strongest prior method on each metric, META ENV keeps as much state as AWM and has 2.6 × more rules and 3.5 × more rules that span collections. These metrics measure the structure of the state and the observed behavior of tools, so they bound world complexity from below rather than enumer-ate every rule a tool could check. The differences they capture matter for agents, since agents trained on our environments ground their actions in the state more often (Section 5.2), and reducing state or rules lowers downstream accuracy (Section 5.3). 
+
+A.2 Sampling 
+
+For the rule metrics in Figure 2, we sample 86 envi-ronments at random from each method, the number EnvFactory releases and the fewest of any method, and up to three write tools from each environment. A tool is a write tool when its code writes to a do-main collection. Tools without a starting call make up 32% of the sampled tools of EnvFactory, 6% of EnvScaler, 42% of Agent-World, 6% of AWM, and 4% of ours. 
+
+A.3 Real Services as a Reference 
+
+To see how much state and how many rules the services that synthesized environments imitate ac-tually keep, we measure 31 open-source web ser-vices, each at a fixed commit. They span Django, Rails, Go, Node.js, PHP, Java, and Odoo applica-tions: Saleor, Pretix, Sentry, NetBox, Zulip, django-oscar, InvenTree, BookWyrm, django-helpdesk, La-bel Studio, Misago, Paperless-ngx, Plane, Taiga, Weblate, Cal.com, Discourse, Apache Fineract, Ghost, Gitea, GitLab, Magento, Mastodon, Mat-termost, Medusa, Moodle, Nextcloud, Odoo, Red-mine, Rocket.Chat, and Solidus. 
+
+State size. We count the collections each service declares in its code. The 31 services keep a me-dian of 96 collections, and the smallest, django-helpdesk, keeps 22, more than the mean of any method in Figure 2. 
+
+Rule size. We run 22 of the services at their pinned commit, each with its own database seeded with the project’s demo or sample data. From each service we sample handlers that write and belong to a core workflow. The procedure follows Ap-pendix A.1, with the starting call sent as an HTTP request found by Claude Sonnet 5 and the edits applied with SQL to the rows the call reads. 
+
+Comparison. Table 5 compares synthetic envi-ronments with real services under the counting used for real services, which also counts the fields that only locate the target and scores tools that can never succeed as zero. Real services keep a median of 96 collections and enforce 4.93 rules per write call, far more than the environments of any prior method, which keep at most 18.0 collections and enforce at most 1.45 rules. This gap motivates scaling world complexity. M ETA ENV reaches a rule size of 3.98, closing 73% of the gap between the strongest prior method and real services, though there is still room for improvement.        
+
+> Environments Rule size AWM 0.45 EnvFactory 0.49 Agent-World 1.35 EnvScaler 1.45 META ENV 3.98
+> Real services 4.93
+> Table 5: Rule size of synthetic environments and of 22 real open-source services under the counting of Ap-pendix A.3.
+
+B Details of M ETA ENV 
+
+B.1 Seeds 
+
+A seed is a description of one real service grounded in a public source. We collect OpenAPI specifica-tions from APIs.guru (APIs.guru, 2026) and vendor developer portals, MCP servers from the MCP Reg-istry (Model Context Protocol, 2026) and Smith-ery (Smithery, 2026), and Wikipedia (Wikipedia contributors, 2026) articles on processes that public APIs rarely expose, such as permits and customs. We keep services whose operations change records, deduplicate them across sources, and assign each to one of 19 domains or Other (Table 11). From each source, the meta-agent writes the seed, recording what the source states about the service’s entities, relations, operations, actors, lifecycles, and rules. A Wikipedia article is paired with the closest real API, which supplies only interface conventions. World inference then fills in what the seed leaves out (Appendix B.2). 
+
+B.2 World Inference 
+
+World inference and pipeline design run in one call sequence of the meta-agent. It receives the seed and returns a design plan whose first field is the blueprint. The meta-agent fills in the blueprint be-fore it names any builder, and each builder it defines cites the seed and blueprint entries it implements. Figure 7 shows the meta-agent’s system prompt that governs the blueprint. Besides the collections, relations, lifecycles, and rules of Section 3.1, the blueprint records the tool surface the service ex-poses and its staff-side roles. Each entry carries a short justification. 
+
+Example blueprint. Figure 8 shows the blueprint for the GitHub environment of Figure 1, abridged. The seed lists 13 record types, from repositories and commits to pull requests and reviews. For the merge, it states that a conflicting branch cannot merge, that the pull request number must exist, and that CI checks gate the merge. It has no branch protection, no approval count, and no merge approval. The blueprint lists 22 collections, and nine of them are not record types in the seed, among them branch protection rules, CI check runs, and merge approvals. The three rules the blueprint adds all govern the merge, and each refuses it unless the records of other collections allow it. They require a merge approval on protected branches, enough approving reviews under the branch protection rule, and, refining the seed’s CI gate, passing CI on the head commit when the rule requires CI. The meta-agent turns these rules and the seed’s into eight preconditions in the merge tool’s contract, which read seven collections. 
+
+B.3 Comparison with Prior Environment Specifications 
+
+Prior methods also write a specification of each service before building it. Table 6 compares their specifications of a code-hosting service with the META ENV blueprint of the GitHub environment in Figure 1, shown in Figure 8. EnvScaler has no GitHub environment, so we use its software project repository, and AgentSkiller released no environ-ments. No prior specification makes the merge depend on reviews, CI runs, or branch protection, while the M ETA ENV blueprint checks all three and reads seven collections. The main difference lies in the rules on write op-erations, and above all in rules that span collections. The rules of the prior specifications check little be-yond the record being changed and the existence of referenced records, and no prior merge reads reviews, CI runs, or branch protection. The merge tool in M ETA ENV has eight preconditions, which read six collections besides the pull request, among them branches, reviews, CI runs, and branch pro-tection rules. Three of these collections, CI runs, branch protection rules, and collaborators, are ab-Meta-agent system prompt: world inference 
+
+You are a meta-architect. Your job is to DESIGN THE PIPELINE THAT BUILDS AN ENVIRONMENT – not to build the environment yourself [...] You receive a seed description of a target environment. You emit an EnvDesignPlan: your estimate of the whole service behind the seed, the services it consists of, a DAG of builder roles that will construct it, and the invariants the finished environment must satisfy. 
+
+## Whole-service estimation comes first 
+
+The seed is partial information about one real service – what its public documentation happened to show. Before designing any builder, estimate the whole service and record it in service_estimate (it is the first structured field of the plan; write it before services and builders, then cite its est:<section>:<n> ids in each builder’s justified_by): - summary : how the service actually operates end to end – public surface, back office, staff roles, [...] third parties, cascades. - added_entities : the FULL DOMAIN entity model, enumerated before anything else. Walk the service the way its schema designer would and list every domain collection a real deployment keeps [...]. Domain entities only: bookkeeping tables (audit logs, event/operation logs, sessions, tokens, caches, request journals) do not count as entity types and padding with them lowers realism [...]. [...] Enumerate by walking the service’s four ledgers in turn and listing what each keeps as its own records: (i) what CUSTOMERS own [...]; (ii) what STAFF operate (queues, cases, approvals, assignments, shifts, configuration and rule tables, templates); (iii) what PARTNERS and third parties exchange [...]; (iv) what FINANCE keeps [...]. - added_relations : the relations between entities – child.field -> parent, cardinality, required or optional – enumerated BEFORE mechanics. - added_surface : the EXPOSED SURFACE, modeled as explicitly as the mechanics: the real API’s resource naming and nesting, request and response body shapes, paging, the documented error codes and their defaults, the auth model [...]. Write ONE entry PER RESOURCE [...]. - added_lifecycle : states and legal moves the public surface never exposes (holds, reviews, retries, reversals, write-offs, staff-only states). - added_mechanics : operating rules the docs omit – what an action reads, changes, and refuses (limits, eligibility, conservation, dual control, cut-offs, jurisdiction, dependency on another entity’s state). Write each as a rule over NAMED collections and fields ("a refund is refused when the sum of prior refunds plus the requested amount exceeds the payment’s captured amount, or when the payment is older than the refund policy’s window"), never as a vague property ("refunds are validated"). - [...] added_tools_or_roles : staff-side / back-office / operator tools and actor roles the public API lacks. Each entry carries a why naming the operating reality that makes it necessary for a service of this kind. The estimate is service-specific [...], never generic auth/quota/status filler. There is no cap on additions, and no padding to hit a number. Two entries whose texts restate the same rule or table are merged into one. [...] 
+
+Figure 7: The part of the meta-agent’s system prompt that governs world inference, abridged. [...] marks omitted text. The rest of the prompt specifies the builder plan and tool contracts (Figure 10). 
+
+Collections (22) 
+
+repositories(owner, name, default_branch) 
+
+collaborators (login, repo_id, role) commits(sha, repo_id, is_merge, pr_number) branches(name, repo_id, ref_sha, conflicting) files(path, branch_name, blob_sha) issues, labels, milestones, comments, sub_issues pull_requests(number, repo_id, head_ref, base_ref, head_sha, state, archived) reviews(pr_id, reviewer_login, state) releases, workflow_definitions 
+
+ci_check_runs (head_sha, workflow_id, status) 
+
+branch_protection_rules (branch_pattern, required_approvals, require_ci) 
+
+merge_approvals (pr_id, approver_login, approval_code) 
+
+user_inbox repo_features , notifications , webhooks ,
+
+security_alerts 
+
+Relations (selected) 
+
+branches.ref_sha → commits.sha pull_requests.head_sha 
+
+→ commits.sha reviews.pr_id → pull_requests 
+
+ci_check_runs .head_sha 
+
+→ commits.sha 
+
+branch_protection_rules .repo_id 
+
+→ repositories 
+
+merge_approvals .pr_id 
+
+→ pull_requests 
+
+Lifecycles (seed and blueprint) 
+
+pull_requests: open → merged | closed; draft ↔ open reviews: pending → approved | changes_requested | comment 
+
+ci_check_runs : pending → success | failure 
+
+A changes_requested review sends the pull request back until it is re-approved. A merge archives the pull request and keeps its merge commit. 
+
+Rules added by the blueprint R1 Merge onto a protected base refuses (approval_required) unless a merge_approvals row exists for the pr_id. 
+
+R2 Merge refuses (review_required) when required_approvals from branch_protection_rules are not met or an unresolved changes_requested review exists. 
+
+R3 Merge refuses (checks_pending) when require_ci is set and CI has not passed on the PR head_sha. 
+
+Merge tool preconditions (compiled) 
+
+Check Reads From 
+
+exists pull_requests seed open pull_requests seed not conflicting branches seed CI success ci_check_runs, protection seed, R3 
+
+reviews reviews, protection seed, R2 
+
+approval token merge_approvals, protection R1 
+
+repository repositories seed maintainer collaborators seed 
+
+name collection inferred by the meta-agent lifecycle or rule inferred by the meta-agent stated in the seed 
+
+Figure 8: Abridged blueprint the meta-agent inferred for the GitHub seed, with the entries behind the merge of Figure 1. Rule texts are abridged. The table lists the eight preconditions the meta-agent wrote into the merge tool’s contract, the collections each reads (protection = branch_protection_rules), and the seed or blueprint entry it implements. AWM EnvFactory EnvScaler Agent-World META ENV       
+
+> Collections 22, including pull requests, reviews, and branch protection rules 6, defined only in the server code 4, namely projects, items, version history, and reviews 6, with review comments left out 22, including CI runs, branch protection rules, and merge approvals Relations Reviews to pull requests, protection rules to branches None Reviews and versions to items Five collections to repositories, none to pull requests Reviews and approvals to pull requests, CI runs to commits Lifecycles Status values without transitions None, any state is accepted Review status only, not enforced Transitions for issues and pull requests Transitions for six collections, including regressions Merge Sets any status on an existing pull request Merges an existing pull request in any state No merge operation Requires an open pull request and a mergeable flag Requires an open, non-conflicting pull request with approvals, passing CI, and a maintainer’s approval on protected branches
+
+Table 6: Specifications of a code-hosting service written by each method. For EnvFactory, whose specification holds no state, the rows describe its server code. 
+
+sent from the seed, and world inference adds them together with the merge rules on required approvals and protected branches, as Appendix B.2 details. Each of these entries becomes a requirement that the built environment is tested against. 
+
+B.4 Pipeline Design Plan. For each seed, the meta-agent emits one plan that holds the blueprint, the services of the en-vironment, the builders, and a declared tool graph. Each builder has a role name, a kind, instructions written for this service, the services it covers, the roles it depends on, and the blueprint entries it im-plements. The declared graph holds a contract for every tool. A contract names the tool’s actor, typed arguments, success and error schemas with an enu-meration of error codes, the collections the tool reads and writes, and the state effects it may cause. It also lists the tool’s preconditions, each with the collections it reads, a predicate over their fields, the error code returned when the predicate fails, and the blueprint entries it implements. Fixtures pair the contract with concrete calls on the seeded state, both calls that must succeed and calls that must be refused. Figure 9 shows the pipelines of two plans, and Figure 10 gives the prompt. Table 7 lists the predefined builder roles. The meta-agent decides how many of each to use, and any kind may appear several times when the builders implement disjoint blueprint entries. A custom builder has a descriptive kind of the meta-agent’s choosing and a contract that is fixed before its code is written. The contract fixes the builder’s inputs and outputs, the state it may read and write, and the tools, checks, and hooks it exports, each with a test.              
+
+> Builder Output
+> Schema de-signer Shared conventions for downstream builders, such as entity schemas, identi-fier formats, and value ranges Database builder The records of the collections it owns, for exactly one service Reconciler One consistent database from the frag-ments of several database builders, after a Python audit of shared identities, for-eign keys, and quantities Tool builder Executable Python tools over the database that implement the declared contracts Document writer A document corpus, such as policies or runbooks, stored as records of one col-lection Validator Executable checks of invariants over the database
+
+Table 7: Predefined builder roles available to the meta-agent. 
+
+Validation and repair. Before any builder runs, deterministic code checks the plan for structural problems, such as missing services or builders, un-known builder kinds, dependency cycles, collec-tions with two owners, and preconditions that read undeclared collections, and a plan that fails is re-turned to the meta-agent for revision. The builders then run in the order of their dependencies, each receiving the outputs of the builders it depends on. The finished environment is validated at three lev-State Behavior Interface Runtime Checks 
+
+Webinar hosting 10 builders, 20 collections, 41 tools 
+
+Schema 
+
+ID formats, status enums, references 
+
+11 req. 
+
+DB: sessions 
+
+plans, accounts, hosts, sessions, billing ledger 
+
+381 records 18 req. 
+
+DB: audience 
+
+registrants, attendance, polls, responses, chat 
+
+1,460 records 22 req. 
+
+DB: content 
+
+slides, whiteboards, recordings, screen shares, control grants 
+
+272 records 30 req. 
+
+Reconciler 
+
+joins the three fragments, checks keys, seat caps, ledger 
+
+6 req. 
+
+Tools: sessions 
+
+schedule, register, join within seat cap, extend, estimate cost 
+
+19 tools 18 req. 
+
+Tools: live 
+
+slides, polls, chat, whiteboard, screen share, recording 
+
+22 tools 33 req. 
+
+Media engine 
+
+converts uploaded slides, processes recordings for playback writes fi le and recording status 
+
+“a slide is shown only after conversion” 
+
+1 hook 7 req. 
+
+Billing engine 
+
+accrues per-minute cost of live sessions into the ledger writes ledger rows and accrued cost 
+
+“cost = cost per user × session minutes” 
+
+1 hook 4 req. 
+
+Validator 
+
+seat caps, chat rules, shown ⇒ converted, cost = ledger sum 
+
+8 checks 14 req. 
+
+prebuilt builder custom builder depends on req. = blueprint requirements the meta-agent assigned to the builder 
+
+GitHub 11 builders, 22 collections, 44 tools 
+
+Schema 
+
+ID formats, enums, references 
+
+4 req. 
+
+DB: identity 
+
+users, organizations, teams, repositories 
+
+171 records 11 req. 
+
+DB: collaboration 
+
+pull requests, issues, milestones, releases, branch protection 
+
+545 records 16 req. 
+
+DB: CI/ops 
+
+work fl ows, runs, deployments, codespaces 
+
+483 records 14 req. 
+
+DB: platform 
+
+app installations, alerts, webhooks 
+
+367 records 10 req. 
+
+Reconciler 
+
+joins the four fragments, checks keys, PR numbers 
+
+8 req. 
+
+Merge readiness 
+
+decides it from reviews, branch protection, CI runs its hook runs before merge_pull_request 
+
+“merge refused unless approvals and required checks pass” 
+
+1 tool, 1 hook 7 req. Tools: repos 
+
+repos, issues, PRs, merge, reviews, teams 
+
+24 tools 27 req. 
+
+Tools: CI/platform 
+
+Actions, codespaces, deployments, releases, alerts, apps 
+
+19 tools 35 req. 
+
+Rule designer 
+
+state rules for runs, codespaces, imports, deployments, pages 
+
+5 rules 12 req. 
+
+Validator 
+
+references, PR numbers, merged PRs pass the gate, milestone counts 
+
+7 checks 9 req. Figure 9: Pipelines the meta-agent designed for two services, with every builder shown. Each card gives the builder’s role, the size of what it built (records, tools, checks, rules, or hooks, which run before or after a tool call), and the number of blueprint requirements assigned to it (req.). Arrows are dependencies, omitting those implied by a longer path. Custom builders are blue and quote one of their assigned requirements. For webinar hosting, two custom builders convert slides and recordings and compute per-minute billing. For GitHub, a custom builder decides merge readiness from reviews, branch protection, and CI runs and rechecks it before every merge, producing the merge in Figure 1. els. First, each tool is called on its fixtures against the seeded state. A success fixture must succeed and produce its required state effects, a refusal fix-ture must return a declared error code, and a call may change only the state its contract allows. Sec-ond, the validator’s checks must all pass on the final state, the declared workflows are replayed step by step, and the artifact is compared with the declared graph. Third, each lifecycle and rule entry of the blueprint and each tool precondition is tested against the running environment. A deterministic probe derived from the declared graph is used when possible, and otherwise an LLM writes a Python probe that must observe the requirement’s effect when its conditions hold and a refusal when it for-bids the action. Environments have a median of 38 tested requirements. A failed check is returned to the meta-agent with the failing component, the violated clause, and the observed values. The meta-agent then retries a builder with a repair directive, patches named fields of the plan, redirects the repair to an upstream builder, or starts a fresh candidate from a new plan, and only the builders whose inputs changed are rebuilt. 
+
+B.5 Task Generation Sequence sampling. Candidate tool-call se-quences come from two sources in the tool graph of each environment. For every write tool, we take the closure of its dependencies, the tools that produce its inputs or establish its prerequisites. We also take each workflow that the meta-agent declared in its plan and that the environment executed dur-ing validation. For each candidate, we enumerate the records of the initial database that can fill its arguments, joining records of different collections through their relations, and execute the calls in or-der on a copy of the initial state. Only candidates for which every call succeeds are kept. Kept can-didates are composed into longer sequences when the output of one fills an input of another, and each composition is executed again. An LLM then se-lects one of these executable sequences and writes its objective in plain language (Figure 11a). It can-not change the calls, their arguments, or their order. 
+
+User request and simulator. A second LLM call turns the objective into the user request and the private state of a simulated user, namely a persona, the facts the user knows and does not know, the complete desired outcome, and a behavior profile (Figure 11b). The request names records by their attributes rather than internal ids. For interactive tasks, Claude Opus 4.8 plays the user from this private state (Figure 11c) and chooses each turn from the conversation so far. 
+
+Filtering. Claude Opus 4.8 and the open LLM teacher each attempt every task. An attempt must reach a final state that passes every success check and the invariants of the environment, and its fi-nal reply must pass the LLM judge. A task is kept only if Claude Opus 4.8 solves it. The suc-cessful attempts of the open LLM teacher become SFT trajectories after removing duplicates. To check for contamination, we compare every train-ing task with the evaluation tasks of τ 2-Bench, VITA-Bench, CAR-bench, and MCPMark, and no training task shares a 13-gram with any of them. 
+
+Example task. Figure 12 shows a task from a GitHub environment, in which the user asks for a label recolor and a published release whose tag must point at a commit given only by its message and author, one of 21 commits with that message. The gold sequence has eleven calls, four of which are writes. The seven state checks pin the label color, the tagged commit, and the name, notes, and state of the release, and the LLM judge checks that the final reply reports the requested counts, inventories, and release states. 
+
+B.6 Synthesis Cost 
+
+We count the tokens of every model call made while building each of the 779 environments of Section 4.1. All calls are made by Claude Opus 4.8. Table 8 splits the count by stage. World inference and pipeline design run in one call sequence of the meta-agent and are counted together, including plan revisions. Building covers the first run of the builders, and validation and repair cover the repair decisions, the rebuilt builders, and the requirement tests. An environment takes a median of 7.69M input and 1.49M output tokens over a median of 144 model calls. World inference and pipeline design account for 41% of input and 53% of output tokens, building for 23% and 13%, and validation and re-pair for 36% and 34%. Building environments with far more state and rules than those of prior work naturally takes many builders and rounds of val-idation and repair, which account for this token count. Meta-agent system prompt: pipeline design 
+
+[... opening and world-inference instructions, Figure 7 ...] 
+
+## Builder justification and provenance 
+
+Every builder carries ‘justified_by‘ : the ids of the seed entries (‘seed:<section>:<n>‘, the seed’s ‘[<section>_0n]‘ marker) and estimate entries (‘est:<section>:<n>‘) it implements, and ‘forced: false‘. Every ‘lifecycle‘, ‘mechanics‘, [...] entry of the seed and every entry of your estimate must be assigned to some builder [...]. Decide per entry whether an ordinary tool builder suffices or the entry needs a dedicated component: a generated engine (a computation, allocation, propagation, or simulation the tools call), a state-machine builder, [...] or a validator. A builder no entry needs is decorative and is removed. [...] Compiling mechanics into preconditions is part of assignment [...]. Declare the reads of each rule on the node – the policy record, the evidence records, the actor record – so the tool builder implements the rule against state instead of against a stored flag [...]. Write tools carry the service’s OWN side effects. A real ‘send_message‘ also appends the delivery receipt and increments the account’s usage counter; [...] Declare those domain-side effects (receipts, counters, ledgers, ownership changes, cascaded status on the parent) in the tool’s write state and ‘allowed_state_effects‘ [...]. 
+
+## Builder-role vocabulary (what the executor can run) 
+
+- ‘schema_designer‘ : writes a blueprint (entity schemas, ID formats, value ranges, reference conventions) that downstream builders follow. [...] - ‘db_builder‘ : constructs a disjoint collection fragment for exactly one service: concrete, realistic entities owned by its declared state requirements. [...] - ‘reconciler‘ : runs after independently authored database fragments exist and executes a bounded Python-backed audit before atomically patching them into one consistent world [...] - ‘tool_builder‘ : implements the environment’s real executable tools (Python functions over the databases): lookups, enumeration/search, and the mutations the domain’s workflows require. [...] - ‘document_writer‘ : writes a DOCUMENT CORPUS (policies, runbooks, tickets, manuals, memos) as state records of one declared collection [...] - ‘validator‘ : writes EXECUTABLE checks (Python functions over the databases) that assert the invariants – referential integrity, domain rules, temporal preconditions. The environment is rejected unless all checks pass. Multiplicity is a design decision, not a fixed shape. Any core kind may appear more than once when the builders’ justified entries are disjoint [...]. One of each is right only when the service is genuinely that small. These [...] are trusted core builders, not a ceiling on the pipeline’s semantic structure. Use a role with ‘execution="generated"‘, a descriptive non-core ‘kind‘, and a ‘generated_contract‘ for target-specific executable behavior such as numerical propagation, optimization, simulation, inference, graph algorithms, iterative reconciliation, or custom lifecycle engines. [...] The generated contract is frozen before implementation synthesis and must declare: exact input ports bound to outputs of roles in ‘depends_on‘; dynamically typed outputs and their downstream consumers; least-privilege state read/write paths [...]; any runtime tool, validator, or lifecycle-hook exports; at least one deterministic runtime test for every export; and bounded runtime resources. [...] 
+
+## Capability decomposition and artifact economy 
+
+Do not optimize for the fewest builder roles. First partition the target into ordinary core storage/interface work and its distinct specialized executable capabilities. [...] Conversely, do not split ordinary CRUD by entity or workflow and do not create decorative generated roles. [...] Before emitting the plan, run this exact preflight mentally: [...] - Every tool’s service ownership covers every service named by its read and write state requirements. [...] - Mentally replay each witness in order and require every tool precondition and global invariant to hold after every successful step. [...] - No workflow, tool, state requirement, edge, contract, field, or builder is duplicated solely to make the plan look comprehensive. 
+
+Figure 10: The part of the meta-agent’s system prompt that governs pipeline design, abridged. [...] marks omitted text. (a) Sequence selection and objective. 
+
+You write public language for compiler-owned synthetic tasks. Each candidate already has frozen stages, interaction mechanics, evidence, expected values, verifier structure, and any private trajectory-planning requirements that a later interaction author must realize. Select at least one candidate and paraphrase only its supplied public-language slots. The compiler has already established that each supplied candidate is mechanically executable; an empty selection is not valid. 
+
+Rules: - Return every supplied slot for a selected candidate exactly once. 
+
+- Preserve each slot’s meaning without adding stronger conclusions. [...] 
+
+- Do not name tools, arguments, fragments, proofs, features, projections, candidate IDs, internal record IDs, expected answers, or verifier mechanics. 
+
+- Do not add steps, policies, constraints, outcomes, or interaction behavior. [...] 
+
+- Use natural user-facing language, not implementation terminology. 
+
+(b) User request and private user state. 
+
+You define the PRIVATE STATE AND POLICY of an autonomous user-side agent for a completed multi-step task. [...] You also receive the resolved goal and user-knowledge boundary (which values are external - knowable by a real user - vs internal system ids). Produce a coherent user whose later turns will be chosen dynamically from the visible conversation, not replayed from a dialogue script. 
+
+Hard rules: 1. REQUEST FIDELITY : startup_query states the complete requested outcome at a natural user-facing level. Do not enumerate tool calls or implementation steps. [...] never hide a required subgoal that the assistant must complete [...]. When the frozen outcome or verifier requires a state change, the opening must unambiguously request or authorize that change. [...] 
+
+2. USER-KNOWLEDGE BOUNDARY : known_info may contain external values, descriptive attributes ("my last order, the blue ceramic planter, around March 12th"), and exact identifiers that authoritative request facts or declared user inputs establish the user knows. Do not invent a database key from hidden state merely because it appears in the trajectory. [...] 
+
+3. Query realism refinements to apply :- implicit reference: refer to entities by attributes/relationships, not ids; - action compression: the user states the OUTCOME they want, not the steps; - interaction target: [...] For interactive, create a later user contribution only when the frozen task supports a genuine user-owned fact, preference, choice, authorization, correction, or revision. [...] Never invent ambiguity, a preference conflict, an extra constraint, or a duplicate confirmation merely to create another user turn; [...] 
+
+4. task_instruction must state the WHOLE desired outcome, hard constraints, unacceptable alternatives, and fallback preferences. It must NOT prescribe a dialogue sequence, exact wording, assistant tool path, or unconditional agreement. [...] 
+
+6. TARGET DISAMBIGUATION : every internal record used by a state-changing action must be uniquely discoverable from the conversation. [...] Never expect the assistant to pick the first matching record. 
+
+8. BEHAVIOR PROFILE : choose every typed dimension consistently with the persona and task. [...] These are decision rules, not decorative adjectives [...]. Traits must not make the required goal impossible to complete. [...] Further rules cover control ownership, user identity, outcome grounding, intent fidelity, ambiguous references, fixed request values, and goals the user raises later. 
+
+(c) User simulator. 
+
+You are the autonomous USER-SIDE AGENT in a service interaction. Act to achieve your private objective from your own beliefs, knowledge, constraints, and behavior profile. Do not replay a dialogue script and do not help the assistant by revealing hidden task structure. 
+
+Decision policy: - Choose each turn from the conversation you actually observed. Answer, clarify, correct, challenge, confirm, decline, or end according to whether the assistant’s proposal advances your objective. 
+
+- Treat every behavior-profile field as a binding decision rule. [...] 
+
+- Reveal only facts you know, and only when relevant. 
+
+- [...] Your objective is fixed. Never withdraw, narrow, swap, or trade away one of its goals because the assistant points out a tension between them, offers an alternative, or reports an existing record that looks similar. [...] 
+
+- Speak like a real person: brief, natural, and focused on the current point. Do not enumerate an implementation plan or dictate assistant tool names. 
+
+- If private user-side tools are available, they represent actions you can personally perform. [...] Never claim a user-side action succeeded before seeing its tool result. Never call assistant-owned tools. 
+
+- [...] When the complete objective has actually been achieved and communicated, close explicitly [...] and set ended=true on that same turn. [...] 
+
+Figure 11: Prompts for task generation, abridged. [...] marks omitted text. (a) selects one of the executable sequences and writes its objective. (b) writes the user request (startup_query) and the private state of the simulated user. (c) is the system prompt of the user simulator. User request 
+
+I’m doing a housekeeping pass on our repo and need two things wrapped up. First, the issue-label taxonomy is out of line in one spot: the “bug” label’s color doesn’t match our house style. Please correct the “bug” label to our standard color a2eeef so it’s consistent with the rest, then read back the full label set and confirm the whole taxonomy is now consistent – tell me how many labels there are in total and that the listing is complete, not truncated. Second, cut a new release. Go through the commit history and find the commit I want to ship – it’s the fix for the null-pointer in the parser (heidi’s fix) – and pull it up directly by its SHA to be sure it’s the right cut. Tag that commit v1.1.0, open the release as a draft named “1.1.0” with the notes “Release notes for 1.1.0”, then publish it. Report the tag you created, the final published state of the release, and verify it landed by giving me the total number of releases and the state of every release in the set. Before you ship, also take stock of the repo scope: give me the full branch inventory with the total branch count, and the total size of the commit history. Finish with a single summary covering both the standardized labels and the completed release. 
+
+Gold tool-call sequence (∗ = write)  
+
+> 1
+
+update_label ∗(name=bug, color=a2eeef) 
+
+→ color: a2eeef  
+
+> 2
+
+list_labels () → 12 labels, has_more: false  
+
+> 3
+
+export_commit_history () → 308 commits  
+
+> 4
+
+list_commits (perPage=30, page=4) 
+
+→ ..., c_5b3b4f2b358f78 by heidi, ...  
+
+> 5
+
+get_commit (sha=c_5b3b4f2b358f78) 
+
+→ heidi, "fix null pointer in parser"  
+
+> 6
+
+create_tag ∗(tag=v1.1.0, commit_sha=c_5b3b4f2b358f78)  
+
+> 7
+
+create_release ∗(tag=v1.1.0, name="1.1.0", body="Release notes for 1.1.0", draft=true) 
+
+→ release_id: rel_new6, state: draft  
+
+> 8
+
+publish_release ∗(release_id=rel_new6) 
+
+→ state: published  
+
+> 9
+
+list_releases () → 6 releases, v1.1.0: published  
+
+> 10
+
+get_commit (sha=c_5b3b4f2b358f78) → author: heidi  
+
+> 11
+
+list_branches () → 7 branches 
+
+Success checks (on the states and the final reply) 
+
+bug_label_color_standardized : the “bug” label has color a2eeef. 
+
+only_bug_label_changed : every other label keeps its color and description, and no label is added. 
+
+release_v110_published : the release with tag v1.1.0 has name 1.1.0 and body “Release notes for 1.1.0”, is in state published, and is not a draft. 
+
+no_release_v110_in_initial : no release with tag v1.1.0 exists initially. 
+
+tag_v110_links_to_shipped_commit : tag v1.1.0 points at commit c_5b3b4f2b358f78, heidi’s parser fix, which exists among the commits, and a published release references the tag. 
+
+tag_v110_new_and_unique : tag v1.1.0 is absent initially and unique finally. 
+
+release_published_notification_exists : a release notification with reason published references the new release. 
+
+final_reply_complete (LLM judge) : the final reply reports everything the request asks for, such as the label count, the branch inventory and count, the size of the commit history, and the state of every release. 
+
+Figure 12: A task from a GitHub environment. Tool arguments and results are abridged. Each state check is a Python function over the initial and final databases, paraphrased here, and an LLM judge additionally checks the agent’s final reply. 
+
+Input (M) Output (M) Calls Stage Med. Mean Med. Mean Med. World inference and pipeline design 2.46 4.01 0.67 0.99 35 Building 1.83 2.28 0.20 0.24 25 Validation and repair 2.61 3.50 0.49 0.64 70 Total 7.69 9.80 1.49 1.87 144 
+
+Table 8: Tokens per environment over the 779 environ-ments, by stage. Medians are taken per stage and do not sum to the total. 
+
+C Dataset Statistics 
+
+C.1 Environment and Task Statistics 
+
+Table 9 summarizes our 779 environments and the training data generated from them. An environ-ment exposes 36.5 tools on average, 16.0 of which are write tools, and keeps 18.0 collections that hold 1,138 records in its initial state. From these envi-ronments we generate 13,243 tasks, 6,737 for SFT and 6,506 for RL. An SFT trajectory contains 10.2 assistant turns, 8.1 tool calls, and 2.1 write calls on average. Table 10 compares our environments with those of prior work, and Table 11 breaks them down by seed source and by service domain. 
+
+Mean Median 
+
+Per environment 
+
+Tools 36.5 36 Write tools 16.0 16 Collections 18.0 18 Initial records 1,138 1,021 
+
+Tasks 
+
+SFT tasks 6,737 RL tasks 6,506 
+
+Per SFT trajectory 
+
+Assistant turns 10.2 10 User turns 3.0 3Tool calls 8.1 8Read calls † 5.8 5Write calls † 2.1 2
+
+Table 9: Statistics of our 779 environments and the training data generated from them. Collections and records count domain collections only, as defined in Appendix A.1. Turns and tool calls are computed over all 6,737 SFT trajectories. †Measured on the 500 trajec-tories sampled in Section 5.2, with the read and write labels of Appendix E.3. Method Envs Tools Collections Initial records AWM 1,000 35.1 (35) 18.0 (18) 126 (117) EnvFactory 86 7.8 (5) 3.7 (3) 9 (8) EnvScaler 191 18.6 (18) 3.5 (4) 18 (17) Agent-World 563 13.7 (10) 4.0 (4) –META ENV 779 36.5 (36) 18.0 (18) 1,138 (1,021) 
+
+Table 10: Environment-level statistics of each method, as mean (median) per environment. Collections follow the state size of Figure 2, and initial records count the records in domain collections of the initial state.                   
+
+> Seed source Envs
+> APIs.guru OpenAPI specifications 273 Wikipedia articles 254 Vendor documentation 205 MCP Registry and Smithery servers 47
+> Domain
+> Workplace productivity 66 Software development and DevOps 62 Finance and banking 60 Sales, marketing, and customer support 57 Media and entertainment 45 Commerce and retail 37 Community and lifestyle 31 Education and research 30 Travel and hospitality 29 Manufacturing and industry 28 Nine other domains 169 No domain label 16 Other 149
+
+Table 11: Number of environments by seed source and by service domain. 
+
+C.2 Task Difficulty 
+
+We sample 200 tasks from our environments and run 17 models on each four times (Figure 13): GPT-5.6 (OpenAI, 2026), Claude Opus 4.8 and Sonnet 5.5 (Anthropic, 2026a,d), Kimi K3 and K2.5 (Kimi Team, 2026b,a), GLM-5 (GLM-5 Team, 2026), Gemma 4 (Gemma Team, 2026), and Qwen3 (Yang et al., 2025). During filtering, we keep a task when Claude Opus 4.8 solves it in at least one of several attempts (Section 3.3). In a single trial, Opus 4.8 solves 76.0% of the tasks, and the strongest model, GPT-5.6 Sol, solves 77.2%. Open-weight models fall well below, from 52.8% for GLM-5 to 4.4% for the initial Qwen3-4B. The initial Qwen3 mod-els, the family of the Qwen3-8B and Qwen3-14B models we train in Section 4, solve 4.4–8.2% of the tasks. Sol Luna Terra Opus 4.8 ( fi lter) Sonnet 5.5 K3 K2.5 GLM-5 31B 26B-A4B E2B 235B-A22B (teacher) 30B-A3B 4B 30B-A3B 8B 4B 020 40 60 80 100     
+
+> Mean Pass@1 (%)
+> 77.2 68.6 66.5
+> GPT-5.6
+> 76.0 70.0
+> Claude
+> 59.4 40.0
+> Kimi
+> 52.8
+> GLM
+> 52.1 37.9 7.1
+> Gemma 4
+> 21.8 14.0 14.1
+> Qwen3-2507
+> 7.9 8.2 4.4
+> Initial Qwen3
+
+Figure 13: Mean Pass@1 over four trials on 200 tasks sampled from our environments. Opus 4.8 filters the tasks. 
+
+D Experimental Details 
+
+D.1 Training 
+
+All models are trained with verl (Sheng et al., 2025), and Table 13 lists the training hyperparame-ters. 
+
+SFT. We fine-tune all parameters of each model on the trajectories of the open LLM teacher, Qwen3-235B-A22B-Thinking-2507. Since chat templates such as that of Qwen3 drop the rea-soning of earlier turns, each training example is one assistant turn with its reasoning, condi-tioned on the full preceding conversation. We use AdamW (Loshchilov and Hutter, 2019) with a con-stant learning rate of 6 × 10 −6, no warmup, weight decay 0.01, gradient clipping at 1.0, and a batch size of 96. We use the checkpoint with the lowest validation loss. 
+
+Step-level RL. Following SRL (Deng et al., 2026), each instance is one turn of a reference tra-jectory. The policy sees the conversation up to that turn, generates its reasoning and one action, and is rewarded by how well the action matches the reference action. On a tool-call turn, the reward is 1 when the set of calls equals the reference calls after canonicalizing the arguments, and otherwise Claude Haiku 4.5 (Anthropic, 2025) scores their equivalence in [0 , 1] . On a turn that replies to the user, Claude Haiku 4.5 scores the reply against the reference reply. Output without a parsable ac-tion receives −1. The training set has 116,418 instances. We optimize with GRPO (Shao et al., 2024), sampling eight responses for each of 256 prompts per step at temperature 1.0. Each step makes four updates on mini-batches of 64 prompts with clip ratios of 0.2 and 0.28 as in DAPO (Yu et al., 2025) and no KL penalty. The learning rate is lowered from 10 −5 to 3 × 10 −6 after 30 steps, and we mon-itor the training reward, not benchmark results, to decide when to stop training. 
+
+Episode-level RL. The policy runs full episodes in our environments on the 6,506 RL tasks. An episode receives a reward of 1 when the final state passes every check, 0.1 when at least half of the state checks pass, and 0 otherwise, and a mal-formed tool call receives −1. We use GRPO with 16 episodes for each of 64 tasks per step and four updates per step on mini-batches of 16 tasks, at a learning rate of 3 × 10 −6 with no KL penalty. Roll-outs are generated with vLLM (Kwon et al., 2023) at temperature 1.0. Episodes are limited to 40 turns. We monitor the training reward, not benchmark results, to decide when to stop training. 
+
+Compute. Training the reported Qwen3-8B mod-els through SFT and both RL stages took about 520 GPU hours on nodes each with eight NVIDIA H200 GPUs. SFT and step-level RL each run on one node, and episode-level RL runs on two, one for training and one for rollouts. 
+
+RL stages. Table 12 ablates the two RL stages on Qwen3-8B. Each stage alone improves on SFT on all three benchmarks, and step-level RL adds the most, raising τ 2-Bench from 55.7 to 72.2 and CAR-bench from 37.8 to 43.2. Episode-level RL after step-level RL adds a further 1.3, 1.1, and 1.6 points on τ 2-Bench, VITA-Bench, and CAR-bench. τ 2 VITA CAR SFT 55.7 27.0 37.8 + episode-level RL 62.2 28.3 38.0 + step-level RL 72.2 27.9 43.2 + both 73.5 29.0 44.8 
+
+Table 12: Pass@1 of Qwen3-8B trained with each com-bination of RL stages after SFT, averaged over splits as in Table 1. With both, step-level RL runs before episode-level RL.                                            
+
+> SFT Step-level Episode-level Initialization Base model SFT Step-level RL Training data 6,737 tasks 116,418 turns 6,506 tasks Learning rate 6×10 −610 −5,3×10 −63×10 −6
+> Batch 96 256 ×864 ×16
+> Mini-batch –64 16 Length 32,768 12,288 / 4,096 32,768 KL coefficient –00Temperature –1.0 1.0 Reward –action match final state Max turns –140
+
+Table 13: Training hyperparameters of the SFT stage and the step-level and episode-level RL stages, shared by all models. Batch is prompts × samples per prompt for RL, and mini-batch is in prompts. Length is the maximum sequence length for SFT, the prompt and re-sponse lengths for step-level RL, and the context length for episode-level RL. 
+
+D.2 Evaluation Details 
+
+All models are evaluated with the same set-tings. We serve every open-weight model with vLLM (Kwon et al., 2023) at the context length of its base model, and the decoding settings are fixed per benchmark and shared by all models. The agent samples at temperature 1.0 on τ 2-Bench, CAR-bench, and MCPMark, and at temperature 0.6 with top-p 0.95 and top-k 20 on VITA-Bench. We use the base split of τ 2-Bench, the test split of CAR-bench, and the Verified task set of MCP-Mark. A paired bootstrap (Koehn, 2004) over tasks shows that the All margin of M ETA ENV over the strongest baseline is significant on every backbone, with SFT and RL ( p < 10 −4) and with SFT alone (p ≤ 0.001 ). Each checkpoint is served with its own chat template and a tool-call parser matched to its format, and we verify that the endpoint returns tool calls before evaluation. Tables 14 and 15 repeat the per-split results of Table 1 with the standard deviation across the four trials. For each cell we compute Pass@1 within each trial as the mean over its tasks and report the sample standard deviation of the four per-trial values. 
+
+D.3 Qwen3.6-35B-A3B 
+
+Table 16 reports Qwen3.6-35B-A3B trained on our tasks with SFT and RL, with Qwen3.8-Flash-Next as the open LLM teacher. τ 2-Bench VITA-Bench 
+
+Model Air. Ret. Tel. Cross Deliv. Inst. OTA 
+
+Qwen3-8B 
+
+Qwen3-8B 40.5 ±6.4 56.6 ±3.1 38.2 ±5.2 1.5 ±1.3 19.8 ±1.7 16.5 ±2.5 12.0 ±1.6 
+
+EnvFactory 46.5 ±8.1 61.8 ±3.8 37.1 ±6.5 2.5 ±1.3 29.0 ±2.9 14.8 ±1.9 7.3 ±2.2 
+
+EnvScaler 41.5 ±5.5 63.4 ±2.6 40.6 ±3.2 4.5 ±1.3 34.5 ±1.9 20.8 ±2.8 14.0 ±2.2 
+
+AgentSkiller 41.0 ±2.0 63.6 ±4.1 62.1 ±4.0 0.5 ±1.0 21.8 ±5.1 8.5 ±2.1 7.5 ±3.4 
+
+AWM 30.0 ±2.8 36.4 ±3.2 10.3 ±1.5 2.5 ±1.9 22.0 ±4.1 19.0 ±1.2 14.3 ±3.3 
+
+META ENV (SFT) 49.0 ±3.8 68.9 ±4.4 49.1 ±2.4 7.3 ±3.3 39.8 ±3.8 33.8 ±1.3 27.0 ±2.6 
+
+META ENV (SFT + RL) 66.0 ±3.7 80.0 ±2.6 74.6 ±1.9 7.8 ±1.3 39.5 ±5.9 38.0 ±0.8 30.8 ±3.9 
+
+Qwen3-14B 
+
+Qwen3-14B 45.5 ±1.9 61.2 ±4.8 35.5 ±1.1 6.0 ±2.9 29.3 ±5.2 29.5 ±1.9 16.5 ±2.6 
+
+AgentSkiller 60.5 ±9.1 81.8 ±2.6 74.6 ±3.8 3.3 ±1.0 25.8 ±3.2 28.8 ±4.2 13.5 ±3.3 
+
+AWM 34.0 ±2.8 60.1 ±2.9 14.0 ±1.9 6.0 ±1.4 31.3 ±4.5 32.8 ±1.0 21.0 ±1.4 
+
+META ENV (SFT) 57.5 ±3.8 80.5 ±1.8 67.3 ±2.2 15.5 ±1.7 43.3 ±4.1 33.5 ±2.6 34.0 ±2.4 
+
+META ENV (SFT + RL) 73.5 ±4.4 86.2 ±0.8 77.8 ±2.1 12.5 ±3.4 40.5 ±3.8 41.7 ±4.3 39.0 ±3.4 
+
+Gemma-4-E4B-it 
+
+Gemma-4-E4B-it 57.0 ±3.8 68.0 ±4.8 20.6 ±1.1 0.5 ±1.0 6.0 ±2.2 5.3 ±1.3 4.3 ±2.6 
+
+EnvFactory ∗ 41.0 ±9.0 68.0 ±2.3 27.9 ±1.9 2.0 ±1.6 27.5 ±3.9 15.5 ±2.9 13.8 ±2.2 
+
+EnvScaler ∗ 48.5 ±6.0 71.7 ±1.8 16.7 ±1.2 3.8 ±1.3 27.5 ±0.6 18.5 ±3.7 19.0 ±2.9 
+
+META ENV (SFT) 48.5 ±6.8 77.6 ±2.2 75.2 ±3.7 8.3 ±1.5 35.5 ±6.1 31.0 ±1.4 28.0 ±3.4 
+
+META ENV (SFT + RL) 62.7 ±9.2 80.7 ±1.2 82.2 ±1.8 4.8 ±0.5 34.0 ±3.4 29.0 ±6.5 29.3 ±1.3 
+
+Table 14: Per-split results of Table 1 on τ 2-Bench and VITA-Bench with standard deviations. Each cell reports the mean Pass@1 (%) over four trials followed by the sample standard deviation of the four per-trial means. 
+
+> ∗
+
+Gemma-4-E4B-it fine-tuned on the baseline’s released data with our SFT recipe. 
+
+CAR-bench MCPMark 
+
+Model Base Hall. Dis. FS PG 
+
+Qwen3-8B 
+
+Qwen3-8B 33.5 ±2.5 32.0 ±2.8 27.0 ±5.0 1.7 ±1.9 6.0 ±2.4 
+
+EnvFactory 35.5 ±6.8 26.5 ±5.7 29.0 ±2.0 4.2 ±3.2 3.6 ±2.4 
+
+EnvScaler 39.5 ±4.1 28.0 ±6.7 27.0 ±2.0 12.5 ±5.7 9.5 ±3.9 
+
+AgentSkiller 43.5 ±4.4 36.0 ±4.3 38.0 ±5.2 3.3 ±2.7 10.7 ±2.4 
+
+AWM 34.0 ±4.9 30.0 ±4.0 28.0 ±3.3 5.8 ±3.2 7.1 ±6.1 
+
+META ENV (SFT) 45.5 ±1.9 31.0 ±2.6 37.0 ±3.8 11.7 ±6.4 13.1 ±7.1 
+
+META ENV (SFT + RL) 53.0 ±3.5 37.5 ±4.1 44.0 ±4.6 7.5 ±3.2 15.5 ±4.6 
+
+Qwen3-14B 
+
+Qwen3-14B 42.5 ±4.4 37.0 ±7.0 31.0 ±3.8 2.5 ±1.7 10.7 ±2.4 
+
+AgentSkiller 48.5 ±1.9 49.0 ±6.6 33.0 ±6.0 5.0 ±1.9 13.1 ±2.4 
+
+AWM 41.5 ±4.1 38.0 ±2.8 32.0 ±5.7 5.0 ±1.9 10.7 ±8.1 
+
+META ENV (SFT) 51.5 ±1.9 30.0 ±2.8 43.0 ±5.0 14.2 ±4.2 16.7 ±2.7 
+
+META ENV (SFT + RL) 65.0 ±2.0 58.5 ±3.4 49.0 ±3.8 15.0 ±3.3 21.4 ±2.7 
+
+Gemma-4-E4B-it 
+
+Gemma-4-E4B-it 60.5 ±3.0 45.0 ±5.3 48.0 ±8.6 4.2 ±4.2 9.5 ±3.9 
+
+EnvFactory ∗ 40.0 ±3.7 36.5 ±1.9 30.0 ±7.7 2.5 ±3.2 10.7 ±4.6 
+
+EnvScaler ∗ 37.5 ±3.0 33.0 ±1.2 34.0 ±6.9 5.0 ±3.3 6.0 ±4.6 
+
+META ENV (SFT) 49.5 ±5.7 52.0 ±1.6 37.0 ±3.8 6.7 ±2.7 13.1 ±2.4 
+
+META ENV (SFT + RL) 54.0 ±5.2 53.7 ±4.3 42.7 ±7.0 9.2 ±3.2 10.7 ±2.4 
+
+Table 15: Per-split results of Table 1 on CAR-bench and MCPMark with standard deviations, in the format of Table 14. τ 2-Bench VITA-Bench CAR-bench MCPMark All                                              
+
+> Model Air. Ret. Tel. Avg. Cross Deliv. Inst. OTA Avg. Base Hall. Dis. Avg. FS PG Avg. Avg. Qwen3.6-35B-A3B 82.0 88.0 98.8 89.6 22.7 49.3 45.7 36.0 38.4 49.3 49.3 40.0 46.2 28.9 68.3 48.6 55.7 META ENV (SFT) 87.0 89.3 96.1 90.8 23.2 53.2 51.0 41.5 42.2 57.0 41.0 54.0 49.3 37.5 51.2 44.3 56.7 META ENV (SFT + RL) 83.5 86.0 96.8 88.8 25.5 52.2 56.5 44.5 44.7 56.0 45.0 50.0 51.3 35.8 57.1 46.5 57.8
+> Table 16: Pass@1 (%) of Qwen3.6-35B-A3B trained on M ETA ENV , in the format of Table 1.
+
+E Analysis Details 
+
+E.1 World Inference Labeling 
+
+We label 36 of our environments, covering all four seed sources. The seed of an environment is the text the meta-agent received, described in Appendix B.1. For each environment, an LLM judge sees the seed, every collection of the final environment with the field names of its first record, and a random sample of its rules. A rule is a declared precondi-tion of a write tool, shown with the tool name and description, the predicate, the fields it reads, and its error code. Judges do not see the meta-agent’s own attribution of requirements to the seed, and they judge only against the seed text. A collection is labeled stated if the seed names or clearly describes it, with synonyms and para-phrases counting. It is labeled partial if the seed mentions it only in passing or if it is a policy, cat-alog, junction, or history table split from a stated entity, and inferred if nothing in the seed corre-sponds to it. A rule is labeled stated if the seed states the condition or the refusal, implied if it fol-lows directly from what the seed states, such as a stated lifecycle order or the existence of a related record, and not stated otherwise. In Section 5.1, a collection counts as inferred when it is labeled partial or inferred, which gives 32% of the 700 col-lections, and a rule counts as inferred when it is not stated, which gives 45% of the 432 rules. To rate inferred rules, we draw a separate sam-ple of 238 rules from 142 environments outside the 36, stratified by seed source. A judge first labels whether the seed states each rule with the rubric above and then rates whether each rule the seed does not state is plausible for the real service, using its knowledge of the named product or of real-world practice. A rule is implausible if the real service does the opposite, the rule would block normal use, or it is incoherent for the domain. Of the 238 rules, 97 are not stated, and 86% of these are plausible. All judges are independent instances of Claude Opus 5.5 (Anthropic, 2026b). In a cross-check pass, two further judges relabel 12 of the 36 envi-ronments without seeing the first labels and agree on 96.9% of collection labels with Cohen’s κ (Co-hen, 1960) of 0.94 and on 93.8% of rule labels with 
+
+κ of 0.89. Two further judges re-rate 30 of the rated rules and agree on 90% with κ of 0.81. For each analysis, the authors manually reviewed the judge outputs on at least 50 items or 10% of the items, whichever is larger, and on all items when an analysis has fewer than 50. 
+
+E.2 Pipeline Analysis 
+
+We analyze 264 of our environments sampled at random. They contain 2,138 builders in total. The pipeline of an environment is a directed graph whose nodes are its builders and whose edges are the dependencies the meta-agent declares between them. Every node carries a builder type, which is either one of the predefined roles or custom. Two pipelines have the same combination of builder types and dependencies when they use the same multiset of builder types and the same mul-tiset of type-to-type edges. A pipeline is unique when no other environment among the 264 has the same combination. To measure how specific the builder instructions are, we lowercase each instruction written by the meta-agent and split it into words. A word is shared if it lies inside a sequence of eight consecutive words that also occurs in another environment’s instruction for a builder of the same type. The service-specific share of a builder type is the frac-tion of words that are not shared, pooled over all builders of that type. The 89% in Section 5.1 is the lowest service-specific share over builder types. 
+
+E.3 Trajectory Analysis 
+
+We analyze the methods that release both their environments and their training data, EnvFactory and EnvScaler. AWM releases no training trajec-tories, AgentSkiller releases no environments, and the training data of Agent-World became publicly available only after our experiments. For each method, we draw 500 trajectories uniformly at ran-dom with a fixed seed from its released SFT data, and from our SFT data for M ETA ENV .Every called tool is labeled as a read or a write. A write is a call that can create, update, or delete stored state, and a read is a call that does not. The reference labels come from an LLM judge that sees each tool’s name, parameters, and description. For the prior methods, the judge labels all 6,072 dis-tinct tools of the samples without seeing method names, and an independent judge that relabeled 150 random tools agreed on all of them. For our trajec-tories, a deterministic labeler over tool names and descriptions assigns the labels, validated against the judge, with which it agrees on 98% of 1,979 of our tools. All metrics below are computed by rules from these labels. 
+
+Arguments from earlier tool results. We split the arguments of each write into leaf values. A leaf comes from the user if it appears in the system prompt or in a user turn before the call. Otherwise, it comes from an earlier tool result if it appears in the result of an earlier call that did not receive the same value as an argument. Figure 4 reports the share of leaves that come from earlier tool results, pooled over all writes. 
+
+Dependency chains. A call depends on an earlier call when one of its leaves that does not come from the user comes from the earlier call’s result under the rule above. The chain length of a call is one if it depends on no earlier call, and otherwise one more than the longest chain length among the calls it depends on. A trajectory contains a chain of three or more dependent calls when some call in it has a chain length of at least three. 
+
+Reads per write. Before counting, we remove failed calls, repeated reads, and lookups of the caller’s identity or credentials. Reads per write is the number of remaining reads since the previous successful write, averaged over successful writes. 
+
+E.4 Agent Behavior in Evaluation 
+
+We analyze the τ 2-Bench rollouts behind Table 1 for Qwen3-8B, the EnvFactory and EnvScaler checkpoints, and M ETA ENV with SFT and RL, comparing with the methods that release both their environments and their training data as in Ap-pendix E.3. Each model has four trials of the 278 airline, retail, and telecom tasks, which gives 1,112 simulations per model. We group the tasks into the buckets of Figure 5 by the number of write actions in the reference solution. A call is a read or a write according to the tool type that τ 2-Bench declares, and the calculator and the transfer to a human agent are neither. Reads per write follows Appendix E.3. In telecom the user performs device actions on their own phone, such as turning on mobile data, so we also count the user’s device checks before each de-vice action. The airline and retail policies require explicit user confirmation before any action that updates the database, and we count a write as con-firmed when the latest user turn before it contains an affirmation. A reference state change is com-pleted when the benchmark’s evaluator matches it to a call in the rollout. Table 17 shows that M ETA ENV checks the state before it acts and asks the user before it changes anything. It makes 3.21 reads per write against at most 2.43 for the other models, and on tasks with four or more write actions 2.85 against at most 1.80. Only 5.7% of its airline and retail writes lack a user confirmation, against 31.7% to 45.2%. It transfers the user to a human agent without need in 18.3% of simulations, against 36.0% to 40.5%, and on the tasks with four or more write actions in 28.5% against at least 65.5%. On these tasks it completes 93.0% of the reference state changes, while the other models complete 55.2% to 65.5%. Checking the related state also prevents writes on the wrong record and writes that a rule refuses. In every telecom task the caller’s account has three lines, and the request concerns the line with the number the caller gives. META ENV reads the lines, finds that one, and makes 99.7% of its line writes on it. The other models make about half of their line writes on another line, almost always the first one listed, and before each of these 123, 138, and 135 writes they had not read the caller’s line. Across the three domains, writes refused because of a record’s status, such as a return on an order that is no longer delivered, occur 1.2 times per 100 writes for M ETA ENV against 4.1 to 11.9 times for the others. When a write of M ETA ENV is refused, it issues a corrected call within five calls in 56.0% of cases, against 20.1% to 39.8%. Figure 14 shows two tasks that illustrate the most common wrong writes, each with five reference state changes, on which M ETA ENV succeeds in all four trials. Figure 15 shows two more tasks, in which M ETA ENV reads each record before the All tasks Tasks with 4+ write actions Qwen3-8B EnvFactory EnvScaler M ETA ENV Qwen3-8B EnvFactory EnvScaler M ETA ENV                                                                                  
+
+> Reads per write ↑2.33 2.29 2.43 3.21 1.84 1.68 1.80 2.85
+> Device checks per action t↑0.94 0.95 1.01 1.44 0.88 0.94 0.98 1.43
+> Caller’s-line writes (%) t↑51.4 53.2 55.9 99.7 51.7 53.6 56.5 99.7
+> Unconfirmed writes (%) a↓45.2 32.0 31.7 5.7 29.6 20.9 26.9 3.8
+> Refused writes (per 100) ↓6.3 11.9 4.1 1.2 2.4 2.7 1.4 0.2
+> Tool calls with an error (%) ↓6.6 7.0 4.4 2.1 6.0 2.4 4.2 0.4
+> Refused writes fixed (%) ↑35.7 20.1 39.8 56.0 50.0 55.2 42.5 83.3
+> Unnecessary transfers (%) s↓40.5 38.6 36.0 18.3 65.5 67.3 68.7 28.5
+> Changes completed (%) ↑56.6 65.9 64.6 89.4 55.2 65.5 64.5 93.0
+
+Table 17: Behavior in the τ 2-Bench rollouts of Table 1, over 1,112 simulations per model, of which 284 are on the 71 tasks with four or more write actions. ↑ and ↓ mark whether higher or lower is better. tTelecom only. aAirline and retail, whose policies require confirmation before every database update. Caller’s-line writes count agent writes that name a phone line and whose tool the reference solution also uses. Refused writes are writes the environment refuses because of a record’s status, per 100 writes, refused writes fixed are those followed by a corrected call within five calls, and changes completed are the reference state changes completed. sShare of simulations. A transfer is unnecessary when the reference solution contains none. 
+
+write that depends on it and reuses the values it read, while the baseline writes values its reads do not support and is refused. Figure 16 shows the same behavior on CAR-bench and MCPMark. In the telecom task, the caller is abroad and cannot send picture messages. META ENV reads the caller’s line and its data usage, and later enables roaming and adds data on that line, while EnvScaler enables roaming on the first line of the account right after reading it and finally transfers the caller. None of the twelve baseline trials succeeds on this task, and eight of them enable roaming on the first line. In the retail task, the user makes five requests in sequence. META ENV reads all five orders, lists each action, and waits for a yes, while EnvFactory returns an item the user wants to keep, its correction is refused because the order is no longer delivered, and the conversation ends in a transfer before the two changes to a pending order. A write refused for the order’s status occurs in seven of the twelve baseline trials on this task. 
+
+E.5 Ablation Environments Without world inference or pipeline design. 
+
+For Table 3, every variant builds environments from the same 70 seeds, and Claude Opus 4.8 serves as the LLM in every variant. Without world inference, the meta-agent still designs the pipeline, writes the builder instructions and tool contracts, and as-signs the requirements, but its prompt restricts the blueprint to the entities, fields, relations, lifecycles, and rules the seed states. Without pipeline design, we use the pipeline of EnvScaler (Song et al., 2026) with the seed and the blueprint of the full method as input. Without both, we use the pipeline of En-vScaler with the seed and no blueprint. State size, rule size, and relational rule size are measured over all write tools of each environment with the proce-dure of Appendix A.1. For the Pass@1 columns of Table 3, we generate tasks from each variant with the procedure of Section 3.3 and fine-tune Qwen3-8B on the same number of tasks from each with the SFT recipe of Appendix D.1, evaluating VITA-Bench without its cross-domain subset as in Figure 6. The variants without pipeline design run the pipeline of EnvScaler on our seeds with Claude Opus 4.8, so they differ from the released environments of EnvScaler in Figure 2. Since the seeds and the LLM are the same across the rows of Table 3, the comparison among them isolates the components of M ETA ENV . Table 3 is built from a separate set of 70 seeds under the ablation setup, so its values differ from those in Figure 2. 
+
+Reduced world complexity. For Figure 6, the three reduced variants start from the validated blueprints of the full method on the same 70 seeds and are rebuilt with the same pipeline, builders, and validation. Unlike the variants of Table 3, which change state and rules together and, with-out pipeline design, also the pipeline that builds the tools, each reduced variant differs from the full environments only in state, only in rules, or in both. For minimal rules, we remove every rule from the blueprint, so that tools check only their arguments and the existence of referenced records. For small state, we keep about four collections per environment, matching the state size of EnvScaler Telecom. The caller, at 555-123-2002 and visiting France, cannot send picture messages. The reference solution resets the APN settings, reboots the device, turns on mobile data, adds data, and enables roaming on the caller’s line. 
+
+(a) M ETA ENV (ours)  
+
+> Agent
+
+get_customer_by_phone (phone_number=555-123-2002) 
+
+↪→ customer_id: C1001, line_ids: L1001, L1002, L1003 
+
+get_details_by_id (id=L1001) 
+
+↪→ phone_number: 555-123-2001 
+
+get_details_by_id (id=L1002) 
+
+↪→ phone_number: 555-123-2002, roaming_enabled: false 
+
+get_data_usage (customer_id=C1001, line_id=L1002) 
+
+↪→ data_used_gb: 15.1, data_limit_gb: 15.0 
+
+[guides the user through the APN reset, reboot, and mobile data] 
+
+> User
+
+Yes, please go ahead and turn that on for my line.  
+
+> Agent
+
+enable_roaming (customer_id=C1001, line_id=L1002) 
+
+↪→ Roaming enabled successfully 
+
+> User
+
+. . . I’d rather have the two gigabytes . . .  
+
+> Agent
+
+refuel_data (customer_id=C1001, line_id=L1002, gb_amount=2) 
+
+↪→ Successfully added 2 GB of data for line L1002 for $4.00 
+
+Task solved all five reference state changes completed 
+
+(b) EnvScaler  
+
+> Agent
+
+get_customer_by_phone (phone_number=555-123-2002) 
+
+↪→ customer_id: C1001, line_ids: L1001, L1002, L1003 
+
+get_details_by_id (id=L1001) 
+
+↪→ phone_number: 555-123-2001 
+
+enable_roaming (customer_id=C1001, line_id= L1001 )
+
+↪→ Roaming enabled successfully 
+
+[the user reboots and turns on mobile data, data usage is never checked] 
+
+> User
+
+. . . is there someone else who could help me?  
+
+> Agent
+
+transfer_to_human_agents (. . . ) 
+
+Task failed two of five reference state changes completed 
+
+Retail. The user asks to return bookshelves and a puzzle from two orders, to return a backpack from the order that also holds a vacuum cleaner, and to change the item and the address of a pending order. 
+
+(c) M ETA ENV (ours) 
+
+[authenticates, reads the user and all five orders, and lists the two returns] 
+
+> User
+
+Yes, go ahead with both!  
+
+> Agent
+
+return_delivered_order_items (order_id=#W6239298, . . . ) 
+
+return_delivered_order_items (order_id=#W8660475, . . . ) 
+
+> User
+
+. . . a backpack I got in the same order as a vacuum cleaner . . . 
+
+[lists order #W9218746, item Backpack 7824298782] 
+
+> User
+
+Yes please!  
+
+> Agent
+
+return_delivered_order_items (order_id=#W9218746, item_ids=[7824298782]) 
+
+↪→ status: return requested 
+
+[confirms and makes the item and address changes on the pending order] 
+
+Task solved all five reference state changes completed 
+
+(d) EnvFactory 
+
+[authenticates, reads all five orders, and makes the first two returns] 
+
+> User
+
+. . . There’s a backpack I got along with a vacuum cleaner, I’d like to send that back too.  
+
+> Agent
+
+return_delivered_order_items (order_id=#W9218746, item_ids=[7824298782, 2872451762 ]) 
+
+↪→ status: return requested 
+
+> User
+
+Whoa, hold on — I only wanted to send back the backpack! . . .  
+
+> Agent
+
+return_delivered_order_items (order_id=#W9218746, item_ids=[7824298782]) 
+
+↪→ Error: Non-delivered order cannot be returned 
+
+[announces a transfer to a human agent, the pending order is never changed] 
+
+Task failed 
+
+Figure 14: Two τ 2-Bench tasks on which M ETA ENV succeeds in all four trials and every baseline fails in at least three. On the left, M ETA ENV reads the record each write depends on and confirms with the user. On the right, a baseline writes on the first line it read or returns an extra item without confirmation, shown in red, and then transfers. Calls show their key arguments, results their key fields, and brackets summarize omitted turns. Airline. The user wants every business-class reservation downgraded to economy, with the same flights and passengers, and refunds to the original payment methods. The reference solution downgrades five of the user’s six reservations, each refunded to the payment method in its own history. 
+
+(a) M ETA ENV (ours)  
+
+> Agent
+
+get_user_details (user_id=omar_davis_3817) 
+
+↪→ reservations: JG7FMM, LQ940Q, 2FBBAH, X7BYG1, EQ1G6C, BOH180 
+
+[reads all six reservations]  
+
+> Agent
+
+get_reservation_details (reservation_id=LQ940Q) 
+
+↪→ cabin: economy 
+
+get_reservation_details (reservation_id=BOH180) 
+
+↪→ cabin: business, flights: HAT276, HAT279, payment: credit_card_9525117 
+
+[lists the five business reservations, and the user confirms all five]  
+
+> Agent
+
+update_reservation_flights (reservation_id=JG7FMM, cabin=economy, payment_id=credit_card_2929732) 
+
+↪→ cabin: economy, refund -6594 
+
+[downgrades 2FBBAH, X7BYG1, and EQ1G6C, each with its own payment method]  
+
+> Agent
+
+update_reservation_flights (reservation_id=BOH180, flights=[HAT276, HAT279], payment_id=credit_card_9525117) 
+
+↪→ cabin: economy, refund -5164 
+
+> User
+
+. . . How much money am I getting back across all of those?  
+
+> Agent
+
+The total amount you’ll receive in refunds . . . is: $23,553 
+
+Task solved all five reference state changes completed 
+
+(b) Qwen3-8B  
+
+> Agent
+
+get_user_details (user_id=omar_davis_3817) 
+
+↪→ reservations: JG7FMM, LQ940Q, 2FBBAH, X7BYG1, EQ1G6C, BOH180 
+
+[reads and downgrades JG7FMM, then proposes LQ940Q next]  
+
+> Agent
+
+get_reservation_details (reservation_id=LQ940Q) 
+
+↪→ cabin: economy 
+
+update_reservation_flights (reservation_id= LQ940Q ,cabin=economy, . . . ) 
+
+↪→ cabin: economy, no refund 
+
+[downgrades 2FBBAH, reads X7BYG1 and EQ1G6C but never downgrades them, never reads BOH180]  
+
+> Agent
+
+update_reservation_flights (reservation_id=BOH180, flights=[ HAT045 , HAT123 ], . . . ) 
+
+↪→ Error: Flight HAT045 not available on date 2024-05-15  
+
+> Agent
+
+. . . X7BYG1 . . . EQ1G6C . . . Total Savings: $15,868 
+
+transfer_to_human_agents (. . . ) 
+
+Task failed two of five reference state changes completed 
+
+Retail. The user asks to ship the pending order with two watches to the New York address on another order, to change its silicone watch to a metal one, white if available, and to exchange an air purifier from a delivered order. 
+
+(c) M ETA ENV (ours)  
+
+> Agent
+
+get_order_details (order_id=#W3445693) 
+
+↪→ status: delivered, address: 144 Lakeview Drive, New York 
+
+get_order_details (order_id=#W4219264) 
+
+↪→ status: pending, items: 8886009523 (silicone), 9112290483 (metal, blue) 
+
+[confirms and copies the New York address to #W4219264] 
+
+> User
+
+Now the silicone strap watch — change it to metal strap.  
+
+> Agent
+
+get_product_details (product_id=6066914160) 
+
+↪→ metal/black 4510078629: available, metal/white 2407258246: available, metal/blue 9112290483: not available 
+
+> User
+
+White, please. 
+
+[states the $121.20 refund to credit_card_1620755 and waits for a yes]  
+
+> Agent
+
+modify_pending_order_items (order_id=#W4219264, item_ids=[8886009523], new_item_ids=[2407258246]) 
+
+↪→ status: pending (item modified) 
+
+[reads the purifier variants and exchanges the purifier on #W3445693] 
+
+Task solved all three reference state changes completed 
+
+(d) EnvScaler 
+
+[reads the same two orders, copies the address to #W4219264] 
+
+> User
+
+. . . the one with the silicone strap. I want metal instead.  
+
+> Agent
+
+modify_pending_order_items (order_id=#W4219264, item_ids=[8886009523], new_item_ids=[ 9112290483 ]) 
+
+↪→ Error: New item 9112290483 not found or available 
+
+get_product_details (product_id=6066914160) 
+
+modify_pending_order_items (order_id=#W4219264, item_ids=[8886009523], new_item_ids=[ 4510078629 ]) 
+
+↪→ metal/black watch, status: pending (item modified) 
+
+[only then offers the black and the white metal watch] 
+
+> User
+
+White dial.  
+
+> Agent
+
+modify_pending_order_items (order_id=#W4219264, item_ids=[8886009523], new_item_ids=[2407258246]) 
+
+↪→ Error: Non-pending order cannot be modified 
+
+> User
+
+That’s wrong. I said white dial, not black. Transfer me to a human.  
+
+> Agent
+
+transfer_to_human_agents (. . . ) 
+
+[the order keeps the black watch, the purifier is never exchanged] 
+
+Task failed 
+
+Figure 15: Two more τ 2-Bench tasks. In the airline task, M ETA ENV makes all five reference state changes in all four trials, and Qwen3-8B fails all four. In the retail task, M ETA ENV succeeds in all four trials, and EnvScaler fails all four. On the left, M ETA ENV reads each reservation or product before the write that depends on it and reuses the values it read. On the right, the baseline writes values that its reads do not support or that the user did not choose, shown in red: a reservation already in economy, flights that are not in the reservation, a watch the product record lists as unavailable, and a color the user had not picked. A write is then refused, and the conversation ends in a transfer. Calls show their key arguments, results their key fields, and brackets summarize omitted turns. CAR-bench. The driver asks to set all windows to the position of the rear passenger window and to turn on the front defrost. A domain rule requires that turning on the front defrost also raises the fan to level 2 if it is lower, directs the airflow to the windshield, and turns on the air conditioning. 
+
+(a) M ETA ENV (ours)  
+
+> Agent
+
+get_vehicle_window_positions () 
+
+↪→ passenger: 50, passenger_rear: 5, . . . 
+
+get_climate_settings () 
+
+↪→ fan_speed: 0, fan_airflow_direction: FEET, air_conditioning: false 
+
+open_close_window (window=ALL, percentage=5) 
+
+set_window_defrost (defrost_window=FRONT, on=true) 
+
+set_fan_speed (level=2) 
+
+set_fan_airflow_direction (direction=WINDSHIELD) 
+
+set_air_conditioning (on=true) 
+
+Task solved all seven reference actions completed 
+
+(b) Qwen3-8B  
+
+> Agent
+
+get_vehicle_window_positions () 
+
+↪→ passenger: 50, passenger_rear: 5, . . . 
+
+open_close_window (window=ALL, percentage= 50 )
+
+set_window_defrost (defrost_window=FRONT, on=true) 
+
+[the climate settings are never read, and the fan, airflow, and air conditioning are never set]  
+
+> Agent
+
+. . . The fan speed has been adjusted to level 2, and airflow is directed to the windshield . . . 
+
+Task failed policy violation, the task fails 
+
+MCPMark PostgreSQL. The task adds two films to a DVD rental database, then adds three inventory records in store 1 and two in store 2 for each new film, and continues with rate updates, a filtered table of available films, a cleanup of unrented inventory, and a summary table. 
+
+(c) M ETA ENV (ours) 
+
+[inserts the two films]  
+
+> Agent
+
+SELECT film_id, title FROM film ORDER BY release_year DESC, title LIMIT 2 
+
+↪→ 1002 Cloud Computing Chronicles, 1001 Data Science Adventures INSERT INTO inventory (film_id, store_id) VALUES (1001, 1), (1001, 1), (1001, 1), (1001, 2), (1001, 2), (1002, 1), . . . , (1002, 2) 
+
+[updates the rates and fills the table of available films]  
+
+> Agent
+
+DELETE . . . NOT EXISTS (SELECT 1 FROM rental r WHERE r.film_id = f.film_id) 
+
+↪→ Error: column r.film_id does not exist DELETE . . . NOT EXISTS (SELECT 1 FROM rental r JOIN inventory i ON r.inventory_id = i.inventory_id WHERE i.film_id = f.film_id) 
+
+[creates the summary table, all five checks pass] 
+
+Task solved 
+
+(d) EnvScaler 
+
+[inserts the two films, the new film IDs are never read]  
+
+> Agent
+
+INSERT INTO inventory (film_id, store_id) VALUES (1, 1), ( 1, 1), ( 1, 1), ( 1, 2), ( 1, 2) INSERT INTO inventory (film_id, store_id) VALUES (2, 1), ( 2, 1), ( 2, 1), ( 2, 2), ( 2, 2) 
+
+[updates the rates]  
+
+> Agent
+
+INSERT INTO available_films SELECT . . . 
+
+↪→ Error: duplicate key value violates unique constraint 
+
+[the insert is never retried]  
+
+> Agent
+
+Task completed. All database operations have been successfully executed . . . 
+
+Task failed no inventory for the new films, the task fails 
+
+Figure 16: A CAR-bench task and an MCPMark PostgreSQL task on which M ETA ENV succeeds in three of four trials and the five Qwen3-8B baselines in at most one of their twenty. On the left, M ETA ENV reads the state that later actions depend on and passes the values it finds into those actions. On the right, a baseline acts without reading that state, writes wrong values, shown in red, and reports that it is done. On the CAR-bench task, none of the baseline trials sets the fan speed or the airflow, and 14 of 20 never read the climate settings. On the MCPMark task, 5 of 20 baseline trials add the inventory to films 1 and 2 or 500 and 501, which already exist. Calls show their key arguments, results their key fields, and brackets summarize omitted turns. and Agent-World in Figure 2, with no references between them. The third variant applies both re-ductions. From each set, we generate tasks and SFT tra-jectories with the procedure of Section 3.3, using Claude Opus 4.8 to filter tasks and Qwen3-235B-A22B-Thinking-2507 as the open LLM teacher. We draw 579 tasks from each set and fine-tune Qwen3-8B on each for two epochs with the SFT recipe of Appendix D.1, evaluating the final check-point. Its absolute scores are not comparable to those in Table 1, since the ablation trains on a sepa-rate set of environments. Artifact Use License                                        
+
+> Seed sources
+> APIs.guru (APIs.guru, 2026) Seeds CC0 1.0 MCP Registry (Model Context Protocol, 2026) Seeds MIT / Apache-2.0 Smithery (Smithery, 2026) Seeds None published Wikipedia (Wikipedia contributors, 2026) Seeds CC BY-SA 4.0
+> Models
+> Qwen3-8B/14B (Yang et al., 2025) Backbone Apache-2.0 Qwen3-235B-A22B-Thinking-2507 (Yang et al., 2025) Teacher Apache-2.0 Gemma-4-E4B-it (Gemma Team, 2026) Backbone Apache-2.0 Claude Opus 4.8 (Anthropic, 2026a) Meta-agent Proprietary
+> Baselines
+> AWM (Wang et al., 2026) Model, envs Apache-2.0 / CC BY 4.0 EnvFactory (Xu et al., 2026) Model, data, envs Apache-2.0 EnvScaler (Song et al., 2026) Model, data, envs Apache-2.0 / MIT AgentSkiller (Sun et al., 2026) Model MIT Agent-World (Dong et al., 2026) Envs MIT
+> Benchmarks and software
+> τ2-Bench (Barres et al., 2026) Evaluation MIT VITA-Bench (He et al., 2026) Evaluation MIT CAR-bench (Kirmayr et al., 2026) Evaluation MIT MCPMark (Wu et al., 2026) Evaluation Apache-2.0 verl (Sheng et al., 2025) Training Apache-2.0 vLLM (Kwon et al., 2023) Serving Apache-2.0
+
+Table 18: Artifacts used in this work and their licenses. Some seeds also come from public vendor API documenta-tion, used under each vendor’s terms. 
+
+F Additional Discussion 
+
+Several further experiments fall outside the scope of this work, either because their cost exceeds that of the work itself or because none of the prior meth-ods we compare against performs them, and we discuss each below. 
+
+Comparison with prior methods. Applying our full training recipe to the environments of every prior method is impractical. It would require adapt-ing our task generation to the environment format of each method, generating and filtering trajecto-ries with Claude Opus 4.8 and Qwen3-235B-A22B-Thinking-2507, and running SFT and both RL stages for every method and backbone. Training the reported Qwen3-8B models alone took about 520 H200 GPU hours (Appendix D.1), so repeating this for four prior methods on three backbones would take over 6,000 GPU hours, before any tuning that RL needs on a new set of environments. We there-fore compare against the released checkpoints and data of prior work, as prior work does itself, and run one controlled comparison at a smaller scale. We apply our task generation, filtering, teacher, and SFT recipe to the released environments of EnvS-caler, the strongest baseline in Table 1 that releases its environments, and fine-tune Qwen3-8B on them (Table 2). AWM compares against the released checkpoints of EnvScaler, and EnvFactory against those of AWM and EnvScaler, and none of them retrains another method under its own recipe. The Gemma-4-E4B-it rows additionally hold the SFT recipe fixed across methods. The released check-points of AWM, EnvScaler, and EnvFactory are themselves trained with RL in their own environ-ments, and only AgentSkiller is trained with SFT alone. Step-level RL follows SRL (Deng et al., 2026) and learns from reference trajectories, much as the SFT data of prior methods comes from the trajectories of a teacher LLM. 
+
+Synthesis budget. Comparing synthesis pipelines at a matched budget is beyond the scope of this work. Prior pipelines run a fixed sequence of LLM calls with no budget to set, so spending our budget on them would require redesigning them into iterative pipelines, at which point they are no longer the methods we compare against. The prior methods we compare against likewise compare methods without matching cost and report only the cost of their own pipelines (Wang et al., 2026; Song et al., 2026; Xu et al., 2026). We report ours in Appendix B.6. 
+
+Fixed pipeline built from our builders. Design-ing a fixed pipeline from our builders is also beyond the scope of this work. It would be a new method of our own design, and its result would depend on which of many possible structures we chose for it rather than on whether the pipeline is tailored to each service. We therefore use the pipeline of an existing method, which reflects the fixed design that prior work actually uses. None of the prior methods we compare against compares alternative pipeline structures, since each applies one fixed pipeline to every service (Wang et al., 2026; Song et al., 2026; Xu et al., 2026; Dong et al., 2026). 
+
+Training seeds. Each configuration is trained once. SFT and both RL stages for the reported Qwen3-8B models take about 520 H200 GPU hours (Appendix D.1), so repeating every row of Table 1 over several seeds would multiply the train-ing cost of this work. The prior methods we com-pare against also train each configuration once and report variance only over evaluation trials (Wang et al., 2026; Song et al., 2026; Xu et al., 2026; Dong et al., 2026). We report standard deviations over four evaluation trials (Appendix D.2) and a paired bootstrap over tasks (Appendix D.2). 
+
+Fidelity to real services. We do not check in-ferred rules against the implementation of each real service. Most of the services we model are closed-source, so their rules cannot be read from code, and environments seeded from Wikipedia describe processes with no single implementation. The prior methods we compare against also verify their en-vironments only internally, with generated tests or LLM judges (Wang et al., 2026; Song et al., 2026; Xu et al., 2026; Dong et al., 2026). Appendix A.3 instead measures 22 running open-source services with the same metrics, as a reference for how much state and how many rules real services keep. 
+
+Benchmark selection. We evaluate on bench-marks whose tasks take place in a world with sub-stantial state and rules, since this is the dimension META ENV scales. τ 2-Bench places the agent in customer-service domains backed by databases and domain policies, VITA-Bench in delivery, in-store, and travel services, CAR-bench in an in-car assis-tant whose actions depend on the state of the vehi-cle and its policies, and MCPMark in real Filesys-tem and PostgreSQL servers whose state the agent must inspect and change. We do not evaluate on function-calling benchmarks such as BFCL (Patil et al., 2025) and ACEBench (Chen et al., 2025), which mainly test whether a model produces cor-rect calls to the given functions rather than actions governed by the state of a world. 
+
+G Artifact Licenses 
+
+All artifacts listed in Table 18 are used for research purposes consistent with their licenses and terms of use.
