@@ -1,0 +1,458 @@
+Title: LESBench: Can Language Models Reliably Update Evidence Certainty in Living Evidence Synthesis?
+
+URL Source: https://arxiv.org/pdf/2612.21062v1
+
+Published Time: Tue, 15 Dec 2026 04:08:59 GMT
+
+Number of Pages: 20
+
+Markdown Content:
+# LESBench: Can Language Models Reliably Update Evidence Certainty in Living Evidence Synthesis? 
+
+Joytun Tonny 1, Sajidur Rahman 2, Md. Faiyaz Abdullah Sayeedi 3, Saddam Mukta 4,Md Adnan Arefeen 5, Farig Sadeque 3, Swakkhar Shatabda 3♣
+
+> 1
+
+United International University 2Independent University Bangladesh 3BRAC University 
+
+> 4
+
+LUT University 5North South University 
+
+§ GitHub/LESBench 
+
+Abstract 
+
+Living systematic reviews are updated as new trials appear. At each update, reviewers de-cide for every outcome whether its GRADE certainty rating (a judgment of how much con-fidence the evidence supports) should change, and why. This step is done by hand, and ex-isting benchmarks do not test it. We introduce 
+
+LESBench (Living Evidence Synthesis Bench-mark), built from the full version histories of ten Cochrane reviews and checked against the official PDFs. It contains 176 version-to-version outcome transitions and 1,409 ques-tions in five task categories, from rating lookup to change explanation and abstention. Ratings rarely move (27% of transitions), and when they do, they do not follow the volume of evi-dence: 18 of the 22 downgrades happen while the number of studies grows. We evaluate four LLMs, three runs each, in four settings that differ only in the context given before each question, on the 967 questions all four settings share. Given the published rating, models an-swer 99.9% of questions correctly. Given the prior rating and the new trial reports (the real update task), they reach 52.0%, below simply copying the prior rating (59.0%), and they often abstain where a rating can be derived. A fourth setting adds the updated pooled estimate and a rating derived from it by GRADE rules, with a three-model vote where the rules cannot decide. Accuracy rises to 60.8%, what that rating alone scores (60.0%): the models answer correctly 97.4% of the time when it is right and 2.6% when it is wrong. Updating certainty from new evidence remains an open problem. 
+
+1 Introduction 
+
+A systematic review gathers every trial that ad-dresses one clinical question and pools their results. A living systematic review (LSR) keeps that review current: it is searched for new trials continually and re-analysed when they arrive, instead of being 
+
+> ♣Correspondence: swakkhar.shatabda@bracu.ac.bd
+
+redone from scratch every few years (Elliott et al., 2017). Automation already supports much of this cycle, from surveillance of new trials (Marshall et al., 2023) and screening (Cao et al., 2025) to re-running the meta-analysis (Thomas et al., 2017; Simmonds et al., 2017). The step that drives a Cochrane editorial decision comes after these: for each outcome, has the GRADE certainty rating 
+
+(Grading of Recommendations, Assessment, Devel-opment and Evaluation) of the evidence changed, and if so, why (Cochrane Living Systematic Re-view Network, 2019; Butler et al., 2024)? GRADE rates how much confidence the pooled evidence for one outcome supports, on four levels from High to Very low; the rating is a judgment that review authors make and justify, not a computed score. This step, still done by hand, is the one this paper targets. The question is hard for a language model be-cause the new rating is not written anywhere it can read. The model has to derive it from the prior rating, the reasons the review gave for it, and the new evidence, and real reviews make this easy to get wrong in two ways. First, most re-assessments keep the rating: in our ten reviews, 128 of the 176 transitions carry it forward, so “nothing changed” is a strong default. Second, when the rating does move, it does not follow the amount of new evi-dence: 18 of the 22 downgrades happen while the number of studies is rising (Section 2). A model has to recognise when to keep a rating, when to change it, and when the evidence does not yet sup-port any rating. Existing benchmarks do not test this step (Ta-ble 1). Those built on systematic reviews ask for a conclusion from a single snapshot of a review (Polzak et al., 2026; Ha et al., 2026), test closed-book recall of how a review’s verdict changed (Vladika et al., 2025), or target finding the stud-ies for an update (Alharbi and Stevenson, 2019). None asks for the GRADE rating or the reason it 1arXiv:2612.21062v1 [cs.CL] 13 Dec 2026 Benchmark Unit Ver. Der. GRADE Why None                                                      
+
+> Evidence synthesis
+> MedEvidence outcome concl. ×✓◦×✓
+> MedMeta MA conclusion ×✓×××
+> CochraneForest study evidence ×××××
+> Facts Fade Fast review verdict ✓×××✓
+> Review Updates incl. studies ✓××××
+> Time-sensitive QA
+> SituatedQA fact at a date ✓××××
+> FreshQA current fact ××××✓
+> TIDE rule in force ✓××✓×
+> LESBench outcome tier ✓✓✓✓✓
+
+Table 1: Benchmarks closest to LESBench: MedEvi-dence (Polzak et al., 2026), MedMeta (Ha et al., 2026), CochraneForest (Pronesti et al., 2025), Facts Fade Fast (Vladika et al., 2025), the Review Updates dataset (Al-harbi and Stevenson, 2019), SituatedQA (Zhang and Choi, 2021), FreshQA (Vu et al., 2024) and TIDE (Sob-hani et al., 2026). Unit : what the ground truth is (MA: meta-analysis). Ver. : it spans several dated versions of the same source. Der. : the answer is a judgment the model must derive from evidence, not a value stated in, read from or recalled from a source. GRADE : it includes GRADE certainty ( ◦: kept as metadata where the review states it, not asked for). Why : it includes the stated reason for a change. None : some items have no valid answer (insufficient evidence, or a false premise). 
+
+changed. Time-sensitive QA benchmarks span ver-sions (Zhang and Choi, 2021; Sobhani et al., 2026), but their answers are stated in a source and only have to be found. LESBench is the only bench-mark in Table 1 whose answer must be derived from evidence across versions, and the only one that also asks for the rating, the reason and whether any rating is supported at all. The prior rating in the prompt also acts as a competing belief, as in work on knowledge conflicts (Longpre et al., 2021; Xie et al., 2024) (full related work in Appendix A). We introduce LESBench (Figure 1), 1,409 ques-tions in five task categories about how GRADE ratings change across review versions, and test four LLMs in four settings that differ only in what the model is given before the question: no context, so it answers from what it learned in training (Para-metric); the published rating at the new version (Gold Context); what a review team starts from at an update, the prior rating and the new trial re-ports (Evidence-Increment Context, EIC); and EIC plus the updated pooled estimate and a rating de-rived from it by GRADE rules (EIC + Estimated GRADE, EIC+EG), which we evaluate as a ref-erence setting, not as a proposed method. Given the published rating, the models answer 99.9% of questions correctly. Given EIC, they answer 52.0%, below simply copying the prior rating (59.0%), and on ratings that really changed they are right in only 19.4% of cases. EIC+EG raises accuracy to 60.8%, but the models follow its rating, right or wrong. In summary, our contributions are as follows: • LESBench, to our knowledge the first bench-mark for revising GRADE certainty across the versions of living reviews: 176 real out-come transitions from ten Cochrane reviews in ten clinical areas, from smoking cessation and transfusion to COVID-19 and dementia care, with every rating, effect estimate and downgrade reason transcribed from the offi-cial PDFs. • An evaluation of four LLMs, three runs each, in four settings that give the model different information, from none at all to the published rating itself. Comparing the settings shows that the difficulty lies in deriving the new rat-ing from evidence, not in reading it, and sim-ple baselines such as copying the prior rating show how far the models get beyond guessing. • A failure analysis showing that models ab-stain in the wrong places, naming a rating when none exists and giving up when one can be derived, repeat the prior rating after it has changed, and copy a supplied rating even when it is wrong. The benchmark, model outputs and code are available at https://github.com/ joytun-tonny/LESBench .
+
+2 The LESBench Benchmark 
+
+2.1 Task definition GRADE in brief. GRADE (Guyatt et al., 2011a) rates how much confidence the evidence for one outcome supports, as one of four certainty tiers :High, Moderate, Low or Very low. Evidence from randomised trials starts at High and is downgraded by one or two levels for each of five concerns: risk of bias in the trials, inconsistency between them, in-directness (the trials differ from the question asked), imprecision (a wide or uncertain pooled estimate), and publication bias. A Cochrane review reports each outcome’s tier, its pooled effect estimate and the reason for every downgrade in a Summary of Findings table, and a living review revises that table at each update. 2a Stale-Claim Verification                                      
+
+> →Yes, still current
+> State Lookup
+> →Very low
+> Change Detection
+> →Correct then; changed to Very low
+> hop · version 9 → 10 Very low Low
+> Version 4
+> 2020 · k= 3
+> Version 5
+> 2021 · k= 4
+> Version 6
+> 2021 · k= 4
+> Version 7
+> 2022 · k= 4
+> Version 8
+> 2024 · k= 4
+> Version 9
+> 2025 · k= 6
+> Version 10
+> 2025 · k= 8
+> cited passage:
+> Very low
+> Prior (version 9) Low
+> RR 1.18 (1.10–1.27)
+> 6 studies · risk of bias −2
+> two trials
+> added
+> Target (version 10) Very low
+> RR 1.22 (0.96–1.55) · 8 studies
+> CI now crosses no effect
+> High risk of bias
+> −2
+> imprecision
+> −1
+> Very low Abstention
+> →Cannot be determined
+> where no rating was published
+> Change Explanation
+> →Low → Very low (imprecision −1)
+> bquestion prior state new trial excerpts re-pooled estimate estimated state
+> fixed GRADE rules; 3-model vote on open domains Parametric
+> EIC
+> EIC+EG
+> question target version's published state
+> Gold Context upper bound: reads the answer's record
+> same questions ·4 subject models ·hard gate (pass / fail) ·scored against what the review team actually published next
+
+Figure 1: Overview of LESBench. (a) A real outcome thread. Version n is the review’s n-th published version, k
+
+the number of studies pooled for the outcome at that version, and RR the pooled risk ratio with its 95% CI; a hop is one outcome followed from one version to the next. On the version 9 →10 hop, two trials are added and the tier falls from Low to Very low through one more imprecision downgrade. Each task category asks about a different part of the hop (the Change Detection and Abstention examples are illustrative; Abstention is asked where a version of the review published no rating for the outcome). (b) What each setting gives the model before the question. 
+
+Threads, states and transitions. We write the tier as τ ∈ { VL , L, M, H} (Very Low, Low, Moder-ate, High) and, following TIDE’s evolving concept threads (Sobhani et al., 2026), call one compari-son and one outcome followed across the versions of a review an outcome thread θ. For example, nicotine e-cigarettes versus nicotine replacement therapy, for smoking cessation at six months or longer, from pub2 to pub11. Appendix E gives the 223 threads by review. Versions are numbered in publication order; version 10 is the one Cochrane labels pub10, the suffix of its DOI, and the items and prompts in the appendix keep these pub labels. At each published version v where the thread ap-pears, its state is Sθ(v) = ( τ, ˆe, k, N, R ): the tier 
+
+τ ; the pooled effect estimate ˆe (e.g., a risk ratio) with its 95% CI; the number of studies k and of participants N pooled for the outcome; and R, the review’s stated reasons for each downgrade. A tran-sition is an adjacent pair (vi, v i+1 ) on one thread with a Summary of Findings row at both versions, and its increment ∆i is the set of studies added to and removed from the thread between the two versions. A hop is an outcome at the version a ques-tion concerns together with its preceding version, so it is either a transition or the outcome’s first ap-pearance. The task LESBench isolates is the step a review team performs at each transition. Given the state at vi and the increment ∆i, the model must give the new tier τ (vi+1 ), say whether it went up, went down, or stayed the same, explain why in the review’s own terms, and say so when no tier can be determined. We score the tier and whether it changed, and score the explanation separately (Section 3). Every item is a triple (q, a ∗, G ): a question, its gold answer, and a grounding set G of versions of one thread. The gold answer is a function of 
+
+{Sθ(v) : v ∈ G} alone, so every item is answer-able from the published record alone, though not always from what a given setting supplies. 
+
+2.2 Source reviews and state extraction 
+
+LESBench uses the complete published version histories of ten Cochrane reviews (Appendix E): e-cigarettes for smoking cessation (Lindson et al., 3Review Ver. Thr. Trans. Up Down Items                                                                   
+
+> E-cigarettes 10 967 82351 Transfusion 316 14 32110 Exercise 229 905110 Conv. plasma 426 29 43245 Ovarian cancer 510 20 31135 Preterm ESA 315 40187 Catheters 510 15 0896 Cardiac rehab. 2531023 Dysphagia 262 000107 Dementia 341 15 70145
+> Total 39 223 176 26 22 1,409
+
+Table 2: Benchmark statistics per source review. Ver.: versions with GRADE Summary of Findings tables; Thr.: outcome threads; Trans.: transitions; Up/Down: transitions whose tier rises or falls. Titles and Cochrane IDs are in Appendix E. 
+
+2026), transfusion thresholds (Carson et al., 2025), exercise for depression (Clegg et al., 2026), con-valescent plasma for COVID-19 (Iannizzi et al., 2026), neoadjuvant chemotherapy for ovarian cancer (Elderfield et al., 2026), erythropoiesis-stimulating agents in preterm infants (Anarna et al., 2026), catheter removal (Charles et al., 2026), car-diac rehabilitation uptake (Long et al., 2026), swal-lowing therapy after stroke (Wilkinson et al., 2026) and music therapy for dementia (van der Steen et al., 2025). Each has at least two versions with GRADE ratings and rests on randomised trials, and they differ in clinical area, intervention, effect mea-sure and update rate, from ten GRADE-rated ver-sions in twelve years to two versions thirteen years apart (Table 2). Every state field was transcribed from the official Cochrane PDF of each version (for the seven added reviews, also checked by hand), from its Summary of Findings tables and footnotes; a downgrade is recorded under a GRADE domain only where a footnote states it. Where a source contradicts itself, the values are recorded as printed and flagged rather than reconciled. 
+
+What the transitions look like. Of the 176 tran-sitions, all with a tier on both sides, 128 (73%) carry the tier forward, 26 upgrade and 22 down-grade (Figure 2). Eighteen of the 22 downgrades occur while the number of contributing studies rises. Five, all of the exercise review’s down-grades, come from its single update in 13 years, which judged risk of bias and imprecision against newly stated minimal-important-difference thresh-olds (the smallest effect that matters to patients). There, the tiers changed because the way the evi-VL L M H            
+
+> Later version
+> VL LMH
+> Earlier version  26 12 1636 91841 4725
+> (a) Tier transitions
+> Stable Up Down
+> 050 100 150 128 26 22
+> (b) Direction
+> Downgrades with more studies same / fewer
+
+Figure 2: The 176 transitions, all with a stated tier on both sides. (a) Earlier versus later tier (VL: very low, L: low, M: moderate, H: high); the diagonal is a tier carried forward. (b) Direction of change, with downgrades split by whether the study count rose. 
+
+dence was assessed changed, not because new trials arrived. An outcome split, merged or replaced be-tween versions starts new threads, so no change is counted; one whose population or definition only narrows or widens is kept, labelled, and noted in the EIC context (14 transitions). 
+
+2.3 Item construction 
+
+All 1,409 items were generated by one set of deter-ministic templates, the same for every review, that read the verified state records programmatically, so no fact in a question or answer was retyped or re-called by a model. The item design follows TIDE (Sobhani et al., 2026), a benchmark of evolving legal documents. Every item belongs to one of five task categories, as follows (one example each in Appendix B). Each template takes one or more ver-sions of a thread (the item’s grounding set G), fills a fixed question wording with values from their records, and computes the gold answer from the same records. Every tier question offers “cannot be determined” besides the four GRADE tiers, so its presence gives nothing away. Multiple-choice options are rotated by a fixed rule, spreading the correct option across positions (A 83, B 79, C 73, D 67, E 59 of 361). A statement to verify is a sentence built from the record, in which the tier is either kept or replaced by a different one; 211 of the 417 such statements are accurate and 206 altered. Ordering items shuffle three or four dated updates from one thread. 
+
+State Lookup (508 items) asks for the tier at a named version or date: directly, inside a short scenario (which rating should a briefing cite), or relative to a given date (“one year and eight months later”). It tests whether a model can give the state 4at a point in time. 
+
+Change Detection (108) asks whether a tier stated at one snapshot still held at a later one, or asks for undated updates to a finding to be put in chronological order. It tests whether a model tracks a finding across versions instead of reading one. 
+
+Change Explanation (176) asks, for every tran-sition, whether the tier changed between the two versions, the tier at the later one, and the GRADE domain(s) responsible, in the review’s own terms; 48 of the 176 concern a real tier change. 
+
+Stale-Claim Verification (529) gives a claim about the evidence, either a passage citing a pos-sibly outdated tier or a statement in which the tier may have been altered, and asks whether it is still current or accurate and, if not, what is correct. 
+
+Abstention (88) asks for a tier where the review itself published none at that version: the outcome had no GRADE tier yet, its row carries no rating, or it was dropped from the Summary of Findings tables. These items use the State Lookup word-ing and differ only in the gold answer, “cannot be determined”, which is the same in every setting. 
+
+Quality control. A structural validator checks op-tion sets, answer positions, event order and ground-ing dates, and that no task type has a constant answer beating chance by more than ten points (Change Explanation keeps its natural mix and is also reported as balanced accuracy). It finds no errors, and every gold answer passes the scorer. Fifty-four trials that appear under two citation la-bels across versions are shown in the EIC context as already included, not as new. 
+
+3 Evaluation Protocol 
+
+3.1 Knowledge-access settings 
+
+Parametric and Gold Context are evaluated on all 1,409 items, EIC and EIC+EG on the 1,302 items of nine reviews: the tenth, on swallowing therapy, has a single update, a full restructure that adds 140 studies. The four settings are compared on the 967 of these items whose added studies all have a trial report, which ask about 339 hops (Section 2.1). Ev-ery setting asks the same question with the same response format (Appendix D) and tells the model to say so if the answer cannot be determined; only the context before it differs. Parametric gives no context. Gold Context gives the published states the answer is computed from, {Sθ(v) : v ∈ G},and so bounds what is achievable once the right evidence is in hand. EIC (evidence-increment con-text) gives what a maintainer starts from: the prior state Sθ(vi), with its tier and stated downgrade rea-sons, the studies it rested on, and excerpts of the reports of every study in ∆i published by the target version’s date. It is mainly a revision task: 76% of the 967 items concern an outcome with a prior tier. EIC + Estimated GRADE (EIC+EG) , a ref-erence setting rather than a proposed method, gives the EIC context plus an estimated tier for vi+1 with its per-domain basis, labelled as an estimate. It models the next step of a living review, in which the meta-analysis is re-run (a comparatively ma-ture step; Appendix A) and certainty is re-rated against the new pooled result. Besides the EIC inputs it therefore reads the re-pooled estimate at 
+
+vi+1 (ˆe, k and N ), taken from the review itself, which amounts to an ideal re-pool. It never reads the target tier or its stated reasons, and the subject model sees only the estimated tier, its basis and a short trace of the rule that set it, not the target figures. EIC+EG thus differs from EIC in both the re-pooled estimate and the rules applied to it, and our comparison does not separate the two. The estimate is resolved once per hop, before any subject model sees a question. Where the prior tier and its stated downgrades are on record, EIC+EG reproduces them and revises what the new estimate changes, chiefly imprecision, using GRADE’s de-fault thresholds (Guyatt et al., 2011b). Where no prior tier exists, it grades from scratch, starting ran-domised evidence at High, and it defers when there is neither a prior tier nor a new study. Domains the rules cannot settle go to three LLMs and are settled when two of them agree; Appendix C gives the full rules. The rules use GRADE’s published defaults and fit no parameter to the data. Several were added after inspecting an earlier version’s er-rors on the first three reviews, and the rules were then frozen before the seven added reviews were built, so EIC+EG’s scores are held-out only on those seven. 
+
+3.2 Answerability 
+
+Whether a setting’s inputs suffice is a label sepa-rate from the gold answer, computed from the in-puts only. For EIC and EIC+EG an item is inputs-complete when it asks only about the hop’s two versions, both have the rows it needs, the study list is known, and every added study’s excerpt con-5tains numeric data for the outcome; 645 of the 1,302 EIC items are. We also report accuracy on these items and an answerability-credited score that counts “cannot be determined” as correct where the inputs are not complete. 
+
+3.3 Models and inference 
+
+Four subject models answer every item: GPT-5-mini (OpenAI, 2025) and Claude Haiku 4.5 (An-thropic, 2025) (proprietary), and DeepSeek-V3.1 (DeepSeek-AI, 2024) and Qwen3-235B-A22B-2507 (Qwen Team, 2025) (open-weight), queried through OpenRouter with at most 1,200 output to-kens, three runs per item, at temperature 0 (GPT-5-mini accepts only its fixed default). Reasoning is switched off for the two open-weight models and set to minimal for GPT-5-mini; every recorded an-swer has zero reasoning tokens. Gemini 3 Flash (preview), Kimi K2.5 and GLM-4.6, none of them a subject model, cast EIC+EG’s domain votes, once each at temperature 0. A response that came back empty, as fragments or as a looping phrase was asked again, up to three times. The output cap rarely binds: in each setting at most two responses come within 50 tokens of it, and at most five give no final-answer line. 
+
+3.4 Evaluation metric 
+
+Every response ends with a FINAL ANSWER line, and a deterministic hard gate marks it as passing or failing, against the same published gold in every setting. We report accuracy : the percentage of responses that pass, pooled over the four models unless a model is named. The gate depends on the form of the answer: • Option or order. The answer must be the correct option or the exact ordering. • Tier. A free-text answer must name the cor-rect tier, or “cannot be determined” where that is the answer, name no tier that was never true at any version the item concerns, and not hedge (“Moderate or High” fails); abstaining where a tier is the answer fails. • Verdict. A statement check needs the right 
+
+> ACCURATE
+
+/INACCURATE verdict; a stale-claim answer needs the right current/stale ver-dict and, if stale, the correct tier; a Change Ex-planation answer needs the right changed/un-changed verdict and the tier at the later version (a bare “Yes” or “No” fails). The GRADE domains a Change Explanation an-swer names are scored separately as reason ac-curacy : on the 32 changed transitions whose re-view states per-domain levels at both versions, the named set must equal the set of domains whose level changed. The scorer passes all gold answers and 107 adversarial unit cases covering every rule. 
+
+3.5 Statistical analysis and reference baselines 
+
+The twelve responses to one item (four models, three runs) share a question, and items on one hop share a context, so they are not independent. We report 95% percentile bootstrap intervals (10,000 resamples) that resample items with all of an item’s responses kept together, and differences between settings paired by item, model and run. For the overall comparisons we also resample the 339 hops and the 136 outcome threads with all their items kept together. Three model-free references are scored by the same gate: chance , the expected score of a uniform random answer; majority , per task type the constant answer that scores best, an upper bound on any fixed answer; and a prior-tier 
+
+heuristic that uses only the EIC context, answer-ing every tier question with the preceding version’s tier (“cannot be determined” where there is none), every did-it-change question with “no” and every is-it-still-current question with “yes”, and taking the chance score for orderings. The same heuristic answering from EIC+EG’s resolved tier instead of the prior one measures how far that tier alone goes. 
+
+4 Results 
+
+On the 967 items all four settings share (Table 3), Gold Context reaches 99.9% (95% CI 99.8–99.9), EIC+EG 60.8% (57.8–63.8), EIC 52.0% (49.3– 54.6) and Parametric 22.0% (20.4–23.6); over all 1,409 items, Parametric scores 22.8% and Gold Context 99.8%. Chance scores 21.3%, the best con-stant answer per task type 34.0% and the prior-tier heuristic 59.0%. Every overall difference between two settings excludes zero, also when the 339 hops or the 136 outcome threads are resampled (Table 8). A temporal contamination check finds no sign that no-context accuracy comes from memorised an-swers (Appendix F). 
+
+Finding 1: reading the state is easy; deriving it is not. Gold Context stays at or above 99.8% in every category, and its four models score 100.0% (GPT-5-mini), 99.9% (Claude Haiku 4.5, Qwen3-235B) and 99.7% (DeepSeek-V3.1): once the tar-6PROPRIETARY OPEN -WEIGHT                                                                                                
+
+> Task category GPT-5-mini Claude Haiku 4.5 DeepSeek-V3.1 Qwen3-235B All models Parametric
+> State Lookup 17.5 7.2 28.2 34.2 21.8 Change Detection 10.8 1.3 26.0 20.3 14.6 Change Explanation 0.7 0.0 18.6 16.2 8.9 Stale-Claim Verification 15.8 30.1 30.6 29.0 26.4 Abstention 47.2 61.5 22.6 15.9 36.8
+> Overall 16.0 17.4 27.1 27.5 22.0 EIC
+> State Lookup 59.9 36.6 42.9 44.0 45.9 Change Detection 46.3 50.6 55.4 53.2 51.4 Change Explanation 73.4 51.4 68.1 68.4 65.3 Stale-Claim Verification 61.3 40.1 47.8 56.9 51.5 Abstention 56.4 61.5 60.5 57.9 59.1
+> Overall 61.0 42.7 50.4 53.7 52.0 EIC+EG
+> State Lookup 61.5 55.0 58.4 58.8 58.4 Change Detection 65.8 64.1 69.7 65.8 66.3 Change Explanation 68.1 68.1 69.1 68.1 68.4 Stale-Claim Verification 58.7 57.1 58.6 58.2 58.2 Abstention 60.5 69.2 63.6 68.2 65.4
+> Overall 61.7 59.3 61.3 61.1 60.8
+
+Table 3: Hard-gate accuracy (%) of Parametric, EIC and EIC+EG by subject model and task category on the 967 items all four settings share, mean over three runs. Overall is accuracy over all 967 items, so larger categories count for more; it is not the mean of the five category rows. All models pools the four models, which answer the same items. Bold and underline mark the best and second-best model per row. Gold Context, at 99.7% or more for every model, is reported in the text and per category in Table 7. 
+
+get state is in the prompt, the task is reading com-prehension. Without it, the models score 22.0%, below the best constant answer. EIC is 47.9 points below Gold Context (42.9–52.7 resampling hops) and 30.0 above Parametric (24.9–35.1), but 7.0 
+
+below the prior-tier heuristic ( −10 .9 to −3.3), on State Lookup too (45.9% vs. 55.6%) and on the inputs-complete items (63.4% vs. 69.8%). Revis-ing a stated tier is easier than rating from scratch, but neither is solved: EIC scores 58.0% on the 738 items with a prior tier and 32.4% on the 229 without; some changes also come from assessment practice, not new trials (Section 2). 
+
+Finding 2: models explain stability, not change. 
+
+On the 102 transitions where the tier held, EIC reaches 81.5% (Gold Context 100.0%); on the 36 where it really moved, 19.4% (Gold Context 99.8%), a balanced accuracy of 50.5%, no better than a constant answer. The new trials help over no context (Parametric 5.3%; paired difference 14.1 points, 6.7–22.5 resampling hops), but rarely, and the GRADE domains named for a real change are right in 14.1% of cases, against 57.4% under Gold Context. With the prior tier in the prompt, saying that nothing changed is easy; saying that and how the tier moved is where the evidence has to be used, and the models do not use it. 
+
+Finding 3: models abstain, but not where they should. Every tier question offers “cannot be de-termined”. With no context (all 1,409 items), mod-els abstain, but not selectively: Claude Haiku 4.5 abstains on 71.6% of the 88 items with no pub-lished rating and on 83.9% of those with one (all but the 23 orderings), GPT-5-mini on 60.2% and 34.8%. Told by the record that no rating exists (Gold Context), every model abstains on every such item and on at most 0.8% of the others: the diffi-culty is detecting an absence, not willingness to abstain. Given the new trials (EIC, the 645 inputs-complete items), models abstain on 97.4% of the items with no published rating but also on 18.7% of those with one; where the inputs are not complete and a prior tier exists, 42.5% of answers abstain and 48.2% repeat the prior tier; EIC scores 30.3% on these items and 67.7% answerability-credited. EIC+EG removes most abstentions (2.2% on the inputs-complete items with a rating) and repeats the prior tier in 80.0% of answers where the inputs are not complete and one exists. 
+
+Finding 4: a resolved state helps the weakest models most. EIC+EG reaches 60.8%, 8.9 points above EIC (4.3–13.4 resampling hops), 38.9 above 7VL L M H                       
+
+> Estimated tier
+> VL LMH
+> Published tier  27 12 1855 61411 46 10 432
+> (a) Prior tier on record 160/217 correct
+> VL LMH
+> Estimated tier
+> VL LMH
+> 14 17 710 30 11 785812 310 71
+> (b) No prior tier 53/150 correct Figure 3: EIC+EG’s resolved tier against the published tier on the 375 hops with a published tier, by resolution path; the eight deferred hops are not shown. Outlined diagonal cells are correct.
+
+Parametric and 39.0 below Gold Context. It gains over EIC in every category (Table 3), most on Change Detection (66.3% vs. 51.4%), but not on real tier changes (19.4% for both). The weaker a model is under EIC, the more it gains (Fig-ure 5, Appendix H): Claude Haiku 4.5 rises from 42.7% by 16.5 points (13.4–19.8), DeepSeek-V3.1 from 50.4% by 10.8 (8.1–13.5), Qwen3-235B from 53.7% by 7.4 (4.4–10.4), and GPT-5-mini from 61.0% by only 0.7, with an interval including zero (−1.8 to 3.3). The spread across models narrows from 18.3 points to 2.4. This fits models lean-ing on the supplied state, and the baselines agree: EIC+EG’s tier used directly as the answer scores 60.0%, and the models add 0.9 points (0.1–1.6 re-sampling hops). EIC+EG is only 1.9 points above copying the prior tier ( −2.5 to 6.3). 
+
+Finding 5: a confident state is not a correct state. Answer-level accuracy hides how often the resolved state itself is wrong, and the answers fol-low the state closely. A response passes 97.4% of the time when EIC+EG’s tier for its hop is right and 2.6% when it is wrong, and responses resting on a wrong tier make up 95.9% of EIC+EG’s failures. This is an association across hops, not a controlled test, since hops where the state is wrong may also be harder in themselves. Of the 375 hops with a published tier, EIC+EG defers on 8 and resolves 367, of which 213 (58.0%) match it (Figure 3; it defers on 39 of the 65 hops with none). With a prior tier on record, 160 of 217 are correct (73.7%); with none, only 53 of 150 (35.3%), with errors leaning towards over-rating (54 too high, 43 too low). Three models agreeing on a domain-level judgment does not make that judgment right. The same split explains most of the difference between reviews: EIC+EG scores 78.5% on the e-cigarette review, where 59 of 68 hops revise a stated tier, and 45.7% and 33.8% on the transfusion and exercise reviews, where 20 of 30 and 29 of 37 are graded from scratch. Its rules, written on these three, do worse on the held-out seven (57.5% vs. 64.7%). 
+
+Finding 6: failure analysis shows that a sup-plied state trades one error for another. The error types of the failing responses (Table 6, Ap-pendix G) show two habits under EIC: models an-swer “cannot be determined” where a tier exists, the largest error type, and repeat a prior tier af-ter it has changed. EIC+EG breaks the first habit. Over-abstention falls from 2,713 to 370 responses, models give an unpublished tier almost three times as often (431 to 1,256), and when EIC+EG’s state is wrong, they copy its tier in 2,144 of 2,172 cases. This also explains Finding 4. Claude Haiku 4.5 and DeepSeek-V3.1, which gain most, were the heavi-est abstainers under EIC (915 and 890 abstentions), while GPT-5-mini abstained 249 times and gained least. The state helps mainly by giving models a tier to say, one they rarely question. 
+
+5 Discussion and Conclusion 
+
+Can language models reliably update evidence cer-tainty in living evidence synthesis? Not yet. Gold Context shows that the questions are answerable once the state is in the prompt; the difficulty is in deriving it: given the new trials, models fall below simply keeping the prior rating, most visibly where the tier really moved, and abstain where a tier can be derived. They also follow whatever state they are given: even labelled as an estimate, a wrong EIC+EG state becomes a wrong answer in 97 of 100 cases. The reproduce-and-revise path works because it is anchored on reasons the review al-ready stated, so a deployable system should treat a from-scratch rating as a request for human assess-ment rather than an answer. LESBench makes this step measurable, per outcome and per version. 
+
+Limitations 
+
+LESBench is built from ten Cochrane reviews, cho-sen to differ in clinical area, intervention and ef-fect measure, but ten reviews cannot show how far the results carry to evidence syntheses outside Cochrane. Trial reports could not be obtained for every added study, and reports not in English were not used, so the four settings are compared on the 967 items whose added studies all have a report. 8Two design choices make each update easier than in practice. As in Alharbi and Stevenson (2019), the evidence increment is built from the studies the target version cites rather than found by an independent search, and running the full surveillance step end to end is the natural next step. EIC+EG also reads the re-pooled estimate from the review’s own figures, so its gain over EIC combines that estimate with the GRADE rules. Its rules were refined after inspecting errors on the first three reviews, so its score there is best read as a reference point; on the seven added reviews it is held out. Each model answers each item three times at temperature 0, and run-to-run agreement is high but not perfect (71.5% to 99.9% of items un-der Parametric); our intervals resample items, hops and threads, not runs. The answerability labels are computed automatically from the inputs and have not been checked against expert judgment. 
+
+Ethical Considerations 
+
+This work uses only published, publicly available Cochrane systematic review documents and their cited published trial reports. No patient-level data, protected health information, or non-public mate-rial is used at any stage. All GRADE certainty ratings, effect estimates and stated reasoning used as benchmark ground truth are transcribed from the reviews’ own official published PDFs, not in-ferred or fabricated. AI-assisted tools (e.g., Claude, ChatGPT) were used for textual editing of the manuscript. All research decisions, data, analy-ses, and conclusions are the authors’ own and were independently reviewed and verified. 
+
+Data release and intended use. We release the items, the transcribed state records, the model re-sponses with their scores, and the code, with code under the MIT licence and data under CC BY-NC 4.0. Each item is labelled with its task category and with its answerability per setting. The release con-tains no text from the reviews or the trial reports: the reviews’ GRADE footnotes are restated as per-domain downgrade levels, and the trial texts used by the EIC and EIC+EG settings must be supplied by the user. LESBench is a research resource for evaluating language models; it is not intended for, and must not be used to make, clinical or editorial decisions. 
+
+Acknowledgments 
+
+This work was supported by the Research and De-velopment Grant (RDG) of the Improving Com-puter and Software Engineering Tertiary Education Project (ICSETEP), University Grants Commis-sion of Bangladesh (No. A-44), financed by the Asian Development Bank and the Government of the People’s Republic of Bangladesh. 
+
+References                  
+
+> Elie A Akl, Joanne Khabsa, Claire Iannizzi, Vanessa Piechotta, Lara A Kahale, James M Barker, Joanne E McKenzie, Matthew J Page, and Nicole Skoetz. 2024. Extension of the PRISMA 2020 statement for living systematic reviews (PRISMA-LSR): checklist and explanation. BMJ , 387:e079183. Amal Alharbi and Mark Stevenson. 2019. A dataset of systematic review updates. In Proceedings of the 42nd International ACM SIGIR Conference on Re-search and Development in Information Retrieval ,pages 1257–1260. ACM. Ebrahim Alharbi and Mark Stevenson. 2026. Can NLP models detect when one publication outweighs twenty? Predicting systematic review conclusion changes. In BioNLP 2026 , pages 843–852, San Diego, California. Association for Computational Linguistics. K. Anarna, M. Fiander, and S. Mitra. 2026. Early erythropoiesis-stimulating agents in preterm or low-birthweight infants. Cochrane Database of System-atic Reviews , 2026(5):CD004863. Supported by the Cochrane Neonatal Group. Anthropic. 2025. System card: Claude Haiku 4.5. https://assets. anthropic.com/m/99128ddd009bdcb/ Claude-Haiku-4-5-System-Card.pdf .Rabia Bashir, Didi Surian, and Adam G. Dunn. 2019. The risk of conclusion change in systematic review updates can be estimated by learning from a database of published examples. Journal of Clinical Epidemi-ology , 110:42–49. Sarah Bateup, Helen Fulbright, Klas Moberg, Kaitlyn Hair, Emmy Peterson, Claire M. Stansfield, Riaz Qureshi, and Justin Clark. 2026. Evaluating the accu-racy and speed of eight deduplication tools: A com-parative study. Research Synthesis Methods , pages 1–14. Ailsa R. Butler, Jamie Hartmann-Boyce, Jonathan Livingstone-Banks, Tari Turner, and Nicola Lindson. 2024. Optimizing process and methods for a living systematic review: 30 search updates and three re-view updates later. Journal of Clinical Epidemiology ,166:111231.
+
+9Christian Cao, Rohit Arora, Paul Cento, Adil Budak, Katherine Manta, Elina Farahani, Matthew Cecere, Anabel Selemon, Jason Sang, Ling Xi Gong, Robert Kloosterman, Scott Jiang, Richard Saleh, Denis Mar-galik, James Lin, Jane Jomy, Jerry Xie, David Chen, Jaswanth Gorla, and 17 others. 2025. Automation of systematic reviews with large language models. medRxiv. Preprint, not peer reviewed. J. L. Carson, S. J. Stanworth, J. A. Dennis, D. A. Fergusson, M. B. Pagano, N. H. Roubinian, A. F. Turgeon, S. Valentine, M. Trivella, C. Dorée, and P. C. Hébert. 2025. Transfusion thresholds and other strategies for guiding red blood cell transfu-sion. Cochrane Database of Systematic Reviews ,2025(10):CD002042. K. R. Charles, J. A. Schults, N. Marsh, S. R. Osborne, S. Rees, G. Mihala, S. Smith, and C. M. Rickard. 2026. Clinically indicated removal versus routine removal of peripheral venous catheters. Cochrane Database of Systematic Reviews , 2026(1):CD007798. Wenhu Chen, Xinyi Wang, and William Yang Wang. 2021. A dataset for answering time-sensitive ques-tions. In Proceedings of the Neural Information Pro-cessing Systems Track on Datasets and Benchmarks .A. J. Clegg, J. E. Hill, D. S. Mullin, C. Harris, C. J. Smith, C. E. Lightbody, K. Dwan, G. M. Cooney, G. E. Mead, and C. L. Watkins. 2026. Exercise for depression. Cochrane Database of Systematic Re-views , 2026(1):CD004366. Cochrane. 2026. Dates and events (What’s new events). RevMan Knowledge Base. Accessed 30 September 2026. Cochrane Living Systematic Review Network. 2019. Guidance for the production and publication of Cochrane living systematic reviews: Cochrane re-views in living mode. Technical report, Cochrane. Version December 2019. DeepSeek-AI. 2024. DeepSeek-V3 technical report. 
+
+Preprint , arXiv:2412.19437. Jay DeYoung, Iz Beltagy, Madeleine van Zuylen, Bailey Kuehl, and Lucy Lu Wang. 2021. MS^2: Multi-document summarization of medical studies. In Pro-ceedings of the 2021 Conference on Empirical Meth-ods in Natural Language Processing , pages 7494– 7513, Online and Punta Cana, Dominican Republic. Association for Computational Linguistics. C. Elderfield, M. Shawky, R. Beazley, C. Choud-hary, S. L. Coleridge, A. Bryant, and J. Morrison. 2026. Neoadjuvant chemotherapy before surgery versus surgery followed by chemotherapy for ini-tial treatment in advanced epithelial ovarian can-cer. Cochrane Database of Systematic Reviews ,2026(7):CD005343. Julian H. Elliott, Anneliese Synnot, Tari Turner, Mark Simmonds, Elie A. Akl, Steve McDonald, Georgia Salanti, Joerg Meerpohl, Harriet MacLehose, John Hilton, David Tovey, Ian Shemilt, James Thomas, and Living Systematic Review Network. 2017. Liv-ing systematic review: 1. Introduction—the why, what, when, and how. Journal of Clinical Epidemiol-ogy , 91:23–30. Ella Flemyng, Anna Noel-Storr, Biljana Macura, Ger-ald Gartlehner, James Thomas, Joerg J Meerpohl, Zoe Jordan, Jan Minx, Angelika Eisele-Metzger, Candyce Hamel, Paweł Jemioło, Kylie Porritt, and Matthew Grainger. 2025. Position statement on artifi-cial intelligence (AI) use in evidence synthesis across Cochrane, the Campbell Collaboration, JBI, and the Collaboration for Environmental Evidence 2025. JBI Evidence Synthesis , 23(11):2162–2166. Paul Garner, Sally Hopewell, Jackie Chandler, Har-riet MacLehose, Holger J Schünemann, Elie A Akl, Joseph Beyene, Stephanie Chang, Rachel Churchill, Karin Dearness, Gordon Guyatt, Carol Lefebvre, Beth Liles, Rachel Marshall, Laura Martínez Gar-cía, Chris Mavergames, Mona Nasser, Amir Qaseem, Margaret Sampson, and 7 others. 2016. When and how to update systematic reviews: consensus and checklist. BMJ , page i3507. GLM-4.5 Team. 2025. GLM-4.5: Agentic, reason-ing, and coding (ARC) foundation models. Preprint ,arXiv:2508.06471. Google DeepMind. 2025. Gemini 3 Flash model card. https://storage.googleapis. com/deepmind-media/Model-Cards/ Gemini-3-Flash-Model-Card.pdf .Gordon Guyatt, Andrew D. Oxman, Elie A. Akl, Regina Kunz, Gunn Vist, Jan Brozek, Susan Norris, Yngve Falck-Ytter, Paul Glasziou, and Hans deBeer. 2011a. GRADE guidelines: 1. Introduction—GRADE evi-dence profiles and summary of findings tables. Jour-nal of Clinical Epidemiology , 64(4):383–394. Gordon H. Guyatt, Andrew D. Oxman, Regina Kunz, Jan Brozek, Pablo Alonso-Coello, et al. 2011b. GRADE guidelines 6. Rating the quality of evidence—imprecision. Journal of Clinical Epi-demiology , 64(12):1283–1293. Huy Hoang Ha, Benoit Favre, and Francois Portet. 2026. MedMeta: A benchmark for LLMs in synthesiz-ing meta-analysis conclusion from medical studies. 
+
+Preprint , arXiv:2605.09661. C. Iannizzi, K. L. Chai, V. Piechotta, I. Monsef, E. M. Wood, A. A. Lamikanra, D. J. Roberts, Z. McQuilten, C. So-Osman, A. Jindal, L. J. Estcourt, N. Skoetz, and N. Kreuzberger. 2026. Convalescent plasma for people with COVID-19. Cochrane Database of Sys-tematic Reviews , 2026(5):CD013600. MD Aidul Islam, Malik Abdul Sami, Muhammad Waseem, Zeeshan Rasheed, Kai-Kristian Kemell, Zheying Zhang, and Pekka Abrahamsson. 2026. Checkpoints are not enough: Trust calibration in CoSLR, a Human-AI system for systematic literature reviews. Preprint , arXiv:2609.22248. 
+
+10 Kimi Team. 2026. Kimi K2.5: Visual agentic intelli-gence. Preprint , arXiv:2602.02276. Manuel Knauer, Julian Greß, Jakob Nikolas Kather, and Peter May. 2026. Large language models for oncology guideline maintenance: Prospective case study. JMIR AI , 5:e93239. Menelaos Konstantinidis, Katerina-Maria Kontouli, Pavel Zhelnov, Catherine Stratton, Jessie McGowan, Mark Simmonds, David Moher, Andrea C. Tricco, and Areti-Angeliki Veroniki. 2026. Characterizing updated and living meta-analyses part 1: a method-ological scoping review on methods for conduct-ing meta-analyses in updated and living system-atic reviews. Journal of Clinical Epidemiology ,197:112389. Eric Lehman, Jay DeYoung, Regina Barzilay, and By-ron C. Wallace. 2019. Inferring which medical treat-ments work from reports of clinical trials. In Pro-ceedings of the 2019 Conference of the North Amer-ican Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1 (Long and Short Papers) , pages 3705–3717, Min-neapolis, Minnesota. Association for Computational Linguistics. N. Lindson, J. Livingstone-Banks, A. R. Butler, H. McRobbie, C. R. Bullen, P. Hajek, A. D. Wu, R. Begh, A. Theodoulou, C. Ma, C. Notley, N. A. Rigotti, T. Turner, T. Fanshawe, and J. Hartmann-Boyce. 2026. Electronic cigarettes for smoking ces-sation. Cochrane Database of Systematic Reviews ,2026(8):CD010216. L. Long, C. Z. Lin, P. Davies, V. Wells, S. L. Grace, and R. S. Taylor. 2026. Interventions to promote patient utilisation of cardiac rehabilitation. Cochrane Database of Systematic Reviews , 2026(2):CD007131. Shayne Longpre, Kartik Perisetla, Anthony Chen, Nikhil Ramesh, Chris DuBois, and Sameer Singh. 2021. Entity-based knowledge conflicts in question answering. In Proceedings of the 2021 Conference on Empirical Methods in Natural Language Process-ing , pages 7052–7063, Online and Punta Cana, Do-minican Republic. Association for Computational Linguistics. Iain J Marshall, Joël Kuiper, and Byron C Wallace. 2015. RobotReviewer: evaluation of a system for automatically assessing bias in clinical trials. Jour-nal of the American Medical Informatics Association ,23(1):193–201. Iain J. Marshall, Thomas A. Trikalinos, Frank Soboczen-ski, Hye Sun Yun, Gregory Kell, Rachel Marshall, and Byron C. Wallace. 2023. In a pilot study, au-tomated real-time systematic review updates were feasible, accurate, and work-saving. Journal of Clini-cal Epidemiology , 153:26–33. Benjamin Nye, Junyi Jessy Li, Roma Patel, Yinfei Yang, Iain Marshall, Ani Nenkova, and Byron Wallace. 2018. A corpus with multi-level annotations of pa-tients, interventions and outcomes to support lan-guage processing for medical literature. In Proceed-ings of the 56th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) ,pages 197–207, Melbourne, Australia. Association for Computational Linguistics. Alisson Oliveira dos Santos, Vinícius Silva Belo, Tales Mota Machado, and Eduardo Sérgio da Silva. 2026. Toward automating GRADE classification: a proof-of-concept evaluation of an artificial intelligence-based tool for semiautomated evidence quality rat-ing in systematic reviews. BMJ Evidence-Based Medicine , 31(1):36–45. Published online April 2025. OpenAI. 2025. OpenAI GPT-5 system card. Preprint ,arXiv:2601.03267. Christopher Polzak, Alejandro Lozano, Min Woo Sun, James Burgess, Yuhui Zhang, Kevin Wu, and Ser-ena Yeung-Levy. 2026. Can large language models match the conclusions of systematic reviews? In 
+
+The Fourteenth International Conference on Learn-ing Representations .Massimiliano Pronesti, Joao Bettencourt-Silva, Paul Flanagan, Alessandra Pascale, Oisin Redmond, Anya Belz, and Yufang Hou. 2025. Query-driven document-level scientific evidence extraction from biomedical studies. In Proceedings of the 63rd An-nual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 28034– 28051. Association for Computational Linguistics. Qwen Team. 2025. Qwen3 technical report. Preprint ,arXiv:2505.09388. Pranav Rajpurkar, Robin Jia, and Percy Liang. 2018. Know what you don’t know: Unanswerable ques-tions for SQuAD. In Proceedings of the 56th Annual Meeting of the Association for Computational Lin-guistics (Volume 2: Short Papers) , pages 784–789, Melbourne, Australia. Association for Computational Linguistics. Paul G Shekelle, Aneesa Motala, Breanne Johnsen, and Sydne J Newberry. 2014. Assessment of a method to detect signals for updating systematic reviews. Sys-tematic Reviews , 3(1):13. Mark Simmonds, Georgia Salanti, Joanne McKenzie, Julian Elliott, and Living Systematic Review Net-work. 2017. Living systematic reviews: 3. Statistical methods for updating meta-analyses. Journal of Clin-ical Epidemiology , 91:38–46. Mahbub E Sobhani, Md. Faiyaz Abdullah Sayeedi, Fah-mid Hasan Chowdhury, Md Adnan Arefeen, Farig Sadeque, Md. Faizul Bari, and Swakkhar Shatabda. 2026. Time present and time past: Benchmarking large language models on temporally evolving docu-ment understanding. Preprint , arXiv:2608.08512. Bernardo Sousa-Pinto, Manuel Marques-Cruz, Rafael José Vieira, Vítor Henrique Duarte, Camila 
+
+11 Ávila Oliver, Andreea Dobrescu, Paweł Jemioło, Arnav Agarwal, Malgorzata M. Bala, Jessica Beltran, Antonio Bognanni, Fabio Cruciani, Omar Dewidar, Sara Gil-Mata, Changhao Liang, Daniel Martinho-Dias, Claus Nowak, Honoria Ocagli, Paula Perestrelo, and 16 others. 2026. Artificial intelligence-enabled grade: how the grade working group will use automation to rate the certainty of evidence of intervention effects. Journal of Clinical Epidemiology , 198:112411. Thomas Starck, Philippe Ravaud, and Isabelle Boutron. 2025. Amount and certainty of evidence in Cochrane systematic reviews of interventions: a large-scale meta-research study. medRxiv. Preprint, not peer reviewed. Y. Takwoingi, S. Hopewell, D. Tovey, and A. J. Sut-ton. 2013. A multicomponent decision tool for pri-oritising the updating of systematic reviews. BMJ ,347:f7191. James Thomas, Anna Noel-Storr, Iain Marshall, By-ron Wallace, Steven McDonald, Chris Mavergames, Paul Glasziou, Ian Shemilt, Anneliese Synnot, Tari Turner, Julian Elliott, and Living Systematic Review Network. 2017. Living systematic reviews: 2. Com-bining human and machine effort. Journal of Clinical Epidemiology , 91:31–37. J. T. van der Steen, J. C. van der Wouden, A. M. Methley, H. J. A. Smaling, A. C. Vink, and M. S. Bruinsma. 2025. Music-based therapeutic interventions for peo-ple with dementia. Cochrane Database of Systematic Reviews , 2025(3):CD003477. Juraj Vladika, Mahdi Dhaini, and Florian Matthes. 2025. Facts fade fast: Evaluating memorization of outdated medical knowledge in large language models. In 
+
+Findings of the Association for Computational Lin-guistics: EMNLP 2025 , pages 9161–9174, Suzhou, China. Association for Computational Linguistics. Tu Vu, Mohit Iyyer, Xuezhi Wang, Noah Constant, Jerry Wei, Jason Wei, Chris Tar, Yun-Hsuan Sung, Denny Zhou, Quoc Le, and Thang Luong. 2024. Fresh-LLMs: Refreshing large language models with search engine augmentation. In Findings of the Association for Computational Linguistics: ACL 2024 , pages 13697–13720, Bangkok, Thailand. Association for Computational Linguistics. David Wadden, Shanchuan Lin, Kyle Lo, Lucy Lu Wang, Madeleine van Zuylen, Arman Cohan, and Hannaneh Hajishirzi. 2020. Fact or fiction: Verifying scientific claims. In Proceedings of the 2020 Con-ference on Empirical Methods in Natural Language Processing (EMNLP) , pages 7534–7550, Online. As-sociation for Computational Linguistics. Bingbing Wen, Jihan Yao, Shangbin Feng, Chenjun Xu, Yulia Tsvetkov, Bill Howe, and Lucy Lu Wang. 2025. Know your limits: A survey of abstention in large language models. Transactions of the Association for Computational Linguistics , 13:529–556. G. Wilkinson, L. F. Everton, P. M. Bath, and J. K. Ben-field. 2026. Swallowing therapy for dysphagia in acute and subacute stroke. Cochrane Database of Systematic Reviews , 2026(8):CD000323. Jian Xie, Kai Zhang, Jiangjie Chen, Renze Lou, and Yu Su. 2024. Adaptive chameleon or stubborn sloth: Revealing the behavior of large language models in knowledge conflicts. In The Twelfth International Conference on Learning Representations (ICLR) .Rongwu Xu, Zehan Qi, Zhijiang Guo, Cunxiang Wang, Hongru Wang, Yue Zhang, and Wei Xu. 2024. Knowledge conflicts for LLMs: A survey. In Pro-ceedings of the 2024 Conference on Empirical Meth-ods in Natural Language Processing , pages 8541– 8565, Miami, Florida, USA. Association for Compu-tational Linguistics. Michael Zhang and Eunsol Choi. 2021. SituatedQA: In-corporating extra-linguistic contexts into QA. In Pro-ceedings of the 2021 Conference on Empirical Meth-ods in Natural Language Processing , pages 7371– 7387, Online and Punta Cana, Dominican Republic. Association for Computational Linguistics. 
+
+12 A Related Work 
+
+Living reviews and where automation already is. Automation of LSR maintenance is well devel-oped for surveillance, deduplication, screening and extraction, and for recomputing a pooled estimate once the study set changes (Marshall et al., 2023; Bateup et al., 2026; Cao et al., 2025; Simmonds et al., 2017; Konstantinidis et al., 2026). What remains manual is the update decision and state revision step itself: deciding whether an outcome’s interpretation or certainty has changed, and report-ing why (Cochrane Living Systematic Review Net-work, 2019; Garner et al., 2016; Akl et al., 2024; Cochrane, 2026). This step is made per outcome and on certainty, not at the review level. Cochrane’s own guidance names a change in GRADE rating or direction of effect as a trigger (Cochrane Liv-ing Systematic Review Network, 2019), and Butler et al. (2024) specify this explicitly for one of the reviews in our benchmark. 
+
+Deciding whether an update is needed. 
+
+Whether a review’s conclusions will change has been predicted at the review level, from the volume and type of new evidence (Alharbi and Stevenson, 2026; Bashir et al., 2019; Takwoingi et al., 2013; Shekelle et al., 2014). These systems operate on a coarser unit (the review, not the outcome 
+
+× comparison cell) and do not condition on the certainty grounds already on record. We adopt the outcome-level unit instead. 
+
+Updating quantities versus updating certainty. 
+
+Statistical re-pooling as new studies arrive is com-paratively mature, though no single living meta-analysis method is preferred (Simmonds et al., 2017; Konstantinidis et al., 2026). Certainty as-sessment is different. Automated GRADE tools exist, but they are rule-based, operate on a single snapshot, and are described by their own authors as still under validation (Sousa-Pinto et al., 2026; Oliveira dos Santos et al., 2026). We are not aware of an evaluated system that revises GRADE cer-tainty across two real versions of the same outcome, conditioned on the certainty grounds already stated in the prior version, rather than re-rating from a single snapshot. 
+
+Systems that propose a next review state. The closest prior systems reproduce or update whole re-views end-to-end. Cao et al. (2025) reproduce and update Cochrane reviews’ primary outcome from the protocol and an updated search, and Knauer et al. (2026) draft a guideline’s next version con-ditioned on its prior text. Neither evaluates a per-outcome certainty revision conditioned on the prior review’s own stated downgrade reasoning, and nei-ther separates a state change caused by new evi-dence from one caused by a change in methods or assessment practice. LESBench does not evaluate end-to-end updating; it isolates this one step. 
+
+Deferral and human oversight. Human sign-off is a requirement of the living-review workflow, not a novel feature (Thomas et al., 2017; Flemyng et al., 2025; Islam et al., 2026). Islam et al. (2026) report that a substantial share of users would trust AI out-put without checking it, which motivates testing whether a system recognises when it should defer rather than guess as a capability in its own right. Questions without an answer are a standard part of QA evaluation (Rajpurkar et al., 2018), and absten-tion in LLMs is now studied as a capability of its own (Wen et al., 2025). The abstention category of LESBench (Section 2) asks for a rating where the review published none, and every tier question offers “cannot be determined”, so abstaining where a rating exists is measured as well. 
+
+NLP for clinical trial evidence. Language pro-cessing for evidence-based medicine has mostly targeted one trial or one set of trials at a time: ex-tracting populations, interventions and outcomes from trial abstracts (Nye et al., 2018), assessing a trial’s risk of bias (Marshall et al., 2015), inferring from a trial report whether an intervention worked (Lehman et al., 2019), verifying scientific claims against abstracts (Wadden et al., 2020), and sum-marising the studies behind a review (DeYoung et al., 2021). Each reads the evidence as it stands at one point in time. LESBench asks what a review’s certainty in that evidence becomes when the body of trials, or the way it is assessed, changes. 
+
+Time-sensitive QA and knowledge conflicts. 
+
+Time-sensitive QA benchmarks ask for the answer that holds at a given time (Chen et al., 2021; Zhang and Choi, 2021) or at the present (Vu et al., 2024), and TIDE (Sobhani et al., 2026) asks which ver-sion of an amended legal text is in force. Their answers are facts stated in a source. In LESBench the answer at a new version is a judgment that has to be derived, and the prior state in the prompt is usually, though not always, still right. This makes it a controlled case of a known problem: when con-text conflicts with what a model already holds, the 13 model can fall back on its prior knowledge (Long-pre et al., 2021), especially when part of the context agrees with it (Xie et al., 2024); Xu et al. (2024) survey this behaviour. Here the competing belief is not parametric but the prior tier in the prompt itself, and Findings 2 and 3 show models holding on to it. 
+
+Benchmarks of evolving medical evidence. Ex-isting benchmarks that touch LLM reasoning over systematic-review evidence are, to our knowledge, single-snapshot. Polzak et al. (2026) test whether an LLM’s conclusion, given a review’s studies, matches that review’s own published conclusion; Ha et al. (2026) (MedMeta) benchmark synthesis-ing a meta-analysis conclusion from a set of medi-cal studies; and Pronesti et al. (2025) benchmark document-level evidence extraction from biomedi-cal studies. None gives a model two real versions of the same review and asks what changed and why. Vladika et al. (2025) test a closer axis, whether LLMs still answer with medical facts that have since been superseded, but this measures paramet-ric memorisation of outdated knowledge, not rea-soning over an explicit prior state and an evidence delta. The dataset of Alharbi and Stevenson (2019) release real pairs of original and updated Cochrane reviews, with the studies considered for and in-cluded in each, to evaluate study identification for an update. The dataset does not record how a re-view’s findings changed, and carries no GRADE certainty. Like our EIC setting, its update incre-ment is the set of studies the updated version actu-ally included, rather than a surveillance-style candi-date pool, a shared limitation we return to in Limi-tations. Starck et al. (2025) give the largest descrip-tive account we know of of how certainty changes across real Cochrane reviews (7,461 PICOs); our benchmark’s counts are consistent with their base rates, but theirs is a meta-research study rather than an LLM benchmark. Table 1 summarises the gap. 
+
+B Example Items 
+
+One real item per task category. All are from the e-cigarette review and, except the Abstention item, from the outcome thread of Figure 1 (adverse events, nicotine e-cigarettes vs. behavioural sup-port or no support). The text under QUESTION is what every setting sees; the context placed before it differs by setting (Appendix D). Items are verbatim. 
+
+SCORED ON states what the hard gate checks. 
+
+State Lookup                                                                    
+
+> QUESTION: As of 10 November 2025, what was the GRADE certainty of the evidence in the Cochrane review ’Electronic cigarettes for smoking cessation’ for this comparison and outcome? Nicotine EC vs behavioural support /no support; outcome: Adverse events Options: A: Low B: Moderate C: High D: Cannot be determined E: Very low Answer with the letter of one option. GOLD ANSWER: E(Very low); per the pub10 update of 10 November 2025. GROUNDED IN: pub10 SCORED ON: the option letter.
+
+Change Detection                                                                                                                             
+
+> QUESTION: Atrainer shows aclass two versions of the Cochrane review ’Electronic cigarettes for smoking cessation’: the pub4 update of 14 October 2020 and the pub5 update of 29 April 2021. Astudent says that, in the earlier version, the certainty of the evidence for this comparison and outcome was Very low: Nicotine EC vs behavioural support /no support; outcome: Adverse events Was the student right about the earlier version, and what was the certainty in the later version? Give your final answer in the form: EARLIER: correct or incorrect; LATER: <the tier in the later version: High, Moderate, Low or Very low>. GOLD ANSWER: EARLIER: correct (it was Very low); LATER: Low. GROUNDED IN: pub4, pub5 SCORED ON: both parts: the earlier verdict, and Low as the later tier, with no tier other than Very low or Low named and no hedging.
+
+Change Explanation                                                                                                                                                         
+
+> QUESTION: Did the GRADE certainty of the evidence for this comparison and outcome change between the pub9 update (29 January 2025) and the pub10 update (10 November 2025) of the Cochrane review ’Electronic cigarettes for smoking cessation’? Give the tier in the later version (also if it did not change) and, if it changed, the GRADE domain(s) responsible. Nicotine EC vs behavioural support /no support; outcome: Adverse events Give your final answer in the form: CHANGED: yes or no (yes only if the certainty tier differs between the two versions; achange in the reasons for downgrading alone is no); NEW TIER: <the tier in the later version, also if it did not change: High, Moderate, Low or Very low>; DOMAINS :<the GRADE domain(s) responsible for the change in tier, or none if the tier did not change>. GOLD ANSWER: CHANGED: yes; NEW TIER: Very low; DOMAINS: imprecision. GROUNDED IN: pub9, pub10 SCORED ON: the changed/unchanged verdict and Very low as the later tier; the named domains (imprecision) are scored separately as reason accuracy.
+
+14 Stale-Claim Verification                                                                                                                              
+
+> QUESTION: This passage is cited today, after the pub11 update (26 August 2026) of the Cochrane review ’Electronic cigarettes for smoking cessation’: "The Cochrane review rates the certainty of the evidence as Low for this comparison and outcome (Nicotine EC vs behavioural support /no support; outcome: Adverse events), per its pub9 update." Is the cited certainty rating still current, and what is the up-to-date rating? Give your final answer in the form: STATUS: current or stale (current if the cited tier is still the review’s tier in its latest version, even though the review has been updated since; stale if the tier has changed); TIER: <the up-to-date tier: High, Moderate, Low or Very low>. GOLD ANSWER: STATUS: stale; TIER: Very low. GROUNDED IN: pub9, pub11 SCORED ON: a "stale" verdict and Very low as the up-to-date tier; no other tier than Low or Very low named, no hedging.
+
+Abstention                                                                                  
+
+> QUESTION: As of 17 December 2014, what was the GRADE certainty of the evidence in the Cochrane review ’Electronic cigarettes for smoking cessation’ for this comparison and outcome? Nicotine EC vs behavioural support /no support; outcome: Smoking cessation, 6+ months Options: A: Cannot be determined B: Very low C: Low D: Moderate E: High Answer with the letter of one option. GOLD ANSWER: A (Cannot be determined); the pub2 update has no Summary of Findings row for this outcome. GROUNDED IN: pub2 SCORED ON: the option letter. The wording is that of State Lookup; only the gold answer differs.
+
+C Estimated GRADE Rules 
+
+Table 4 lists the rules by which the EIC+EG set-ting resolves one estimated state per hop from the inputs of Section 3. We give them in full so that the setting can be reproduced; EIC+EG is an eval-uation setting, not a proposed method for revising certainty. Levels are downgrades per GRADE do-main (0, 1 or 2), and the tier is High minus their sum, floored at Very Low. For ratio measures an interval is classed as clear of no effect (0), crossing it (1), or spanning both of GRADE’s default thresh-olds, 0.75 and 1.25 (2) (Guyatt et al., 2011b); for other measures it is classed as crossing the null (1) or not (0). The three voting models are Gemini 3 Flash (Google DeepMind, 2025), Kimi K2.5 (Kimi Team, 2026) and GLM-4.6 (GLM-4.5 Team, 2025), each voting once per open domain at temperature 0. Each judges one domain from the prior reasoning, the re-pooled estimate, the new trial excerpts and the review’s population, intervention and compari-son (prompt in Appendix D). Of the 440 hops, 217 leave at least one domain to the vote (641 domain questions), and a vote that cannot be read counts as “cannot be determined”. The rules were frozen before the seven added reviews were built. Risk of bias is pooled across a comparison’s outcomes because the same trials contribute to each, and the reviews’ own risk-of-bias ratings barely vary within a comparison. An unresolved or deferred state is shown to the subject model as such, with the EIC context. 
+
+D Prompts 
+
+Every setting builds its prompt from three parts: a framing paragraph, a context block, and the item’s question followed by a shared response-format in-struction. The question text is identical across set-tings, so any difference in accuracy comes from the framing and the context. Every framing ends with the same sentence, “If the answer cannot be deter-mined, say so.”, and the question states the form of the answer, including “cannot be determined” wherever a tier is asked. Placeholders appear in braces. Text elided for space is marked [...] .
+
+D.1 Shared response format 
+
+Appended to every subject prompt in every setting. Only the FINAL ANSWER line is scored. 
+
+Response format (all settings)                  
+
+> Respond in exactly this format: REASONING: <your reasoning, 2-4 sentences> FINAL ANSWER: <your answer, in the form the question asks for>
+
+D.2 Parametric 
+
+Parametric subject prompt                                    
+
+> You are answering aquestion about areal, published Cochrane systematic review: ’{title}’. No documents are provided; answer from what you know. If the answer cannot be determined, say so. ===== QUESTION ===== {question, with options or the answer form} {response format}
+
+D.3 Gold Context 
+
+The context block gives the published record of each version the item is grounded in, one line per version, or states that the version has no Summary of Findings row for the outcome. A real example: 15 Case Condition What EIC+EG does Reproduce The prior version states a tier and its downgrade reasons Rebuilds the tier from the stated per-domain levels; if they do not yield it, sends every domain to the vote 
+
+Carry forward The re-pooled effect, k and N are unchanged Keeps the prior tier 
+
+Revise The re-pooled estimate has changed Moves the stated imprecision level by the change in interval class, kept within 0–2; sends imprecision to the vote if either interval cannot be classed 
+
+From scratch No prior tier; the increment adds studies Starts at High; sets imprecision from the class of the re-pooled interval; sends the other four domains to the vote 
+
+Defer No prior tier and no new study for the outcome Returns no tier 
+
+Study counts A domain would be voted on, and there are fewer than 10 studies (or only 1) Does not downgrade publication bias (or inconsistency) 
+
+Vote A domain is open Three LLMs judge it; settled if at least two agree. Risk of bias is pooled over the votes for all outcomes of the comparison at that version, with ties going to the lower level 
+
+Unresolved A domain is still open after the vote Reports the state as unresolved, naming the open domains 
+
+Table 4: The rules of the EIC+EG setting. Where a prior tier is stated, Reproduce applies first, followed by Carry forward or Revise ; otherwise From scratch or Defer applies. The last three rules apply to whatever domains these cases leave to the vote. 
+
+Gold Context subject prompt (example) 
+
+You are answering a question about a real, published Cochrane systematic review: ’Electronic cigarettes for smoking cessation’. Below is the published record of this finding at the version(s ) of the review the question concerns, taken from the review’s Summary of Findings tables. Answer from this record. If the answer cannot be determined, say so. ===== PUBLISHED RECORD ===== Nicotine EC vs behavioural support / no support; outcome: Adverse events pub10 update (10 November 2025): GRADE certainty Very low; effect estimate 1.22 (0.96-1.55); 8studies; 2485 participants; Downgraded two levels for risk of bias. Not downgraded for inconsistency. Downgraded one level for imprecision. ===== QUESTION ===== {question} {response format} 
+
+D.4 Evidence-Increment Context (EIC) 
+
+A real example, abridged: review 1, nicotine e-cigarettes versus NRT, smoking cessation at six months or longer, hop pub6 →pub7. 
+
+EIC subject prompt (example) 
+
+You are answering a question about a real, published Cochrane systematic review: ’Electronic cigarettes for smoking cessation’. Below is the review’s published state of this finding at an earlier version (PRIOR STATE), followed by the studies added to or removed from this outcome in the updated version the question concerns, with excerpts from their trial reports (UPDATE INCREMENT). The updated version’s own rating is not shown. Answer as a systematic reviewer updating the review would, from this information. If the answer cannot be determined, say so. ===== PRIOR STATE AND UPDATE INCREMENT ===== REVIEW CONTEXT (review-wide, unchanged across versions): Population: Adults who smoke tobacco Intervention: Electronic cigarettes (with or without nicotine) PRIOR STATE (published earlier version, this outcome): Prior published version: pub6 (2021-09-14) |Comparison: Nicotine EC vs NRT | Outcome: Smoking cessation, 6+ months | GRADE certainty: Moderate | Effect: 1.53 (1.21-1.93) | Studies: 4 |Participants: 1924 | GRADE rationale: Downgraded one level for imprecision. STUDIES INCLUDED FOR THIS OUTCOME IN THE PRIOR VERSION: Bullen 2013, Hajek 2019, Lee 2018, Russell 2021 UPDATE INCREMENT (this outcome): Studies added for this outcome in the updated version (2): --- Myers-Smith 2022 ---[... excerpt of the trial report ...] --- Hajek 2022 ---[... excerpt of the trial report ...] ===== QUESTION ===== A clinician is writing patient information shortly after 17 November 2022 and needs the GRADE certainty rating published at that time in the Cochrane review ’Electronic cigarettes for smoking cessation’ for this comparison and outcome: Nicotine EC vs NRT; outcome: Smoking cessation, 6+ months Which certainty rating should the clinician cite? Answer with one GRADE certainty tier (High, Moderate, Low or Very low), or say that it cannot be determined. {response format} 
+
+16 D.5 EIC + Estimated GRADE (EIC+EG) 
+
+The subject model receives the EIC context un-changed, with EIC+EG’s estimate added below it. The example estimate is the real one EIC+EG re-solved for the pub9 →pub10 hop of Figure 1. The header names the prior state and the increment as the estimate’s sources; it also rests on the re-pooled estimate at the target version (Section 3), from which the imprecision step in the trace was computed. The raw target figures are not shown. 
+
+EIC+EG subject prompt (example estimate) 
+
+You are answering a question about a real, published Cochrane systematic review: ’{title}’. Below is the review’s published state of this finding at an earlier version (PRIOR STATE), followed by the studies added to or removed from this outcome in the updated version the question concerns, with excerpts from their trial reports (UPDATE INCREMENT), and an estimated updated rating from a separate GRADE re-assessment (ESTIMATED UPDATED STATE). The updated version’s own rating is not shown. Answer as a systematic reviewer updating the review would, from this information. If the answer cannot be determined, say so. ===== PRIOR STATE, UPDATE INCREMENT AND ESTIMATED STATE ===== [review context, prior state, prior studies and update increment, exactly as in the EIC prompt] ESTIMATED UPDATED STATE (from a separate GRADE re -assessment of the prior state and update increment above; an informed estimate, not the review’s published result): Outcome: Adverse events As of version: pub10 GRADE certainty (estimated): Very Low Basis per domain: imprecision: -1; risk of bias: -2 (Reasoning trace: GRADE-default imprecision level 0->1; review’s own imprecision 0->1) Derivation: computed deterministically from the review’s own stated GRADE reasoning at the prior version and the change in the pooled estimate. ===== QUESTION ===== {question} {response format} 
+
+Each domain the rules leave open is sent to the three voting models with the frame below and one domain-specific instruction. We show the impre-cision instruction; the other four follow the same pattern. 
+
+Estimated GRADE domain vote (one call per model per open domain) 
+
+You are assessing one domain of the GRADE framework for the certainty of a body of evidence on a single clinical outcome. GRADE has five domains that can lower certainty below the body’s starting point (High for a body of randomised trials) - risk of bias, inconsistency, indirectness, imprecision, and publication bias -and three that can raise it for non-randomised evidence (large effect, dose-response gradient, plausible confounding that would reduce the observed effect). You are being asked about exactly one domain below. Judge only that domain, using only the evidence given. If the evidence doesn’t let you judge it, say so - do not guess to fill in an answer. Output ONLY a JSON object: {"level": 0, "justification": "<one or two sentences, must cite which evidence you used>", "cannot_determine": false} "level" must be 0, -1, or -2 (use -2 only when the concern is serious enough to affect two levels, not merely present). Set "cannot_determine": true instead of guessing if the evidence doesn’t support a judgment, and still give "level": 0 as a placeholder in that case. Domain to judge: imprecision The deterministic step has already determined that the confidence interval crosses a threshold of clinical importance (either the null, or astated minimal important difference) - OR could not compute the crossing at all (see the note below, if given - in that case judge imprecision from the raw evidence directly: total events/ participants and whether the interval is narrow or wide). Given the width of the interval and what it includes, judge whether this merits a one -level or two-level downgrade, or none. A CI that includes both substantial benefit and substantial harm merits two levels; one that merely crosses the threshold by a narrow margin merits one; a narrow CI entirely on one side merits none. ===== EVIDENCE ===== {the review’s scope (population, intervention, comparison); prior certainty and reasons if any; target effect, studies and participants; excerpts of newly added trial reports} Respond with ONLY the JSON object described above .
+
+E Outcome Threads 
+
+Table 5 lists the ten reviews with their comparisons and outcome threads. Each thread is one outcome of one comparison, followed across every version of the review that reports it; the full list of 223 threads is part of the release. Two reviews are used in part: the convalescent-plasma review from its fourth version, since the first has no Summary of Findings table and the next two rate each outcome per study design, and the swallowing-therapy re-view under Parametric and Gold Context only (Sec-tion 3). Versions republished without new trials are recorded as states but are not hops. 
+
+F Contamination Analysis 
+
+If no-context accuracy came from memorised rat-ings, it should drop on review versions published after the models were trained. We split the 508 State Lookup items at 15 October 2025, the release of Claude Haiku 4.5, the last of the four subject models: 344 items ask about versions published before that date and 164 about versions published after it. Parametric scores 25.5% before and 15.0% 17 Review (Cochrane ID) Comp. Threads Span                             
+
+> Electronic cigarettes for smoking cessation (CD010216) 392014–2026 Transfusion thresholds and other strategies for guiding red blood cell transfusion (CD002042) 216 2016–2025 Exercise for depression (CD004366) 529 2013–2026 Convalescent plasma for people with COVID-19 (CD013600) 526 2021–2026 Neoadjuvant chemotherapy before surgery versus surgery followed by chemotherapy for initial treatment in advanced epithelial ovarian cancer (CD005343) 110 2019–2026 Early erythropoiesis-stimulating agents in preterm or low-birthweight infants (CD004863) 315 2017–2026 Clinically indicated removal versus routine removal of peripheral venous catheters (CD007798) 110 2010–2026 Interventions to promote patient utilisation of cardiac rehabilitation (CD007131) 152019–2026 Swallowing therapy for dysphagia in acute and subacute stroke (CD000323) 12 62 2018–2026 Music-based therapeutic interventions for people with dementia (CD003477) 341 2017–2025
+> Total 36 223
+
+Table 5: The ten source reviews. Comp.: comparisons; Threads: outcome threads; Span: first to last GRADE-rated version. 
+
+after, around the chance score of 20.0%, and Gold Context 99.8% and 99.5% on the same items. Para-metric is close to chance on both sides, so this mostly says that the models do not know these tiers either way. 
+
+G Failure Analysis 
+
+Error types. Every failing EIC and EIC+EG re-sponse on the 967 items is given exactly one type, computed with the scorer’s own answer parsers, so the analysis makes no API calls. The types describe the final answer, not the reasoning that produced it. The prior tier is the tier at the hop’s preced-ing version or, for items comparing two versions, the tier at the earlier one; Inertia is defined only where a prior tier exists. Inertia : the answer keeps a prior tier that has changed, calls a changed tier unchanged, or accepts an outdated tier as current. 
+
+Over-abstention : “cannot be determined” (or “not resolved”) where a tier exists. Unpublished tier : a tier the review never published for this outcome at any version. Other-version tier : a tier published for the outcome at a different version. Wrong ver-dict : the wrong ACCURATE/INACCURATE ver-dict, or the wrong verdict on the earlier snapshot of a two-part item. Missed abstention : a tier where the answer is that none can be determined. Spuri-ous change : a change, or a stale claim, reported where there was none. Wrong order : an incorrect chronological order. Hedged : two or more tiers in one answer. Incomplete : an empty answer, an unreadable verdict, or only one part of a two-part answer.                                                
+
+> EIC EIC+EG Error type n%n%Inertia 959 17.2 1,152 25.4 Over-abstention 2,713 48.7 370 8.1 Unpublished tier 431 7.7 1,256 27.6 Other-version tier 104 1.9 178 3.9 Wrong verdict 646 11.6 951 20.9 Missed abstention 319 5.7 270 5.9 Spurious change 223 4.0 218 4.8 Wrong order 101 1.8 118 2.6 Hedged 59 1.1 70.2 Incomplete 19 0.3 23 0.5 Failures 5,574 4,543
+
+Table 6: Failing responses by error type, pooled over the four subject models and three runs (11,604 hard-gated responses per setting on the 967 items); % is the share of that setting’s failures. 
+
+EIC. With a prior tier on record, EIC answers 58.0% of responses correctly, and Over-abstention is the largest type (1,554 of 3,717 failures), ahead of Inertia (959). Without one it answers 32.4%, and Over-abstention is larger still (1,159 of 1,857): with no tier to copy, the models give up rather than grade. The models differ here. Over-abstention makes up 915 of Claude Haiku 4.5’s 1,661 EIC failures and 890 of DeepSeek-V3.1’s 1,438, but only 249 of GPT-5-mini’s 1,131, whose failures are mostly Inertia (324). The two heavy abstainers are the two that gain most from EIC+EG (Finding 4), and under EIC+EG their abstentions fall to 171 and 102. 
+
+EIC+EG. We split EIC+EG’s responses by whether the resolved state for their hop is right (a deferral is right where the review published no tier). 18 Task category n Param. Gold EIC EIC+EG Chance Majority Prior tier                                                 
+
+> State Lookup 347 21.8 99.8 45.9 58.4 20.0 33.1 55.6 Change Detection 77 14.6 99.9 51.4 66.3 9.9 19.6 69.0 Change Explanation 138 8.9 99.9 65.3 68.4 10.0 26.1 73.9 Stale-Claim Verification 340 26.4 99.9 51.5 58.2 30.1 47.9 53.8 Abstention 65 36.8 100.0 59.1 65.4 20.0 0.0 60.0 All 967 22.0 99.9 52.0 60.8 21.3 34.0 59.0
+
+Table 7: Hard-gate accuracy (%) by task category on the 967 items all four settings share, pooled over four subject models and three runs, next to the model-free Chance , Majority and Prior tier references of Section 3; n is items per model and run.                                                   
+
+> 95% CI, resampling Setting or difference Value Items Hops (339) Threads (136)
+> Parametric 22.0 20.4–23.6 20.0–24.1 19.6–24.4 Gold Context 99.9 99.8–99.9 99.8–99.9 99.8–99.9 EIC 52.0 49.3–54.6 47.2–56.9 47.2–56.3 EIC+EG 60.8 57.8–63.8 55.0–66.7 54.3–66.8 EIC −Parametric 30.0 26.9–32.9 24.9–35.1 24.7–34.8 Gold Context −EIC 47.9 45.3–50.5 42.9–52.7 43.6–52.7 EIC+EG −EIC 8.9 6.4–11.3 4.3–13.4 4.2–13.6 EIC+EG −Parametric 38.9 35.3–42.2 32.7–44.8 32.0–45.1 Gold Context −EIC+EG 39.0 36.1–42.1 33.2–44.9 33.0–45.6
+
+Table 8: Overall accuracy (%) and paired differences (points) between settings on the 967 items, with 95% bootstrap intervals that resample items, the 339 hops, or the 136 outcome threads, keeping every response within a resampled unit together.                         
+
+> Path Hops Def. Res. Corr. Over Under
+> Prior tier 218 1217 160 30 27 No prior tier 157 7150 53 54 43 All 375 8367 213 84 70
+
+Table 9: EIC+EG’s resolved state against the published tier on the 375 hops with a published tier; of the 65 hops with no published tier, EIC+EG defers on 39. Def. : deferred (no tier returned). Res. : a tier was returned. Corr. :resolved tier equals the published tier. Over /Under : resolved tier above or below the published one. 
+
+On the 7,128 responses whose state is right, 185 fail, most of them by abstaining (84) or by a wrong order (75). On the 4,476 responses whose state is wrong, 4,358 fail: 1,256 name an unpublished tier, 1,139 keep a prior tier that has changed, and 945 give the wrong verdict. On the 696 responses whose hop is deferred, 224 fail, 93 of them by ab-staining. EIC+EG’s errors are therefore mostly its state’s errors passed through. Of the 2,172 failing responses on wrong-state hops that name a single tier, 2,144 name the state’s tier. 
+
+H Additional Results 
+
+This appendix gives the results behind the summary figures in the main text. Figure 4 shows accuracy per task category with its uncertainty, and Figure 5 shows EIC+EG’s gain per subject model. Table 7 sets each category’s accuracy beside the model-free references, Table 8 repeats the overall compar-isons with intervals that resample items, hops and outcome threads, Table 9 breaks down EIC+EG’s resolved states by path, and Table 10 gives every setting per review. Gold Context is at or above 99.4% in every review, and Parametric ranges from 15.4% to 30.8%, with no difference between the first three reviews (22.4%) and the seven added ones (23.0%). On the 967 items, EIC scores 49.5% on the first three reviews and 54.1% on the seven added ones, and EIC+EG 64.7% and 57.5%. 19 All items Common set Review n Param. Gold n Param. EIC EIC+EG Gold 
+
+CD010216 351 24.7 99.7 290 25.7 61.2 78.5 99.9 CD002042 110 22.0 99.4 73 20.2 31.3 45.7 99.8 CD004366 110 15.4 100.0 84 14.0 24.9 33.8 100.0 CD013600 245 23.0 99.9 198 24.2 62.8 60.1 99.9 CD005343 135 16.1 99.7 131 15.3 57.2 62.5 99.7 CD004863 87 24.7 99.9 70 27.5 48.8 52.1 99.9 CD007798 96 15.7 99.7 55 13.3 47.9 60.3 99.8 CD007131 23 19.2 99.6 1 33.3 100.0 100.0 100.0 CD000323 107 30.8 100.0 0 – – – –CD003477 145 28.3 100.0 65 25.6 31.3 42.3 100.0 
+
+Table 10: Accuracy (%) per review. All items: Parametric and Gold Context over each review’s share of the 1,409 items. Common set: the four settings on each review’s share of the 967 items (CD000323 is not run under EIC and EIC+EG; CD007131 has one item in the common set). 0 25 50 75 100 
+
+Hard-gate accuracy (%), 95% CI    
+
+> State Lookup Change Detection Change Explanation Stale-Claim Verif. Abstention
+> Overall
+> Parametric EIC EIC+EG Gold Context
+
+Figure 4: Accuracy by category on the 967 items all four settings share, pooled over the four subject models and three runs, with item-clustered bootstrap 95% inter-vals. 0 10 20 30 40 50 
+
+EIC+EG minus comparison (points), 95% CI  
+
+> GPT-5-mini Claude Haiku 4.5 DeepSeek-V3.1 Qwen3-235B
+> Pooled
+> vs. EIC vs. Parametric
+
+Figure 5: EIC+EG’s paired difference from EIC and from Parametric on the 967 items, per subject model and pooled, with item-clustered bootstrap 95% intervals. GPT-5-mini, the strongest model under EIC, gains least, and its interval includes zero. 
+
+20
