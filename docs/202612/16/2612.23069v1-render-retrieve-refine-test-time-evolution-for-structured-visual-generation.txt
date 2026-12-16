@@ -1,0 +1,1216 @@
+Render, Retrieve, Refine: Test-Time Evolution for Structured Visual Generation
+Kaijie Chen1∗, Chengxiao Dai2, Huiyi Chen3, Dehai Min3, Haoqing Li4, Xuanbo Su5, Zhihao Dou6,
+Junli Wang7
+1University of Virginia, Charlottesville
+2University of Sydney
+3University of Illinois at Chicago
+4University of Science and Technology of China
+5Bairong.Inc
+6Duke University
+7Tongji University
+jkkjjj715@gmail.com
+Abstract
+Generating structured knowledge images, including graphs,
+charts, and tables in which every node, edge, and axis must be
+correct, requires hop-level structural grounding that one-shot
+text-to-image (T2I) models and fixed agentic workflows do
+not reliably provide. The agentic setting further asks a system
+to accumulate reusable experience across test-time episodes
+and to allocate its multi-round inference budget in proportion
+to task difficulty, yet existing benchmarks evaluate only one-
+shot quality, and similarity-only skillretrieval tends to collapse
+to redundant patterns under long-horizon reuse. We propose
+EvoCanvas, a planner–executor framework whose planner dy-
+namically constructs and refines an image-generation work-
+flow from the query, a retrieved reference skill, and verifier
+feedback, while the executor carries out the resulting gener-
+ation and editing steps. At its core, Pareto-aware Reference
+Skill Retrieval selects non-dominated skills along novelty and
+utility-induced local competitiveness, and then ranks them by
+task similarity, which reduces redundant retrieval and retrieval
+collapse as the skill pool grows across episodes. To evaluate
+this setting, we introduce VisHop, which spans three structure
+types, seven subject domains, and multi-hop difficulty, and
+we assess systems along four complementary axes: hop-level
+Accuracy, PickScore, episodic AUC (E-AUC) for test-time
+improvement, and normalized inference cost (NIC). Among
+open-source and agentic baselines, EvoCanvas reaches the
+best average Accuracy of 0.59 and E-AUC of 0.61 on VisHop
+while sitting on the cost–performance Pareto front.
+Introduction
+Text-to-image (T2I) generation has become a central tool
+for visual content creation, with applications that span dig-
+ital marketing, media production, and presentation design.
+Recent agentic T2I systems (Tian et al. 2026) address this
+regime by composing planning, verification, generation, and
+editing into multi-round pipelines, which raises a sharper
+question that single-shot T2I cannot answer: can an agentic
+T2I system accumulate reusable experience across test-time
+∗Corresponding author.
+Copyright © 2027, Association for the Advancement of Artificial
+Intelligence (www.aaai.org). All rights reserved.
+episodes and spend its inference budget in proportion to task
+difficulty?
+Problem setting. We formalize structured knowledge T2I un-
+der test-time evolution. Given a stream of structured queries
+Q1, . . . , QK, an agent A produces images xk at per-episode
+inference cost ck, and its skill pool is updated after each
+episode from the execution traces. The evaluation goal is
+max
+A
+K
+∑︂
+k=1
+R(xk; Qk)
+s.t.
+K
+∑︂
+k=1
+ck ≤B,
+where R(·) scores hop-level structural correctness and visual
+quality, and B is the total inference budget. This setting
+exposes three axes on which existing work is thin: (i) hop-
+level correctness of structural knowledge units, (ii) cross-
+episode improvement throughexperience reuse, and (iii)cost-
+aware allocation of reasoning, verification, generation, and
+editing.
+Gaps in prior work. Three interlocking gaps stand between
+current systems and this setting. (i) Evaluation gap. Current
+T2I benchmarks grade one-shot semantic alignment or visual
+preference, and they do not measure whether each knowledge
+unit (missing node, mis-connected edge, wrong axis value,
+swapped cell) is correct, whether an agent improves across
+episodes, or how that gain is paid for in tokens and image
+calls. (ii) Generation gap. One-shot T2I models stumble on
+multi-hop structured constraints, prompt-optimization meth-
+ods refine a single trajectory but do not accumulate structured
+experience across episodes (Pourcel, Colas, and Oudeyer
+2025), and existing agentic pipelines follow fixed templates
+that overspend on easy queries and underrefine hard ones.
+(iii) Retrieval gap. Existing experience reuse strategies strug-
+gle to balance utility, diversity, and efficient long-horizon
+exploration: similarity-based reuse collapses toward redun-
+dant memories (Chen et al. 2026d), diversity-aware retrieval
+lacks workflow-level complementarity (Hu and Zhang 2026),
+exploitation-based reuse suffers from local optima (Su et al.
+2026), and search-based mechanisms incur high computa-
+tional cost without persistent reusable memory (Grand et al.
+2026).
+Our approach. We close these gaps with VisHop and
+EvoCanvas. VisHop is a structured-knowledge T2I bench-
+arXiv:2612.23069v1  [cs.CV]  12 Dec 2026
+
+
+Structure Knowledge 
+Image Generation
+Limitation of Existing Method
+Ours
+A cinematic indoor 
+study scene at night, 
+showing a young 
+student sitting at a 
+wooden desk and 
+looking thoughtfully at 
+a laptop screen. The 
+atmosphere is warm, 
+cozy, and intellectually 
+focused…
+One-shot Generation Inference-time Scaling Static Agentic Workflow
+Generate
+Plan
+Verify
+Edit
+Misalignment
+One-size-fits-all
+Text
+Image
+Image Generation
+Text
+𝑥0
+𝑥1
+𝑥𝑇
+…
+Edit
+Planner
+No Experience
+Expericence & Skill
+Missing node
+NA ME:i nfog raph ic_f low
+PR INCI PLE: Conv ert proc edur al c onte nt into 
+se quen tial vis ual narr ativ es…
+WH EN_T O_AP PLY: proc ess/ work flow exp lan atio n...
+Trigger
+Plan
+Modify
+Dynamic Design
+NA ME: vi sual _hie rarc hy
+PR INCI PLE: Hi ghli ght the most imp orta nt c onte nt 
+wi th s tron ger sali ence .
+WH EN_T O_AP PLY: in form atio n-de nse page s
+Incorrect Label
+Evolvable
+Dynamic
+Figure 1: Motivation of EvoCanvas.
+mark organized along structure type, subject domain, and
+reasoning hops, and it is evaluated along four axes: hop-level
+Accuracy for knowledge-unit correctness, PickScore for vi-
+sual quality, E-AUC for cross-episode improvement, and NIC
+for normalized multi-round inference cost. On the genera-
+tion side, EvoCanvas is a planner–executor framework. A
+♣planner dynamically constructs and refines the workflow
+from the query, a retrieved reference skill, and verifier feed-
+back, and ❡triggers online refinement when structural errors
+or high uncertainty are detected. A lightweight executor then
+carries out the resulting generation and editing steps, which
+keeps high-level decisions separate from low-level synthesis.
+For cross-episode experience reuse, we introduce Pareto-
+aware Reference Skill Retrieval: each skill is scored by
+novelty, which suppresses redundancy, and by utility-induced
+local competitiveness, which rewards skills that outperform
+their semantic neighbors rather than the global pool. The
+non-dominated set is then extracted, and the final reference
+skill is chosen by task similarity within that set. The two-
+axis Pareto objective directly targets the failure modes that
+motivate the retrieval gap: novelty prevents the pool from
+collapsing to a few modes, while local competitiveness pre-
+vents high-similarity but low-utility skills from dominating
+the selection.
+❶Problem and benchmark. We formalize structured
+knowledge T2I under test-time evolution and construct
+VisHop, which jointly evaluates structural correctness,
+visual quality, cross-episode improvement, and infer-
+ence efficiency through Accuracy, PickScore, E-AUC, and
+NIC.
+❷Dynamic agentic workflow. We propose EvoCanvas, a
+planner–executor framework that constructs, monitors,
+and refines the image-generation workflow at inference
+time, which enables task-adaptive allocation of reason-
+ing, verification, generation, and editing.
+❸Pareto-aware skill retrieval. We introduce Pareto-aware
+Reference Skill Retrieval, which combines novelty and
+utility-induced local competitiveness with task similarity
+to reduce redundant retrieval and retrieval collapse during
+long-horizon experience accumulation.
+❹Empirical validation. On VisHop, EvoCanvas reaches the
+best average Accuracy (0.59) and E-AUC (0.61) among
+open-source and agentic baselines, improves Accuracy
+over GEMS by 24.1% while reducing NIC by 16.1%, and
+surpasses Reflexion on E-AUC by 10.9%. Ablations
+isolate the contributions of dynamic planning and Pareto-
+aware retrieval.
+Related Works
+Text-to-image generation. One-shot T2I systems have
+rapidly advanced in semantic alignment and photorealism,
+ranging from open-source generation models (Cai et al. 2025)
+to strong closed-source systems (Google DeepMind 2025).
+A recent line of work narrows the text–image gap through
+inference-time scaling (Liao et al. 2025), agentic image gen-
+eration (Hahn et al. 2025), and unified visual comprehension
+and generation (Zhao et al. 2024). Recent generative image-
+editing models also explore masked generative transformers
+as a unified mechanism for controllable image manipula-
+tion (Chow et al. 2026). However, these methods still lack
+the ability to accumulate and reuse successful generation ex-
+perience over time. We instead formulate structured T2I gen-
+eration as a multi-episode process with an evolving reusable
+skill pool.
+Text-rich visual understanding and structured genera-
+tion. Large multimodal models unify text localization, recog-
+nition, and understanding in document images (Feng et al.
+2023) and tables (Zhao et al. 2025). These advances provide
+important perception and reasoning capabilities for struc-
+tured image tasks, but they primarily optimize a model or
+system within a single task instance rather than learning
+reusable generation workflows across episodes.
+Agentic generation and memory-based evolution. Agentic
+image systems extend T2I backbones with planning, verifica-
+tion, and editing modules (Feng et al. 2026a). Most existing
+systems follow fixed generation templates and do not main-
+tain state across queries (Wang et al. 2024). Memory- and
+reflection-based agents partially address this limitation by
+maintaining a growing pool of past trajectories and retriev-
+ing relevant experiences (Fang et al. 2025). However, exist-
+ing experience reuse strategies remain limited. Similarity-
+based reuse collapses toward near-duplicate memories under
+long-horizon reuse. Diversity-aware evolutionary retrieval
+models diversity mainly through global embedding distance,
+which does not necessarily yield workflow-complementary
+skills (Lin et al. 2026a). Exploitation-based reuse over-reuses
+elite solutions, leading to novelty collapse and local op-
+tima (Xia, Sun, and Liu 2026). Search-based reuse mech-
+anisms (ZHANG and Sun 2026) improve exploration, but
+incur high computational cost and lack persistent reusable
+skill memory. EvoCanvas instead retrieves reusable work-
+
+
+❄
+Query Encoder
+Generate a clean, 
+professional, and 
+publication-quality composite 
+figure that visually 
+summarizes business 
+performance data. The figure 
+should be well-organized and 
+aesthetically balanced, using 
+a modern and minimal design 
+style.
+𝑠! = (𝑑!, 𝑧!, 𝑅!)
+𝑠" = (𝑑", 𝑧", 𝑅")
+𝑠# = (𝑑$, 𝑧$, 𝑅$)
+…
+Planner
+S = {𝑠!, 𝑠", … , 𝑠#}
+𝑁𝑠$
+𝐿(𝑠$)
+(novelty)
+(local comp.)
+Embedding space ℝ% 
+State 𝑆& (image, cost, log, …)
+A 𝑠&
+= [𝐶𝑠&
+> 𝜃'] or 𝑂𝑠&
+=
+𝐹𝑎𝑖𝑙𝑢𝑟𝑒
+Read File Search
+Rewrite Edit
+…
+- 𝑎!,#: skill contribution
+- ∆#: performance gain
+- Update:
+- R#
+(#) = 𝑅#
+(#&') + 𝑎!,#∆#
+A#er t-th execu-on:
+Monitor & Trigger(at step t)
+Select top skills
+…
+Top-ℳ from ℱ!
+𝑆!
+∗
+𝑆"
+∗
+𝑆&
+∗
+Task Query ℚ
+Skill pool 𝕊
+Utility Accumulation
+Novelty&Local Competition
+Pareto-aware Filtering
+Dynamic Workflow
+Figure 2: Overview of EvoCanvas. At each episode, a reference skill is retrieved from the skill pool by Pareto-aware retrieval, the
+planner constructs an initial workflow and triggers refinement from verifier feedback, and the executor carries out the resulting
+generation and editing operations. After the episode, credit-assigned utility updates the pool and the episode trace is distilled
+into a new skill.
+flow skills by jointly modeling utility, novelty, and local
+competitiveness, enabling stable long-horizon experience ac-
+cumulation beyond similarity-only or utility-only reuse.
+Text-to-Image Evaluation Benchmarks. Early T2I bench-
+marks evaluate text–image alignment (Kamath et al. 2025)
+or visual preference (Kirstain et al. 2023), while reasoning-
+oriented evaluations extend this to QA-based structural or
+scientific correctness (Li et al. 2026a; Niu et al. 2025). How-
+ever, existing benchmarks do not evaluate long-horizon expe-
+rience accumulation or its associated inference cost. VisHop
+extends existing T2I evaluation by jointly measuring hop-
+level Accuracy, visual quality, cross-episode improvement,
+and inference cost across three structure types and seven
+subject domains.
+Method
+EvoCanvas instantiates the setting introduced in the Intro-
+duction as a per-episode loop with three moving parts: a
+Planner–Executor Dynamic Workflow, Pareto-aware Refer-
+ence Skill Retrieval, and a credit-assignment mechanism that
+updates skill utility and expands the skill pool. Figure 2 il-
+lustrates the complete pipeline.
+Planner–Executor Dynamic Workflow
+Action space. A workflow is an ordered sequence of oper-
+ations W = (o1, . . . , o|W|) with oj ∈O, drawn from the
+action space
+O = {rewrite, generate, edit, verify, stop...}.
+Planner policy. The planner Aplan is a fixed LLM prompted
+with the query, the retrieved skill, and, when applicable, the
+current state. Its policy πplan samples both initial workflows
+and online revisions:
+W0 ∼πplan(· | q, s⋆),
+Wt+1 ∼πplan(· | Wt, σt).
+The initial workflow encodes a sub-task decomposition and
+an operation type for each sub-task. Online revisions cover
+both local adjustments and global restructuring.
+Refinement trigger. Instead of refining on a fixed schedule,
+the planner intervenes only when a problem is flagged. We
+define the concern score, failure indicator, and refinement
+trigger as
+C(σt) = 1 −1
+H
+H
+∑︂
+h=1
+vt[h] ∈[0, 1],
+F(σt) = 1{executor error at step t} ∈{0, 1},
+A(σt) = 1{C(σt) > θC ∨F(σt) = 1}.
+Refinement fires when A(σt) = 1. When refinement fires,
+the planner resamples Wt+1 as described above; otherwise,
+Wt+1 = Wt.
+Stopping criterion. An episode terminates at the earliest step
+t that satisfies any of the following conditions: (i) the planner
+emits ok(t) = stop (for example, when C(σt) = 0), (ii) the
+operation count reaches the cap Tmax, or (iii) the accumulated
+cost would exceed the per-episode budget ceiling Bk. The
+final image xk is the last xt produced by the executor.
+Pareto-aware Reference Skill Retrieval
+Utility update. Let Sk−1 = {s1, . . . , sN} enter episode k,
+and let Ik ⊆{1, . . . , N} index the skills retrieved or cited
+during the episode; skills outside Ik receive zero credit. A
+credit-assignment module πcredit, implemented by prompting
+a fixed LLM with the execution trace hTk and the indices in
+Ik, returns simplex weights {ai,k}N
+i=1 satisfying ai,k ≥0,
+∑︁
+i∈Ik ai,k = 1, and ai,k = 0 for all i /∈Ik. Skill utilities
+are updated by
+R(k)
+i
+= R(k−1)
+i
++ ai,k∆k,
+∆k = R(xk; qk),
+where ∆k is the hop-level accuracy of episode k, which keeps
+the Pareto front aligned with the evaluation objective. We
+write Ri ≡R(K)
+i
+. After episode k, the planner summarizes
+the trace hTk into a new skill description dN+1 and appends
+sN+1 =
+(︁
+dN+1, ϕ(dN+1), R(k)
+N+1 = 0
+)︁
+to form Sk.
+
+
+Figure 3: Distribution of VisHop across structures, subjects,
+and hop counts.
+Novelty and local competitiveness. For si
+∈
+S, let
+Nκ(si) ⊆S \ {si} denote its κ-nearest neighbors under
+cosine distance d(·, ·) on ϕ(·) (we write κ to avoid a colli-
+sion with the episode index k). We define two maximization
+objectives:
+N(si) = 1
+κ
+∑︂
+sj∈Nκ(si)
+d(zi, zj),
+L(si) = 1
+κ
+∑︂
+sj∈Nκ(si)
+max(Ri −Rj, 0).
+Here, N(si) is large when si is embedding-distant from its
+neighbors, which penalizes redundancy, while L(si) is large
+when si accumulates more utility than its local neighbors.
+Pareto filtering. We retain only non-dominated skills un-
+der the two objectives (N, L). Specifically, sj dominates si,
+written sj ≻si, iff N(sj) ≥N(si) and L(sj) ≥L(si) with
+at least one strict inequality. The resulting Pareto set is
+F1 = { si ∈S | ∄sj ∈S s.t. sj ≻si }.
+Given a query q with embedding zq = ϕ(q), retrieval is then
+performed only within F1:
+s⋆= arg max
+si∈F1 sim(zq, zi),
+where sim(·, ·) denotes cosine similarity.
+VisHop
+Benchmark Construction
+Data collection. A team of five human experts reviews prior
+work on structured visual generation (Peng et al. 2025; Sun
+et al. 2026; Zeng et al. 2026; Chen et al. 2026b; Feng et al.
+2026b; Li et al. 2025; Luo et al. 2025) and identifies three
+recurring structure formats: graphs, charts, and tables. The
+benchmark further covers seven subject domains: mathemat-
+ics, geography, physics, literature, biography, chemistry,
+and economics. The resulting benchmark contains 3,218 in-
+stances, whose distributions across structure formats, subject
+domains, and hop counts are shown in Figure 3.
+Task taxonomy and hop-based design. Each sample is for-
+mulated as a multi-hop structured image generation task,
+where each hop denotes an independently verifiable struc-
+tural constraint (Kabra et al. 2026). For graphs, hops specify
+entities and relations such as nodes, directed edges, hier-
+archies, and label correspondences. For charts, they cap-
+ture axis values, legend mappings, trends, numerical com-
+parisons, category orderings, and temporal transitions. For
+tables, they describe cells, row–column correspondences,
+entity–attribute mappings, numerical entries, category as-
+signments, and hierarchical organizations. Samples contain
+between 1 and 14 hops, ranging from a single structural re-
+quirement to compositions involving multiple entities and
+interdependent relations. This design enables fine-grained
+evaluation of whether each required structural unit is ren-
+dered correctly, rather than relying solely on the overall visual
+appearance of the generated image.
+Evaluation Metrics
+(i)
+Accuracy.
+For
+each
+query
+with
+H
+required
+hops,
+we
+compute
+the
+hop-level
+score
+R(x; q)
+=
+1
+H
+∑︁H
+h=1 1{hop h is correct} = # correct hops
+# total hops . We report Ac-
+curacy by averaging R(x; q) over all queries in the evalua-
+tion split. Hop correctness is judged by the powerful verifier
+GPT-5.5, which receives the query, the generated image,
+and the list of required hops, and returns a binary correct-
+ness label for each hop. We further validate the reliability of
+GPT-5.5 judgments through a human–verifier agreement
+audit.
+(ii) PickScore. We report PickScore (Kirstain et al. 2023) as
+a measure of overall visual quality.
+(iii) Episodic AUC (E-AUC). For repeated test-time
+episodes
+{R(1), . . . , R(K)},
+we
+report
+E-AUC
+=
+∑︁K
+e=1 R(e)
+K·Rmax , where Rmax is the maximum achievable per-
+episode score (here Rmax = 1). E-AUC rewards agents that
+improve quickly across episodes rather than only those with
+a strong final-episode score, and it is bounded in [0, 1]. We
+also plot R(e) against e as a learning curve.
+(iv) Normalized Inference Cost (NIC). We define a per-
+episode cost under a unified model Cost(x) = αTLLM +
+βTVLM+γNgen+δNedit+ηNverify, where TLLM and TVLM
+are the token counts consumed by language reasoning and
+visual feedback, and Ngen, Nedit, and Nverify count image
+generations, edits, and verifications. NIC is the ratio to the
+one-shot baseline, NIC = Cost(x)/Costone-shot, averaged
+over 10 independent runs, and lower is better.
+
+
+Category
+Model
+Graph
+Chart
+Table
+Mathematics
+Geography
+Avg
+Acc.↑PickS.↑Acc.↑PickS.↑Acc.↑PickS.↑Acc.↑PickS.↑Acc.↑PickS.↑Acc.↑PickS.↑
+Nano-Banana
+0.6620 0.8433 0.5959 0.8772 0.6298 0.8011 0.5927 0.8124 0.6483 0.8910 0.6292 0.8405
+GPT-Image-1
+0.6027 0.8540 0.6366 0.8879 0.5705 0.7918 0.5531 0.7708 0.6572 0.7205 0.6033 0.8446
+Closed-Source
+Models
+Seedream-4
+0.6157 0.8370 0.5496 0.8109 0.5735 0.7848 0.5346 0.7950 0.5789 0.8658 0.5796 0.8109
+Bagel
+0.1814 0.6127 0.1353 0.6666 0.1592 0.5805 0.1148 0.4648 0.1872 0.7974 0.1586 0.6199
+Z-Image
+0.3648 0.7461 0.3187 0.7100 0.3426 0.7039 0.2935 0.6325 0.3871 0.8465 0.3420 0.7200
+SD-3.5-medium 0.1002 0.4335 0.1421 0.4544 0.1210 0.4953 0.0936 0.3432 0.1578 0.6046 0.1211 0.4611
+SD-3.5-large
+0.1448 0.5061 0.1621 0.4750 0.1250 0.4889 0.1043 0.3609 0.1675 0.6081 0.1440 0.4900
+FLUX.1-dev
+0.2742 0.6975 0.2021 0.6304 0.2480 0.6613 0.1849 0.5159 0.2864 0.8259 0.2414 0.6631
+Open-Source
+Models
+Qwen-Image
+0.4766 0.7979 0.4185 0.8208 0.4444 0.7337 0.3928 0.6946 0.4973 0.8860 0.4465 0.7841
+Bagel w/Self-CoT
+0.2100 0.6513 0.1619 0.6152 0.1828 0.6281 0.1341 0.4680 0.2276 0.8224 0.1849 0.6315
+T2I-R1
+0.1814 0.5727 0.1421 0.5656 0.1320 0.5255 0.1245 0.4251 0.1968 0.7031 0.1518 0.5546
+ImageGen-CoT
+0.2948 0.5861 0.2537 0.5770 0.2256 0.5129 0.2149 0.4426 0.3263 0.6904 0.2580 0.5587
+Promptist
+0.5162 0.8275 0.4385 0.8514 0.4504 0.7743 0.4038 0.7085 0.5271 0.8343 0.4684 0.8177
+Search
+0.4220 0.8288 0.3919 0.8777 0.4538 0.8066 0.3542 0.6820 0.5965 0.8989 0.4226 0.8377
+Maestro
+0.4474 0.8355 0.3953 0.8444 0.3792 0.7973 0.3348 0.6559 0.5573 0.8589 0.4073 0.8257
+Prompt
+Optimization
+IRG Bagel
+0.2114 0.6261 0.1619 0.6810 0.2008 0.6139 0.1543 0.5069 0.2368 0.8061 0.1914 0.6403
+CRAFT
+0.4548 0.8475 0.3827 0.8584 0.4126 0.8143 0.3642 0.6855 0.5173 0.7853 0.4167 0.8401
+Mind-Brush
+0.5082 0.8275 0.4621 0.8474 0.4760 0.7843 0.4738 0.7560 0.5476 0.8808 0.4821 0.8197
+Unify-Agent
+0.1300 0.6810 0.1119 0.6229 0.1528 0.6538 0.0947 0.4661 0.1672 0.8747 0.1316 0.6526
+T2I-Copilot
+0.3034 0.7561 0.2621 0.7170 0.3160 0.7439 0.2453 0.5928 0.3568 0.8842 0.2938 0.7390
+GenAgent
+0.3948 0.8075 0.3527 0.8384 0.3726 0.7743 0.3152 0.6630 0.4479 0.7578 0.3734 0.8067
+GEMS
+0.4968 0.7839 0.4327 0.8248 0.4726 0.8457 0.4343 0.7200 0.5471 0.7166 0.4674 0.8181
+Gen-Searcher
+0.4948 0.7939 0.4527 0.8448 0.5226 0.8657 0.3946 0.6887 0.6078 0.7989 0.4900 0.8348
+GenArtist
+0.1600 0.5213 0.1819 0.5022 0.1428 0.5031 0.1148 0.3809 0.1873 0.6525 0.1616 0.5089
+Agentic
+Methods
+EvoCanvas
+0.6162 0.8675 0.5421 0.8784 0.5820 0.8523 0.6247 0.8595 0.6375 0.8833 0.5801 0.8661
+Table 1: Main results on VisHop. Accuracy is hop-level and PickScore measures visual quality. Within each category, methods
+are ranked independently for each format and metric. We highlight the best and second best results. Ties receive the same
+formatting.
+Experiments
+Experimental Setup
+Baselines. We compare four families of baselines. ■Closed-
+source T2I: Nano-Banana (Google DeepMind 2025),
+GPT-Image-1 (OpenAI 2024), Seedream-4 (Seedream
+et al. 2025). ■Open-source T2I: Bagel (Deng et al. 2025),
+Z-Image (Cai et al. 2025), Qwen-Image (Wu et al. 2025),
+SD-3.5-medium,
+SD-3.5-large,
+FLUX.1-dev.
+■
+Prompt
+optimization:
+IRG,
+T2I-R1
+(Jiang
+et
+al.
+2025),
+ImageGen-CoT
+(Liao
+et
+al.
+2025),
+Bagelw/Self-CoT (Deng et al. 2025), Promptist (Hao
+et al. 2023), Search (Ma et al. 2025), Maestro (Wan
+et al. 2025). ■Agentic: Mind-Brush (He et al. 2026a),
+GenAgent (Jiang et al. 2026), GEMS (He et al. 2026b),
+CRAFT (Kovalev et al. 2025), T2I-Copilot (Chen
+et
+al.
+2025),
+Unify-Agent
+(Chen
+et
+al.
+2026c),
+GenArtist (Wang et al. 2024), Gen-Searcher (Feng
+et al. 2026a). For baselines with specified backbones,
+we
+follow
+the
+original
+settings.
+EvoCanvas,
+GEMS,
+Gen-Searcher, and CRAFT all use Qwen-Image as
+the generator, isolating workflow-level differences from
+backbone effects.
+Protocol. The NIC coefficients (α, β, γ, δ, η) are fixed once
+and shared across all methods.
+Main Results
+EvoCanvas achieves the best overall structural accuracy
+and visual quality among agentic and open-source base-
+lines. As shown in Table 1, EvoCanvas consistently at-
+tains the strongest performance across all structured for-
+mats. On Graph tasks, EvoCanvas reaches the highest Ac-
+curacy of 0.61 and PickScore of 0.86, outperforming the
+strongest agentic baseline Mind-Brush by 21.3% in Ac-
+curacy. Similar trends hold on Chart and Table generation,
+where EvoCanvas achieves 0.54 and 0.58 Accuracy, respec-
+tively, while also maintaining the best or tied-best PickScore
+across all methods. Averaged across all formats, EvoCanvas
+achieves the highest overall Accuracy of 0.59 and PickScore
+
+
+0.81
+2
+5
+10
+15
+20
+25
+Average Cost per Query / NIC
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Accuracy
+Ours
+Performance vs. Cost Pareto Front on Benchmark
+BAGEL
+T2I-R1
+ImageGen-CoT
+Promptist
+Search
+Maestro
+CRAFT
+Mind-Brush
+Unify-Agent
+T2I-Copilot
+GenAgent
+GEMS
+Bagel (one-shot)
+Z-Image
+SD-3.5-medium
+SD-3.5-large
+FLUX.1-dev
+Qwen-Image
+Ours
+Pareto Frontier
+Figure 4: Cost–performance trade-off on VisHop (x: NIC,
+lower is better; y: average Accuracy, higher is better).
+EvoCanvas lies on the Pareto frontier.
+of 0.86, surpassing GEMS by 24.1% in Accuracy and improv-
+ing over Gen-Searcher by 18.4%. These results suggest
+that dynamic workflow refinement and Pareto-aware skill re-
+trieval substantially improve multi-hop structural correctness
+without sacrificing visual quality.
+Cost–Performance Frontier
+EvoCanvas achieves a better cost–performance trade-off
+than existing baselines. Figure 4 shows that EvoCanvas lies
+on the upper envelope of the cost–performance space, achiev-
+ing an Accuracy of 0.59 at a cost of 12.0 NIC. Compared
+with the strongest baseline, Mind-Brush, EvoCanvas im-
+proves Accuracy by 20.3%. More importantly, EvoCanvas
+also outperforms several methods with comparable or even
+higher costs. Compared with GEMS, EvoCanvas improves
+Accuracy by 24.1% while reducing NIC by 16.1%. Com-
+pared with CRAFT, it similarly achieves higher Accuracy
+with lower cost. Against the expensive Search baseline,
+EvoCanvas improves Accuracy by 0.17 while reducing the
+cost by 40.9%. These results suggest that EvoCanvas im-
+proves efficiency not by uniformly increasing computation,
+but by allocating additional inference budget only when re-
+finement is necessary.
+Difficulty-Aware Inference Allocation
+EvoCanvas allocates inference budget according to task
+difficulty. As shown in Table 2, EvoCanvas improves Ac-
+curacy over the strongest baseline by 7.4%, 15.5%, 20.4%,
+and 25.6% as difficulty increases from 1–2 to 10–14 hops.
+Meanwhile, its per-sample NIC rises by 150.6%, indicating
+that the planner allocates more computation to harder queries
+and achieves progressively larger gains.
+Test-time Evolution
+Test-time adaptation consistently improves E-AUC. Fig-
+ure 5 compares EvoCanvas against six adaptation strate-
+gies on E-AUC. Relative to plain repeated sampling,
+Method
+1–2 Hop
+3–5 Hop
+6–9 Hop 10–14 Hop
+Acc. NIC Acc. NIC Acc. NIC Acc. NIC
+Qwen-Image
+0.64 1.00 0.53 1.00 0.44 1.00 0.34 1.00
+Search
+0.62 1.36 0.50 1.68 0.41 2.07 0.29 2.51
+CRAFT
+0.63 2.42 0.51 3.07 0.43 3.94 0.32 4.96
+GEMS
+0.67 2.26 0.56 2.88 0.45 3.67 0.34 4.51
+Gen-Searcher 0.68 2.71 0.58 3.52 0.49 4.61 0.39 6.02
+Mind-Brush
+0.66 2.18 0.56 2.47 0.47 2.86 0.38 3.11
+EvoCanvas
+0.73 1.62 0.67 2.31 0.59 3.08 0.49 4.06
+Table 2: Accuracy and NIC-per-sample under different hop-
+difficulty levels.
+0.60
+Graph
+0.61
+Chart
+0.63
+Table
+0.61
+Avg
+E-AUC
+Repeated Sampling
+Best-of-N Sampling
+Memory
+RAG
+Summary
+Reflexion
+EvoCanvas
+Figure 5: E-AUC on VisHop across test-time adaptation base-
+lines. All methods use the Qwen-Image backbone and are
+evaluated under the default episode budget K = 200.
+Best-of-N improves average E-AUC by 7.5%, while
+memory-based adaptation achieves a 15.0% gain. Retrieval-
+augmented adaptation further increases performance to 0.50,
+corresponding to a 25.0% improvement over repeated sam-
+pling. Language-first reflection provides another substantial
+gain, with Reflexion reaching 0.55 average E-AUC, out-
+performing repeated sampling by 37.5%. Under the default
+K = 200 evaluation budget, EvoCanvas achieves the best
+overall performance with 0.61 average E-AUC, yielding a
+52.5% improvement over repeated sampling and a 10.9%
+gain over Reflexion. Figure 6 further shows that the per-
+formance gaps remain consistent throughout episode trajec-
+tory rather than appearing only at the final episode, indicating
+improvements in both sample efficiency and asymptotic per-
+formance.
+Ablation Study
+Workflow components. As shown in Figure 7, removing
+the planner causes the largest drop, reducing Accuracy by
+22.0% and E-AUC by 23.0%. Disabling online refinement re-
+duces Accuracy by 11.9% and E-AUC by 13.1%, confirming
+the value of verifier-driven re-planning. The static-workflow
+variant drops Accuracy by 15.3% and E-AUC by 16.4%,
+showing that workflow dynamism is important. Removing
+executor editing only reduces Accuracy by 8.5% and E-AUC
+by 9.8%, but increases NIC by 21.7%, indicating that editing
+mainly improves cost efficiency.
+Retrieval objective. As shown in Figure 8, removing skill re-
+
+
+10
+20
+30
+40
+50
+Episode index
+0.433
+0.47
+0.51
+0.55
+0.59
+Average accuracy per episode
+One-shot
+Repeated Sampling
+Memory
+RAG
+Reflexion
+Ours
+Figure 6: Per-episode return R(e) on Average. EvoCanvas
+stays above all adaptation baselines throughout the episode
+trajectory.
+decrease
+increase
+-0.14
++0.14
+0
+Δ E-AUC
+-0.14
+-0.08
+-0.06
+-0.10
+decrease
+increase
+-0.13
++0.13
+0
+Δ Accuracy
+-0.13
+-0.07
+-0.05
+-0.09
+decrease
+increase
+-0.06
++0.06
+0
+Δ PickScore
+-0.06
+-0.04
+-0.03
+-0.05
+decrease
+increase
+-4.2
++4.2
+0
+Δ NIC
+-4.2
+-2.8
++2.6
+-1.9
+w/o Planner
+w/o Online
+Refinement
+w/o Executor
+Editing
+w/ Static
+Workflow
+Figure 7: Workflow ablation results. w/o Planner removes the
+planner entirely, including skill retrieval, task-specific work-
+flow construction, online monitoring, and verifier-triggered
+refinement. w/o Online Refinement keeps the planner’s ini-
+tial workflow construction but disables verifier-triggered re-
+planning after the first execution.
+trieval causes the largest drop, reducing E-AUC by 23.0% and
+Accuracy by 23.7%. Top-k similarity retrieval drops E-AUC
+by 14.8% and Accuracy by 15.3%, showing that similarity
+alone is insufficient. Utility-only and novelty-only retrieval
+also underperform, reducing E-AUC by 9.8% and 16.4%,
+respectively. Local competition alone is the strongest single-
+axis variant, but still reduces E-AUC by 8.2% and Accuracy
+by 8.5%. Replacing Pareto filtering with scalarization re-
+duces E-AUC by 13.1% and Accuracy by 13.6%, confirming
+that the non-dominated Pareto structure is critical.
+Skill-level utility updates. Table 3 varies only the skill-
+utility update. Without updates, Accuracy and E-AUC fall
+to 0.497 and 0.512 and NIC rises to 13.08. Uniform credit
+gains 0.034 on both metrics but cannot distinguish useful
+skills from incidental references. Success-only updates trade
+slightly lower Accuracy than binary credit (0.552 vs. 0.558)
+for higher E-AUC (0.583 vs. 0.569), indicating faster and
+more stable cross-episode accumulation. Graded credit is
+best, with Accuracy 0.590 and E-AUC 0.610 (5.7% and
+0.14
+0.14
+0.068
+4.2
+0.09
+0.09
+0.059
+2.7
+0.06
+0.06
+0.054
+1.8
+0.10
+0.10
+0.056
+3.0
+0.05
+0.05
+0.051
+1.4
+0.08
+0.08
+0.057
+2.2
+w/o Skill
+Retrieval
+Top-k
+Similarity
+Utility-only
+Retrieval
+Novelty-only
+Retrieval
+Local Competition-
+only Retrieval
+w/o Pareto
+Filtering
+E-AUC
+Accuracy
+PickScore
+NIC
+Figure 8: Pareto-aware skill retrieval ablation. The annotated
+values show the absolute performance drop relative to the
+full EvoCanvas.
+Utility Update
+Accuracy ↑
+E-AUC ↑
+NIC ↓
+No Utility Update
+0.497
+0.512
+13.08
+Uniform Credit
+0.531
+0.546
+12.81
+Binary Credit
+0.558
+0.569
+12.46
+Success-Only Update
+0.552
+0.583
+12.27
+Graded Credit (Ours)
+0.590
+0.610
+12.00
+Table 3: Ablation of skill-level utility updates. All variants
+share the planner, executor, skill pool, and Pareto-aware re-
+trieval; only the utility update differs.
+4.6% above the strongest simplified variants) and the lowest
+NIC (12.00 vs. 12.27); relative to no updates, it improves
+Accuracy by 18.7% and E-AUC by 19.1% while reducing
+inference cost by 8.3%.
+Conclusion
+We
+introduce
+VisHop,
+a
+benchmark
+for
+structured
+knowledge-intensive text-to-image generation under test-
+time evolution, and EvoCanvas, a planner–executor frame-
+work that improves through cross-episode experience reuse.
+EvoCanvas constructs and refines workflows using the query,
+visual feedback, and difficulty, while Pareto-aware skill re-
+trieval balances utility, novelty, and local competitiveness to
+reduce redundant reuse. Experiments on VisHop show that
+EvoCanvas achieves the best hop-level Accuracy and E-AUC
+among open-source and agentic baselines, while maintaining
+strong visual quality and competitive inference cost. Results
+across structure formats and difficulty levels demonstrate the
+value of adaptive refinement for multi-hop generation.
+References
+Cai, H.; Cao, S.; Du, R.; Gao, P.; Hoi, S.; Hou, Z.; Huang,
+S.; Jiang, D.; Jin, X.; Li, L.; et al. 2025. Z-image: An effi-
+cient image generation foundation model with single-stream
+diffusion transformer. arXiv preprint arXiv:2511.22699.
+
+
+Chen, C.-Y.; Shi, M.; Zhang, G.; and Shi, H. 2025. T2i-
+copilot: A training-free multi-agent text-to-image system for
+enhanced prompt interpretation and interactive generation.
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision, 19396–19405.
+Chen, M.; Li, H.; Lu, Z.; Lin, H.; Tian, J.; Liu, Y.; Tian,
+Z.; Zou, Y.; Sun, S.; Chen, H.; Zhang, Z.; Du, W.; Li, Y.;
+Shi, T.; and Khamis, A. 2026a. False Frontiers: Diagnosing
+and Mitigating Co-Cheating in Self-Evolving Search Agents.
+arXiv preprint arXiv:2609.39102.
+Chen, S.; Lai, J.; Gao, J.; Ye, T.; Chen, H.; Shi, H.; Shao, S.;
+Lin, Y.; Fei, S.; Xing, Z.; Jin, Y.; Luo, J.; Wei, X.; and Zhu,
+L. 2026b. PosterCraft: Rethinking High-Quality Aesthetic
+Poster Generation in a Unified Framework. In The Fourteenth
+International Conference on Learning Representations.
+Chen, S.; Shou, Q.; Chen, H.; Zhou, Y.; Feng, K.;
+Hu, W.; Zhang, Y.-F.; Lin, Y.; Huang, W.; Song, M.;
+et al. 2026c.
+Unify-Agent: A Unified Multimodal Agent
+for World-Grounded Image Synthesis.
+arXiv preprint
+arXiv:2603.29620.
+Chen, T.; Ye, Z.; Xu, B.; Ye, Z.; Liu, T.; Hassani, A.; Chen,
+T.; Kerr, A.; Wu, H.; Xu, Y.; et al. 2026d. AVO: Agentic
+Variation Operators for Autonomous Evolutionary Search.
+arXiv preprint arXiv:2603.24517.
+Chow, W.; Li, L.; Sun, X.; Kong, L.; Li, Z.; Xu, Q.; Song,
+H.; Ye, T.; Wang, X.; Bai, J.; Xu, S.; Li, X.; Pan, J.; Liu, S.;
+Zhou, R.; Yang, T.; and Liu, S. 2026. Masked Generative
+Transformer Is What You Need for Image Editing. arXiv
+preprint arXiv:2605.10859.
+Deng, C.; Zhu, D.; Li, K.; Gou, C.; Li, F.; Wang, Z.; Zhong,
+S.; Yu, W.; Nie, X.; Song, Z.; et al. 2025. Emerging prop-
+erties in unified multimodal pretraining.
+arXiv preprint
+arXiv:2505.14683.
+Fang, J.; Peng, Y.; Zhang, X.; Wang, Y.; Yi, X.; Zhang, G.;
+Xu, Y.; Wu, B.; Liu, S.; Li, Z.; et al. 2025. A comprehensive
+survey of self-evolving ai agents: A new paradigm bridg-
+ing foundation models and lifelong agentic systems. arXiv
+preprint arXiv:2508.07407.
+Feng, H.; Wang, Z.; Tang, J.; Lu, J.; Zhou, W.; Li, H.; and
+Huang, C. 2023. Unidoc:Auniversallargemultimodalmodel
+for simultaneous text detection, recognition, spotting and
+understanding. arXiv preprint arXiv:2308.11592.
+Feng, K.; Zhang, M.; Chen, S.; Lin, Y.; Fan, K.; Jiang, Y.; Li,
+H.; Zheng, D.; Wang, C.; and Yue, X. 2026a. Gen-Searcher:
+Reinforcing Agentic Search for Image Generation.
+arXiv
+preprint arXiv:2603.28767.
+Feng, Y.; Sun, J.; Li, C.; Li, Z.; Ai, J.; Zhang, F.; Zhou,
+S.; Chang, Y.; Zhang, S.; Dai, Y.; and Zhang, K. 2026b.
+A High Quality Dataset and Reliable Evaluation for Inter-
+leaved Image-Text Generation. In The Fourteenth Interna-
+tional Conference on Learning Representations.
+Google DeepMind. 2025. Gemini Image: High-qualityimage
+generation. https://deepmind.google/models/gemini-image/
+flash/. Accessed: 2026-01-26.
+Grand, G.; Pepe, V.; Tenenbaum, J. B.; and Andreas, J. 2026.
+Shoot First, Ask Questions Later? Building Rational Agents
+that Explore and Act Like People. In The Fourteenth Inter-
+national Conference on Learning Representations.
+Hahn, M.; Zeng, W.; Kannen, N.; Galt, R.; Badola, K.; Kim,
+B.; and Wang, Z. 2025. Proactive Agents for Multi-Turn Text-
+to-Image Generation Under Uncertainty. In Forty-second
+International Conference on Machine Learning.
+Hao, Y.; Chi, Z.; Dong, L.; and Wei, F. 2023. Optimizing
+Prompts for Text-to-Image Generation.
+In Thirty-seventh
+Conference on Neural Information Processing Systems.
+He, J.; Ye, J.; Huang, Z.; Jiang, D.; Zhang, C.; Zhu, L.;
+Zhang, R.; Zhang, X.; and Li, W. 2026a. Mind-Brush: Inte-
+grating Agentic Cognitive Search and Reasoning into Image
+Generation. arXiv preprint arXiv:2602.01756.
+He, Z.; Huang, S.; Qu, X.; Li, Y.; Zhu, T.; Cheng,
+Y.; and Yang, Y. 2026b.
+GEMS: Agent-Native Multi-
+modal Generation with Memory and Skills. arXiv preprint
+arXiv:2603.28088.
+Hu, Q.; and Zhang, Q. 2026. Partition to Evolve: Niching-
+enhanced Evolution with LLMs for Automated Algorithm
+Discovery. In The Thirty-ninth Annual Conference on Neural
+Information Processing Systems.
+Jiang, D.; Guo, Z.; Zhang, R.; Zong, Z.; Li, H.; Zhuo, L.; Yan,
+S.; Heng, P.-A.; and Li, H. 2025. T2I-R1: Reinforcing Image
+Generation with Collaborative Semantic-level and Token-
+level CoT. In The Thirty-ninth Annual Conference on Neural
+Information Processing Systems.
+Jiang, K.; Wang, Y.; Zhou, J.; Li, P.; Liu, Z.; Xie, C.-W.;
+Chen, Z.; Zheng, Y.; and Zhang, W. 2026. GenAgent: Scal-
+ing Text-to-Image Generation via Agentic Multimodal Rea-
+soning. arXiv preprint arXiv:2601.18543.
+Kabra, A.; Yin, Y.; Gong, A.; Stankeviči¯ut˙e, K.; Go, D.;
+Lee, J.; Luo, K. Z.; Gomes, C. P.; and Weinberger, K. Q.
+2026. Learning from Synthetic Data Improves Multi-hop
+Reasoning. In The Fourteenth International Conference on
+Learning Representations.
+Kamath, A.; Chang, K.-W.; Krishna, R.; Zettlemoyer, L.;
+Hu, Y.; and Ghazvininejad, M. 2025. GenEval 2: Addressing
+Benchmark Driftin Text-to-ImageEvaluation. arXivpreprint
+arXiv:2512.16853.
+Kirstain, Y.; Polyak, A.; Singer, U.; Matiana, S.; Penna, J.;
+and Levy, O. 2023. Pick-a-Pic: An Open Dataset of User
+Preferences for Text-to-Image Generation. In Thirty-seventh
+Conference on Neural Information Processing Systems.
+Kovalev, V.; Kuvshinov, A.; Buzovkin, A.; Pokidov, D.;
+and Timonin, D. 2025.
+CRAFT: Continuous Reasoning
+and Agentic Feedback Tuning for Multimodal Text-to-Image
+Generation. arXiv preprint arXiv:2512.20362.
+Li, B.; Yin, Y.; Chai, W.; Fu, X.; and Liu, Z. 2026a. UEval:
+A Benchmark for Unified Multimodal Generation.
+arXiv
+preprint arXiv:2601.22155.
+Li, H.; Chen, M.; Ren, W.; Li, D.; Tian, Z.; Huang, J.; and
+Wang, N. 2026b. The Teacher Is a Direction, Not a Destina-
+tion: Extrapolating RL-Induced Representation Residuals in
+On-Policy Distillation. arXiv preprint arXiv:2609.36484.
+Li, J.; Chai, W.; Fu, X.; Xu, H.; and Xie, S. 2025. Science-
+t2i: Addressing scientific illusions in image synthesis. In
+
+
+Proceedings of the Computer Vision and Pattern Recognition
+Conference, 2734–2744.
+Liao, J.; Yang, Z.; Li, L.; Li, D.; Lin, K.; Cheng, Y.; and
+Wang, L. 2025. Imagegen-cot: Enhancing text-to-image in-
+context learning with chain-of-thought reasoning. In Pro-
+ceedings of the IEEE/CVF International Conference on Com-
+puter Vision, 17214–17223.
+Lin, H.; Ye, H.; Feng, W.; Huang, Q.; Li, Y.; Lim, H.; Li,
+Z.; Wang, X.; Ma, J.; Liang, Y.; and Zou, J. 2026a. Can
+Language Models Discover Scaling Laws? In The Fourteenth
+International Conference on Learning Representations.
+Lin, Y.; Yao, Y.; and Liu, T. 2024. Learning the latent causal
+structure for modeling label noise. Advances in Neural In-
+formation Processing Systems, 37: 120549–120577.
+Lin, Y.; Yao, Y.; Zhou, Y.; and Liu, T. 2026b. Beyond op-
+timal transport: Model-aligned coupling for flow matching.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 3955–3964.
+Luo, Y.; Yuan, Y.; Chen, J.; Cai, H.; Yue, Z.; Yang, Y.; Daha,
+F. Z.; Li, J.; and Lian, Z. 2025. MMMG: A Massive, Multi-
+disciplinary, Multi-Tier Generation Benchmark for Text-to-
+Image Reasoning. In The Thirty-ninth Annual Conference on
+Neural Information Processing Systems Datasets and Bench-
+marks Track.
+Ma, N.; Tong, S.; Jia, H.; Hu, H.; Su, Y.-C.; Zhang, M.; Yang,
+X.; Li, Y.; Jaakkola, T.; Jia, X.; et al. 2025. Inference-time
+scaling for diffusion models beyond scaling denoising steps.
+arXiv preprint arXiv:2501.09732.
+Niu, Y.; Ning, M.; Zheng, M.; Lin, B.; Jin, P.; Liao, J.; Ning,
+K.; Zhu, B.; and Yuan, L. 2025. Wise: A world knowledge-
+informed semantic evaluation for text-to-image generation.
+arXiv preprint arXiv:2503.07265.
+OpenAI. 2024. GPT-Image-1: Models and capabilities for
+image generation. https://platform.openai.com/docs/models/
+gpt-image-1. Accessed: 2026-01-29.
+Peng, Y.; Xiao, S.; Wu, K.; Liao, Q.; Chen, B.; Lin, K.;
+Huang, D.; Li, J.; and Yuan, Y. 2025. Bizgen: Advancing
+article-level visual text rendering for infographics genera-
+tion. In Proceedings of the Computer Vision and Pattern
+Recognition Conference, 23615–23624.
+Pourcel, J.; Colas, C.; and Oudeyer, P.-Y. 2025.
+Self-
+Improving Language Models for Evolutionary Program Syn-
+thesis: A Case Study on ARC-AGI. In Forty-second Inter-
+national Conference on Machine Learning.
+Seedream, T.; Chen, Y.; Gao, Y.; Gong, L.; Guo, M.; Guo,
+Q.; Guo, Z.; Hou, X.; Huang, W.; Huang, Y.; et al. 2025. See-
+dream 4.0: Toward next-generation multimodal image gen-
+eration. arXiv preprint arXiv:2509.20427.
+Su, C.; Hao, Z.; Zhang, Z.; Xia, Z.; Wu, Y.; Su, H.; and Zhu,
+J. 2026. Helix: Evolutionary Reinforcement Learning for
+Open-Ended Scientific Problem Solving. In The Fourteenth
+International Conference on Learning Representations.
+Sun, T.; Pan, E.; Yang, Z.; Sui, K.; Shi, J.; Cheng, X.; Li, T.;
+Zhang, G.; Huang, W.; Yang, J.; and Li, Z. 2026. P2P: Auto-
+mated Paper-to-Poster Generation and Fine-Grained Bench-
+mark. In The Fourteenth International Conference on Learn-
+ing Representations.
+Tian, R.; Gao, M.; Xu, M.; Hu, J.; Lu, J.; Wu, Z.; Yang,
+Y.; and Dehghan, A. 2026. UniGen: Enhanced Training &
+Test-Time Strategies for Unified Multimodal Understanding
+and Generation. In The Thirty-ninth Annual Conference on
+Neural Information Processing Systems.
+Wan, X.; Zhou, H.; Sun, R.; Nakhost, H.; Jiang, K.; Sinha,
+R.; and Arık, S. Ö. 2025.
+Maestro: Self-improving text-
+to-image generation via agent orchestration. arXiv preprint
+arXiv:2509.10704.
+Wang, M.; Wang, R.; Lin, J.; Ji, R.; Wiedemer, T.; Gao,
+Q.; Luo, D.; Qian, Y.; Huang, L.; Hong, Z.; Ge, J.; Ma, Q.;
+He, H.; Zhou, Y.; Guo, L.; Mei, L.; Li, J.; Xing, H.; Zhao,
+T.; Yu, F.; Xiao, W.; Jiao, Y.; Hou, J.; Zhang, D.; Xu, P.;
+Zhong, B.; Zhao, Z.; Fang, G.; Kitaoka, J.; Xu, Y.; Xu, H.;
+Blacutt, K.; Nguyen, T.; Song, S.; Sun, H.; Wen, S.; He, L.;
+Wang, R.; Wang, Y.; Yang, M.; Ma, Z.; Millière, R.; Shi, F.;
+Vasconcelos, N.; Khashabi, D.; Yuille, A.; Du, Y.; Liu, Z.;
+Li, B.; Lin, D.; Liu, Z.; Kumar, V.; Li, Y.; Yang, L.; Cai, Z.;
+and Deng, H. 2026. A Very Big Video Reasoning Suite. In
+International Conference on Machine Learning. PMLR.
+Wang, Z.; Li, A.; Li, Z.; and Liu, X. 2024. Genartist: Multi-
+modal llm as an agent for unified image generation and edit-
+ing. Advances in Neural Information Processing Systems,
+37: 128374–128395.
+Wu, C.; Li, J.; Zhou, J.; Lin, J.; Gao, K.; Yan, K.; Yin, S.-m.;
+Bai, S.; Xu, X.; Chen, Y.; et al. 2025. Qwen-image technical
+report. arXiv preprint arXiv:2508.02324.
+Xia, S.; Sun, Y.; and Liu, P. 2026. SR-Scientist: Scientific
+Equation Discovery With Agentic AI. In The Fourteenth
+International Conference on Learning Representations.
+Xu, P.; Fu, T.; Gao, W.; and Sun, J. 2024. REINVENT-
+Transformer:
+Molecular
+De
+Novo
+Design
+through
+Transformer-based Reinforcement Learning. In KDD 2024
+Workshop - Artificial Intelligence and Data Science for
+Healthcare: Bridging Data-Centric AI and People-Centric
+Healthcare.
+Zeng, W.; Ouyang, M.; Cui, L.; and Ng, H. T. 2026. SlideTai-
+lor: Personalized Presentation Slide Generation for Scientific
+Papers. In Proceedings of the AAAI Conference on Artificial
+Intelligence, volume 40, 34584–34592.
+ZHANG, T.; and Sun, H. 2026. SciNav: A General Agent
+Framework for Scientific Coding Tasks. In The Fourteenth
+International Conference on Learning Representations.
+Zhao, W.; Feng, H.; Liu, Q.; Tang, J.; Wu, B.; Liao, L.; Wei,
+S.; Ye, Y.; Liu, H.; Zhou, W.; et al. 2025. Tabpedia: Towards
+comprehensive visual table understanding with concept syn-
+ergy. Advances in Neural Information Processing Systems,
+37: 7185–7212.
+Zhao, Z.; Tang, J.; Wu, B.; Lin, C.; Wei, S.; Liu, H.; Tan,
+X.; Zhang, Z.; Huang, C.; and Xie, Y. 2024. Harmonizing
+visual text comprehension and generation. arXiv preprint
+arXiv:2407.16364.
