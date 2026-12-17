@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-16</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-17</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 7 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 6 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>3</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>3</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-16 09:11:58 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-17 00:54:57 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精选 7 篇论文，精读 RSI-Index（9.0/10）这一大规模递归自我改进评测基础设施，并速读多智能体协调、Agent 生命周期决策与灵巧操作策略生成等 6 篇。</p>
-<p>最值得关注的是递归自我改进的规模化评测（RSI-Index），以及多智能体协调和 Agent 全生命周期决策评测这两个 7.0 分速读方向。</p>
-<p>普通读者可先看 RSI-Index 的评测框架，再结合自身场景挑选多智能体或 Agent 决策评测方法做小规模复现。</p>
+<p>今日精选6篇（精读3篇、速读3篇），重点看面向智能体的递归自我改进与具身智能基准测试。最值得关注两篇9.0分精读：BoRSI提出脑启发递归自我改进框架，RoboRSIBench给出具身智能体递归自我改进的评测基准。普通读者可先读这两篇的精读笔记，理解递归自我改进的原理与评测方式，再按兴趣浏览速读论文。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">1 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="RSI-Index: Large-Scale Evaluation Infrastructure for Recursive Self-Improvement">RSI-Index: Large-Scale Evaluation Infrastructure for Recursive Self-Improvement</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="BoRSI: Brain-Oriented Recursive Self-Improvement for Agents">BoRSI: Brain-Oriented Recursive Self-Improvement for Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoboRSIBench: Benchmarking Recursive Self-Improvement in Embodied Agents">RoboRSIBench: Benchmarking Recursive Self-Improvement in Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="AnchorOpt: Structured Runtime Optimization in Agent Harnesses">AnchorOpt: Structured Runtime Optimization in Agent Harnesses</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>2</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -93,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Learning Coordination from Drift in LLM-Based Multi-Agent Systems">Learning Coordination from Drift in LLM-Based Multi-Agent Systems</span></li><li><span class="dpr-home-dashboard-paper-title" title="AS1Bench: Evaluating System-One Decisions Across the Agent Lifecycle">AS1Bench: Evaluating System-One Decisions Across the Agent Lifecycle</span></li><li><span class="dpr-home-dashboard-paper-title" title="AGenCode: Agents Synthesize Generalizable Low-Level Code Policies for Dexterous Manipulation and Humanoid Control">AGenCode: Agents Synthesize Generalizable Low-Level Code Policies for Dexterous Manipulation and Humanoid Control</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A Controlled Evaluation of Memory Architectures for Embodied Long-Horizon Planning">A Controlled Evaluation of Memory Architectures for Embodied Long-Horizon Planning</span></li><li><span class="dpr-home-dashboard-paper-title" title="PLAMI: Efficient Robot Agents for Long-Horizon Manipulation">PLAMI: Efficient Robot Agents for Long-Horizon Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="PACE: Progress-Aware Curriculum from Execution Feedback for Agentic Reinforcement Learning">PACE: Progress-Aware Curriculum from Execution Feedback for Agentic Reinforcement Learning</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>5</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span></div>
 </section>
 </div>
 
