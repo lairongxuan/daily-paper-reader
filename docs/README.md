@@ -51,14 +51,14 @@
       <span class="dpr-home-dashboard-kicker">2026-12-17</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 6 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 15 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>3</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>3</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>8</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>7</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-17 00:54:57 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-17 23:23:26 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精选6篇（精读3篇、速读3篇），重点看面向智能体的递归自我改进与具身智能基准测试。最值得关注两篇9.0分精读：BoRSI提出脑启发递归自我改进框架，RoboRSIBench给出具身智能体递归自我改进的评测基准。普通读者可先读这两篇的精读笔记，理解递归自我改进的原理与评测方式，再按兴趣浏览速读论文。</p>
+<p>今天聚焦智能体递归自我改进与具身能力评测，共整理15篇（精读8篇、速读7篇）。最值得看的是BoRSI（10.0分）提出的脑启发递归自我改进框架，以及RoboRSIBench（9.0分）对具身智能体自我改进能力的基准测试。普通读者建议先读这两篇，再速览记忆架构与PACE等进展，重点判断“自我改进能否被评测、能否落地”。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">3 篇</strong>
+    <strong class="dpr-home-dashboard-count">8 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="BoRSI: Brain-Oriented Recursive Self-Improvement for Agents">BoRSI: Brain-Oriented Recursive Self-Improvement for Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoboRSIBench: Benchmarking Recursive Self-Improvement in Embodied Agents">RoboRSIBench: Benchmarking Recursive Self-Improvement in Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="AnchorOpt: Structured Runtime Optimization in Agent Harnesses">AnchorOpt: Structured Runtime Optimization in Agent Harnesses</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="BoRSI: Brain-Oriented Recursive Self-Improvement for Agents">BoRSI: Brain-Oriented Recursive Self-Improvement for Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoboRSIBench: Benchmarking Recursive Self-Improvement in Embodied Agents">RoboRSIBench: Benchmarking Recursive Self-Improvement in Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoVeRSI: Rolling-Verified Recursive Self-Improvement from Noisy Feedback in Batched Data Streams">RoVeRSI: Rolling-Verified Recursive Self-Improvement from Noisy Feedback in Batched Data Streams</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>2</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>5</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">3 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A Controlled Evaluation of Memory Architectures for Embodied Long-Horizon Planning">A Controlled Evaluation of Memory Architectures for Embodied Long-Horizon Planning</span></li><li><span class="dpr-home-dashboard-paper-title" title="PLAMI: Efficient Robot Agents for Long-Horizon Manipulation">PLAMI: Efficient Robot Agents for Long-Horizon Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="PACE: Progress-Aware Curriculum from Execution Feedback for Agentic Reinforcement Learning">PACE: Progress-Aware Curriculum from Execution Feedback for Agentic Reinforcement Learning</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A Controlled Evaluation of Memory Architectures for Embodied Long-Horizon Planning">A Controlled Evaluation of Memory Architectures for Embodied Long-Horizon Planning</span></li><li><span class="dpr-home-dashboard-paper-title" title="PACE: Progress-Aware Curriculum from Execution Feedback for Agentic Reinforcement Learning">PACE: Progress-Aware Curriculum from Execution Feedback for Agentic Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="CapabilityBench: A Persistent-Life Benchmark for Embodied Agent Capabilities">CapabilityBench: A Persistent-Life Benchmark for Embodied Agent Capabilities</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>5</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span></div>
 </section>
 </div>
 

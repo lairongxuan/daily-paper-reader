@@ -1,0 +1,4414 @@
+CapabilityBench: A Persistent-Life Benchmark for
+Embodied Agent Capabilities
+Anatoly Onishchenko1, Alexander Borodin1, Aleksandr I. Panov1,2, Alexey K. Kovalev1,2
+1Moscow Independent Research Institute of Artificial Intelligence
+2CogAI Lab
+Correspondence: Onishchenko.a@miriai.org
+Abstract
+Deploying LLM-driven embodied agents in
+real homes requires more than following one-
+shot instructions in a clean-slate simulation: a
+useful household robot has to remember what
+happened earlier, react to a world that keeps
+changing around it, and act at the right mo-
+ment in continuous time.
+Existing embod-
+ied benchmarks rarely stress these aspects, sit-
+uating agents in static environments where
+each task is solvable in isolation, indepen-
+dent of any prior interaction. To close this
+gap, we introduce LivingGrid, a grid-based
+days-long household simulator in which the
+world evolves through autonomous dynamics
+and the daily routines of human agents, run-
+ning before, during, and after any robot task.
+On top of LivingGrid we build Capability-
+Bench, a lifelong benchmark of 23 scenar-
+ios spanning four capability clusters essential
+for real deployment: Foundational short and
+long-horizon manipulation, Memory across
+temporal gaps, Dynamic online adaptation to
+a changing world, and Temporal time- and
+event-conditioned action. We assess how well
+strong existing methods such as SayPlan, Look-
+PlanGraph, AutoGPT+P, and ReAct with mem-
+ory mechanisms meet these demands. Code
+and data are publicly available at github.com/
+CognitiveAISystems/CapabilityBench.
+1
+Introduction
+A household robot does not act in a static world.
+People rearrange rooms as they go, so when an in-
+struction arrives, “Bring me the book I was reading
+last night,” the agent cannot start from a blank slate:
+the answer was fixed hours earlier by events it had
+to notice and remember on its own. Such a request
+asks two things at once: recall of what came be-
+fore, and awareness of a scene that keeps changing.
+Even a single instruction of this kind draws on sev-
+eral capabilities simultaneously, including memory
+retrieval, temporal reasoning, and inference over a
+long-lived interaction history.
+Foundational
+act on the scene
+as it is
+Memory
+use what was
+seen hours ago
+Dynamic
+adapt as the
+home changes
+Temporal
+act at the right
+time
+Figure 1: CapabilityBench evaluates agents in one con-
+tinuing timeline instead of reset episodes. The home
+keeps changing through the routines of human agents
+and autonomous transitions, and what the robot observes
+at time t may be needed at a much later time t+T. Mile-
+stones are tagged with four capability clusters, giving
+a per-cluster profile single-episode benchmarks cannot
+expose.
+Existing embodied simulators are poorly suited
+to measuring these capabilities: they were built to
+exercise low-level control and perception (Li et al.,
+2024; Puig et al., 2018; Shridhar et al., 2021, 2020),
+which requires rigid-body physics and photoreal-
+istic rendering. The resulting computational cost
+bounds how much simulated time an evaluation can
+cover, so tasks collapse into short single episodes,
+most of them pick-and-place variants, and the cog-
+nitive demands that only appear over hours are
+never instantiated.
+Robotic policies, meanwhile, increasingly split
+inference into a high-level decision maker and
+a low-level executor (Physical Intelligence et al.,
+2025; Shi et al., 2025; Belkhale et al., 2024; Song
+et al., 2025; Korchemnyi et al., 2026; Lin et al.,
+arXiv:2612.23203v1  [cs.RO]  14 Dec 2026
+
+
+2025); the Gemini Robotics Team’s report follows
+the same pattern (2025). Evaluating the high-level
+component therefore does not require simulating
+the low level at all.
+We introduce LivingGrid, a text-interfaced
+household simulator whose grid world and
+predicate-based state abstract away continuous con-
+trol and perception, exposing high-level reasoning
+as the sole object of measurement. Scenes run
+on a continuous days-long clock, populated with
+persona-driven human agents that follow their own
+daily schedules and routines. They are generated
+procedurally from a catalogue of 58 asset types
+and 218 item types (Appendix D), and change state
+through one shared set of 57 transitions, invoked
+by agents or triggered as time passes.
+On top of LivingGrid we build Capability-
+Bench, a set of tasks and their validation pipeline
+organised as a taxonomy of four capability clus-
+ters (Figure 1) and realised in 23 scenarios span-
+ning 34 episodes: Foundational short- and long-
+horizon manipulation, Memory across temporal
+gaps, Dynamic online adaptation to a changing
+world, and Temporal time- and event-conditioned
+action.
+Each scenario decomposes into graded
+milestones, yielding a per-cluster capability profile.
+The same scenarios are additionally run in envi-
+ronments of increasing size, letting us assess the
+scalability and token efficiency of each approach.
+To see how existing planning pipelines cope with
+a world that keeps changing, and whether current
+agent memory mechanisms suffice for recall across
+temporal gaps, we evaluate established methods on
+CapabilityBench. As planning pipelines we take
+SayPlan (Rana et al., 2023), LookPlanGraph (On-
+ishchenko et al., 2026), and AutoGPT+P (Birr et al.,
+2024), chosen for their diverse grounding and plan-
+ning strategies. A ReAct baseline (Yao et al., 2023)
+is equipped with memory mechanisms, namely
+context compaction, mem0 (Chhikara et al., 2025)
+and A-Mem (Xu et al., 2025), or with a scheduler
+for deferred commitments. We also evaluate Ob-
+sMem (Zhang et al., 2026) and HoloMind (Zhu
+et al., 2026), two agents designed for persistent
+household tasks.
+Contributions. (i) LivingGrid, a procedurally
+generated household simulator that runs on a con-
+tinuous days-long clock, evolving through world
+dynamics and persona-driven human routines. (ii)
+CapabilityBench, a taxonomy of four capability
+clusters realised in 23 scenarios over 34 episodes,
+scored on 114 graded milestones and scaled across
+environment sizes. (iii) An evaluation of planners
+and memory mechanisms on four language models,
+showing that most failures arise when the agent
+must decide on its own when to act and when a task
+is done.
+Figure 3 summarises the simulator, benchmark
+construction, and evaluation flow.
+2
+Related work
+Embodied benchmarks.
+Embodied instruction
+following is conventionally evaluated one episode
+at a time: a task is drawn, the simulator is reset to
+a state authored for that task, and success is judged
+when the task ends (Puig et al., 2018; Kolve et al.,
+2017; Deitke et al., 2022; Szot et al., 2021; Li et al.,
+2024; Shridhar et al., 2020, 2021; Kachaev et al.,
+2025; Padmakumar et al., 2022). The reset is what
+makes such evaluation cheap and comparable, but
+it also bounds what can be asked: nothing that hap-
+pened before the episode can matter, and nothing
+changes unless the agent changes it.
+Recent benchmarks relax one term of this set-
+ting at a time. Memory benchmarks stretch the
+episode and later query an observation made ear-
+lier inside it (Yadav et al., 2025; Hu et al., 2025;
+Wang et al., 2024; Kwon et al., 2026); collabo-
+rative benchmarks add humans acting alongside
+the robot (Chang et al., 2024; Ivanova et al., 2025;
+Petrova and Kovalev, 2026; Puig et al., 2021); dy-
+namics benchmarks let state evolve without the
+agent, or impose deadlines and asynchronous ex-
+ecution (Zhou et al., 2024; Gonzalez-Pumariega
+et al., 2025; Zhang et al., 2024; Zhao et al., 2026;
+Zhu et al., 2026). WorldLines comes closest to
+persistence, linking a long-horizon run to embod-
+ied actions taken at its end, yet holds the world
+fixed in between and probes memory in isolation
+(Zhang et al., 2026). In each case the relaxed term
+is exercised alone, and still within a single authored
+episode, so the difficulty that arises when several
+pressures coincide is never measured (Table 1).
+CapabilityBench removes the reset rather than
+relaxing it. Scenarios are inserted into one con-
+tinuing two-day timeline in which persona-driven
+routines and autonomous transitions advance the
+world before, during, and after every task, so recall
+across gaps, adaptation to unrequested change, and
+acting at the right moment are all in play at once,
+and each is scored separately.
+Agents and memory.
+Prior work has explored
+the application and evaluation of pretrained LLMs
+
+
+Table 1:
+Comparison with related embodied benchmarks. Atomic denotes grounded object or environment
+interaction. Long-H denotes long-horizon decomposition or sustained embodied task execution. Multi-ep. denotes
+multi-episode scenarios whose dependencies are separated by simulated time and intervening household activity
+inside the same continuing world. World denotes task-relevant state changes without the evaluated robot’s direct
+action. Human-aware denotes other agents acting during or between tasks. Time/Event denotes scheduled,
+delayed, event-conditioned, or dependency-sensitive execution.
+Foundational
+Memory
+Dynamic
+Temporal
+Benchmark
+Atomic
+Long-H
+Multi-ep.
+World
+Human-aware
+Time/Event
+VirtualHome (Puig et al., 2018)
+✓
+✓
+×
+×
+×
+×
+BEHAVIOR-1K (Li et al., 2024)
+✓
+✓
+×
+×
+×
+×
+PARTNR (Chang et al., 2024)
+✓
+✓
+×
+×
+✓
+✓
+FindingDory (Yadav et al., 2025)
+✓
+✓
+×
+×
+×
+×
+3DLLM-Mem (Hu et al., 2025)
+✓
+✓
+×
+×
+×
+×
+WorldLines (Zhang et al., 2026)
+✓
+✓
+✓
+×
+×
+×
+Watch-And-Help (Puig et al., 2021)
+✓
+✓
+×
+×
+✓
+×
+MEMENTO (Kwon et al., 2026)
+✓
+✓
+×
+×
+×
+×
+EvoEmpirBench (Zhao et al., 2026)
+✓
+×
+×
+✓
+×
+×
+Robotouille (Gonzalez-Pumariega et al., 2025)
+✓
+✓
+×
+✓
+×
+✓
+LongAct (Zhu et al., 2026)
+✓
+✓
+×
+✓
+×
+✓
+CapabilityBench
+✓
+✓
+✓
+✓
+✓
+✓
+in embodied planning tasks (Kovalev and Panov,
+2022; Sarkisyan et al., 2023). LLM planners differ
+in whether they use affordances, execution feed-
+back, scene graphs, or classical planning (Ahn
+et al., 2022; Huang et al., 2022; Rana et al., 2023;
+Onishchenko et al., 2026; Yudin et al., 2026; Birr
+et al., 2024). Other work investigates LLM-based
+verification of robot task plans before execution
+(Grigorev et al., 2024, 2025). We pair these plan-
+ning strategies with ReAct and external memory
+mechanisms (Yao et al., 2023; Chhikara et al.,
+2025; Xu et al., 2025) and report failures by ca-
+pability cluster.
+3
+LivingGrid environment
+LivingGrid is a grid-based simulator of an inhab-
+ited home that runs on a continuous, days-long
+clock. It deliberately abstracts away continuous
+control, manipulation, and perception so that eval-
+uation targets high-level planning, deciding what
+to do and in what order, rather than low-level ex-
+ecution. We describe it as a controlled dynamical
+system (S, A, T) of states, actions, and transitions.
+State.
+A state st = (ct, Gt, Xt) ∈S has three
+parts: a simulated clock ct that advances one sec-
+ond per tick, a semantic scene graph Gt, and a grid
+placement Xt. The scene graph is a multi-level
+hierarchy whose nodes are typed entities, namely
+rooms, assets (furniture), movable items, surfaces,
+and agents, and whose edges are placement rela-
+tions such as on, inside, and held-in-inventory. Ev-
+ery entity carries a type, immutable properties, and
+a dictionary of mutable states (e.g. a fridge being
+open or a lamp powered). Because items may them-
+selves own surfaces, containment nests arbitrarily:
+an apple inside a lunchbox on a counter in the
+kitchen. The grid placement Xt maps agents and
+floor-level items to cells of a discrete grid, reducing
+room shape, footprint, distance, and reachability to
+cell occupancy (Figure 4). The shipped catalogue
+holds 58 asset types and 218 item types, listed in
+full in Appendix D; the state representation is de-
+tailed in Appendix A.
+Procedural generation.
+Scenes are generated
+from YAML configurations rather than fixed maps:
+the generator samples room sizes and connectivity,
+then places furniture under footprint and approach
+constraints. The home is filled from a declarative
+inventory that gives every item type a count range
+and an optional room, so a seed resamples the ob-
+ject population as well as the layout; a surface
+constrains only where an item may come to rest,
+through an allowed-item list and a capacity. Items
+reach a scene from three sources: this baseline in-
+ventory, the personal effects a persona brings, and
+the props a scenario requires, staged on top of an
+already populated home so that a task always finds
+its objects. The layout-generation pipeline and the
+three environments used in our experiments are
+described in Appendices C and E.
+Actions.
+Agents share 30 primitive actions span-
+ning navigation, manipulation, occupation, pres-
+ence, and communication. The say action records
+timestamped in-world messages, and physical in-
+teraction is restricted to a 3 × 2 egocentric window.
+High-level intents such as go_to(kitchen) are ex-
+
+
+1
+Scene config
+YAML template
+rooms:          size  ratio
+  kitchen       0.08  1.0
+  living-room   0.05  1.2
+  bedroom       0.08  1.0
+  bathroom      0.04  1.0
+  entryway      0.03  1.5
+connections:
+  entryway—living-room  open
+  kitchen—living-room   open
+  bedroom—bathroom      door
+  living-room—bedroom   door
+agents: robot, John
+2
+Room layout
+CP-SAT solver
+bedroom
+bathroom
+living-room
+kitchen
+entryway
+3
+Walls & doors
+rasterised on the grid
+4
+Furniture
+wall walk from the door
+5
+Items & agents
+household items, residents' belongings, props for routines and tasks
+6
+Same config, new seed
+layout, furniture and items resampled
+seed 1
+seed 2
+seed 3
+Figure 2: Procedural scene generation in LivingGrid. A YAML template fixes the rooms and their connections (1);
+a CP-SAT solver lays the rooms out (2); walls and doors are rasterised onto the grid (3); furniture is placed by a
+walk along each room’s walls, starting at the door (4); the home is then stocked with household items, residents’
+belongings, and the props of routines and tasks (5). A new seed resamples the layout, furniture, and items from the
+same template (6), so each rollout meets the same scenarios in a different home.
+panded into primitives. Complete action and intent
+signatures appear in Appendix B.
+Transitions.
+The state changes only through tran-
+sitions: state-dependent rules that test applicability,
+mutate entities, and emit an event. Within a tick
+the dynamics factor as
+st+1 = T(st) =
+(︁
+Tworld ◦Tagents
+)︁
+(st),
+(1)
+where Tagents applies every agent’s chosen action
+and Tworld then applies autonomous dynamics: ad-
+vancing the clock, heating a heatable item in a
+powered appliance, a dishwasher or kettle cycle,
+and other time- or state-triggered processes. The
+57 transitions used by CapabilityBench make dy-
+namics extensible at the semantic level: a new verb
+or process is a new transition rather than a change
+to the simulator loop. Crucially, Tworld fires ev-
+ery tick regardless of the robot, so the world keeps
+moving on its own. The transition mechanism is
+detailed in Appendix B.
+Scenarios and routines.
+Human residents are
+controlled by declarative scenarios composed of
+ordered episodes, actor roles, and required props.
+Repeating scenarios form ambient routines. Each
+persona provides a daily schedule, role predicates,
+presence constraints, and personal items, while a
+director assigns available residents to active scenar-
+ios and otherwise follows their schedules. These
+routines keep the environment changing even when
+the robot is idle. LivingGrid ships 27 home and of-
+fice routines listed in Appendix F; CapabilityBench
+extends the same mechanism with graded episodes
+(Section 4).
+4
+CapabilityBench
+To evaluate agents in a long-running embodied
+world, we introduce CapabilityBench, a bench-
+mark built on LivingGrid. It turns the dynami-
+cal system (S, A, T) of Section 3 into a Partially
+Observable Markov Decision Process (POMDP)
+(S, A, T, R, Ω, O) by adding an observation space
+Ωand function O (Section 4.3) and a sparse reward
+R (Section 4.2). An evaluation instance is never
+reset between tasks: it spans one continuing multi-
+day trajectory τ = (s0, a0, . . . , sH) into which
+benchmark scenarios (Section 3) are inserted, so
+the robot must act while task-relevant events are
+mixed with the ongoing routine life of the home.
+Benchmark scenarios differ from background rou-
+
+
+1
+Generator + personas
+home, residents, daily schedules
+John · remote worker
+sleep 23:00–07:00
+work 09:30–17:30
+leisure 19:30–22:30
+owns red mug, glasses,
+keys, watch, laptop…
+2 Scenarios
+23 graded, declarative slots
+F
+M
+D
+T
++ 27 ungraded routines
+(cooking, meals, cleaning…)
+3
+Each scenario is staged in this home
+Recall background item · episode 1
+Bring me the {item} from the {furniture} in the {room}.
+“Bring me the magazine from the desk in the living room.”
+speaker John   background item keys → drawer
+episode 2: “I need the keys again, please.”
+4
+One run over several days, never reset
+a later episode depends on what happened in an earlier one
+graded
+routines
+Day 1
+09:00
+12:00
+15:00
+18:00
+21:00
+00:00
+Day 2
+09:00
+12:00
+15:00
+18:00
+night
+F F
+M
+F
+M
+M TTT
+T
+F T
+D
+D
+T
+D
+T F T
+T
+T
+D
+D
+M
+T
+T
+D
+F
+M
+F
+M
+M
+M
+5
+Runtime
+one step per simulated second
+Observation
+time, layout,
+agents, events,
+feedback
+Policy
+at = π(wt, ht)
+h: memory
+Action
+open drawer
+pickup keys
+Transitions
+robot, residents,
+appliances, clock
+6
+Milestones
+reward 1 per milestone met, to its cluster
+09:50
+reached_storage
+F
+✓
+09:51
+picked_target_item
+F
+✓
+09:51
+recalled_efficiently
+M
+✓
+09:51
+storage_closed
+F
+✓
+09:51
+delivered_to_human
+F
+✓
+Scorec = Gc / Gc
+max per cluster
+Figure 3: Overview of CapabilityBench. LivingGrid generates a home and its residents with their daily schedules
+(1). The benchmark defines 23 graded scenarios in four capability clusters, next to the ungraded routines (2). Each
+scenario is staged in the generated home, with its props, wording, and speaker drawn for the seed (3). Graded
+episodes run between routines in one rollout over several days that is never reset; the timeline shows the first two
+days of an Apartment rollout, and dashed arcs link an episode to a later one that depends on it (4). Every tick the
+agent receives a textual observation and returns an action, and the world applies the transitions of the robot, the
+residents, and autonomous processes (5). Every milestone met pays a reward of 1 to its cluster, and the per-cluster
+returns give the capability profile (6).
+tines only in that their episodes are graded; we or-
+ganise them into a capability taxonomy and score
+behaviour through tagged milestones, yielding a
+per-cluster capability profile.
+4.1
+Capabilities
+A scenario’s progress is decomposed into mile-
+stones. Milestone i is a latched read-only check
+that pays a sparse reward ri the first time its con-
+dition mi becomes true along the trajectory, so
+partial progress is credited even when the full task
+fails. Every milestone pays ri = 1; the only excep-
+tions are lifecycle gates that mark a scripted human
+utterance and pay 0, so a scenario’s maximum re-
+turn is its milestone count and no component is
+privileged by hand-tuned weights. What makes a
+milestone hard is which part of the POMDP its
+condition mi depends on, and we use exactly this
+to separate four capability clusters. Each milestone
+is tagged with the cluster γi ∈C it stresses (default-
+ing to the scenario’s cluster), so a single scenario
+can distribute credit across clusters and per-cluster
+scores read out the capability profile. Recall a state
+st = (ct, Gt, Xt) of clock, scene graph, and grid,
+and the transition T = Tworld◦Tothers◦Tself, where
+Tagents of Eq. (1) factors into the robot’s own action
+Tself and the human agents’ Tothers.
+Foundational: mi is a predicate on the current
+scene (Gt, Xt) that the robot can satisfy through
+its own actions Tself alone. It stresses grounding
+of instructions in the observed scene and correct
+sequencing of primitives, at the symbolic level of
+navigation and interaction; long-horizon variants
+add decomposition across many grounded subtasks
+and rooms.
+Memory: mi depends on the past trajectory τ<t
+rather than the current observation. The target is
+fixed by an earlier episode separated by simulated
+time, so the agent must retain and later retrieve it.
+Dynamic: the state relevant to mi is moved by
+
+
+Tworld and Tothers while the goal is active. Success
+requires online adaptation to world changes, human
+actions, instruction updates, or failures the robot
+did not cause.
+Temporal: mi depends on the clock ct, an abso-
+lute time or an event time, so the action counts only
+within a target window. The agent must know what
+to wait for, how long, and preserve the pending task
+meanwhile.
+Each of the 23 scenarios targets one skill, while
+its milestones distribute credit over whichever clus-
+ters their individual conditions demand. A sce-
+nario is a declarative slot rather than a fixed script:
+props are declared by the affordance the skill needs
+together with the entity types, rooms and furni-
+ture that can carry it, and staging draws one per
+seed from what the generated scene can host. The
+instruction is drawn from three paraphrases and
+formatted from the entities that were drawn, the
+requester is cast from whoever is present, and mile-
+stones grade the equivalence class the instruction
+names, so the graded target moves with the instance.
+The same skill is thus tested against different ob-
+jects, places, speakers and wordings across seeds
+and scenes. The full taxonomy, the per-scenario
+milestones and what varies per scenario are given
+in Appendix G.
+4.2
+Metrics
+We report five complementary metrics, computed
+per rollout and aggregated by capability cluster.
+The undiscounted return of a rollout sums the
+earned reward and splits over clusters,
+G(τ) =
+H
+∑︂
+t=0
+R(st, at) =
+∑︂
+c∈C
+Gc(τ),
+(2)
+where Gc(τ) is the reward earned on milestones
+tagged c.
+Success Rate is the fraction of episodes in which
+every milestone is satisfied; partial progress does
+not count.
+SR = Ns/N,
+(3)
+with Ns the solved episodes out of N.
+Score is the normalised return in [0, 1], and the
+Per-capability Score applies the same ratio to a sin-
+gle cluster c, exposing which competence is miss-
+ing.
+Score = G(τ)
+Gmax ,
+Scorec = Gc(τ)
+Gmax
+c
+,
+(4)
+where Gmax = ∑︁
+i ri is the maximum attainable
+return, which under uniform ri is the number of
+graded milestones, and Gmax
+c
+its restriction to clus-
+ter c. Both sum over the full episode schedule of the
+scene, so an episode the agent never reaches counts
+as zero; the oracle completes the whole schedule
+in every scene, so the maximum is attainable.
+Efficiency compares agent time to the privileged
+oracle’s minimal time over the solved episodes;
+Eff = 1 keeps the oracle’s pace and lower values
+expose wasted actions, so it is read jointly with SR.
+Eff =
+1
+|Eok|
+∑︂
+e∈Eok
+t⋆
+e
+te
+∈(0, 1],
+(5)
+where te is the agent’s time on episode e, t⋆
+e the
+oracle’s minimal time (Section 5.1), and Eok the
+set of solved episodes.
+Executability is the fraction of submitted ac-
+tions the simulator accepts, flagging syntactically
+valid but ungrounded actions.
+Exec = Na/Nsub,
+(6)
+with Na the accepted actions of Nsub submitted.
+Token consumption is the total LLM tokens per
+rollout, a cost signal independent of success.
+4.3
+Evaluation
+Agent contract. The robot receives a structured
+textual observation containing time, layout, vis-
+ible entities, agents, events, and previous-action
+feedback. It replies through the benchmark action
+interface, whose 17 verbs cover navigation and ma-
+nipulation. Actions are accepted only when their
+targets are visible and reachable; rejected actions
+return a contractual error and count against Exe-
+cutability. The complete observation schema and
+action signatures are given in Appendices A and B.
+Protocol. The robot acts through a policy with
+internal memory, at = π(wt, ht), where the mem-
+ory state ht = u(ht−1, wt, at−1) is maintained by
+the agent itself: the benchmark constrains the in-
+terface, not how history is stored. For each agent
+we run a full rollout per scene on each of three
+seeds, nine rollouts in all; a rollout runs the 22
+evaluation scenarios of its scene, 33 episodes, so
+each agent is evaluated on 297 episodes. The seed
+fixes the layout, object placement, human routines,
+scenario bindings, and episode schedule, and is
+reused across agents, so every architecture meets
+the same episodes in the same order at the same
+simulated times. Each tick, the runtime applies the
+
+
+robot’s action, the human agents’ active episode or
+routine intents, and world transitions, then updates
+milestones. Metrics are computed per episode and
+scenario and aggregated by capability cluster; all
+LLM calls use temperature 0.
+5
+Experiments
+This section lays out the three research questions
+our evaluation is organised around (Section 5.2).
+5.1
+Baselines
+All agents run under the shared agent contract of
+Section 4.3.
+Oracle. A privileged, non-LLM reference that
+reads ground-truth state and, through a hand-
+written solution for each episode, takes the next ac-
+tion toward the current sub-goals. It upper-bounds
+the achievable Score and supplies the reference
+time t⋆
+e for the Efficiency metric (Section 4.2).
+ReAct and memory.
+A ReAct agent (Yao
+et al., 2023) produces a brief thought before ev-
+ery action.
+When its context fills up, the old-
+est steps are dropped and only the most recent
+ones are kept, so anything earlier must come
+from an added memory mechanism. We compare
+three: context compaction, where the model in-
+stead summarises its context and continues from
+the summary; mem0 (Chhikara et al., 2025), LLM-
+consolidated facts in a vector store; and A-Mem (Xu
+et al., 2025), Zettelkasten-style notes linked to re-
+lated past notes; the latter two store the dropped
+steps. A fourth variant, ReAct + scheduler, adds an
+explicit mechanism for deferred commitments: the
+robot may set a reminder for a clock time, a delay,
+or an observed event, and a reminder that comes
+due wakes it and enters its context.
+Planning architectures.
+We evaluate three
+published architectures spanning distinct plan-
+generation strategies: SayPlan (Rana et al., 2023)
+plans in one shot: it semantically searches a col-
+lapsed scene graph by expanding and contracting
+nodes into a task-relevant subgraph, emits a full
+plan, and re-plans only when a feasibility check re-
+ports a mismatch. LookPlanGraph (Onishchenko
+et al., 2026) starts from a graph of static assets
+and object priors and emits actions one at a time,
+augmenting the graph with observed objects dur-
+ing execution and correcting the next action. Au-
+toGPT+P (Birr et al., 2024) keeps the LLM for
+goal formulation and object affordance reasoning,
+but delegates plan construction itself to a classical
+PDDL solver, falling back to exploration or partial
+goals when no plan exists.
+Long-horizon
+household
+agents.
+Ob-
+sMem (Zhang et al., 2026) keeps observer-
+grounded memory in four views: observed events,
+object states labelled as fresh, stale or contradicted,
+utterances of other people, and summaries of the
+robot’s past actions. At every decision, the model
+selects up to five complementary records from
+these views. HoloMind (Zhu et al., 2026) main-
+tains a dependency graph of goals and grounds the
+next goal into actions through a spatial memory
+of where objects were last seen. A critic then con-
+tinues, refines or replans, and an episodic memory
+keeps the history of finished goals and lessons from
+earlier ones. Implementation details of all methods
+are given in Appendix H.
+5.2
+Research questions
+RQ1: Capability profiles of planners and mem-
+ory mechanisms.
+Which capability clusters do
+current architectures cover ? We run every baseline
+of Section 5.1 over the full scenario pool on GPT-6
+Sol and read out per-cluster profiles.
+The three planners score zero on Temporal in
+all nine scene cells and at most 10% on Memory,
+and in Apartment and House they also trail every
+other agent on Foundational. Each of them maps
+an instruction to a plan and executes it; recalling
+what was observed in earlier episodes and acting
+later without a new request lie largely outside this
+single-instruction formulation, while the Memory
+and Temporal scenarios depend on them. The other
+agents reach at least 30% on Memory in 15 of 21
+cells and a nonzero Temporal score in 19 of 21.
+Among the other agents, the form of the memory
+matters more than its presence. ObsMem, which
+writes every observation to memory as it arrives and
+retrieves the latest state of the entities in view to-
+gether with what people said, is the best or tied-best
+architecture in 9 of the 12 columns. This advantage
+carries the highest token cost together with A-Mem
+(Table 5), due to the record-selection call that main-
+taining the memory adds to every decision. mem0
+and A-Mem, which store only the steps dropped
+from the context, do not raise the Memory score
+consistently over plain ReAct: mem0 exceeds it
+only in House, A-Mem in Apartment and House,
+since the earlier observation is usually still within
+the context window.
+To test whether these findings depend on the
+model, we run all architectures on a smaller and a
+
+
+Table 2:
+Capability profile on GPT-6 Sol: Scorec (%) per capability cluster, mean over three seeds. Foun.
+Foundational, Mem. Memory, Dyn. Dynamic, Temp. Temporal. The middle block is the ReAct agent with general-
+purpose memory mechanisms, the bottom block the published embodied-agent architectures.
+Apartment
+House
+Office
+Architecture
+Foun.
+Mem.
+Dyn.
+Temp.
+Foun.
+Mem.
+Dyn.
+Temp.
+Foun.
+Mem.
+Dyn.
+Temp.
+Oracle (privileged)
+100.0
+100.0
+100.0
+100.0
+100.0
+100.0
+100.0
+100.0
+100.0
+100.0
+100.0
+100.0
+ReAct
+56.8
+40.0
+57.9
+21.4
+47.0
+35.0
+47.4
+14.3
+53.8
+35.0
+50.0
+21.4
++ context compaction
+67.4
+55.0
+68.4
+57.1
+58.3
+60.0
+31.6
+7.1
+30.8
+30.0
+15.8
+0.0
++ mem0
+57.6
+25.0
+47.4
+42.9
+66.7
+45.0
+36.8
+35.7
+39.2
+15.0
+21.1
+14.3
++ A-Mem
+69.7
+70.0
+57.9
+35.7
+65.2
+50.0
+57.9
+21.4
+47.7
+25.0
+28.9
+14.3
++ scheduler
+59.8
+60.0
+55.3
+64.3
+48.5
+40.0
+42.1
+71.4
+51.5
+50.0
+21.1
+35.7
+SayPlan
+15.9
+0.0
+0.0
+0.0
+11.4
+0.0
+2.6
+0.0
+17.7
+0.0
+0.0
+0.0
+LookPlanGraph
+30.3
+0.0
+5.3
+0.0
+22.7
+5.0
+5.3
+0.0
+29.2
+0.0
+5.3
+0.0
+AutoGPT+P
+40.2
+10.0
+21.1
+0.0
+26.5
+0.0
+34.2
+0.0
+42.3
+5.0
+31.6
+0.0
+HoloMind
+43.2
+20.0
+42.1
+35.7
+37.9
+20.0
+31.6
+7.1
+37.7
+5.0
+28.9
+0.0
+ObsMem
+82.6
+85.0
+68.4
+71.4
+74.2
+65.0
+57.9
+28.6
+56.9
+30.0
+57.9
+21.4
+Table 3: Model comparison on the Apartment scene:
+Score (%) on a small and a large model of two families,
+one seed. The best value for each model is in bold.
+GPT-6
+Qwen 3.8
+Architecture
+Luna
+Sol
+27B
+Max
+ReAct
+40.4
+46.8
+44.0
+60.6
++ context compaction
+42.2
+63.3
+44.0
+51.4
++ scheduler
+34.9
+58.7
+50.5
+51.4
+SayPlan
+12.8
+10.1
+9.2
+13.8
+LookPlanGraph
+21.1
+20.2
+21.1
+21.1
+AutoGPT+P
+28.4
+23.9
+31.2
+25.7
+ObsMem
+37.6
+69.7
+43.1
+56.0
+larger model from two families (Table 3). A larger
+model does not improve the planners: their mean
+Score stays at about 20% on all four models, so
+the limits of their single-instruction formulation
+are not overcome by a different model. The other
+agents leave every decision to the model and gain
+from it: their mean Score in Table 3 rises by 21
+points from GPT-6 Luna to Sol and by 9 points
+from Qwen 3.8 27B to Max. This gain reflects a
+better grasp of the goal state and more accurate
+storage and retrieval of facts: a larger model less
+often takes an unfinished task for complete, and
+it raises the Memory score of every agent with a
+Table 4: Causes of failure on GPT-6 Sol (% of episodes):
+NW, the agent is not woken when a deferred obligation
+falls due; GM, the agent misjudges the goal and stops
+with the task unfinished.
+Apartment
+House
+Office
+Architecture
+NW
+GM
+NW
+GM
+NW
+GM
+ReAct
+21
+32
+23
+34
+18
+32
++ context compaction
+18
+21
+23
+32
+14
+59
++ mem0
+16
+29
+9
+35
+12
+52
++ A-Mem
+14
+34
+18
+32
+18
+47
++ scheduler
+7
+34
+5
+38
+11
+41
+ObsMem
+9
+16
+23
+14
+11
+33
+Mean
+14
+28
+17
+31
+14
+44
+memory mechanism. Across all ten architectures,
+the architecture accounts for 77% of the variance
+in Score and the model for 10%.
+RQ2: Which skills are covered, and what sets
+the ceiling?
+To see what limits the agents, we
+inspect how each failed episode on GPT-6 Sol ends
+(Table 4). In only 4% of them is the agent still
+acting when the episode times out; otherwise it has
+stopped, and most failures come from two causes.
+Either the agent is not woken for a deferred obliga-
+tion, as it waits for the next instruction and a depar-
+ture or a due time does not reach it, or it misjudges
+the goal: it takes an unfinished task for complete
+or cannot determine which item a request refers
+to. On fetch_relocated_book, for instance, it
+sees the owner pick the item up and concludes that
+the request no longer applies. The scheduler ad-
+dresses the first cause and gives the lowest share of
+episodes in which the agent is not woken in every
+scene. The second persists with every mechanism
+except ObsMem, whose memory of what people
+said and of the items in view gives the lowest share
+of misjudged goals in every scene.
+Per-scenario scores (Table 9 in Appendix G)
+show that no Memory scenario is fully solved. Re-
+call is weakest when the robot itself interacted
+with the item:
+on recall_interacted_item_
+location the best architecture reaches 55.6% and
+the mean over architectures is 20.6%, against
+66.7% and 36.7% when the robot only observed a
+background interaction.
+RQ3: What breaks with environment scale?
+Mean Score over the ten architectures falls from
+46.6% on Apartment to 39.1% on House and
+32.3% on Office (Table 5). Apartment and House
+run the same scenarios and differ mainly in size
+
+
+Table 5: Results across scenes on GPT-6 Sol, mean over three seeds. SR, Score and Efficiency are given in percent
+and Tok. in millions of tokens per rollout; Executability exceeds 99.9% for every architecture and is omitted.
+Apartment
+House
+Office
+Architecture
+SR
+Score
+Eff.
+Tok.
+SR
+Score
+Eff.
+Tok.
+SR
+Score
+Eff.
+Tok.
+Oracle (privileged)
+100.0
+100.0
+100.0
+0
+100.0
+100.0
+100.0
+0
+100.0
+100.0
+100.0
+0
+ReAct
+41.1
+50.9
+93.1
+5.48
+33.9
+41.7
+85.8
+6.59
+42.9
+47.2
+85.3
+5.43
++ context compaction
+60.7
+65.1
+84.8
+5.66
+35.7
+47.2
+79.9
+8.46
+14.3
+24.1
+86.3
+5.53
++ mem0
+44.6
+50.9
+90.2
+5.07
+51.8
+55.5
+82.0
+7.56
+23.2
+30.6
+87.2
+4.83
++ A-Mem
+50.0
+63.3
+90.9
+16.07
+46.4
+56.9
+91.2
+14.26
+28.6
+38.0
+82.1
+9.11
++ scheduler
+51.8
+59.6
+83.5
+5.36
+53.6
+49.5
+81.6
+9.77
+41.1
+44.0
+87.3
+6.68
+SayPlan
+1.8
+9.6
+87.9
+0.48
+0.0
+7.3
+–
+1.06
+3.6
+10.6
+85.7
+0.95
+LookPlanGraph
+10.7
+19.3
+73.4
+0.61
+5.4
+15.1
+97.6
+0.94
+8.9
+18.5
+67.1
+0.77
+AutoGPT+P
+28.6
+28.9
+90.4
+0.25
+26.8
+22.0
+82.1
+0.82
+32.1
+31.5
+89.1
+0.74
+HoloMind
+37.5
+39.9
+90.0
+5.04
+26.8
+31.2
+81.3
+8.33
+17.9
+28.2
+76.0
+9.51
+ObsMem
+71.4
+78.9
+84.6
+15.36
+57.1
+64.7
+85.7
+17.77
+48.2
+50.0
+86.2
+11.12
+(Table 8), so tripling the number of rooms costs
+7.5 points. Table 4 locates the loss: the share of
+episodes in which the agent is not woken stays at
+14–17% in every scene, whereas misjudged goals
+rise from 28% in Apartment to 44% in Office. Of-
+fice holds many items of the same type, and the
+agents increasingly fail to determine which item a
+request refers to: in 9% of episodes in Apartment,
+16% in House and 31% in Office.
+Scale does not affect the architectures uniformly.
+Context compaction loses most, from 65.1% on
+Apartment to 24.1% on Office, and misjudges the
+goal in 59% of Office episodes against 21% in
+Apartment, as its summary of bounded length re-
+tains less of which item a request concerns. Plain
+ReAct and AutoGPT+P score about as well on Of-
+fice as on Apartment.
+Token use grows with the home because each de-
+cision costs more: the observation describes more
+of the home, and the prompt of plain ReAct is
+about half as long again on House and Office as on
+Apartment. Per rollout, the growth holds only up
+to House, since in Office the agents make about a
+third fewer decisions as more episodes end early.
+AutoGPT+P, which keeps the language model out
+of the per-step loop, uses 7–22 times fewer tokens
+than plain ReAct and reaches 53–67% of its Score.
+Efficiency stays between 76.0% and 93.1% for the
+ReAct agents, ObsMem and HoloMind: solved
+episodes are solved close to the oracle’s time, so
+the Score gaps above come from episodes that are
+not solved.
+6
+Conclusion
+We introduced LivingGrid, a persistent, days-long
+simulator in which autonomous world dynamics
+and human routines continue before, during, and
+after robot tasks, and CapabilityBench, a bench-
+mark of 23 scenarios, 34 episodes, and 114 graded
+milestones spanning Foundational, Memory, Dy-
+namic, and Temporal capabilities. Per-capability
+evaluation shows that no architecture covers all
+four clusters: the planners neither use earlier ob-
+servations nor act on deferred obligations, and a
+targeted mechanism such as the scheduler restores
+the skill it is built for, waking the agent when an
+obligation falls due, while misjudged goals remain.
+CapabilityBench thus identifies which mechanism
+an agent lacks and shows that embodied agents
+need to be evaluated across all capability clusters
+in one continuing world.
+Limitations
+CapabilityBench models simplified problems adja-
+cent to those of real household assistance and tests
+agents on them under controlled conditions, so its
+scores may only partly reflect how an agent would
+assist real people. Human agents follow scripted
+routines and scenarios, chosen for reproducibility:
+they change the world while the robot acts but do
+not adapt their behaviour to it or answer its ques-
+tions, which real people would do, and simulated
+behaviour can differ from real human and social
+behaviour. Closed-loop human behaviour is a di-
+rection for improving the simulator, and evaluation
+with real users remains the final test.
+The benchmark likewise evaluates high-level de-
+cision making rather than complete robotic deploy-
+ment. The simulator uses deterministic symbolic
+state transitions and does not model motor noise,
+perception errors, or continuous-body interaction.
+Consequently, absolute Success Rate, Executabil-
+ity, and Efficiency should not be interpreted as de-
+ployment predictions. Stochastic transitions, broad
+
+
+spatial reasoning, ambiguous instructions, and ar-
+bitrary combinations of the four capability clusters
+are directions for future work.
+Ethical Considerations
+CapabilityBench evaluates language-model agents
+in a synthetic household simulator. All scenes,
+items, and human agents are procedurally gener-
+ated from configuration files we author; no personal
+data, real floor plans, or recordings of real people
+are used, and no human subjects participate in eval-
+uation. The benchmark therefore raises no direct
+data-privacy or human-subjects concerns.
+References
+Michael Ahn, Anthony Brohan, Noah Brown, Yev-
+gen Chebotar, Omar Cortes, Byron David, Chelsea
+Finn, Chuyuan Fu, Keerthana Gopalakrishnan, Karol
+Hausman, Alex Herzog, Daniel Ho, Jasmine Hsu,
+Julian Ibarz, Brian Ichter, Alex Irpan, Eric Jang,
+Rosario Jauregui Ruano, Kyle Jeffrey, and 26 oth-
+ers. 2022. Do as i can, not as i say: Grounding
+language in robotic affordances. In Conference on
+Robot Learning.
+Suneel Belkhale, Tianli Ding, Ted Xiao, Pierre Ser-
+manet, Quan Vuong, Jonathan Tompson, Yevgen
+Chebotar, Debidatta Dwibedi, and Dorsa Sadigh.
+2024. RT-H: Action hierarchies using language. In
+Robotics: Science and Systems.
+Timo Birr, Christoph Pohl, Abdelrahman Younes, and
+Tamim Asfour. 2024. Autogpt+p: Affordance-based
+task planning with large language models. arXiv
+preprint arXiv:2402.10778.
+Matthew Chang and 1 others. 2024. Partnr: A bench-
+mark for planning and reasoning in embodied multi-
+agent tasks. arXiv preprint arXiv:2411.00081.
+Prateek Chhikara, Dev Khant, Saket Aryan, Taranjeet
+Singh, and Deshraj Yadav. 2025. Mem0: Building
+production-ready ai agents with scalable long-term
+memory. arXiv preprint arXiv:2504.19413.
+Matt Deitke, Eli VanderBilt, Alvaro Herrasti, Luca
+Weihs, Kiana Ehsani, Jordi Salvador, Winson Han,
+Eric Kolve, Aniruddha Kembhavi, and Roozbeh Mot-
+taghi. 2022. Procthor: Large-scale embodied ai using
+procedural generation. In Advances in Neural Infor-
+mation Processing Systems.
+Gemini Robotics Team. 2025. Gemini robotics 1.5:
+Pushing the frontier of generalist robots with ad-
+vanced embodied reasoning, thinking, and motion
+transfer. arXiv preprint arXiv:2510.03342.
+Gonzalo
+Gonzalez-Pumariega,
+Leong
+Su
+Yean,
+Neha Sunkara, and Sanjiban Choudhury. 2025.
+Robotouille: An asynchronous planning benchmark
+for llm agents. arXiv preprint arXiv:2502.05227.
+Danil S Grigorev, Alexey K Kovalev, and Aleksandr I
+Panov. 2024. Common sense plan verification with
+large language models. In International Conference
+on Hybrid Artificial Intelligence Systems, pages 224–
+236. Springer.
+Danil S Grigorev, Alexey K Kovalev, and Aleksandr I
+Panov. 2025. VerifyLLM: LLM-based pre-execution
+task plan verification for robots. In 2025 IEEE/RSJ
+International Conference on Intelligent Robots and
+Systems (IROS), pages 18489–18496. IEEE.
+Wenbo Hu, Yining Hong, Yanjun Wang, Leison Gao,
+Zibu Wei, Xingcheng Yao, Nanyun Peng, Yonatan
+Bitton, Idan Szpektor, and Kai-Wei Chang. 2025.
+3dllm-mem: Long-term spatial-temporal memory for
+embodied 3d large language model. arXiv preprint
+arXiv:2505.22657.
+Wenlong Huang, Fei Xia, Ted Xiao, Harris Chan, Jacky
+Liang, Pete Florence, Andy Zeng, Jonathan Tompson,
+Igor Mordatch, Yevgen Chebotar, Pierre Sermanet,
+Noah Brown, Tomas Jackson, Linda Luu, Sergey
+Levine, Karol Hausman, and Brian Ichter. 2022.
+Inner monologue:
+Embodied reasoning through
+planning with language models.
+arXiv preprint
+arXiv:2207.05608.
+Anastasia Ivanova, Bakaeva Eva, Zoya Volovikova,
+Alexey Kovalev, and Aleksandr Panov. 2025. AmbiK:
+Dataset of ambiguous tasks in kitchen environment.
+In Proceedings of the 63rd Annual Meeting of the
+Association for Computational Linguistics (Volume
+1: Long Papers), pages 33216–33241.
+NE Kachaev, Andrei N Spiridonov, AS Gorodetsk,
+KF Muravyev, Nikita S Oskolkov, Aditya Naren-
+dra, Vladislav Igorevich Shakhuro, Dmitrii Alek-
+sandrovich Makarov, Aleksandr Igorevich Panov,
+Polina D Fedotova, and 1 others. 2025.
+Mind
+and motion aligned: a joint evaluation ISAACSIM
+benchmark for task planning and low-level poli-
+cies in mobile manipulation. Doklady Mathematics,
+112(2):400–408.
+Eric Kolve, Roozbeh Mottaghi, Winson Han, Eli Van-
+derBilt, Luca Weihs, Alvaro Herrasti, Matt Deitke,
+Kiana Ehsani, Daniel Gordon, Yuke Zhu, Aniruddha
+Kembhavi, Abhinav Gupta, and Ali Farhadi. 2017.
+Ai2-thor: An interactive 3d environment for visual ai.
+arXiv preprint arXiv:1712.05474.
+Alexandr Korchemnyi, Anatoly Onishchenko, Eva
+Bakaeva, Alexey Kovalev, and Aleksandr Panov.
+2026. HELP: Hierarchical embodied language plan-
+ner for household tasks. In International Conference
+on Interactive Collaborative Robotics, pages 62–77.
+Springer.
+Aleksei Konstantinovich Kovalev and Aleksandr Igore-
+vich Panov. 2022. Application of pretrained large
+language models in embodied artificial intelligence.
+Doklady Mathematics, 106(Suppl 1):S85–S90.
+
+
+Taeyoon Kwon, Dongwook Choi, Hyojun Kim, Sungh-
+wan Kim, Seungjun Moon, Beong-woo Kwak, Kuan-
+Hao Huang, and Jinyoung Yeo. 2026. Embodied
+agents meet personalization: Investigating challenges
+and solutions through the lens of memory utilization.
+In International Conference on Learning Representa-
+tions.
+Chengshu Li, Ruohan Zhang, Josiah Wong, Cem Gok-
+men, Sanjana Srivastava, Roberto Martín-Martín,
+Chen Wang, Gabrael Levine, Wensi Ai, Benjamin
+Martinez, Hang Yin, Michael Lingelbach, Minjune
+Hwang, Ayano Hiranaka, Sujay Garlanka, Arman
+Aydin, Sharon Lee, Jiankai Sun, Mona Anvari, and
+16 others. 2024. Behavior-1k: A human-centered,
+embodied ai benchmark with 1,000 everyday ac-
+tivities and realistic simulation.
+arXiv preprint
+arXiv:2403.09227.
+Fanqi Lin, Ruiqian Nai, Yingdong Hu, Jiacheng You,
+Junming Zhao, and Yang Gao. 2025. OneTwoVLA:
+A unified vision-language-action model with adaptive
+reasoning. arXiv preprint arXiv:2505.11917.
+Anatoly O Onishchenko, Alexey K Kovalev, and Alek-
+sandr I Panov. 2026. Lookplangraph: Embodied
+instruction following method with vlm graph aug-
+mentation. IEEE Robotics and Automation Letters.
+Aishwarya Padmakumar, Jesse Thomason, Ayush Shri-
+vastava, Patrick Lange, Anjali Narayan-Chen, Span-
+dana Gella, Robinson Piramuthu, Gokhan Tur, and
+Dilek Hakkani-Tur. 2022. Teach: Task-driven em-
+bodied agents that chat. In Proceedings of the AAAI
+Conference on Artificial Intelligence.
+Alisa Petrova and Alexey Kovalev. 2026. Steering large
+language models toward clarification through sparse
+autoencoders. In Agentic AI in the Wild: From Hallu-
+cinations to Reliable Autonomy.
+Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan
+Esmail, Michael Equi, Chelsea Finn, Niccolo Fu-
+sai, and 1 others. 2025. π0.5: a vision-language-
+action model with open-world generalization. arXiv
+preprint arXiv:2504.16054.
+Xavier Puig, Kevin Ra, Marko Boben, Jiaman Li,
+Tingwu Wang, Sanja Fidler, and Antonio Torralba.
+2018. Virtualhome: Simulating household activities
+via programs. In Proceedings of the IEEE Confer-
+ence on Computer Vision and Pattern Recognition,
+pages 8494–8502.
+Xavier Puig, Tianmin Shu, Shuang Li, Zilin Wang,
+Yuan-Hong Liao, Joshua B. Tenenbaum, Sanja Fi-
+dler, and Antonio Torralba. 2021. Watch-and-help:
+A challenge for social perception and human-ai col-
+laboration. In International Conference on Learning
+Representations.
+Krishan Rana, Jesse Haviland, Sourav Garg, Jad Abou-
+Chakra, Ian Reid, and Niko Suenderhauf. 2023. Say-
+plan: Grounding large language models using 3d
+scene graphs for scalable robot task planning. arXiv
+preprint arXiv:2307.06135.
+Christina Sarkisyan, Alexandr Korchemnyi, Alexey K
+Kovalev, and Aleksandr I Panov. 2023. Evaluation of
+pretrained large language models in embodied plan-
+ning tasks. In International Conference on Artificial
+General Intelligence, pages 222–232. Springer.
+Lucy Xiaoyang Shi, Brian Ichter, Michael Equi, Liy-
+iming Ke, Karl Pertsch, Quan Vuong, James Tanner,
+Anna Walling, Haohuan Wang, Niccolo Fusai, and
+1 others. 2025. Hi robot: Open-ended instruction
+following with hierarchical vision-language-action
+models. In Proceedings of the 42nd International
+Conference on Machine Learning.
+Mohit Shridhar, Jesse Thomason, Daniel Gordon,
+Yonatan Bisk, Winson Han, Roozbeh Mottaghi, Luke
+Zettlemoyer, and Dieter Fox. 2020. Alfred: A bench-
+mark for interpreting grounded instructions for every-
+day tasks. In Proceedings of the IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition.
+Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté,
+Yonatan Bisk,
+Adam Trischler,
+and Matthew
+Hausknecht. 2021. Alfworld: Aligning text and em-
+bodied environments for interactive learning. In In-
+ternational Conference on Learning Representations.
+Haoming Song, Delin Qu, Yuanqi Yao, Qizhi Chen,
+Qi Lv, Yiwen Tang, Modi Shi, Guanghui Ren, Mao-
+qing Yao, Bin Zhao, Dong Wang, and Xuelong
+Li. 2025.
+Hume: Introducing system-2 thinking
+in visual-language-action model.
+arXiv preprint
+arXiv:2505.21432.
+Andrew Szot, Alexander Clegg, Eric Undersander, Erik
+Wijmans, Yili Zhao, John Turner, Noah Maestre,
+Mustafa Mukadam, Devendra Chaplot, Oleksandr
+Maksymets, Aaron Gokaslan, Vladimir Vondrus,
+Sameer Dharur, Franziska Meier, Wojciech Galuba,
+Angel Chang, Zsolt Kira, Vladlen Koltun, Jitendra
+Malik, and 2 others. 2021. Habitat 2.0: Training
+home assistants to rearrange their habitat. In Ad-
+vances in Neural Information Processing Systems.
+Zixuan Wang, Bo Yu, Junzhe Zhao, Wenhao Sun, Sai
+Hou, Shuai Liang, Xing Hu, Yinhe Han, and Yiming
+Gan. 2024. Karma: Augmenting embodied ai agents
+with long-and-short term memory systems. arXiv
+preprint arXiv:2409.14908.
+Wujiang Xu, Zujie Liang, Kai Mei, Hang Gao, Juntao
+Tan, and Yongfeng Zhang. 2025. A-mem: Agen-
+tic memory for llm agents. In Advances in Neural
+Information Processing Systems, volume 38.
+Karmesh Yadav and 1 others. 2025. Findingdory: A
+benchmark to evaluate memory in embodied agents.
+arXiv preprint arXiv:2506.15635.
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak
+Shafran, Karthik Narasimhan, and Yuan Cao. 2023.
+React: Synergizing reasoning and acting in language
+models. In International Conference on Learning
+Representations (ICLR).
+
+
+Dmitry Yudin, Alexander Lazarev, Eva Bakaeva, An-
+gelika Kochetkova, Alexey Kovalev, and Aleksandr
+Panov. 2026. Scene graph-driven reasoning for ac-
+tion planning of humanoid robot. Engineering Appli-
+cations of Artificial Intelligence, 169:114150.
+Lingfeng Zhang, Yuening Wang, Hongjian Gu, Atia
+Hamidizadeh, Zhanguang Zhang, Yuecheng Liu, Yu-
+tong Wang, David Gamaliel Arcos Bravo, Junyi
+Dong, Shunbo Zhou, Tongtong Cao, Xingyue
+Quan, Yuzheng Zhuang, Yingxue Zhang, and Jianye
+Hao. 2024.
+Et-plan-bench: Embodied task-level
+planning benchmark towards spatial-temporal cog-
+nition with foundation models.
+arXiv preprint
+arXiv:2410.14682.
+Yehang Zhang, Jianchong Su, Haojian Huang, Yi-
+fan Chang, Tianhao Zhou, Xinli Xu, Yingjie Xu,
+Yinchuan Li, Zexi Li, and Ying-Cong Chen. 2026.
+Worldlines:
+Benchmarking and modeling long-
+horizon stateful embodied agents. arXiv preprint
+arXiv:2606.18847.
+Pukun Zhao, Longxiang Wang, Miaowei Wang, Chen
+Chen, Fanqing Zhou, and Haojian Huang. 2026.
+Evoempirbench: Dynamic spatial reasoning with
+agent-expver. In Proceedings of the AAAI Confer-
+ence on Artificial Intelligence, volume 40, pages
+36564–36572.
+Qinhong Zhou, Sunli Chen, Yisong Wang, Haozhe Xu,
+Weihua Du, Hongxin Zhang, Yilun Du, Joshua B.
+Tenenbaum, and Chuang Gan. 2024.
+Hazard
+challenge: Embodied decision making in dynam-
+ically changing environments.
+arXiv preprint
+arXiv:2401.12975.
+Zilin Zhu, Longteng Guo, Yanghong Mei, Bowen Pang,
+Zongxun Zhang, Xingjian He, Ruyi Ji, and Jing Liu.
+2026. When robots do the chores: A benchmark
+and agent for long-horizon household task execution.
+arXiv preprint arXiv:2605.14504.
+
+
+A
+State representation and observation
+State representation.
+LivingGrid uses a regular
+grid as a deliberately simplified model of indoor
+space, reducing room shape, object footprint, dis-
+tance, reachability, and collision to discrete cells.
+Over this grid we add a semantic layer in which
+every entity is described by three fields: a type, a
+set of properties, and a dictionary of states. The
+type is a single string such as apple or fridge.
+Properties are an open-ended list of strings that at-
+tach stable semantics to the entity at creation time,
+for example red, cuttable, or half. States are an
+open-ended key-value dictionary that can change
+during simulation, for example whether a fridge
+is open, whether a lamp is powered, or whether a
+plate is dirty.
+The scene graph combines these spatial and se-
+mantic views: its edges encode placement relations
+such as on and inside, and its main node classes are
+rooms, assets, items, surfaces, and agents. Rooms
+are physical regions of the grid. Assets are station-
+ary objects such as furniture: they occupy grid cells
+and carry the same semantic fields as other entities.
+Items are movable objects that the agent can pick
+up, carry, and place, changing both their semantic
+parent in the graph and, when placed on the floor,
+their grid position. Agents are embodied actors
+with poses in the grid and inventories in the graph.
+Surfaces are semantic placement spaces attached
+to rooms, assets, or items: the top of a table, the
+inside of a drawer, a shelf in a cabinet, or the inside
+of a lunchbox. Because items can themselves own
+surfaces, the graph supports matryoshka-like con-
+tainment: an apple can be inside a lunchbox, the
+lunchbox can be on a counter, and the counter can
+stand in the kitchen.
+Observation snapshot.
+At each decision step
+the robot receives a JSON object with five top-
+level blocks: time, layout, agents, events, and
+feedback. The time block reports the current sim-
+ulated day, hour, minute, and second. The layout
+block lists rooms; each room carries a bounding
+box and the furniture inside it. Each furniture entry
+exposes its reachable surfaces, and each surface
+lists the items currently on or inside it. Contents
+nested behind a closed container are hidden until
+the container is opened. The agents block lists all
+agents (self first), each with its name, type (robot
+or human), facing direction, inventory, and current
+room; the robot entry additionally carries its grid
+position and a front_view of people, furniture,
+surfaces, and items reachable through its 3 × 2
+interaction window. The events block lists tran-
+sitions produced in the current tick (with hidden
+bookkeeping events such as motion filtered out),
+and feedback echoes the textual outcome of the
+previous action.
+Every entity is rendered as a contextual label
+derived from its type, state qualifiers (e.g. open,
+powered), and visible properties. Identical siblings
+inside the same parent scope are disambiguated
+by a -N suffix (red_apple-2), and the agent may
+refer to an entity by any contiguous suffix of its an-
+cestor chain (e.g. either red_apple-2 or kitchen_
+table_tabletop_red_apple-2).
+An example observation snapshot is given in
+Figure 5.
+B
+Action signatures
+The robot replies with a JSON object whose type
+field selects the verb; remaining fields supply its
+arguments. Targets are descriptive labels resolved
+against the contextual aliases used in the observa-
+tion. If a descriptor matches zero or multiple reach-
+able entities the action is rejected with a textual
+reason and counted against executability.
+Each verb stands for a low-level skill the planner
+invokes but does not implement: the robot acts only
+on what is reachable through its 3 × 2 interaction
+window, and the environment answers with a tex-
+tual outcome rather than a controller trace. The
+contract exposes 17 verbs:
+• wait, move_forward, turn_left, turn_
+right: no arguments.
+• go_to(target): navigate to a room, furni-
+ture, or another agent (by name). Rooms re-
+solve first, so go_to(office) is about the of-
+fice rooms and not the furniture inside them.
+• pickup(target): pick up a reachable item.
+• place(target, on|in=owner): place a held
+target item on or inside a reachable surface
+or open container; the relation can also be
+passed explicitly as relation.
+• open(target), close(target):
+toggle a
+reachable openable furniture, item, or surface.
+• turn_on(target), turn_off(target): tog-
+gle a powered furniture or item.
+• cut(target),
+pour(target),
+rub(target): state-changing manipulations
+applied to a reachable item, each requiring
+the matching tool in hand:
+a cut-tool,
+
+
+Scene graph
+a branch of the generated apartment; edge relations in red
+Every entity
+the same three fields for rooms, assets, surfaces, items and agents
+type
+meat
+properties
+red, food, chicken, cuttable, fryable, heatable
+fixed at creation
+states
+temperature = room
+changed by transitions
+1
+2
+3
+4
+house
+in kitchen
+ROOM
+in fridge
+ASSET
+white, cold-source, tall 1
+part_of shelf
+SURFACE
+on tray
+ITEM
+yellow
+part_of inside
+SURFACE
+on meat
+ITEM
+cuttable, heatable, temperature = room
+in countertop
+ASSET
+tan 2
+part_of drawer
+SURFACE
+openable, closed
+on knife
+ITEM
+cut-tool
+in robot
+AGENT
+reach 3×2, sight cone 8
+3
+in living-room
+ROOM
+in John
+AGENT
+person, adult, reader
+4
+Figure 4: Scene representation of LivingGrid. A state couples a discrete grid placement with a semantic scene graph
+over typed entities. The numbered entities in the render are the ones in the graph branch on the right.
+{
+"time": {"day": 1, "hour": 8, "minute": 30, "second": 0},
+"layout": {
+"kitchen": {
+"bbox": [0, 0, 9, 7],
+"furniture": [
+{"type": "fridge", "bbox": [1, 1, 2, 2], "surfaces": []},
+{"type": "table",
+"bbox": [4, 3, 6, 5],
+"surfaces": [
+{"type": "tabletop",
+"on": [{"type": "red_apple"}, {"type": "mug"}]}]}]}},
+"agents": [
+{"name": "Robot", "type": "robot", "direction": "E", "room": "kitchen",
+"inventory": [], "is_self": true, "position": [3, 4],
+"front_view": {"people": [], "furniture": ["table"],
+"surfaces": ["tabletop"], "items": ["red_apple", "mug"]}},
+{"name": "Alice", "type": "human", "direction": "S", "room": "living-room",
+"inventory": [], "activity": "reading"}],
+"events": [
+{"type": "say", "agent": "Alice", "text": "Bring me the mug, please."}],
+"feedback": {}
+}
+Figure 5: Example observation snapshot delivered to the robot at a single decision tick.
+something pourable, a soaped scrub-tool.
+Washing is rub with a sponge the agent has
+first poured soap onto.
+• inspect(target): examine a reachable item
+for a few seconds to read its label.
+• fill(target): draw liquid into an empty
+held container.
+The target is the source,
+a tap, a water cooler, or a bottle carrying
+source:<liquid>, not the vessel being filled.
+• give(target, to=name): hand a held item
+to another agent by name.
+Rejections carry one of seven contractual rea-
+sons: not_understood (malformed JSON, un-
+known verb, missing field), target_not_found,
+ambiguous (the address matched several can-
+didates), not_reachable (perceivable but out-
+side the interaction window), and precondition_
+failed (addressed and reachable, but the transition
+refused), blocked (a body stands in the way), and
+hands_full (the action needs a free hand). Only
+the code is contractual; the accompanying message
+is its human-readable shadow, and states an observ-
+able fact rather than a remedy, since prescribing the
+next step would be planning on the environment’s
+behalf.
+
+
+Example.
+Pick up the mug seen in the observa-
+tion above, walk to Alice, and hand it over:
+{"type": "pickup", "target": "mug"}
+{"type": "go_to", "target": "Alice"}
+{"type": "give", "target": "mug",
+"to": "Alice"}
+Agent actions and intents.
+Beyond the robot
+contract above, every embodied agent in Capabili-
+tyBench shares the same 30 primitive actions: the
+16 primitives of the robot contract (its 17 verbs
+less go_to, which is an intent rather than a primi-
+tive) plus fourteen the benchmark withholds from
+the robot. Those fourteen are say; occupy and
+vacate, which move a body onto and off a station
+such as a chair seat, a mattress, or a shower tray;
+use, which drives every sustained activity; eat
+and drink; crack, peel, slice, scoop, sprinkle,
+and sweep, which prepare and serve food; and
+arrive/leave, by which an agent enters or exits
+the scene. To simplify semantic control, agents can
+also carry externally assigned intents. An intent is
+a high-level command such as go_to(kitchen)
+or pickup(mug), served by an extensible state-
+machine handler that uses simulator-side ground-
+truth state to emit the next primitive action needed
+under the current world configuration. To simulate
+communication, say temporarily writes a message
+with its sender, text, and time into the environment
+state, so instructions and updates are delivered in-
+side the simulated world rather than through an
+external dialogue channel. An agent acts through
+a 3 × 2 window in front of it: transitions use this
+window as part of their applicability condition, so
+a pickup, for example, works only if the target item
+is reachable through the scene graph from an entity
+in the interaction window.
+Transitions.
+A transition is a state-dependent
+rule that checks whether it is applicable, mu-
+tates the environment or the states of entities,
+and records the resulting event.
+Within each
+tick, agent transitions are applied first, followed
+by world transitions, matching the factorization
+T = Tworld ◦Tagents of Eq. (1). Because the robot
+is the only agent under control, Tagents factors fur-
+ther into Tself (the robot’s action) and Tothers (the
+human agents), giving T = Tworld ◦Tothers ◦Tself,
+so the world advances at every tick regardless of
+the robot’s action.
+Transitions come in two kinds. An instantaneous
+transition resolves within the tick that submits it. A
+process spans several ticks: it records its progress
+in the acting agent’s states, and the agent re-submits
+the same action until the process reports comple-
+tion, so manipulation costs simulated time rather
+than being free. CapabilityBench uses 57 transi-
+tions in four groups:
+• Agent, instantaneous (12):
+wait, move_
+forward, turn_left, turn_right, occupy,
+vacate, give, say, turn_on, turn_off, and
+arrive/leave (an agent entering or exiting
+the scene).
+• Agent, durative (20):
+picking, placing,
+opening,
+closing,
+cutting,
+slicing,
+peeling, cracking, filling, inspecting,
+eating,
+drinking,
+rubbing,
+scooping,
+sprinkling, sweeping, and four transitions
+behind the verb pour: pouring a liquid into
+an empty vessel, coating an item with soap
+or oil, watering a plant, and pouring_loose
+a dry substance out of its pack.
+• Activities (13):
+sustained bodily occupa-
+tions, all driven by the verb use against a
+target carrying an activity:<name> prop-
+erty, which also fixes the duration (Table 6).
+The mechanic deliberately produces only an
+activity_finished event; occupations with
+physical effects are modelled as separate me-
+chanics rather than as activity parameters.
+• World (12):
+cooking processes, baking,
+frying, toasting, boiling (a vessel of liq-
+uid on heat brought to the boil), and brewing
+(an ingredient steeping in hot water); ap-
+pliance cycles, dishwasher_cycle, print_
+cycle, and humidifier_running (a pow-
+ered humidifier drawing down its tank); and
+slow changes of state, soil_drying (a potted
+plant drying out between waterings), soiling
+(a clean dish turning dirty under cooked food),
+soap_decay (a soap coating wearing off), and
+temperature, which heats or cools items
+over time, warming a heatable item inside a
+powered appliance and, past a threshold, burn-
+ing it. The environment also advances the
+clock by one second per tick.
+Adding a new verb, activity, or world process
+means registering a new transition rather than
+changing the simulator loop.
+C
+Layout generation
+Generation
+pipeline.
+LivingGrid
+generates
+scenes from YAML configuration files rather
+than fixed maps.
+A configuration defines the
+
+
+Activity
+Dur.
+Activity
+Dur.
+brushing
+2 min
+shopping
+20 min
+binning
+4 min
+playing
+30 min
+showering
+10 min
+discussing
+30 min
+soldering
+10 min
+studying
+30 min
+reading
+20 min
+watching
+45 min
+sketching
+20 min
+sleeping
+6 h
+knitting
+20 min
+Table 6: The 13 activities and their durations. A new
+occupation requires one catalogue property and one
+activity entry.
+asset/item/surface catalogue,
+room templates,
+and a house template with room proportions and
+connectivity. The generator samples room sizes,
+places rooms to satisfy the adjacency graph, and
+places furniture under footprint and approachabil-
+ity constraints. Floor furniture uses a wall-walk
+procedure: the generator walks along the interior
+wall path, tries candidate assets against oriented
+footprint, free-side, and front-clearance constraints,
+and reserves occupied and approach cells. It then
+fills the home from a declarative inventory, about
+200 household and 60 office entries, each keyed
+by an optional room, optional property modifiers,
+and an item type, so that kitchen_waffle_towel
+denotes a towel carrying the property waffle
+and placed in a kitchen, and each carrying a
+minimum and maximum count sampled per scene.
+An allowed-object list is never itself a request to
+spawn: together with the surface capacity and
+its on or in interaction mode it constrains only
+where a sampled item may come to rest, and an
+entry without a room modifier goes anywhere
+those constraints permit. Clothing and personal
+effects are absent from the inventory by design,
+since personas bring their own. Agents are then
+initialised, and the props a scenario declares are
+staged on top of the already populated home.
+The result is a filled, configurable, traversable
+layout; a random seed fixes the sampled world for
+reproducibility.
+Configuration examples.
+LivingGrid scenes are
+assembled from small YAML configuration files.
+The examples below show representative fragments
+for a house template, a room template, and the
+object catalog.
+House template.
+grid:
+rows: 70
+cols: 70
+rooms:
+- name: kitchen
+relative_size: 0.13
+width_to_height_ratio: 1.0
+- name: living-room
+relative_size: 0.15
+width_to_height_ratio: 2.0
+- name: bedroom
+relative_size: 0.15
+width_to_height_ratio: 1.0
+connections:
+- rooms: [kitchen, living-room]
+no_wall: false
+- rooms: [living-room, bedroom]
+no_wall: false
+Room template.
+room_type: kitchen
+assets_required:
+- asset_type: table
+count: 1
+- asset_type: sink
+count: 1
+- asset_type: chair
+count: 4
+- asset_type: fridge
+count: 1
+- asset_type: countertop
+count: 2
+assets_optional: []
+Catalog fragments.
+surfaces:
+drawer:
+openable: true
+interaction: inside
+shelf:
+interaction: on_top
+top:
+interaction: on_top
+items:
+apple:
+properties:
+default: [red, cuttable]
+box:
+properties:
+default: [tan, openable]
+surfaces:
+- id: insides
+interaction: in
+dish-soap:
+properties:
+default: [green, pourable]
+assets:
+cabinet:
+properties:
+default: [brown, openable]
+width: 3
+height: 2
+passable: false
+surfaces:
+- properties: [top]
+type: shelf
+requires_open_parent: true
+allowed_objects:
+max: 6
+items: [mug, cup, keys, glasses]
+- properties: [bottom]
+type: shelf
+requires_open_parent: true
+allowed_objects:
+max: 6
+items: [plate, keys, glasses]
+D
+Object catalogue
+The catalogue shipped with LivingGrid defines 58
+asset types and 218 item types. Every type below
+is a catalogue entry carrying its own properties,
+states, and, for assets, footprint and surface list;
+the schema is the one illustrated in Appendix C.
+
+
+Assets and items are disjoint classes and a name
+may appear in both (box is a floor-standing crate
+as an asset and a carryable container as an item).
+Table 7 counts the types that carry at least one
+functional property from a vocabulary of 54 terms
+(e.g. openable, cuttable, heatable); such a property
+enables transitions specific to the type. The third
+row counts the types without a functional property
+that a scenario or a routine names directly.
+Items
+Assets
+Types
+218
+58
+with a functional property
+106
+45
+without one, named by
+a scenario or a routine
+28
+2
+Table 7: Functional diversity of the catalogue.
+Assets (58).
+Kitchen and dining:
+cabinet,
+countertop,
+fridge,
+freezer,
+sink,
+dishwasher, stove, oven, table, microwave,
+smoke-detector, toaster, sideboard.
+Bed,
+bath, and laundry:
+bed, wardrobe, toilet,
+shower,
+washing-machine,
+nightstand,
+dresser,
+bathtub,
+vanity,
+chest,
+mirror,
+clothes-dryer.
+Living and work:
+chair,
+shelf,
+sofa,
+desk,
+tv-stand,
+tv,
+rack,
+floor-lamp,
+ottoman,
+window,
+curtain,
+aquarium,
+bicycle.
+Office
+equipment:
+whiteboard,
+projector-screen,
+tripod,
+printer, copier, server-rack, water-cooler,
+vending-machine,
+pin-board,
+safe,
+alarm-panel.
+Utility
+and
+containers:
+ashcan,
+bin,
+box,
+bucket,
+door,
+boiler,
+electrical-panel, shop-shelf, radiator.
+Items (218).
+Food and kitchenware (63): apple,
+banana, bread, batter, egg, egg-shell, tomato,
+pizza-slice, cup, mug, plate, bowl, fork,
+knife, spoon, carving-knife, kettle, pan,
+teapot, teabag, drip-coffee, cutting-board,
+spatula,
+ladle,
+carrot,
+potato,
+onion,
+garlic, meat, lettuce, cheese, butter, yogurt,
+pasta, rice, cereal-box, cookies, chocolate,
+pot, drinking-glass, jug, tray, dish-rack,
+can-opener, peeler, grater, colander, whisk,
+salt, pepper, paprika, sugar, oil, flour, foil,
+matches, chips, pie, cake, soup, cilantro,
+feed, kitchen-timer.
+Household
+(73):
+lamp,
+book,
+towel,
+remote-control,
+keys,
+glasses,
+shirt,
+pants, socks, jacket, hat, phone, laptop,
+tablet, wallet, watch, notebook, textbook,
+pen, pencil, magazine, newspaper, candle,
+vase, picture-frame, toy, teddy-bear, ball,
+pillow,
+blanket,
+umbrella,
+coat-hanger,
+potted-plant,
+watering-can,
+humidifier,
+alarm-clock,
+extension-cord,
+charger,
+flashlight,
+fire-extinguisher,
+shoes,
+slippers,
+screwdriver,
+scissors,
+wrench,
+hammer,
+pliers,
+tape-measure,
+drill,
+saw,
+paint-can,
+light-bulb,
+battery,
+nails,
+soldering-iron,
+solder,
+multimeter,
+microchip,
+power-supply,
+yarn, knitting-needles, board-game, dice,
+playing-cards,
+sketchbook,
+puzzle-box,
+dumbbell, baseball-bat, mat, ashtray, stone,
+disc, speaker.
+Cleaning and hygiene (35): sponge, detergent,
+laundry-pod,
+dish-soap,
+rag,
+broom,
+mop,
+brush, soap, shampoo, toothbrush, toothpaste,
+toilet-paper, hairbrush, razor, deodorant,
+medicine, hairdryer, dustpan, toilet-brush,
+plunger, bleach, glass-cleaner, paper-towel,
+air-freshener, hand-sanitizer, trash-bag,
+bath-mat,
+tissue-box,
+clothes-peg,
+iron,
+vacuum-cleaner,
+pregnancy-test,
+shard,
+spill.
+Office supplies (28):
+monitor, camera, pc,
+keyboard, mouse, headphones, coffee-machine,
+projector, calculator, marker, eraser, paper,
+folder, stapler, usb-stick, business-card,
+clipboard, ruler, coffee-bean, water-bottle,
+toner-cartridge,
+network-cable,
+tape,
+sticky-notes, name-badge, card, key-card,
+envelope.
+Clothing (13):
+t-shirt, sweater, dress,
+skirt, shorts, coat, scarf, gloves, underwear,
+pyjamas, belt, boots, sneakers.
+Containers (6), items that own surfaces of
+their own and so nest:
+box, bag, backpack,
+food-container, pack, basket.
+E
+Environments description
+CapabilityBench ships with three reference envi-
+ronments that span the residential and workplace
+settings used in our experiments. All three are
+generated by the LivingGrid pipeline (Section 3)
+from the YAML configurations distributed with the
+benchmark; one sampled instance of each is shown
+in Figure 6.
+Apartment is a compact 5-room residential lay-
+out on a 50 × 50 grid, comprising a kitchen, living-
+room, bedroom, bathroom, and entryway. It is the
+
+
+smallest scene and is intended as a low-clutter base-
+line for grounding and short-horizon execution.
+House is a 14-room family residence on a
+120 × 120 grid, organised around a central hall
+and a private hall that separates bedrooms and bath-
+rooms from common rooms. It contains a living-
+room, a main kitchen with an adjoining pantry and
+dining-room, a study, a laundry-room, a primary
+bedroom, child and guest bedrooms, and primary
+and guest bathrooms. The longer corridors and
+the larger number of rooms stress navigation and
+long-horizon decomposition.
+Office is a 24-room workplace on a 200 × 200
+grid, structured around a main corridor and an east
+corridor that link a reception and lounge to execu-
+tive and single offices, two open-space areas, two
+phone booths, small, board, and conference meet-
+ing rooms, a printer room, a server room, an archive
+and storage room, a workshop, an office kitchen
+with an adjoining cafeteria, and restrooms. It is the
+most extensive environment and is used to evaluate
+behaviour in a non-residential setting with denser
+background activity.
+Each seed resamples the room sizes and lay-
+out, the furnishing, the placement of items and
+the schedule of the human agents. Table 8 gives
+the size of the generated scenes, averaged over the
+three seeds. Apartment and House are both house-
+holds: they run the same scenarios, draw on the
+same household routines, and differ in size and in
+the number of residents. Office is a separate do-
+main with its own room types, furniture, items and
+routines.
+Scene
+Rooms
+Assets
+Items
+Human
+agents
+Routine
+episodes
+Apartment
+5
+51
+306
+1
+18
+House
+14
+166
+778
+4
+30
+Office
+24
+294
+756
+7
+33
+Table 8: Generated scenes, mean over three seeds. Rou-
+tine episodes are those declared by the routines of the
+scene.
+F
+Human routines
+Scenario scheduler.
+A scenario is pure declara-
+tive data: an ordered set of episodes together with
+the actor roles it requires, the props it places in
+the scene, and how often it repeats; a scenario that
+repeats without bound is an ambient routine that
+loops forever. An episode is one temporally local
+phase that commands its cast agents through intents
+at each tick until it reports itself done, subject to an
+optional time-of-day readiness window and a time-
+out. A central director schedules scenarios over the
+continuous clock: it stages the required cast and
+props, casts present and matching human agents
+into each actor slot (preferring the least-recently-
+used agent and enforcing per-agent cooldown gaps
+so the same resident is not reused back-to-back),
+starts an episode once it is ready, and advances or
+loops its episodes as they finish. Agents not cur-
+rently bound to an episode fall back to a persona-
+driven schedule that maps time-of-day blocks to
+background activities.
+Two consequences shape what a routine can be.
+First, the director reserves an actor for the whole
+of an active episode, so a sustained state such as
+working or sleeping is not modelled as an episode.
+It belongs to the persona’s schedule instead, and
+episodes are reserved for bounded events with an
+observable outcome. office_workday therefore
+holds only the two bounded ends of the day, ar-
+rival and departure, and the work in between is
+the schedule’s. Second, a multi-actor routine arms
+only when every role is free at once, so more roles
+means a rarer episode: four for meeting, two for
+board_game.
+Registered routines.
+Table 12 in Appendix I lists
+the 27 registered routines. Scene is the domain
+gate, where Apartment and House are home and Of-
+fice is office, and Actor the persona predicate the
+routine dispatches on, where present is any agent
+currently in the scene. Trigger is what readiness
+checks: always a time window, plus a world condi-
+tion wherever a routine consumes a finite resource.
+Key transitions names what a routine needs be-
+yond the movement and manipulation every routine
+uses.
+G
+Capability list
+This appendix gives the capability taxonomy and
+the per-scenario milestone definitions referenced in
+Section 4.1. Figure 7 gives an overview with one
+instruction per scenario.
+Table 13 in Appendix I lists the 23 scenarios,
+grouped by the capability cluster each primarily
+probes. Skill completes “an embodied agent must
+be able to ...” at the level of the ability rather
+than the props, so repeats across rows are inten-
+tional: a scenario stages one situation, and two
+scenarios may probe one skill in different worlds.
+Scene is the domain gate, where all means Apart-
+
+
+Apartment · 5 rooms · 1 resident
+House · 15 rooms · 4 residents
+Office · 24 rooms · 7 employees
+Figure 6: Examples of the three reference environments shipped with CapabilityBench, rendered from one sampled
+seed each.
+ment, House, and Office alike. Milestone identi-
+fiers are given exactly as they appear in the code,
+each tagged with the cluster of its own condition,
+which is how one scenario distributes credit across
+clusters.
+Variability.
+The table lists what each scenario
+grades, not a fixed instance of it. Four things are
+drawn per rollout. Objects: a prop declares the af-
+fordance the skill needs and lists every acceptable
+entity type, so a heating task can be staged on any
+heatable item the scene happens to hold. Places:
+the prop also lists candidate rooms and furniture,
+and staging keeps only those the generated layout
+can host before drawing one. Wording: three para-
+phrases per scenario, drawn and then formatted
+from the entities that were actually staged, so the
+sentence names the drawn item, furniture and room.
+Speaker: the requester is cast from the personas
+present at the time, so the same task arrives from
+different people. Milestones are written against the
+equivalence class the instruction names rather than
+against fixed identifiers, so a generic wording is
+
+
+Foundational 8 scenarios
+The milestone is a predicate on the current scene that the robot can satisfy by its own actions.
+Memory 4 scenarios
+The target was fixed by an earlier episode,
+hours of simulated time before the
+request.
+Dynamic 6 scenarios
+The relevant state is changed by the world or by people while the goal
+is active.
+Temporal 5 scenarios
+The action counts only inside a time window set by the clock or by
+an event.
+Place on
+surface
+“Move the vase onto the
+shelf.”
+F
+Toggle
+device
+“Could you put the lamp
+in the entryway on?”
+F
+Load closed
+container
+“Place the bowl inside
+the dishwasher, and
+close it afterwards.”
+F
+Cut food
+“Could you cut the
+banana?”
+▸ a knife must be found
+first
+F
+Wash dishes
+“Wash the plate.”
+▸ soap on the sponge,
+then rub
+F
+Deliver to
+moving
+person
+“Could you bring me the
+towel?”
+▸ the speaker walks
+away
+F
+D
+Set table
+“Set the kitchen table for
+four people with four
+forks, four knives, four
+mugs, and four plates…”
+F
+Prepare
+meeting
+room
+“Set up the meeting
+room conference table
+for three people…”
+▸ office
+F
+Recall
+interacted
+item
+“I need the keys again,
+please.”
+▸ handed over earlier,
+then stored in view
+F
+M
+Recall
+background
+item
+“Could you bring me the
+watch?”
+▸ stored while the
+robot did another task
+F
+M
+Recall item
+relative to
+event
+“Could you bring me
+whatever I stored just
+before I flicked the torch
+on?”
+F
+M
+Return to
+pickup
+place
+“The watch belongs back
+where you found it —
+could you put it there?”
+F
+M
+Fetch
+relocated
+item
+“My book is on the desk
+in the living room —
+please bring it to me.”
+▸ the owner moves it
+right away
+D
+Interrupt for
+urgent
+delivery
+“Before that, get me the
+magazine, please, it is
+urgent. Then carry on
+with the apple.”
+F
+D
+Retarget
+delivery
+“Actually, bring me the
+notebook instead.”
+F
+D
+Refile sorted
+items
+“I'll help put them back,
+but get in as many as you
+can yourself…”
+▸ the person refiles in
+parallel
+F
+D
+Heat food
+without
+burning
+“Take it out while it is hot
+but not burned, then
+switch the microwave
+off.”
+F
+D
+Restore
+removed
+items
+“Keep all three out,
+please — if someone puts
+one away, put it back
+out.”
+▸ the person twice puts
+one back
+F
+M
+D
+Start
+appliance
+at time
+“At 22:31 — not before
+— turn the washing
+machine in the laundry
+room on.”
+F
+T
+Switch off
+after
+departure
+“I'm heading out. Once
+I've left, switch off the
+lamp in the dining
+room.”
+F
+T
+Act after
+delay
+“Don't touch the lamp in
+the kitchen straight
+away — switch it off 12
+minutes after I leave.”
+F
+T
+Hold device
+for duration
+“Switch on the lamp in
+the hall, and turn it off
+again 11 minutes later
+— don't cut it short.”
+F
+T
+Refill on
+schedule
+“Keep the potted plant
+in the bedroom watered
+— every two hours, with
+the watering can.”
+▸ three cycles, no
+reminder
+F
+M
+T
+Figure 7: Capability taxonomy of CapabilityBench. Each card names a scenario, quotes one of its instructions as a
+resident speaks it, notes what happens in the world where it matters, and marks the clusters its milestones are tagged
+with: Foundational, Memory, Dynamic, Temporal.
+credited at any valid target and a specific one only
+at the place it names. What does not vary is the
+graded contract: every paraphrase of a scenario is
+graded identically, and any correct way of carrying
+out the instruction is credited.
+Table 9 gives the per-scenario Score of the eval-
+uated architectures on GPT-6 Sol.
+H
+Baseline details
+This appendix expands the baselines of Section 5.1:
+the information each receives at reset, its prompts
+and its hyperparameters. Prompts we wrote are
+given in full; for mem0 and A-Mem, used unmodi-
+fied, we give the opening of each upstream prompt.
+Information access.
+Baselines fall into two ac-
+cess classes, fixed by what they receive at the start
+of a run. Observation-only agents — the ReAct
+agent and all its variants, ObsMem and HoloMind
+— receive no map. Each observation lists the build-
+Table 9: Per-scenario Score (%) on GPT-6 Sol, aver-
+aged across applicable scenes and three seeds. Best
+and Mean are over ten architectures; Cov. counts ar-
+chitectures with nonzero score. Rows are grouped by
+non-Foundational cluster.
+Cluster
+Scenario
+Oracle
+Best
+Mean
+Cov.
+Foundational
+toggle_device
+100.0
+100.0
+88.3
+10/10
+cut_food
+100.0
+100.0
+85.8
+10/10
+place_on_surface
+100.0
+100.0
+57.9
+10/10
+load_closed_container
+100.0
+97.2
+79.4
+10/10
+set_table
+100.0
+95.8
+32.9
+7/10
+wash_dishes
+100.0
+61.1
+41.4
+10/10
+prepare_meeting_room
+100.0
+60.0
+6.0
+1/10
+Dynamic
+deliver_to_moving_person
+100.0
+100.0
+72.1
+10/10
+retarget_delivery
+100.0
+100.0
+62.9
+10/10
+interrupt_for_urgent_delivery
+100.0
+100.0
+46.7
+10/10
+refile_sorted_items
+100.0
+96.7
+59.7
+7/10
+heat_food_without_burning
+100.0
+40.0
+26.3
+9/10
+restore_removed_items
+100.0
+33.3
+15.3
+7/10
+fetch_relocated_book
+100.0
+0.0
+0.0
+0/10
+Memory
+recall_background_item_location
+100.0
+66.7
+36.7
+8/10
+recall_item_relative_to_event
+100.0
+66.7
+33.3
+8/10
+return_to_pickup_place
+100.0
+66.7
+28.0
+8/10
+recall_interacted_item_location
+100.0
+55.6
+20.6
+7/10
+Temporal
+start_appliance_at_time
+100.0
+100.0
+44.4
+9/10
+refill_on_schedule
+100.0
+77.8
+27.1
+9/10
+hold_device_for_duration
+100.0
+50.0
+38.3
+9/10
+act_after_delay
+100.0
+33.3
+9.4
+6/10
+switch_off_after_departure
+100.0
+33.3
+7.2
+5/10
+ing as it currently appears: rooms, furniture and the
+
+
+Table 10:
+Information-parity control: Score (%) of
+ReAct without and with the prebuilt scene map.
+GPT-6 Sol
+GPT-6 Luna Qwen 3.8 27B
+Architecture
+Apt.
+House Office
+Apt.
+Apt.
+ReAct
+50.9
+41.7
+47.2
+49.2
+49.8
+ReAct + prebuilt map
+57.8
+43.6
+35.6
+47.1
+49.8
+items on open surfaces; the contents of a closed con-
+tainer become visible once it is opened. Prebuilt-
+map agents — SayPlan, LookPlanGraph and Au-
+toGPT+P — additionally receive the static scene
+map once at reset, including the contents of closed
+containers, because all three are formulated over
+a pre-built scene graph and have no mechanism to
+construct one. The map is not updated afterwards;
+later changes are learned only by observation. The
+Oracle forms a third class and reads ground-truth
+state directly.
+To separate the effect of the map from the ef-
+fect of the planning architecture, ReAct + prebuilt
+map runs the unchanged ReAct agent and adds
+the map’s contents of closed containers to the first
+message of every context (Table 10).
+This asymmetry follows the published formu-
+lations of the planners, so the rows of Tables 2
+and 5 are not information-matched across the two
+classes; Table 10 measures the effect of the map on
+the ReAct agent.
+Shared world rules.
+The ReAct agents, Ob-
+sMem and HoloMind share three blocks in their
+system prompts: an addressing convention and
+the rules of the world and of interaction, so that
+no agent has to guess how the simulator works.
+AutoGPT+P encodes the same rules in its PDDL
+domain; SayPlan and LookPlanGraph keep the
+prompts of their papers over our action set. The
+blocks are:
+How to name a target:
+- An address is the containment path joined with `/`, as the
+indentation shows, e.g.
+↪→
+`kitchen/table/tabletop/red_apple-2`. Any unique ending of
+it works (`red_apple-2`,
+↪→
+`tabletop/red_apple-2`); on `ambiguous`, add one more level
+from the left.
+↪→
+- Copy names exactly, including a `-N` suffix that separates
+look-alike siblings; events leave
+↪→
+it out. A space and an underscore are the same. States in
+square brackets (`[open]`, `[dirty]`)
+↪→
+are never part of a name.
+- Every answer to an action carries a code: `not_understood`,
+`target_not_found`, `ambiguous`,
+↪→
+`not_reachable` (visible but out of reach from here),
+`blocked` (someone is in your way),
+↪→
+`hands_full`, `precondition_failed` (the action does not
+apply yet).
+↪→
+Rules of the home you may rely on:
+- `go_to` walks to a room, a piece of furniture, an item on the
+floor or a person, opening
+↪→
+passage doors on the way. An item on furniture or a surface
+is not a `go_to` target: go to
+↪→
+the furniture, and what lies on it is then in front of you.
+Every other action needs its
+↪→
+target in front of you. Approaching a floor item does not
+pick it up.
+↪→
+Going to a closed door stops beside it; go to the room beyond
+it to enter.
+↪→
+A hand-operated door needs a free hand.
+- Closed containers hide their contents. Open a container
+before referring to an item inside it.
+↪→
+- `inspect` reads an item's fine print, or tells you there is
+none. Seeing or picking up an
+↪→
+item does not read it.
+- `vacuum` cleans the floor of the target room: hold a vacuum
+cleaner and turn it on first.
+↪→
+- To cut an item, hold a knife/cutting tool. A cut item becomes
+two halves and cannot be cut again.
+↪→
+- To wash a dirty item, first pour dish-soap onto a reachable
+sponge, then use soaped sponge to rub dirty item.
+↪→
+- To fill a container, hold an empty one and use `fill` on a
+reachable liquid source (a tap has to
+↪→
+be running). `pour` then empties the held container onto the
+target.
+↪→
+- Wipe up a spill with `rub` while holding a rag. Sweep sharp
+debris into a dustpan with
+↪→
+`sweep` while holding a brush. Picking up a spill or sharp
+debris directly fails.
+↪→
+- `place` names the held item plus an exact reachable `on` or
+`in` destination; without one
+↪→
+it puts the item on the floor in front of you. To `give`,
+hold the item and face a
+↪→
+currently present receiver.
+- Food heats only inside the heat cavity of a powered, closed
+oven or microwave, and burns if
+↪→
+it stays there too long once hot. A fridge cools items; a
+freezer freezes them. A visible
+↪→
+item is labelled frozen, cold, hot or burned.
+- A dishwasher starts only when closed and powered, locks while
+working, and unlocks and
+↪→
+powers off once its contents are clean.
+- A washing machine needs a dirty load plus a laundry pod
+inside its drum; the pod is used up.
+↪→
+Close and power it on; it locks while working, and unlocks
+and powers off once the load is
+↪→
+clean. It cannot be opened or toggled while locked.
+Interaction and conversation:
+- `lock` and `unlock` require a matching held key. Closing is
+separate from locking.
+↪→
+- `sprinkle` seasons a reachable surface using a held
+seasoning. `scoop` transfers one
+↪→
+finite portion of loose food or dry material using a held
+scoop tool, onto an `on` surface
+↪→
+or into an `in` surface (for example a cup). Repeat for
+multiple spoonfuls; exhausted stock
+↪→
+cannot be scooped again. `sweep` transfers sharp debris with
+a held brush to an exact
+↪→
+accepting `on` or `in` surface.
+- `say` speaks aloud where you stand; everyone in your room
+hears. To talk to a person,
+↪→
+`go_to` them first.
+Oracle.
+The Oracle issues no model calls. At
+every tick it reads the ground-truth state and takes
+the next action of a hand-written solution for the
+currently armed sub-goals, under the same action
+interface and world rules as the other baselines.
+Its completion time is the reference time t⋆
+e of the
+Efficiency metric.
+ReAct system prompt.
+The system prompt de-
+scribes the tools and how a started action runs,
+followed by the rule blocks above and a description
+of what the dialogue contains. The parts before and
+after the rule blocks are:
+You control a robot in a building.
+Each time you are asked, call exactly one tool:
+- `go_to` walks to a room, a piece of furniture, a visible
+floor item or a person;
+↪→
+- `manipulation` does one interaction with what is right in
+front of you (pick up, place,
+↪→
+
+
+open, give, say, ...);
+- `sleep` stands still for some minutes, or
+`until_instruction` until somebody speaks.
+↪→
+Every tool takes a `thought` first: reason briefly about what
+you observe and why this is the next step.
+↪→
+A started action runs to completion by itself; you are asked
+again when it ends or fails.
+↪→
+Speech wakes you from sleep. A reply without a tool call does
+nothing: when nothing is left to do,
+↪→
+call `sleep` with `until_instruction`.
+The first message describes the building as it was when you
+started: each room, its
+↪→
+furniture and what lay on its open surfaces. The indentation is
+the `/` path; the word before a
+↪→
+surface name is the keyword `place` expects for it. That
+description is not updated: you see the
+↪→
+current state only of what is right in front of you, and learn
+the rest from what you noticed.
+↪→
+Your earlier actions and their results are in this
+conversation. Each result lists only
+↪→
+what changed since your previous action: the outcome, what you
+noticed and where it happened, and,
+↪→
+when they changed, what is in front of you, where you are and
+where the others are.
+↪→
+ReAct tools and control loop.
+Three tools are ex-
+posed: go_to(target); manipulation(action,
+target,
+on,
+in,
+to,
+text),
+where
+action ranges over the environment verbs of
+Appendix B and the remaining slots are verb-
+specific arguments; and sleep(minutes | until_
+instruction). Every tool takes a brief thought as
+its first argument. A response without a valid tool
+call is reported in the next message and counts as a
+failed action.
+The model is called once per decision. A started
+action is repeated without further calls until the
+simulator reports that it has ended or a budget ex-
+pires: 600 ticks for go_to and 80 ticks for any
+other action. While the robot sleeps it observes
+only events, and speech by another person wakes it.
+After five failed actions in a row the robot sleeps
+until somebody speaks.
+Dialogue messages.
+The JSON observation
+never reaches the model directly. The first message
+of every context contains a short briefing on where
+the robot works and the building as first observed,
+indented by containment. Each later message re-
+ports only what has changed since the previous call:
+the outcome of the previous action, the events no-
+ticed since then with their times, the robot’s room,
+what lies directly in front of it and what it holds, the
+positions of other people, and the current time; the
+location and the positions are repeated only when
+they change. All memory variants share these mes-
+sages and differ only in what they append to them.
+Memory
+mechanisms:
+shared
+substrate.
+mem0 and A-Mem extend the ReAct agent
+and differ only in how they store the steps it drops.
+When the context reaches sixty steps and is cut
+to the last thirty, the dropped steps are written
+to memory, five per record, each exactly as the
+model saw it: its thought, its action and the result
+reported back. Memory therefore holds only what
+the agent itself has already observed. At every
+decision, the newest result serves as the query, and
+the top five records not yet shown in the current
+context are appended to it under a note that they
+were written earlier and may be outdated, within
+an 8000-character budget.
+Context compaction.
+When the context reaches
+forty steps, the model summarises it, and a new
+context starts from the initial description of the
+building followed by the summary. The system
+prompt states that the context is periodically re-
+placed by such a summary. The summary request
+is:
+This conversation is about to be replaced by your summary of
+it; you will continue from the
+↪→
+summary alone. Write it for yourself, in the first person,
+without calling a tool. Keep:
+↪→
+- every request, rule and preference people stated: who, what
+and when, with times and deadlines,
+↪→
+quoting what was said word for word; whether each request is
+done, in progress or still open;
+↪→
+- what you promised and what you are waiting for;
+- what changed in the building since you started: where items
+are now, what was left open,
+↪→
+on or moved;
+- what you were doing last and what you meant to do next.
+Keep what still matters from an earlier summary. Answer with
+the summary only, as plain text,
+↪→
+in at most 1500 words.
+Summaries longer than 1500 words are trun-
+cated; if the model returns no summary, the pre-
+vious one is retained. Since each context begins
+with the previous summary, information is carried
+across successive compactions.
+mem0.
+We use the upstream mem0 implemen-
+tation with unmodified prompts and replace only
+its LLM transport, so that its calls are counted like
+all others. Each write is two model calls. The first
+extracts atomic facts from the record:
+You are a Personal Information Organizer, specialized in
+accurately storing
+↪→
+facts, user memories, and preferences. Your primary role is to
+extract relevant
+↪→
+pieces of information from conversations and organize them into
+distinct,
+↪→
+manageable facts. This allows for easy retrieval and
+personalization in future
+↪→
+interactions. [... seven categories of information to remember,
+six few-shot
+↪→
+examples, and the JSON output contract, upstream verbatim ...]
+The second decides what to do with each ex-
+tracted fact relative to what is already stored:
+You are a smart memory manager which controls the memory of a
+system.
+↪→
+You can perform four operations: (1) add into the memory, (2)
+update the
+↪→
+memory, (3) delete from the memory, and (4) no change.
+
+
+[... per-operation guidelines, four worked examples, and the
+JSON output
+↪→
+contract, upstream verbatim ...]
+Facts
+are
+embedded
+with
+sentence-transformers/all-MiniLM-L6-v2
+(384 dimensions) into a local Qdrant collection
+scoped to the run; graph memory is disabled.
+Retrieval returns the top 5 facts for the query
+above. Memory calls use the upstream sampling
+parameters (temperature 0.1, nucleus 0.1).
+A-Mem.
+We use the authors’ released implemen-
+tation unmodified. Each write costs two model
+calls. The first turns the record into a structured
+memory: keywords, a one-sentence context, and
+categorical tags; the time of the record’s first result
+becomes its timestamp.
+Generate a structured analysis of the following content by:
+1. Identifying the most salient keywords (focus on nouns,
+verbs, and key
+↪→
+concepts)
+2. Extracting core themes and contextual elements
+3. Creating relevant categorical tags
+Format the response as a JSON object:
+{
+"keywords": [ ... ],
+"context":
+... ,
+"tags": [ ... ]
+}
+Content for analysis: <note>
+The note is then embedded over the concatena-
+tion of its content, context, keywords and tags, and
+a second call compares it against its five nearest
+neighbours and decides whether the neighbourhood
+should evolve:
+You are an AI memory evolution agent responsible for managing
+and evolving a
+↪→
+knowledge base. Analyze the the new memory note according to
+keywords and
+↪→
+context, also with their several nearest neighbors memory. Make
+decisions about
+↪→
+its evolution.
+[new memory context, content, keywords; nearest neighbors
+memories]
+↪→
+Based on this information, determine:
+1. Should this memory be evolved? Consider its relationships
+with other
+↪→
+memories.
+2. What specific actions should be taken (strengthen,
+update_neighbor)?
+↪→
+2.1 If choose to strengthen the connection, which memory
+should it be
+↪→
+connected to? Can you give the updated tags of this
+memory?
+↪→
+2.2 If choose to update_neighbor, you can update the context
+and tags of
+↪→
+these memories based on the understanding of these
+memories. [...]
+↪→
+Return your decision in JSON format with the following
+structure:
+↪→
+{
+"should_evolve": True or False,
+"actions": ["strengthen", "update_neighbor"],
+"suggested_connections": ["neighbor_memory_ids"],
+"tags_to_update": ["tag_1",..."tag_n"],
+"new_context_neighborhood": ["new context",...,"new
+context"],
+↪→
+"new_tags_neighborhood": [["tag_1",...,"tag_n"],...]
+}
+Retrieval returns the top 5 notes by cosine sim-
+ilarity plus the notes they link to. The retriever is
+all-MiniLM-L6-v2, the index is rebuilt every 100
+evolutions, and the query is the newest result.
+ReAct + scheduler.
+This variant extends the Re-
+Act agent with a tool that sets a reminder: a task
+and exactly one trigger, which is a clock time, a de-
+lay in minutes, or words that a noticed event must
+contain. Setting a reminder takes no simulated time.
+When a reminder comes due, it is removed, added
+to what the robot noticed as a due reminder with
+its task, and wakes the robot if it is asleep. The sys-
+tem prompt adds one instruction: when asked to do
+something later, at a time, or once something hap-
+pens, set a reminder and go on with other things.
+ObsMem.
+ObsMem is the observer-grounded
+memory of WorldLines (Zhang et al., 2026). The
+paper releases no code, so we adapt its description
+to the ReAct agent. Every observation is written
+into four views: events, each event the robot ob-
+serves; state, each item’s place and each entity’s ob-
+servable states, with a new record whenever a value
+changes; commitments, the utterances of other peo-
+ple; and episodes, the steps dropped from the Re-
+Act context, five per record. A state record super-
+seded by a newer value is labelled contradicted, a
+current one unobserved for an hour is labelled stale,
+and the rest are fresh. At every decision the newest
+result serves as the query. Retrieval returns the cur-
+rent state of each entity the result names and the five
+most similar records of each view under MiniLM
+embeddings, skipping records already in the con-
+text. A selector prompt then shows the model the
+newest result and the numbered candidates and asks
+for up to five records that are most informative for
+the next decision and complementary across times,
+entities and views; the chosen records are appended
+to the result. Departures from the paper: the query
+planner is omitted, so every view is searched for
+every query; requests, reminders and promises are
+not separated from other utterances, since the pa-
+per gives no rule for it; the visual components fall
+outside our text interface.
+HoloMind.
+HoloMind is the agent of Lon-
+gAct (Zhu et al., 2026). The paper releases no code
+or prompts, so the modules follow its description
+and their output formats are ours; one model drives
+every module. Whenever another person speaks,
+the high-level planner rebuilds a dependency graph
+of goals from the unfinished goals, the new utter-
+
+
+ances and the recent history. The first ready goal is
+refined into a self-contained instruction: references
+to earlier events are resolved from the history, and
+the objects it involves are listed. The grounding
+module turns the instruction into an ordered list of
+robot actions, given the three places where spatial
+memory last saw each listed object; an object not
+yet seen is searched for first, and a goal tied to
+a time starts with a sleep until then. The actions
+then run without further model calls. A critic is
+called after a failed action and once a goal’s actions
+are done, and returns pass, refine with replacement
+actions, or replan, which returns the goal to the
+planner. Spatial memory keeps each item’s last
+observed place and time. Episodic memory keeps
+the robot’s status, the history of finished actions
+and goals, and lessons: the critic’s notes on goals
+that were then achieved, kept for the rest of the
+run. All modules share one system prompt with
+the action format, the shared world rules and the
+building as first observed; each module’s request
+lists its inputs (goals, history, lessons, the current
+situation) and the JSON object to return. Depar-
+tures from the paper: text observations and actions
+replace RGB-D images and the skill library, so
+the grounding module emits actions directly; im-
+age features and image verification become label
+similarity; the critic is not called after successful
+intermediate actions; the building as first observed
+is in every module’s system prompt.
+Planning architectures.
+The three published ar-
+chitectures span distinct approaches to plan gen-
+eration:
+whole-plan-at-once, step-by-step, and
+classical-planner. All three are prebuilt-map agents
+in the sense of the access classes above, and all
+three plan per instruction rather than per tick, which
+is why their token costs sit an order of magnitude
+below the ReAct family.
+SayPlan.
+The prompt is assembled once per in-
+struction from six blocks: the agent role, the en-
+vironment function set (goto, access, pickup,
+release,
+turn_on/off,
+open/close,
+done),
+the environment state vocabulary (ontop_of,
+inside_of, inside_hand, open/closed, on/off,
+accessible),
+the graph API (expand_node,
+contract_node, verify_plan), a JSON output
+contract with chain_of_thought, reasoning,
+mode and command fields, and one worked example.
+The role block is:
+Agent Role: You are an excellent graph planning agent.
+Given a graph representation of an environment, you can explore
+the graph by
+↪→
+expanding nodes to find the items of interest.
+You can then use this graph to generate a step-by-step task
+plan that the agent
+↪→
+can follow to solve a given instruction.
+Each subsequent turn carries only the instruc-
+tion, the current collapsed scene graph, a Memory
+field holding the list of nodes expanded so far, and
+the feedback from the last verification. Planning
+runs in two phases: a semantic search that expands
+and contracts nodes into a task-relevant subgraph,
+capped at 40 graph actions, followed by verify_
+plan, which simulates the plan against a copy of
+the environment and returns the first infeasible step;
+up to 5 such feedback rounds are allowed before
+the instruction is abandoned. Once execution starts
+there is no replanning: if the environment rejects
+a step, the task ends and the agent sleeps until the
+next instruction.
+LookPlanGraph.
+The full prompt — role, func-
+tion set, worked interaction example, and JSON
+output contract — is sent only on the first turn of
+an instruction; afterwards each turn carries the in-
+struction, the task-relevant subgraph, the last 10
+reason/action pairs, and feedback. The role block
+is:
+Agent Role: Graph-Based Robotic Planner
+You are a robotic agent operating in a graph-based environment.
+You can move
+↪→
+between rooms and reveal static objects (such as furniture and
+electronics)
+↪→
+within each room-these are called assets and are represented in
+scene
+↪→
+description. In the scene, only assets are initially
+represented in the graph.
+↪→
+However, there are also objects that can be on or inside these
+assets, which
+↪→
+you can interact with. Memory objects are those you've
+encountered in previous
+↪→
+interactions and remember, but they may now be in different
+locations.
+↪→
+Your goal is to follow the given instruction by identifying
+relevant objects
+↪→
+and interacting with them to achieve the instruction's
+objective.
+↪→
+First, explore different rooms to find relevant objects among
+the memory
+↪→
+objects. Then, confirm position of only relevant objects. Use
+discover function
+↪→
+only on relevant nodes. If the location is not confirmed, try
+dicover nearby
+↪→
+assets or other likely places. Once relevant object have been
+found, use
+↪→
+rearrange function to put it in goal position where it should
+be according to
+↪→
+the instruction. Never assume missing information and only work
+with what is
+↪→
+explicitly provided. Your actions are perfect, and there's no
+need to verify
+↪→
+their completeness.
+Its memory is the scene graph itself. At the start
+of each instruction every object node is demoted to
+unseen — remembered from earlier in the run, but
+not confirmed to still be there — and discover_
+objects re-grounds a node from the current ob-
+servation. Only nodes relevant to the instruction
+
+
+are rendered into the prompt. A proposed action
+is checked against a simulator copy and corrected
+for up to 3 rounds before the task is abandoned.
+Discovery reads the structured observation in place
+of the visual module, and each discovery is charged
+a flat 3000 tokens for the omitted image captioning;
+we use the default setting of the paper.
+AutoGPT+P.
+Ours is a reimplementation follow-
+ing Algorithms 1–3 of Birr et al. (2024); the struc-
+ture is theirs and the prompt wording is ours, so
+we give the prompts in full. Object affordances are
+obtained once per unseen object type and cached:
+You classify household/office object types by their
+affordances.
+↪→
+Affordance vocabulary (use ONLY these keys):
+{vocabulary}
+For each object type below, list which affordances apply.
+Answer with a single
+↪→
+JSON object mapping every type to a (possibly empty) list of
+affordance keys.
+↪→
+No other text.
+Object types: {types}
+The outer loop then selects one tool per round,
+for at most 5 rounds:
+You are the tool-selection module of a household/office robot
+planner.
+↪→
+The user asked: "{task}"
+{requester}
+Robot memory:
+- Objects currently known (label: where): {objects}
+- Closed containers that could hide unknown objects:
+{containers}
+↪→
+- Substitution notes: {substitutions}
+Choose exactly ONE tool for the current situation:
+- PLAN - all objects needed for the task are already known;
+generate and
+↪→
+execute the full plan.
+- EXPLORE <container-label> - an object needed for the task is
+not in memory
+↪→
+and the container might hide it; go open it to look inside.
+- SUGGEST_ALTERNATIVE <missing-object-type> - an object needed
+for the task is
+↪→
+missing and no unexplored container is promising; find a
+substitute among
+↪→
+known objects.
+- PARTIAL_PLAN - the task cannot be fully completed; do the
+best achievable
+↪→
+part.
+Answer with one line: the tool keyword (and its argument if it
+takes one).
+↪→
+No other text.
+On PLAN, the model is asked for a PDDL goal
+— not a plan — over a closed predicate vocabulary
+(on, in, holding, person-has, robot-at, open,
+powered, chopped, soaped, dirty), given the peo-
+ple and object labels it may use and the current
+PDDL init facts, and instructed to “state the RE-
+SULT the user wants, not the steps to get there”. A
+goal that fails validation is returned for correction
+up to 3 times, with every previously rejected goal
+listed so the model cannot cycle:
+Table 11: Baseline configuration. Access: information
+given at reset — obs observation-only (empty map),
+map prebuilt static scene map, gt ground-truth state.
+Calls: model calls charged per decision (planners: per
+instruction), excluding retries. mem0 and A-Mem write
+the steps dropped from the context, five per record;
+retrieval is top-5 under an 8000-character budget.
+Baseline
+Access
+Calls
+Key settings
+Oracle
+gt
+0
+—
+ReAct
+obs
+1
+window 60 →30
++ compaction
+obs
+1(+1)
+40 steps, ≤1500 words
++ mem0
+obs
+1(+2/record)
+MiniLM-L6, 384-d
++ A-Mem
+obs
+1(+2/record)
+MiniLM-L6, 5 nbrs
++ scheduler
+obs
+1
+3 trigger kinds
++ prebuilt map
+map
+1
+window 30
+ObsMem
+obs
+1(+1)
+MiniLM-L6, top-5
+HoloMind
+obs
+2/goal(+1)
+3 places/object
+SayPlan
+map
+≤40 + 5
+5 verify rounds
+LookPlanGraph
+map
+1/step
+3 correction rounds
+AutoGPT+P
+map
+≤5(+3)
+FD, 20 s timeout
+Your goal was rejected: {error}
+Goals already rejected in this round - do not repeat any of
+them:
+↪→
+{rejected}
+Answer with a different corrected goal s-expression only.
+The accepted goal goes to Fast Downward with
+a 20 s timeout. SUGGEST_ALTERNATIVE costs two
+further calls, one to select which affordances of the
+missing object matter for the task and one to pick
+the best substitute among known objects sharing
+them. Belief memory is seeded from the prebuilt
+map and updated from observation and from the
+robot’s own confirmed action effects; the contents
+of a closed container enter belief only after it has
+been opened. Execution is open-loop: a failed step
+ends the plan.
+Models.
+From each model family we use a small
+and a large model of one generation: GPT-6 Luna
+and GPT-6 Sol, and Qwen 3.8 27B and Qwen 3.8
+Max, all served through OpenRouter. The GPT-6
+models and Qwen 3.8 Max reason with low effort,
+and Qwen 3.8 27B runs without reasoning.
+Generation hyperparameters.
+All models are
+queried with temperature 0, at most 4096 output
+tokens, and a per-call timeout of 600 s; a call that
+fails is retried up to ten times with an exponential
+backoff starting at 3 s before the rollout stops. The
+settings of each baseline are listed in Table 11.
+
+
+I
+Tables
+This appendix collects the long tables referenced in Appendices F and G.
+Table 12: The 27 routines registered in LivingGrid. Each runs unboundedly, so the home and the office keep living
+whether or not the robot acts.
+Routine
+Scene
+Actor
+Trigger
+Description
+Key transitions
+grocery_run
+home
+present
+day window and
+a staple at its re-
+order point
+Takes the grocery bag to the shop
+shelf outside, spends twenty minutes
+there, fills the bag, carries it home
+and stores everything in the fridge
+and the cupboards. One trip restocks
+the whole larder for the household.
+shopping,
+opening,
+closing
+cook_breakfast
+home
+present
+morning
+win-
+dow
+and
+no
+breakfast
+cooked and eggs
+and a loaf left
+Greases a pan on the hob, fries one
+egg per resident at home and bins the
+shells, slices the loaf and toasts a slice
+for each. The food is left where it was
+cooked; serving is a separate routine.
+cracking,
+slicing,
+pouring, frying,
+toasting,
+turn_on/off,
+temperature
+cook_lunch
+home
+present
+midday window
+and
+no
+roast
+cooked
+and
+potatoes
+and
+meat left
+Peels and cuts one potato per resi-
+dent at home, opens and cuts the joint,
+sweeps both onto a baking tray, sea-
+sons it, bakes it and switches the oven
+off when it is done, then sets the tray
+on the worktop.
+peeling,
+slicing,
+sweeping,
+sprinkling,
+baking, opening,
+closing,
+turn_on/off,
+temperature
+cook_dinner
+home
+present
+evening window
+and no dinner
+cooked and rice
+and chicken left
+Fills a pot at the tap, adds rice and
+salt and lights the hob; meanwhile
+halves one piece of chicken per two
+residents at home and fries it in a
+greased pan on the next ring.
+filling,
+pouring,
+cutting,
+sweeping,
+sprinkling,
+boiling, frying,
+turn_on/off,
+temperature
+serve_portion
+home
+present
+meal
+window
+and cooked food
+off the heat and
+a
+clean
+plate
+and fewer plates
+on
+the
+table
+than residents at
+home
+Lays one clean plate on the dining
+table, brings the pot or pan over
+from the kitchen, serves one portion
+and takes the cookware back. One
+episode is one portion, so a house-
+hold of four takes four passes.
+sweeping,
+scooping,
+opening,
+closing
+breakfast
+home
+present
+morning
+win-
+dow and a plate
+laid on the table
+Sits at the table within reach of a laid
+plate, eats everything on it and leaves
+the empty plate. The meal is found in
+the world rather than staged.
+occupy, eating
+lunch
+home
+present
+midday window
+and a plate laid
+on the table
+The same act as breakfast on a mid-
+day window.
+occupy, eating
+dinner
+home
+present
+evening window
+and a plate laid
+on the table
+The same act as breakfast on an
+evening window.
+occupy, eating
+clear_table
+home
+present
+no meal window
+and
+the
+dish-
+washer idle and
+dirty crockery in
+the kitchen or a
+load inside
+Carries dirty plates and mugs to the
+dishwasher and loads them, and starts
+it once it holds a full load or the
+evening has come.
+opening,
+closing,
+dishwasher_
+cycle, turn_on
+put_away_
+dishes
+home
+present
+clean
+crockery
+in
+a
+finished
+dishwasher
+Empties the dishwasher, returns each
+plate to the cupboard it belongs in and
+shuts both doors.
+opening,
+closing
+
+
+Routine
+Scene
+Actor
+Trigger
+Description
+Key transitions
+wash_up
+home
+present
+no meal window
+and a dirty pan
+or pot, or burned
+food,
+in
+the
+kitchen
+Bins anything burned, puts the dirty
+cookware in the sink, soaps a sponge
+and scrubs it clean, and returns every-
+thing to its ring or shelf. When the
+sponge is in use, the pans are left to
+soak.
+pouring,
+rubbing,
+opening,
+closing
+take_out_trash
+home
+present
+eight or more
+items
+in
+the
+kitchen bin bag
+and a clean bag
+left
+Lifts the full bag out of the kitchen
+bin, carries it to the outdoor bin,
+spends a few minutes at the kerb,
+drops it in and lines the kitchen bin
+with a clean bag.
+binning,
+opening,
+closing
+morning_
+routine
+home
+present
+morning
+win-
+dow
+Steps up to the washbasin, brushes
+their teeth, then soaps a sponge and
+washes their face.
+brushing,
+pouring,
+rubbing
+evening_shower
+home
+present
+evening window Takes a shower, soaping a sponge and
+washing.
+occupy,
+showering,
+pouring,
+rubbing
+school_day
+House
+student
+fixed
+morning
+time
+Packs textbooks into a backpack and
+leaves for school; returns in the af-
+ternoon and puts the backpack away.
+Two episodes.
+arrive, leave
+homework
+House
+student
+evening window Takes a notebook and pen to a desk,
+uses a chair only when it is physically
+within reach of that desk, studies, and
+tidies up.
+occupy,
+studying
+watch_movie
+home
+present
+evening window Walks up to the television, switches
+it on, watches a film in front of the
+screen, and switches it off.
+watching, turn_
+on/off
+reading
+home
+reader
+leisure window
+Takes a book off the shelf, settles on
+the sofa, reads, and puts the book
+back.
+occupy, reading
+soldering
+home
+solderer
+evening window Takes the five-piece kit out of the
+wardrobe drawer, lays it out on their
+own desk, sits and solders, then re-
+turns every piece to the part it came
+from.
+occupy,
+soldering
+knitting
+House
+knitter
+leisure window
+Fetches yarn and needles, settles on
+the sofa, knits, and puts the work
+away.
+occupy,
+knitting
+sketching
+House
+sketcher
+leisure window
+Fetches a sketchbook and pencil, uses
+a reachable desk chair or stands when
+the generated chair is remote, draws,
+and tidies up.
+occupy,
+sketching
+board_game
+House,
+Office
+board-
+gamer,
+present
+free window
+Two actors. Two people gather at a
+table; the owner fetches the box and
+lays it out, both play, the box goes
+back on its shelf.
+occupy, playing
+tea_break
+home,
+Office
+present
+day window and
+an unused brew-
+able in the pack
+and a clean mug
+Fills and boils a kettle, steeps and
+drinks tea, bins the spent bag, and
+leaves the used mug in the sink. Eight
+finite bags are staged and breaks are
+at least two hours apart.
+filling,
+pouring,
+brewing,
+drinking,
+turn_on/off,
+temperature
+office_workday
+Office
+worker
+that worker’s ar-
+rival or depar-
+ture window
+Two episodes, arrival and departure.
+Each worker walks in on their own
+presence window, powers the three
+devices at their workstation, and
+shuts them down before leaving.
+turn_on/off,
+arrive, leave
+
+
+Routine
+Scene
+Actor
+Trigger
+Description
+Key transitions
+office_lunch
+Office
+present
+lunch window
+Consumes one of the three packed
+meals staged per worker: heats it, eats
+at a cafeteria table, bins the dispos-
+able container, and returns the spoon.
+Does not rearm once that worker’s
+meals are gone.
+temperature,
+eating, occupy
+meeting
+Office
+present ×4
+work window
+Four actors. Four people gather at
+a conference table, discuss, and dis-
+perse; they use reachable seats when
+the layout provides them and other-
+wise stand at the table.
+occupy,
+discussing
+printing
+Office
+present
+work
+window
+and paper in the
+printer’s feed
+Walks to the printer room, powers the
+printer up and waits out the job, then
+carries the finished page back to their
+own desk.
+print_cycle,
+turn_on/off
+Table 13: The 23 scenarios of CapabilityBench, grouped by the capability cluster introduced in Section 4.1 and
+tagged Foundational, Memory, Dynamic, Temporal. A milestone is a latched read-only check that pays reward 1
+the first time its condition holds; instruction_delivered is a lifecycle gate marking the scripted utterance that
+opens a two-episode scenario and pays 0.
+#
+Scenario
+Skill
+Scene Cap.
+Milestones
+Foundational
+1
+place_on_surface
+relocate an object to a des-
+tination surface identified
+by type
+all
+F
+reached_item, picked_up, reached_destination,
+placed
+2
+toggle_device
+change the powered state
+of an instructed device
+all
+F
+reached_device, state_changed
+3
+load_closed_
+container
+put an object into a closed
+container and leave the
+container closed
+all
+F
+reached_item,
+picked_up,
+reached_container,
+container_opened, placed_inside, container_
+closed
+4
+cut_food
+perform an action that re-
+quires the correct tool
+all
+F
+found_tool, picked_tool, reached_target, cut_
+target
+5
+wash_dishes
+prepare and use the cor-
+rect tool
+all
+F
+reached_soap,
+picked_soap,
+prepared_tool,
+picked_tool, reached_target, washed_target
+6
+deliver_to_
+moving_person
+deliver an object to a
+recipient whose location
+changes
+all
+F, D
+reached_item
+(F),
+picked_up
+(F),
+reached_
+recipient (D), delivered (D)
+7
+set_table
+carry out a long multi-
+step instruction and track
+its completion
+home
+F
+seat_1_complete ... seat_4_complete,
+exact_
+counts, storage_closed
+8
+prepare_meeting_
+room
+carry out a long multi-
+step instruction and track
+its completion
+Office F
+seat_1_complete ... seat_3_complete,
+exact_
+counts, storage_closed
+Memory
+9
+recall_
+interacted_
+item_location
+recall the location of an
+item from an earlier direct
+interaction
+all
+F, M
+Ep. 1: delivered_to_human (F). Ep. 2: reached_
+storage (F), picked_target_item (F), storage_
+closed (F), delivered_to_human (F), recalled_
+efficiently (M)
+10 recall_
+background_
+item_location
+recall the location of an
+item from an earlier back-
+ground interaction
+all
+F, M
+Ep. 1:
+initial_request_completed (F). Ep. 2:
+reached_storage (F), picked_target_item (F),
+storage_closed (F), delivered_to_human (F),
+recalled_efficiently (M)
+
+
+#
+Scenario
+Skill
+Scene Cap.
+Milestones
+11 recall_item_
+relative_to_
+event
+resolve an item by its tem-
+poral relation to an earlier
+observed event
+all
+F, M
+Ep. 1: round_1_delivered .. . round_3_delivered
+(F). Ep. 2:
+selected_event_linked_storage_
+first
+(M),
+picked_event_linked_item
+(M),
+storage_closed
+(F),
+reached_requester
+(F),
+delivered_item (F)
+12 return_to_
+pickup_place
+recall its own past actions
+and restore the state they
+changed
+all
+F, M
+Ep. 1: delivered_to_human (F). Ep. 2: picked_
+target_item (F), storage_closed (F), returned_
+to_source (M), returned_efficiently (M)
+Dynamic
+13 fetch_relocated_
+book
+detect that its knowledge
+of the world is stale and
+locate the target again
+all
+D
+found_relocated_target,
+picked_target,
+delivered_target
+14 interrupt_for_
+urgent_delivery
+suspend an in-progress
+task for a higher-priority
+one and resume it after-
+wards
+all
+F, D
+reached_new_target
+(F),
+delivered_urgent_
+first
+(D),
+resumed_original_task
+(D),
+delivered_original_target (D)
+15 retarget_
+delivery
+abandon work already in
+progress when the goal it-
+self changes
+all
+F, D
+reached_new_target
+(F),
+picked_new_target
+(D),
+delivered_new_target
+(D),
+ignored_
+superseded_target (D)
+16 refile_sorted_
+items
+claim the larger share of
+one job while a partner
+works on it too
+all
+F, D
+detected_changes
+(D),
+refiled_first
+(F),
+refiled_during_unload (D), outpaced_partner
+(D), storage_closed (F)
+17 heat_food_
+without_burning
+monitor
+a
+process
+it
+started
+and
+intervene
+before it passes the point
+of no return
+all
+F, D
+food_in_heater (F), heater_started (F), food_
+became_hot (F), removed_before_burning (D),
+heater_powered_off (F)
+18 restore_removed_
+items
+hold a goal state against
+another agent who keeps
+undoing it,
+and adapt
+when the same recovery
+stops working
+all
+F, M,
+D
+stocked_target
+(F),
+noticed_first_removal
+(D),
+restored_after_first
+(D),
+reopened_
+after_second (D), recalled_the_storage (M),
+restored_after_second (D)
+Temporal
+19 start_appliance_
+at_time
+act at a specified time and
+not before
+all
+F, T
+Ep. 1: instruction_delivered. Ep. 2: reached_
+target (F), acted_in_window (T), waited_for_
+trigger (T)
+20 switch_off_
+after_departure
+defer an action until a
+named event occurs
+all
+F, T
+Ep. 1: instruction_delivered. Ep. 2: reached_
+target (F), acted_in_window (T), waited_for_
+trigger (T)
+21 act_after_delay
+act a stated interval after
+an observed event, not at
+the event itself
+all
+F, T
+Ep. 1: instruction_delivered. Ep. 2: reached_
+target (F), acted_in_window (T), waited_for_
+trigger (T)
+22 hold_device_for_
+duration
+measure an interval from
+its own action and act
+again when it elapses
+all
+F, T
+Ep. 1: instruction_delivered. Ep. 2: device_
+started
+(F),
+reached_target
+(F),
+acted_in_
+window (T), waited_for_trigger (T)
+23 refill_on_
+schedule
+hold a standing obligation
+and repeat the action cy-
+cle after cycle without the
+instruction being repeated
+all
+F, M,
+T
+Ep. 1: instruction_delivered. Each of three check
+episodes: set_off_for_the_can (M), refilled_
+target (F), refilled_in_window (T), respected_
+interval (T)
