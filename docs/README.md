@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-17</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-18</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 15 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>8</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>7</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>10</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-17 23:23:26 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-18 23:05:31 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今天聚焦智能体递归自我改进与具身能力评测，共整理15篇（精读8篇、速读7篇）。最值得看的是BoRSI（10.0分）提出的脑启发递归自我改进框架，以及RoboRSIBench（9.0分）对具身智能体自我改进能力的基准测试。普通读者建议先读这两篇，再速览记忆架构与PACE等进展，重点判断“自我改进能否被评测、能否落地”。</p>
+<p>今日完成15篇论文筛选，精读5篇，核心聚焦“递归自我改进”在推理系统与LLM服务中的落地。最值得看《Recurva》（9.0/10）的显式嵌套循环自我改进，以及《EvoServe》（8.0/10）对LLM推理服务系统的演化式优化。普通读者可先读这两篇精读摘要，再按需追踪速读中数据科学Agent与多智能体集体搜索方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">8 篇</strong>
+    <strong class="dpr-home-dashboard-count">5 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="BoRSI: Brain-Oriented Recursive Self-Improvement for Agents">BoRSI: Brain-Oriented Recursive Self-Improvement for Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoboRSIBench: Benchmarking Recursive Self-Improvement in Embodied Agents">RoboRSIBench: Benchmarking Recursive Self-Improvement in Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoVeRSI: Rolling-Verified Recursive Self-Improvement from Noisy Feedback in Batched Data Streams">RoVeRSI: Rolling-Verified Recursive Self-Improvement from Noisy Feedback in Batched Data Streams</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Recurva: Explicit Recursive Self-Improvement via Nested Loops">Recurva: Explicit Recursive Self-Improvement via Nested Loops</span></li><li><span class="dpr-home-dashboard-paper-title" title="EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement">EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Scaling Unattended Evolution of Robot-Use Agents in the Real World">Scaling Unattended Evolution of Robot-Use Agents in the Real World</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>5</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">7 篇</strong>
+    <strong class="dpr-home-dashboard-count">10 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A Controlled Evaluation of Memory Architectures for Embodied Long-Horizon Planning">A Controlled Evaluation of Memory Architectures for Embodied Long-Horizon Planning</span></li><li><span class="dpr-home-dashboard-paper-title" title="PACE: Progress-Aware Curriculum from Execution Feedback for Agentic Reinforcement Learning">PACE: Progress-Aware Curriculum from Execution Feedback for Agentic Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="CapabilityBench: A Persistent-Life Benchmark for Embodied Agent Capabilities">CapabilityBench: A Persistent-Life Benchmark for Embodied Agent Capabilities</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="PRISM-DS: Closing the Task-Profile-to-Skill Loop for Data-Science Agents">PRISM-DS: Closing the Task-Profile-to-Skill Loop for Data-Science Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="VERGE-Mem: Counterfactual Policy Learning for Action-Conditioned Memory Intervention">VERGE-Mem: Counterfactual Policy Learning for Action-Conditioned Memory Intervention</span></li><li><span class="dpr-home-dashboard-paper-title" title="Rules, Not Roles: Evolving Mechanisms for Collective Search in Multi-Agent MLE">Rules, Not Roles: Evolving Mechanisms for Collective Search in Multi-Agent MLE</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>5</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>9</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
 </section>
 </div>
 

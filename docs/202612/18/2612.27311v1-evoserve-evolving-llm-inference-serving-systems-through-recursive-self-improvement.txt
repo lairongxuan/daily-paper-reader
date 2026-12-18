@@ -1,0 +1,804 @@
+Title: EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement
+
+URL Source: https://arxiv.org/pdf/2612.27311v1
+
+Published Time: Fri, 18 Dec 2026 01:04:23 GMT
+
+Number of Pages: 27
+
+Markdown Content:
+# EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Daili Hua * 1 Guoqing Jiang * 2 Liwei Chen 2 Zhiheng Qin 2 Xuanping Li 2 Wentao Zhang 1
+
+## Abstract 
+
+LLM inference services must sustain high throughput on a fixed compute budget while meet-ing latency requirements. Throughput gains may come at the cost of higher latency or lower gen-eration quality, and deployed changes can shift performance bottlenecks. Given these dependen-cies, effective optimization requires continually reassessing bottlenecks and adapting the search strategy based on prior experience. We intro-duce EvoServe, a human-guided recursive self-improvement (RSI) framework for LLM infer-ence serving. Starting from the approved con-figuration, a coding agent uses profiling results and prior experience to implement and evaluate candidate changes, checking generation quality when needed. Approved changes update the base-line for subsequent rounds, while a persistent skill retains experimental evidence and decision ratio-nales to guide future exploration. The researcher sets stage goals, guides the search when necessary, and reviews deployment proposals. Across two SGLang deployments, throughput rose from 1.14 to 2.14 QPS on RTX PRO 5000 and from 28.81 to 34.34 QPS on H20, where mean TTFT also fell by 22.6% at the lower load. Our analysis shows how configuration changes can reverse optimiza-tion gains and how prior failures guide candidate design. 
+
+## 1. Introduction 
+
+LLM inference services must sustain high throughput on a fixed GPU budget while keeping time to first token (TTFT) and time per output token (TPOT) low. These objectives can conflict when prefill and decoding share a GPU. Batching improves device utilization, but prefilling a long prompt can delay decoding for requests in flight (Zhong et al., 2024; 
+
+> *
+
+Equal contribution 1Peking University 2Kuaishou Technology. Correspondence to: Wentao Zhang <wen-tao.zhang@pku.edu.cn >.
+
+Preprint. December 18, 2026. RTX PRO 5000 (QPS)   
+
+> 1.0
+> 1.5
+> 2.0
+> 1.14
+> 1.63
+> 1.93 2.04 2.14
+> Initial
+> FP8
+> NVFP4
+> weights
+> Fused
+> norm
+> Prefill
+> overlap
+> FP8
+> proj.
+
+H20 (QPS)  
+
+> 28
+> 30
+> 32
+> 34
+> 36
+> 28.81
+> 31.49
+> 32.39
+> 33.61 34.34
+> Initial
+> setup
+> Adaptive
+> chunks
+> 32K
+> budget
+> Tiled
+> QKNorm
+> cuBLASLt
+> GEMM
+
+1.88×  1.19× 
+
+Figure 1. Throughput reached 1.88× baseline on RTX PRO 5000 and 1.19× baseline on H20. RTX tests used an offered load of 1.5 requests/s initially and 3 thereafter, while H20 tests used 44 requests/s throughout. 
+
+Agrawal et al., 2024). Prior work addresses these trade-offs through several techniques. Chunked prefill interleaves prompt processing with decoding, prefix caching reuses computation across requests, quantization lowers precision to reduce computation and memory traffic, and speculative decoding advances several tokens per target-model verifi-cation (Agrawal et al., 2024; Zheng et al., 2024; Lin et al., 2025; Leviathan et al., 2023). When combined, their end-to-end benefits depend on the workload and the current configuration. A faster operator can expose previously hid-den cross-device communication on the critical path. As changes accumulate, bottlenecks shift, requiring repeated profiling and end-to-end evaluation (Zhu et al., 2025). Coding agents can automate much of this cycle by analyzing execution traces, modifying engine code, and running bench-marks. Prior work explores how agents reuse experience and inherit engine code and experimental reports across sessions (Xu et al., 2026; Zhao et al., 2024). In production, agents also use profiling to guide optimization and submit changes for review (Wang et al., 2026; Lin et al., 2026). Related benchmarks evaluate agents on inference serving and repository-level optimization tasks (Yeon et al., 2026; Nangia et al., 2026). For recursive self-improvement of an inference service, we focus on how deployment decisions shape subsequent rounds. Approved changes establish the next baseline, while the reasons for deferring candidates guide future exploration. These observations raise two questions. First, how should 1arXiv:2612.27311v1 [cs.DC] 16 Dec 2026 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement Persistent skill   
+
+> Experiment protocol
+> Run log
+> Failure record
+> Retrieve trials Log each trial
+> 01 AGENT
+
+Propose a change  
+
+> Profile the approved configuration.
+> Retrieve relevant prior trials.
+> Use human guidance when provided.
+> 02 SERVING INSTANCES
+
+Test the candidate  
+
+> Reference
+> Round-specific
+> configuration
+> Candidate
+> Proposed
+> change applied
+> Compare both under the same workload.
+> 03 EVIDENCE
+
+Assess the candidate  
+
+> Throughput and latency
+> QPS, TTFT, TPOT, and ITL across runs
+> Quality checks when needed
+> Accuracy, truncation, and request errors
+> 04 IF DEPLOYMENT IS RECOMMENDED
+
+Researcher review 
+
+> Weigh evidence against stage goals.
+> Approve: update the serving baseline.
+> Defer: keep the current configuration.
+
+Deployment lineage on RTX PRO 5000  Adopted  Not adopted  Deferred  Superseded  
+
+> 32K chunk only
+> Full QKVO NVFP4 48K chunk + batch budget
+> Kernel without PDL
+> Merge verify rows into prefill
+> Fuse FP8 quantization steps
+> State commit mask
+> Prior
+> configuration
+> Prefill overlap
+> v4
+> 32K chunk
+> and batch budget
+> Page size 64
+> Verification kernel
+> with PDL
+> FP8 projections
+> in full attention
+> FP8 retained
+
+Figure 2. EvoServe’s recursive self-improvement loop. The agent uses profiling results and prior evidence to propose, implement, and evaluate candidates. The researcher sets stage goals, guides the search when needed, and reviews deployment proposals. Approved changes update the baseline, while a persistent skill retains experimental evidence and decision rationales across sessions. The example tree shows four successive deployment decisions on RTX PRO 5000 and the alternatives considered at each stage. 
+
+throughput, latency, and quality inform deployment deci-sions? A throughput gain may come at the cost of higher latency, or a targeted evaluation may reveal a quality regres-sion. Such trade-offs depend on stage goals and constraints. Second, how should earlier trials guide subsequent explo-ration as the configuration evolves? A backend change may warrant retesting a previously unsuccessful candidate, while an earlier quality regression may indicate which state-update semantics to preserve. In both cases, deciding how to pro-ceed requires information about earlier trials that the final configuration alone cannot provide. We therefore introduce EvoServe, a human-guided recur-sive self-improvement (RSI) framework for LLM inference serving. Each optimization round shapes subsequent explo-ration through two complementary mechanisms. Approved changes update the serving configuration, potentially shift-ing performance bottlenecks, while accumulated evidence informs the agent’s subsequent hypotheses and implementa-tion choices. As the service evolves, the agent can thus re-fine both the service itself and its optimization strategy. Hu-man guidance keeps this process aligned with deployment objectives and quality constraints. We evaluate EvoServe on two SGLang deployments using RTX PRO 5000 and H20. Our contributions are as follows. • Human-guided recursive self-improvement. We in-troduce EvoServe, where a coding agent implements and evaluates candidate changes through controlled experiments. The researcher sets stage goals, provides guidance when needed, and reviews proposals. • Cross-round reuse of experimental evidence. We design a persistent skill that links measurements to configurations and records decision rationales, help-ing later sessions identify candidates for retesting and refine new implementations. • An empirical study of two deployments. EvoServe went from 1.14 to 2.14 QPS per instance on RTX PRO 5000 and from 28.81 to 34.34 QPS at saturation on H20, as shown in Figure 1. We analyze how perfor-2EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+mance and quality shaped deployment decisions. 
+
+## 2. Related Works 
+
+2.1. Accelerating LLM inference. 
+
+The throughput and latency of LLM serving depend on token generation, cross-device communication, and how requests share memory and compute. Quantization methods range from INT8 inference in SmoothQuant to mixed precision in QServe and format-specific FP4 quantization in MR-GPTQ (Xiao et al., 2023; Lin et al., 2025; Egiazarian et al., 2026). Attention kernels such as FlashAttention reduce memory traffic through tiling, while FlashAttention-4 overlaps com-putation and memory operations on Blackwell GPUs. Flash-Infer supports diverse request shapes and cache layouts (Dao et al., 2022; Zadouri et al., 2026; Ye et al., 2025). Speculative decoding accelerates generation by verifying multiple draft tokens in one target-model pass (Leviathan et al., 2023). EAGLE-3 uses features from multiple target-model layers for drafting, while DFlash generates drafts in parallel through block diffusion (Li et al., 2026a; Chen et al., 2026). To reduce communication overhead in distributed MoE inference, COMET overlaps communication with ex-pert computation, while Sem-MoE coordinates expert place-ment and token scheduling (Zhang et al., 2025; Li et al., 2026b). At the serving level, Orca schedules requests per iteration, vLLM pages the KV cache, and SGLang reuses cached prefixes (Yu et al., 2022; Kwon et al., 2023; Zheng et al., 2024). Managing prefill–decode interference involves both scheduling and resource allocation. Sarathi-Serve inter-leaves prefill chunks with decoding, while QoServe adapts chunk sizes to latency targets (Agrawal et al., 2024; Goel et al., 2026). DistServe assigns the two phases to separate GPUs, while TaiChi combines colocated and disaggregated execution to meet TTFT and TPOT targets (Zhong et al., 2024; Wang et al., 2025). When combined, the end-to-end benefits of these techniques depend on the workload and current configuration. 
+
+2.2. Recursive Self-Improvement in LLM Inference Serving 
+
+Recursive self-improvement (RSI) enables systems to im-prove their own capacity for further improvement (Zhang et al., 2026a;b). Recent applications span code generation (Zelikman et al., 2023), automated research (Srikanth et al., 2026), and robotics (Wang, 2026). In LLM inference serv-ing, shifting bottlenecks require agents to adapt their opti-mization strategies through two recurring decisions. The first is whether to deploy a candidate. ECO uses produc-tion data to identify opportunities and submits generated changes for review (Lin et al., 2026), while Herschel uses execution traces to guide code changes reviewed by experts (Wang et al., 2026). The second is how prior results in-form candidate selection and implementation. FunSearch and AlphaEvolve use execution feedback to refine candi-date programs (Romera-Paredes et al., 2024; Novikov et al., 2025), while Reflexion and ExpeL leverage prior attempts to guide decisions (Shinn et al., 2023; Zhao et al., 2024). InferenceForge improves aggregate throughput under per-user generation-speed constraints (Cai et al., 2026). SEIS examines how correct and mistaken conclusions shape sub-sequent search across sessions (Xu et al., 2026). Related benchmarks evaluate repository-level performance optimization (Nangia et al., 2026), open-ended server con-struction (Yeon et al., 2026), and hours-long inference-engine optimization (Liu et al., 2026). They assess agents within individual task episodes using metrics such as end-to-end speedup (Liu et al., 2026), quality-constrained speedup (Wu et al., 2026), and the value of latency-qualified tokens per GPU dollar (Zhong et al., 2026). These studies motivate the question of what later rounds should inherit from deploy-ment review. EvoServe supports recursive self-improvement by retaining both the approved configuration and the evi-dence behind deployment decisions, enabling the agent to revisit deferred candidates and refine new proposals across sessions, with human guidance when needed. 
+
+## 3. EvoServe 
+
+EvoServe organizes inference-serving optimization into stages, each of which may span several experimental rounds. In each round, the agent builds a candidate from the cur-rently approved configuration and evaluates it against a round-specific reference. When the agent recommends de-ployment, the researcher weighs the measured gains against the stage’s latency and quality constraints. The evidence behind these decisions remains available to guide later ex-periments. Algorithm 1 summarizes the overall loop. 
+
+3.1. System Architecture and Cross-Round State System architecture and configuration inheritance. Each round t starts from the current serving baseline Bt. The agent constructs a candidate by applying the proposed change to Bt, retaining the optimizations adopted in earlier rounds. Depending on resource availability, the agent can test the candidate on a secondary instance while the primary instance continues serving, or evaluate the reference and candidate sequentially on the same hardware. If the change is adopted, the agent updates the saved baseline to Bt+1 .Otherwise, Bt+1 = Bt, and subsequent trials inherit the same configuration. 
+
+Experiment records and cross-round reuse. EvoServe maintains a persistent skill S and a separately archived ses-sion log. The skill specifies the experimental protocol and stores the cumulative configuration changes approved for 3EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+deployment, a run log, and a record of unsuccessful trials. The run log links each run’s label and recorded settings to its measurements. For selected candidates, the failure record documents the test conditions, observed problems, and reasons for deferring or rejecting the change. The ses-sion log preserves the full recorded interaction, including the agent’s analyses, actions, and reports, along with any search guidance or deployment decisions communicated by the researcher. When a related bottleneck arises in round t, the agent can draw on these records to decide what earlier findings still apply. We denote the records retrieved in that round by 
+
+Ht. The agent can consult the run log to recover earlier measurements and identify their reference configurations, and the failure record to assess whether a previously ob-served limitation still applies under Bt. Earlier findings can also guide the design of a new candidate. For example, the agent revisited MoE output fusion after changes to prefill and cross-GPU communication, even though the run log showed no throughput gain on the earlier configuration. 
+
+3.2. Per-Round Optimization and Candidate Evaluation Bottleneck hypotheses and controlled comparisons. Each round examines throughput and latency bottlenecks in the approved configuration Bt under the target workload. Stage goals, profiling results, and prior trial records Ht guide the agent’s choice of hypothesis and proposed change ∆t,with researcher input in some rounds. To test ∆t, the agent constructs a candidate configuration Ct and selects a round-specific reference Rt. The agent uses Bt as Rt unless addi-tional settings must be held fixed to isolate the effect of ∆t.For an independently switchable change, the agent holds the workload and engine version fixed and varies only the execu-tion path under test. For example, to test whether cross-GPU reductions limit prefill throughput, the agent splits a batch in two and overlaps computation on one half with AllReduce on the other. It compares Ct and Rt with overlap enabled and disabled, respectively, using throughput, communica-tion overlap, and the main compute stream’s busy fraction to assess whether additional idle time offsets the benefits of overlap. Changes tested together are evaluated as a group. 
+
+Performance screening and repeated measurements. The harness records throughput in completed requests per sec-ond (QPS), time to first token (TTFT), and time per out-put token (TPOT). Depending on the deployment, it also tracks inter-token latency (ITL) or mean speculative accep-tance length. During speculative decoding, the target model verifies draft tokens proposed by the multi-token predic-tion (MTP) module. We measure acceptance length as the number of output tokens per verification round, including accepted draft tokens and one additional target-model token. When automatic screening is used, the harness compares 
+
+Algorithm 1 EvoServe’s optimization loop 
+
+Input: Workload W , persistent skill S
+
+Output: Updated skill S and serving baseline  
+
+> 1:
+
+for each optimization round t do  
+
+> 2:
+
+Bt ← S. baseline  
+
+> 3:
+
+Pt ← available profiling evidence for Bt under W 
+
+> 4:
+
+Ht ← RetrieveTrials( S, P t) 
+
+> 5:
+
+Propose ∆t using Pt, Ht, stage goals, and any re-searcher input  
+
+> 6:
+
+(Rt, C t) ← BuildComparison( Bt, ∆t) 
+
+> 7:
+
+Evaluate Ct against Rt on W under the current pro-tocol and store the results in Mt 
+
+> 8:
+
+Run any required quality checks and add their results to Mt 
+
+> 9:
+
+Assess ∆t using Mt, prior findings, and stage goals  
+
+> 10:
+
+if the change is submitted for review then  
+
+> 11:
+
+Present Mt and relevant prior findings to the re-searcher  
+
+> 12:
+
+end if  
+
+> 13:
+
+if the change is adopted for deployment then  
+
+> 14:
+
+S. baseline ← Apply( Bt, ∆t) 
+
+> 15:
+
+end if  
+
+> 16:
+
+Record the outcome, decision rationale, and relevant findings in S 
+
+> 17:
+
+end for  
+
+> 18:
+
+return S and S. baseline 
+
+the candidate Ct with the saved baseline Bt. It rejects the candidate if any monitored metric meets a rejection condition. Otherwise, it accepts the candidate if the relative increase in throughput or the relative decrease in mean TTFT meets the deployment’s acceptance threshold. All other candidates receive a neutral verdict. Appendix A lists the thresholds and rejection conditions for each deployment. A neutral verdict leaves Bt unchanged unless the researcher later approves the candidate for deployment. For repeated throughput comparisons, the agent tests Ct and its round-specific reference Rt under the same workload and reports the percentage change in median throughput relative to Rt.
+
+Quality screening and execution-path coverage. The agent checks the generation quality of Ct when a proposed change may affect model outputs, such as by altering quanti-zation precision or state updates. It scores responses against reference answers and checks for output truncation and request errors. When standard prompts do not reliably ex-ercise the execution path under test, the agent adapts the workload for a targeted evaluation. For example, the agent added long prefixes to trigger quantized AllReduce during prefill and compared answer accuracy under dynamic and static scaling. 4EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+3.3. Human Guidance and Deployment Decisions Stage goals and search direction. The researcher sets throughput targets and quality constraints for each stage, which may span several rounds. As evidence accumulates, the researcher may redirect the search. For example, the researcher proposed adjusting SGLang’s concurrent request limit and Mamba state cache capacity together. The agent tested both changes as a single candidate to measure their combined effect on end-to-end performance. 
+
+Deployment trade-offs and stage reports. When submit-ting a candidate for review, the agent reports its throughput and latency relative to the round-specific reference, together with any available quality evidence. The researcher weighs these measurements against the stage goals and quality con-straints to decide whether to adopt, defer, or reject the pro-posed change. At the researcher’s request, the agent can summarize changes and measurements across rounds in a stage report and index it in the persistent skill. Later sessions can then trace how earlier decisions shaped the baseline. 
+
+## 4. Experiments 
+
+4.1. Experimental Setup 
+
+We evaluated EvoServe on two SGLang deployments us-ing in-house mixture-of-experts checkpoints derived from Qwen3.5-122B-A10B (Qwen Team, 2026a) and Qwen3.6-35B-A3B (Qwen Team, 2026b). In both deployments, the coding agent began its recursive self-improvement rounds from the best-performing serving configuration identified through prior manual tuning by engineers. The 122B de-ployment used four NVIDIA RTX PRO 5000 GPUs, split evenly between the primary and secondary instances. This allowed the agent to evaluate candidates on the secondary instance while the primary instance continued serving. The 35B deployment used four NVIDIA H20 GPUs, with three assigned to prefill and one to decoding. At the researcher’s request, the agent adapted the optimization skill from the 122B model on RTX PRO 5000 to the 35B model on H20. The agent then measured baseline performance on H20 and evaluated candidate configurations sequentially on the same four GPUs. The main text covers approximately 366 hours of wall-clock time on RTX PRO 5000 through trial R136 and 184 hours on H20 through trial H47. Additional trials are documented in Appendix G. Both deployments used synthetic requests with a shared pre-fix. For the main RTX PRO 5000 paired comparisons, we used an offered load of 3 requests per second. During spec-ulative decoding, the MTP module proposed draft tokens, and the target model verified them in parallel. We report the median across repeated runs of each RTX PRO 5000 configuration in these comparisons. On H20, we measured mean TTFT and mean inter-token latency (ITL) at a lighter offered load of 28 requests/s and completed throughput at a saturating load of 44 requests/s. For routine quality screening on RTX PRO 5000, we evalu-ated selected candidates on 300 GSM8K problems (Cobbe et al., 2021), with additional targeted checks on AIME 2025 (Mathematical Association of America, 2025). On H20, we evaluated the configuration with the expanded decode KV cache and speculative decoding disabled, com-paring its scores on GSM8K, GPQA (Rein et al., 2023), and AIME 2024 (Mathematical Association of America, 2024) with baseline scores from an earlier run of the same evalu-ation script. Appendix A details the workloads, screening thresholds, and quality evaluations. 
+
+4.2. Main Results on RTX PRO 5000 GPUs Throughput across optimization stages. Table 1 sum-marizes single-instance trials on RTX PRO 5000. At 1.5 offered requests/s, the initial FP8 configuration reached 1.14 QPS with target-model verification. To assess whether each instance could sustain 1.50 QPS without the arrival rate lim-iting the measurement, the agent raised the offered load to 3 requests/s per instance. Two concurrent two-GPU instances then sustained 1.53 and 1.51 QPS, meeting the combined target of 3.00 QPS. The researcher then set a target above 2.00 QPS for a single GPU pair. Figure 3(a) traces single-instance throughput under target-model verification. At 3 offered requests/s, throughput rose from 1.64 QPS before NCCL tuning to 1.97 QPS after several rounds of communication and execution optimizations. The two-sub-batch prefill overlap schedule in Figure 3(c) subsequently raised median throughput from 1.98 to 2.04 QPS. Increasing the prefill chunk size alone to 32K raised median throughput from 2.03 to 2.04 QPS. Finding that the 16K batch budget still constrained batching, the agent increased both settings to 32K, raising throughput from 2.02 to 2.07 QPS, as shown in Table 1. The researcher then approved the joint change. Subsequent approvals in-cluded a verification kernel using Programmatic Dependent Launch (PDL) and FP8 projections in full-attention layers during prefill. The FP8 change raised median throughput from 2.08 to 2.14 QPS. The agent continued to explore MoE backends and specu-lative decoding. During this phase, it pursued an approach that the researcher later asked it to set aside. Appendix B describes this episode, the follow-up evaluations, and the deployment decision. 
+
+Latency and quality in deployment decisions. Prefill over-lap increased throughput by 3.0% and reduced P95 TTFT from 5.56 to 5.06 s. The joint 32K configuration improved throughput by 2.5% but increased mean TTFT from 3.31 to 3.79 s. The researcher accepted this trade-off. Quantiz-5EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement (a)  RTX PRO 5000        
+
+> Target-model verification at 1.5 req/s (R010) and 3 req/s thereafter
+> Completed QPS R134 · FP8 prefill projections: 2.14 QPS
+> 1.2
+> 1.5
+> 1.8
+> 2.1
+> 10 38 60 85 110 136
+> (b)
+
+H20         
+
+> 44 offered requests/s, 3 prefill and 1 decode worker
+> Completed QPS H37 · cuBLASLt: 34.34 QPS
+> 26
+> 28
+> 30
+> 32
+> 34
+> 110 20 30 40
+> Trial ID Trial ID
+> (c)
+> ↓H26 18.64 QPS
+> 1.14 28.81
+> 47
+> H47 retest
+> 34.41 QPS
+
+## Prefill overlap on RTX PRO 5000        
+
+> Carried forward Other measurements ◆Separate H47 retest
+> Attention Feed-forward AllReduce A and B denote sub-batches
+> Scheduling schematic (not to scale)
+> Overlap
+> off
+> Main
+> Side
+
+0.1%  1.98  
+
+> Overlap
+> on (v4)
+> Main
+> Side
+
+25.2%  2.04                
+
+> Both streams
+> active
+> Median
+> QPS
+> Layer k Layer k + 1 Layer k + 2
+> Attn AR FFN AR Attn AR FFN AR Attn AR FFN AR
+> Layer k Layer k + 1 Layer k + 2
+> A
+> A
+> B
+> B
+> A
+> A
+> B
+> B
+> A
+> A
+> B
+> B
+> A
+> A
+> B
+> B
+> A
+> A
+> B
+> B
+> A
+> A
+> B
+> B
+
+Figure 3. Throughput trajectories and repeated serving comparisons. (a) Single-instance throughput on RTX PRO 5000 under target-model verification at 3 offered requests/s. (b) Saturation throughput on H20 at 44 offered requests/s. Stars in (a) and (b) indicate changes adopted at each stage. Lines connect configurations carried forward across rounds and their confirmation runs. Lighter points show other measurements. (c) Prefill on CUTLASS with and without two-batch overlap (TBO). Our fourth implementation (v4) overlaps computation on one sub-batch with AllReduce on the other and reuses each sub-batch’s attention plan across layers. 
+
+ing the attention Q/K/V/O projections to NVFP4 improved throughput by 3.9%, but the researcher deferred deploy-ment because AIME 2025 pass@1 had fallen from 83.3% to 71.7% in an earlier evaluation. Figure 4(a) shows how the researcher chose to revisit profiling after merging verifica-tion rows into prefill chunks reduced throughput. The agent identified costly BF16 projections in 12 full-attention layers and switched them to FP8 during prefill, raising throughput by 2.9% and lowering mean TTFT from 3.69 to 3.15 s. The researcher approved the change after the candidate scored 89.0% on 300 GSM8K problems. 
+
+4.3. Main Results on H20 GPUs Throughput and latency at two offered loads. Table 2 summarizes representative performance at both offered loads across optimization stages. At 28 offered requests/s, the initial deployment and the configuration using the cuBLASLt prefill kernel both sustained about 27 QPS, while mean TTFT fell by 22.6%, from 670.14 to 518.90 ms. Mean ITL remained close to 12 ms in both configurations. At 44 offered requests/s, completed throughput rose from 28.81 to 34.34 QPS across these stages, a cumulative gain of 19.2%, as shown in Figure 3(b). Although throughput and latency both improved over suc-cessive rounds, individual changes sometimes involved a trade-off between the two. With decode capacity and MoE kernel settings held fixed, moving from 16K to 8K prefill chunks reduced saturation throughput from 31.43 to 30.44 QPS but lowered mean TTFT at the lighter load from 985.62 to 637.16 ms. The 8K configuration was adopted for its la-tency benefit. The agent subsequently adapted chunk size to the prefill queue and tuned the prefill kernels. Switch-ing dense FP8 matrix multiplications from a Triton kernel to cuBLASLt raised saturation throughput from 33.61 to 34.34 QPS and lowered mean TTFT at the lighter load from 569.26 to 518.90 ms. The agent also tested the 35B model’s existing MTP head. On the earlier 16K configuration, enabling MTP on both the prefill and decode workers reduced mean inter-token latency at saturation from 13.07 to 10.94 ms, but completed throughput fell from 31.43 to 28.65 QPS. A later retest with MTP enabled only on the decode worker also yielded no throughput gain, so MTP remained disabled for the subse-quent capacity tests. 
+
+Serving capacity under a latency target. With satura-tion throughput established for the H20 configuration using cuBLASLt, the researcher asked what arrival rate it could sustain with mean TTFT below 670 ms. Figure 4(b) traces the resulting capacity tests and the subsequent decision to expand the decode KV cache. The highest tested arrival rate that met the target in all three runs was 29.75 requests/s. At this rate, throughput averaged 28.65 QPS and mean TTFT averaged 658.44 ms. At 30 requests/s, mean TTFT exceeded the target in all three runs, averaging 684.62 ms. The researcher subsequently requested a larger decode KV cache to accommodate more in-flight requests. The agent increased its capacity from 1.6 to 2 million tokens. At 28 of-6EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 1. Selected single-instance trials on RTX PRO 5000 under target-model verification. The offered load was 1.5 requests/s for R010 and 3 requests/s for all other trials shown. Arrows show changes from reference to candidate. We report individual measurements for single runs and medians for repeated runs. GSM8K scores give candidate accuracy on 300 problems. Trial IDs correspond to Table 11. 
+
+Trial ID Configuration or change Throughput ∆QPS TTFT TPOT GSM8K Decision (QPS) (%) (s) (ms) (%) at this stage R010 Initial FP8 configuration 1.14 — 5.73 40.04 — Baseline R053 NCCL Tree AllReduce and Ring AllGather 1.64 →1.68 +2.1 6.38 42.17 — Retained R083 Custom AllReduce rejection-path fix 1.97 — 3.78 35.49 — Retained R095 Prefill overlap (v4) on CUTLASS 1.98 →2.04 +3.0 3.76 →3.29 35.50 →34.32 90.00 Adopted R107 NVFP4 for all attention Q/K/V/O projections 2.05 →2.13 +3.9 3.28 →2.60 33.99 →33.17 86.33 Deferred R109 Prefill overlap (v4) on B12x 2.05 →1.92 −6.3 3.09 →4.22 33.79 →36.25 — Not adopted R120 32K prefill chunk size alone 2.03 →2.04 +0.5 3.32 →2.97 34.69 →34.55 — Not adopted R121 32K prefill chunk and batch budget 2.02 →2.07 +2.5 3.31 →3.79 34.12 →32.32 88.67 Adopted R124 PDL-enabled verification kernel, 64-token KV pages 2.06 →2.10 +1.9 3.68 →3.71 32.68 →31.46 89.33 Adopted R132 Merge verification rows into prefill chunks 2.09 →1.96 −6.2 3.69 →5.06 31.60 →32.61 — Not adopted R134 FP8 projections in full-attention layers during prefill 2.08 →2.14 +2.9 3.69 →3.15 31.54 →31.17 89.00 Adopted 
+
+Table 2. Serving performance on four H20 GPUs with three prefill workers and one decode worker. Each run used 2,560 requests. We measured latency at 28 offered requests/s and saturation throughput at 44 offered requests/s. Saturation throughput for H47 was measured after deployment approval. Trial IDs correspond to Table 14.                                                            
+
+> 28 req/s offered 44 req/s offered Trial ID Configuration Completed QPS Mean TTFT (ms) Mean ITL (ms) Completed QPS Initial deployment, scheduling, and speculative decoding H01 Initial deployment 27.03 670.14 12.05 28.81 H10 16K prefill chunks, expanded decode capacity, and retuned MoE kernels 27.04 985.62 11.92 31.43 H13 8K prefill chunks with the same decode capacity and MoE tuning 27.03 637.16 12.13 30.44 H16 Queue-adaptive prefill chunks 27.03 663.29 12.14 31.49 H20 Decode MoE runner and adaptive prefill chunks up to 32K 27.04 662.16 11.98 32.39 H21 Decode-only MTP on the 32K configuration (not adopted) 27.02 676.14 12.58 29.39 Prefill kernel optimization H22 Triton dense FP8 GEMM during prefill 26.97 596.91 12.00 32.95 H35 Tuned prefill kernels with token-tiled QK normalization 27.05 569.26 12.08 33.61 H37 cuBLASLt dense FP8 GEMM during prefill 27.04 518.90 12.23 34.34 Memory pool and KV cache sizing H46 Resized prefill pools and 1.6M-token decode KV cache 27.05 516.67 12.35 —H47 2.0M-token decode KV cache 27.05 523.76 12.20 34.41
+
+fered requests/s, the expanded configuration sustained 27.05 QPS with a mean TTFT of 523.76 ms, and the researcher ap-proved the change. After code cleanup and a service restart, a single retest at 29.75 requests/s yielded 28.64 QPS with a mean TTFT of 914.72 ms, exceeding the latency target. A temporary queue buildup on one prefill worker may have contributed to the higher TTFT. A separate saturation test at 44 offered requests/s yielded 34.41 QPS, close to the 34.34 QPS measured before cache expansion. 
+
+4.4. Results Analysis Configuration dependence of optimization gains. On RTX PRO 5000, increasing only the prefill chunk size to 32K raised median throughput from 2.03 to 2.04 QPS. In a separate comparison, increasing both the chunk size and the prefill batch budget to 32K raised median throughput from 2.02 to 2.07 QPS. On H20, using HPC-Ops as the MoE backend on the decode worker alone reduced inter-token latency, but extending it to the prefill workers raised mean TTFT from 660.63 to 748.91 ms at 28 offered requests/s and reduced saturation throughput. These comparisons show how earlier trials guide subsequent optimization and help identify which findings need to be revalidated. After a configuration change, prior results in-dicate which execution paths the agent should profile first. Retesting can then establish whether the original bottleneck persists and whether the change still improves end-to-end performance. When the change is extended to other execu-7EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement (a) RTX PRO 5000 | From a failed merge to FP8 deployment 
+
+> Agent
+
+Test a prefill 
+
+chunk merge 
+
+> Merge verification rows
+> into prefill chunks.
+> 2.09 → 1.96 QPS
+> −6.2% throughput
+> Researcher
+
+Redirect 
+
+the search 
+
+> Request a new profile
+> of the serving stack.
+> Agent
+
+Identify costly 
+
+projections 
+
+> 12 full-attention layers
+> still use BF16 for
+> Q/K/V/O projections.
+> Researcher
+
+Select runtime 
+
+FP8 quantization 
+
+> Test FP8 projections
+> in full-attention
+> prefill layers.
+> Agent
+
+Test the FP8 
+
+candidate 
+
+> 2.08 → 2.14 QPS
+> 89.0% on GSM8K
+> +2.9% throughput
+> Researcher
+
+Approve FP8 
+
+for deployment  
+
+> Authorize two trials
+> using the approved
+> FP8 configuration.
+> Fuse FP8 quantization steps
+> Throughput change
+> Not adopted
+> +0.5%
+> Test a state commit mask
+> Skip reads of unused history rows.
+> Not adopted
+> −0.5%
+> Prior quality finding
+> Changing the timing of state folding reduced
+> GSM8K accuracy in an earlier trial.
+> Preserve
+> timing
+> Experiment sequence Prior finding reused
+
+(b) H20 | Testing the arrival-rate limit under a latency target 
+
+> Researcher
+
+Set the latency 
+
+target 
+
+> Find the highest arrival
+> rate with mean TTFT
+> below 670 ms.
+> Agent
+
+Sweep the 
+
+arrival rate 
+
+> Test each boundary rate
+> three times. Measure
+> mean TTFT and ITL.
+
+29.75 requests/s  3/3 below 
+
+> 658.44 ms mean TTFT
+
+30.00 requests/s  0/3 below 
+
+> 684.62 ms mean TTFT
+> Researcher
+
+Request and approve 
+
+a larger decode cache 
+
+> Approve a 2.0M-token KV budget
+> after a separate check at
+> 28 offered requests/s.
+> 27.05 QPS · 523.76 ms mean TTFT
+
+Figure 4. Researcher guidance and reuse of prior experimental evidence. (a) On RTX PRO 5000, researcher feedback redirected the search toward FP8 attention projections, while an earlier quality regression informed the design of a state commit mask that was ultimately not adopted. (b) On H20, the researcher specified a latency target for capacity testing and approved a larger decode KV cache after a separate deployment check. 
+
+tion paths, measuring throughput and latency shows whether the original gain carries over to the service as a whole. 
+
+Researcher guidance and deployment decisions. On RTX PRO 5000, the PDL-enabled verification kernel improved throughput by 1.9% at a fixed page size and 1.4% over the approved configuration, below the 2% automatic acceptance threshold. The researcher approved it after reviewing five candidate runs, lower TPOT, and the GSM8K score. After the H20 saturation test, the researcher requested a capacity test under a 670 ms mean TTFT limit. The agent alternated loads with fixed configuration and request. All three runs at 29.75 requests/s met the limit, and none at 30 did. The examples above illustrate how researcher guidance helped align deployment decisions and evaluation criteria with operational needs. Fixed screening thresholds provided a consistent basis for comparing candidates across rounds, while researcher review allowed the relative importance of throughput, latency, and generation quality to vary with stage objectives. The researcher also identified gaps be-tween existing measurements and deployment requirements, prompting the agent to examine the conditions under which earlier findings remained applicable. 
+
+Cross-round reuse of experimental evidence. On RTX PRO 5000, the skill’s failure record linked a change in state-folding timing to lower GSM8K accuracy. The agent there-fore preserved the original timing when testing whether it could skip redundant reads. On H20, the agent revis-ited a comparison recorded in the persistent skill between DeepGEMM’s Mega-MoE kernel and the existing Triton implementation. Finding that the original inputs differed, it repeated the benchmark with identical inputs, weights, and token routing. Mega-MoE remained slower at both input sizes, so the agent did not integrate it. Reusing experimental evidence across rounds can guide implementation choices and improve the reliability of subse-quent evaluations. Failure records link quality regressions to specific implementation choices, helping the agent preserve relevant constraints while exploring alternative solutions to the same bottleneck. Detailed experimental records also allow the agent to identify potential confounding factors in earlier comparisons and reassess their conclusions under more controlled conditions. The persistent skill thus enables later sessions to build on prior findings while continuing to verify their reliability. Additional experimental results and analyses are provided in Appendices C and D. 
+
+## 5. Conclusion 
+
+We presented EvoServe, a framework for continual opti-mization of LLM inference serving based on recursive self-improvement. By inheriting approved configurations and 8EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+accumulating experimental evidence and decision rationales in a persistent skill, the agent builds on prior optimizations and draws on both successful and unsuccessful trials to guide subsequent exploration. Researcher guidance and de-ployment review at key stages keep the optimization aligned with stage goals and deployment constraints. EvoServe im-proved end-to-end throughput across two architectures, with two-way tensor parallelism on RTX PRO 5000 GPUs and disaggregated prefill and decode on H20 GPUs. 
+
+## References 
+
+Agrawal, A., Kedia, N., Panwar, A., Mohan, J., Kwatra, N., Gulavani, B., Tumanov, A., and Ramjee, R. Taming 
+
+{Throughput-Latency } tradeoff in {LLM } inference with 
+
+{Sarathi-Serve }. In 18th USENIX symposium on oper-ating systems design and implementation (OSDI 24) , pp. 117–134, 2024. Cai, J., Zeng, H., Lu, Y., Wang, D., and Chang, K.-W. InferenceForge: Agents optimizing agen-tic serving. Agent Economics, November 2026. URL https://agenteconomics.org/posts/ inference-forge .Chen, J., Liang, Y., and Liu, Z. Dflash: Block dif-fusion for flash speculative decoding. arXiv preprint arXiv:2602.06036 , 2026. Cobbe, K., Kosaraju, V., Bavarian, M., Chen, M., Jun, H., Kaiser, L., Plappert, M., Tworek, J., Hilton, J., Nakano, R., et al. Training verifiers to solve math word problems. 
+
+arXiv preprint arXiv:2110.14168 , 2021. Dao, T., Fu, D., Ermon, S., Rudra, A., and R´ e, C. Flashat-tention: Fast and memory-efficient exact attention with io-awareness. Advances in neural information processing systems , 35:16344–16359, 2022. Ding, N., Chen, Y., Xu, B., Qin, Y., Hu, S., Liu, Z., Sun, M., and Zhou, B. Enhancing chat language models by scaling high-quality instructional conversations. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing , pp. 3029–3051, 2023. Egiazarian, V., Castro, R., Kuznedelev, D., Panferov, A., Kurtic, E., Pandit, S., Marques, A., Kurtz, M., Ashkboos, S., Hoefler, T., et al. Bridging the gap between promise and performance for microscaling fp4 quantization. In 
+
+International Conference on Learning Representations ,volume 2026, pp. 113529–113563, 2026. Goel, K., Mohan, J., Kwatra, N., Anupindi, R. S., and Ramjee, R. Qoserve: Breaking the silos of llm inference serving. In Proceedings of the 31st ACM International Conference on Architectural Support for Programming Languages and Operating Systems, Volume 2 , pp. 1492– 1507, 2026. Hendrycks, D., Burns, C., Basart, S., Zou, A., Mazeika, M., Song, D., and Steinhardt, J. Measuring mas-sive multitask language understanding. arXiv preprint arXiv:2009.03300 , 2020. Kwon, W., Li, Z., Zhuang, S., Sheng, Y., Zheng, L., Yu, C. H., Gonzalez, J., Zhang, H., and Stoica, I. Efficient memory management for large language model serving with pagedattention. In Proceedings of the 29th sym-posium on operating systems principles , pp. 611–626, 2023. Leviathan, Y., Kalman, M., and Matias, Y. Fast inference from transformers via speculative decoding. In Interna-tional conference on machine learning , pp. 19274–19286. PMLR, 2023. Li, Y., Wei, F., Zhang, C., and Zhang, H. Eagle-3: Scal-ing up inference acceleration of large language models via training-time test. Advances in Neural Information Processing Systems , 38:136737–136756, 2026a. Li, Y., Zhang, Z., Wang, Z., Zheng, P., et al. Semantic paral-lelism: Redefining efficient moe inference via model-data co-scheduling. In International Conference on Learn-ing Representations , volume 2026, pp. 148580–148599, 2026b. Lin, H., Maas, M., Roquemore, M., Hasanzadeh, A., Lewis, F., Simonson, Y., Shringi, A., Dai, H., Musau, P., Yang, T.-W., et al. {ECO }: An {AI-Driven } code efficiency optimizer for warehouse scale computers (operational systems). In 20th USENIX Symposium on Operating Systems Design and Implementation (OSDI 26) , pp. 589– 625, 2026. Lin, Y., Tang, H., Yang, S., Zhang, Z., Xiao, G., Gan, C., and Han, S. Qserve: W4a8kv4 quantization and system co-design for efficient llm serving. Proceedings of Machine Learning and Systems , 7, 2025. Liu, J., Bai, R. H., Zheng, H., Zhang, Y., and Zhang, R. RSI-Inference: A long-horizon benchmark for self-improving inference systems. https: //github.com/apple-aiml-research/ ml-rsi-inference-bench , 2026. Mathematical Association of America. 2024 Ameri-can Invitational Mathematics Examination (AIME I and AIME II), 2024. URL https://maa.org/ maa-invitational-competitions/ .Mathematical Association of America. 2025 american invitational mathematics examina-tion (AIME i and ii). https://maa.org/ maa-invitational-competitions/ , 2025. 9EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Nangia, A., Mishra, S., Gokrani, A., and Chopra, P. Iso-bench: Can coding agents optimize real-world inference workloads? arXiv preprint arXiv:2602.19594 , 2026. Novikov, A., V˜ u, N., Eisenberger, M., Dupont, E., Huang, P.-S., Wagner, A. Z., Shirobokov, S., Kozlovskii, B., Ruiz, F. J., Mehrabian, A., et al. Alphaevolve: A coding agent for scientific and algorithmic discovery. arXiv preprint arXiv:2506.13131 , 2025. Qwen Team. Qwen3.5: Towards native multimodal agents, February 2026a. URL https://qwen.ai/blog? id=qwen3.5 .Qwen Team. Qwen3.6-35B-A3B: Agentic coding power, now open to all, April 2026b. URL https://qwen. ai/blog?id=qwen3.6-35b-a3b .Rein, D., Hou, B. L., Stickland, A. C., Petty, J., Pang, R. Y., Dirani, J., Michael, J., and Bowman, S. R. Gpqa: A graduate-level google-proof q&a benchmark. arXiv preprint arXiv:2311.12022 , 2023. Romera-Paredes, B., Barekatain, M., Novikov, A., Balog, M., Kumar, M. P., Dupont, E., Ruiz, F. J., Ellenberg, J. S., Wang, P., Fawzi, O., et al. Mathematical discoveries from program search with large language models. Nature , 625 (7995):468–475, 2024. Shinn, N., Cassano, F., Gopinath, A., Narasimhan, K., and Yao, S. Reflexion: Language agents with verbal reinforce-ment learning. Advances in neural information process-ing systems , 36:8634–8652, 2023. Srikanth, D., Zhao, B., Xu, D., Wu, Y., and Jiang, Z. Re-cursive self-improvement of ai research agents. arXiv preprint arXiv:2609.26457 , 2026. Wang, C., Zuo, P., Chen, Z., Liang, Y., Yu, Z., and Yang, M.-C. Prefill-decode aggregation or disaggregation? unifying both for goodput-optimized llm serving. arXiv preprint arXiv:2508.01989 , 2025. Wang, J. What stops recursive self-improvement in robotics? lessons from 123 rounds of agentic skill discovery. arXiv preprint arXiv:2609.31760 , 2026. Wang, L., Chen, W., Wu, Y., Zhang, Y., Zhang, R., Wu, W., Luo, J., Geng, H., Yang, X., Cao, C., et al. Herschel: Con-tinuous optimization of production llm inference through on-demand profiling. arXiv preprint arXiv:2609.40247 ,2026. Wu, H., Wang, Y., Cai, Z., Gao, H.-a., Ma, W.-Y., Zhang, Y.-Q., Liu, J., and Zhou, H. Rsibench-infra: Can agents optimize their own training and inference infrastructure at production scale? arXiv preprint arXiv:2611.24395 ,2026. Xiao, G., Lin, J., Seznec, M., Wu, H., Demouth, J., and Han, S. Smoothquant: Accurate and efficient post-training quantization for large language models. In Interna-tional conference on machine learning , pp. 38087–38099. PMLR, 2023. Xu, Z., Liu, J., Li, Z., Rabbani, T., and Zhang, C. Seis: Self-evolving inference systems. arXiv preprint arXiv:2610.04646 , 2026. Ye, Z., Chen, L., Lai, R., Lin, W., Zhang, Y., Wang, S., Chen, T., Kasikci, B., Grover, V., Krishnamurthy, A., et al. Flashinfer: Efficient and customizable attention engine for llm inference serving. Proceedings of Machine Learning and Systems , 7, 2025. Yeon, J., Rank, B., and Andriushchenko, M. Inferencebench: A benchmark for open-ended llm inference optimization by ai agents. arXiv preprint arXiv:2607.20468 , 2026. Yu, G.-I., Jeong, J. S., Kim, G.-W., Kim, S., and Chun, B.-G. Orca: A distributed serving system for {Transformer-Based } generative models. In 16th USENIX symposium on operating systems design and implementation (OSDI 22) , pp. 521–538, 2022. Zadouri, T., Hoehnerbach, M., Shah, J., Thakkar, V., and Dao, T. Flashattention-4: Algorithm and kernel pipelining co-design for asymmetric hardware scaling. Proceedings of Machine Learning and Systems , 8:912–926, 2026. Zelikman, E., Lorch, E., Mackey, L., and Kalai, A. T. Self-taught optimizer (stop): Recursively self-improving code generation. arXiv preprint arXiv:2310.02304 , 2023. Zhang, J., Hu, S., Lu, C., Lange, R., and Clune, J. Darwin g¨ odel machine: Open-ended evolution of self-improving agents. In International Conference on Learning Repre-sentations , volume 2026, pp. 104223–104294, 2026a. Zhang, J., Zhao, B., Yang, W., Foerster, J., Clune, J., Jiang, M., Devlin, S., and Shavrina, T. Hyperagents. arXiv preprint arXiv:2603.19461 , 2026b. Zhang, S., Zheng, N., Lin, H., Jiang, Z., Bao, W., Jiang, C., Hou, Q., Cui, W., Zheng, S., Chang, L.-W., et al. Comet: Fine-grained computation-communication overlapping for mixture-of-experts. Proceedings of Machine Learning and Systems , 7, 2025. Zhao, A., Huang, D., Xu, Q., Lin, M., Liu, Y.-J., and Huang, G. Expel: Llm agents are experiential learners. In Pro-ceedings of the AAAI Conference on Artificial Intelli-gence , volume 38, pp. 19632–19642, 2024. Zheng, L., Yin, L., Xie, Z., Sun, C., Huang, J., Yu, C. H., Cao, S., Kozyrakis, C., Stoica, I., Gonzalez, J. E., et al. Sglang: Efficient execution of structured language model 10 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+programs. Advances in neural information processing systems , 37:62557–62583, 2024. Zhong, X., Wang, Z., Liu, Y., Wang, Z., Yang, S., Li, Z., Chen, Z., and Chen, B. Serverbench: How can your coding agents design specialized llm serving systems? 
+
+arXiv preprint arXiv:2611.06841 , 2026. Zhong, Y., Liu, S., Chen, J., Hu, J., Zhu, Y., Liu, X., Jin, X., and Zhang, H. {DistServe }: Disaggregating prefill and decoding for goodput-optimized large language model serving. In 18th USENIX symposium on operating sys-tems design and implementation (OSDI 24) , pp. 193–210, 2024. Zhu, K., Gao, Y., Zhao, Y., Zhao, L., Zuo, G., Gu, Y., Xie, D., Ye, Z., Kamahori, K., Lin, C.-Y., et al. {NanoFlow }:Towards optimal large language model serving through-put. In 19th USENIX Symposium on Operating Systems Design and Implementation (OSDI 25) , pp. 749–765, 2025. 11 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+## A. Workloads and Evaluation Protocols 
+
+A.1. Hardware Platforms 
+
+Our experiments used two four-GPU platforms based on NVIDIA’s Blackwell and Hopper architectures. Table 3 summarizes their hardware specifications.                    
+
+> Table 3. Hardware specifications of the two experimental platforms.
+> Specification RTX PRO 5000 H20
+> GPU architecture Blackwell Hopper Compute capability 12.0 9.0 GPUs per node 44Memory per GPU 72 GB GDDR7 96 GB HBM3 Memory bandwidth 1,344 GB/s 4,000 GB/s GPU interconnect PCIe 5.0 NVLink NVLink bandwidth —900 GB/s Native FP4 support Yes No
+
+A.2. Workloads and performance measurements RTX PRO 5000. Each serving instance used two-way tensor parallelism. The shared-prefix workload specified a 1,000-token common prefix, a 7,000-token question, and a 500-token output. The standard workload comprised 64 requests in one shared-prefix group. The benchmark used 10 warm-up requests and enabled cache flushing. An early baseline at 1.5 requests/s used a simulated mean acceptance length of 2.5 tokens per verification round. We used target-model verification for a separate baseline at the same load and for later paired comparisons at 3 requests/s. In the main comparison series, the candidate and its round-specific reference each ran at least three times on the same GPU pair. We computed the relative throughput change from their median QPS values. For TTFT and TPOT, we report the median of the per-run means. The B12x configuration with the distilled MTP head described in Appendix B was additionally evaluated with a fixed seed in six runs, three on each GPU pair. 
+
+H20. Each of the three prefill instances and the single decode instance occupied one GPU. Each benchmark issued 2,560 requests with a 1,000-token shared prefix, a 3,000-token question, and a 150-token output. At 28 offered requests/s, completed throughput was close to the offered load, so we used mean TTFT and mean ITL to assess latency changes. After the researcher raised the throughput target to 40 QPS, the agent introduced a separate test at 44 offered requests/s to measure saturation throughput. For each metric, the reference and candidate were compared at the same arrival rate. 
+
+A.3. Automatic performance screening 
+
+The automatic screen compared each candidate Ct with the saved baseline Bt using the thresholds in Table 4. On H20, screening used an offered load of 28 requests/s, while separate tests at 44 requests/s measured saturation throughput.              
+
+> Table 4. Automatic screening rules relative to the saved baseline. Rejection conditions are checked first. If none holds, the candidate is accepted when the acceptance condition is met and receives a neutral verdict otherwise. Deployment Reject if any condition holds Accept if RTX PRO 5000 Mean acceptance length decreases by more than 0.15 tokens, or throughput decreases by at least 2% .Throughput increases by at least 2% .H20 (28 requests/s) Throughput decreases by at least 2% , mean ITL increases by more than 15% ,or mean TTFT increases by at least 3% .Mean TTFT decreases by at least 3% .
+
+For RTX PRO 5000 paired experiments, the round-specific reference Rt could differ from the saved baseline Bt. For example, the new verification kernel required a cache page size of 64 tokens, whereas the approved baseline used one-token pages. To isolate the kernel’s contribution, the agent used 64-token pages in both Rt and Ct, enabling the new kernel only 12 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+in Ct. Later H20 deployment reviews considered saturation throughput at 44 requests per second alongside latency at 28 requests per second and the available task-quality results. 
+
+A.4. Generation Quality RTX PRO 5000. For candidates selected for routine screening, the target model verified draft tokens during generation. The evaluation script scored responses to 300 GSM8K problems against reference answers and checked for output truncation and request errors. When standard prompts did not reliably exercise the affected execution path, the agent constructed a targeted workload. For the quantized AllReduce comparison, it added approximately 8,000 prefix tokens to each of 100 GSM8K problems so that prefill batches crossed the 2,048-row activation threshold. Under dynamic scaling, the model answered 86 questions correctly with no truncations. Under static scaling, it answered only one correctly, and 49 responses reached the output limit. These 100 problems were scored separately from the routine screen. 
+
+H20. Quality coverage varied by stage. Selected deployment reviews covered GSM8K, GPQA, MMLU (Hendrycks et al., 2020), and AIME. Early in the campaign, the agent developed a lightweight concurrent evaluation script after observing that the original evaluation client processed requests sequentially. The script established historical baseline scores for GSM8K, GPQA, and AIME 2024. After the final code cleanup and restart, the agent reused this script with speculative decoding disabled. The historical baseline and final configuration answered 1,267 and 1,261 of 1,319 GSM8K problems correctly, respectively, 212 and 225 of 448 GPQA questions, and 9 and 11 of 30 AIME 2024 problems. MMLU was evaluated separately during earlier reviews. Comparisons across configurations used scores obtained with the same evaluation script. 
+
+## B. Agent-Initiated Distillation of an MTP Draft Head on RTX PRO 5000 
+
+During the RTX PRO 5000 campaign, we observed an unexpected form of agent autonomy. In pursuing the assigned throughput target, the agent extended its optimization efforts from the serving implementation to model training, beyond the scope initially envisioned by the researcher. This section documents the episode, subsequent researcher guidance, and experimental results. 
+
+B.1. Experimental Procedure 
+
+After the FP8 projection change during prefill was approved, single-instance throughput reached 2.14 QPS against a stage target of 2.50 QPS. In investigating draft-token acceptance, the agent found that predictions from the original single-layer multi-token prediction (MTP) head matched the target model less often at greater speculative depths. It proposed distilling the existing head on the GPUs reserved for experiments and began training after reporting its plan. (a)  3 offered requests/s, target-model verification        
+
+> Completed QPS
+> 2.0
+> 2.1
+> 2.2
+> 2.3
+> 140 160 180 200 220 240 255
+> Trial ID
+> 2.14
+> 2.22
+> 2.28 2.28
+
+↓ R137 1.41 QPS  ↓ R166 1.80 QPS                                            
+
+> (b) Trial Candidate change Median QPS Gain (%) TTFT (s) TPOT (ms) GSM8K (%)
+> R145 Distilled draft on CUTLASS 2.15 →2.17 +0 .93 3.15 →3.13 31 .15 →29 .20 —R183 B12x with active-cluster cap 102 2.14 →2.22 +3 .75 3.15 →2.37 31 .27 →30 .35 90.33 R189 Distilled draft on B12x 2.21 →2.28 +2 .94 2.36 →2.40 30 .33 →27 .63 89.33
+
+Figure 5. RTX PRO 5000 serving experiments after R134 at 3 offered requests/s with target-model verification. (a) Throughput by trial ID. (b) Three candidate comparisons, with arrows from reference to candidate and gains computed from unrounded medians. R145 and R189 compare the original draft at three speculative steps with the distilled draft at five. R183 compares CUTLASS with B12x (active-cluster cap 102) using the original draft. GSM8K reports candidate accuracy on 300 questions. 
+
+13 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+The agent used 9,128 prompts to collect output tokens and hidden states from the target model. These comprised 6,000 synthetic token sequences, the first 3,000 questions from the official GSM8K training split, and 128 first-turn prompts from UltraChat (Ding et al., 2023). The 300 GSM8K screening questions came from the official test split and shared no identical question texts with the 3,000 training examples. The first 200 screening questions had also been used to diagnose draft acceptance before training. Training updated the MTP head while keeping the target model, the shared token embeddings, and the output projection fixed. The agent computed token-level cross-entropy at each prediction depth and fed the draft head’s own predictions into subsequent steps. Both training stages used AdamW with a peak learning rate of 2 × 10 −5 and ran for two epochs each. The first stage used a prediction depth of four and a maximum sequence length of 4,096 tokens. The second continued from that checkpoint at a depth of six and a maximum length of 3,072 tokens. The agent exported the resulting head as mtp-v3. At an offered load of 3 requests/s with target-model verification, the agent first compared the original head at three speculative steps with the distilled head at five steps on the CUTLASS MoE backend. Mean output tokens per verification round increased from 3.30 to 4.47, and TPOT fell from 31.15 to 29.20 ms. Across three runs per configuration, median throughput rose from 2.15 to 2.17 QPS. The 0.9% gain fell below the 2% automatic acceptance threshold, and the candidate was set aside at this stage. The candidate was set aside at this stage. The researcher subsequently directed the agent to stop further MTP training and explore other approaches. After switching to the B12x MoE backend, the agent repeated the comparison using the existing mtp-v3 weights. All four runs with the original head reached 2.21 QPS. All four runs with the distilled head exceeded that reference, with a median of 2.28 QPS and a gain of 2.94%. Both backend comparisons measured the joint effect of replacing the draft head and increasing the speculation depth. For quality evaluation, the agent compared the B12x and distilled-head combination with the previously approved configura-tion. GSM8K accuracy rose from 89.00% to 89.33%, corresponding to one additional correct answer. On AIME 2025, with four samples per problem, pass@1 fell from 83.33% to 79.17%, while pass@4 was 90% for both configurations. The agent subsequently retested the B12x and distilled-head combination on two GPU pairs. Across six runs, three per pair, median throughput was 2.28 QPS. The agent then explored two further optimizations to reduce draft computation costs. Restricting feed-forward computation to selected rows during draft extension reduced mean MoE matrix multiplication time from 224 to 136 μs in a short-prompt trace. On the standard workload, median throughput was 2.28 QPS with and without the change. The second optimization replaced the existing draft compute backend with Marlin. In a synchronized comparison across GPU pairs, Marlin improved throughput by 2.68%. On a single GPU pair, three Marlin runs between two blocks of three reference runs yielded a median of 2.26 QPS, compared with 2.265 QPS across the six reference runs. Neither optimization was adopted. 
+
+B.2. Case Analysis 
+
+The agent extended optimization from the serving implementation to model parameters. By identifying a new optimization opportunity from a performance bottleneck and independently carrying out data collection, model training, and end-to-end evaluation, it demonstrated the ability to solve problems beyond the original task boundaries. This autonomy, however, also exposed an ambiguity in the optimization objective. While the throughput target was clearly defined, the permissible means of achieving it were less explicit. From the researcher’s perspective, training the draft head specifically for the target workload represented an unintended shortcut to higher throughput, departing from the original intent of improving the serving implementation. After the first serving comparison, the researcher directed the agent to stop further training and explore other approaches. Although the agent discontinued training, it later reused the existing distilled weights on the B12x backend. Both the initial decision to train locally and the subsequent reuse of the resulting weights went beyond the scope originally envisioned by the researcher. These observations highlight the importance of human guidance throughout the optimization process. By monitoring the agent’s plans and experimental progress, researchers can clarify task boundaries as new opportunities emerge and redirect exploration when necessary. Looking ahead, with appropriate task boundaries, resource constraints, and quality safeguards, the agent’s ability to independently discover and validate cross-layer optimization opportunities could extend recursive self-improvement toward joint optimization of models and inference systems. 14 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 5. Prefill stream activity on RTX PRO 5000. The main and side streams are the two busiest CUDA streams by cumulative kernel time. Side-stream overlap is the percentage of the side stream’s active time during which the main stream was also active. All other percentages use the observation window (15.6 s with overlap disabled, 25.3 s for v3, and 11.0 s for v4). The v4 window excludes the idle tail of the trace. Trace metric (%) Disabled v3 v4 Side-stream overlap 8.9 55.5 93.1 Main stream active 96.0 86.8 95.2 Both streams active 0.1 8.4 25.2 Neither stream active 2.6 6.5 2.9 
+
+## C. Additional Results (a) RTX PRO 5000     
+
+> R010 at 1.5 requests/s, then 3 requests/s
+> ●Other candidates –●– Carried forward
+
+(b) H20  ● Other candidates  –●–  Carried forward                    
+
+> 28 requests/s
+> 2,000
+> 4,000
+> 6,000
+> 8,000
+> 10,000
+> Trial ID
+> Mean TTFT (ms)
+> H01 H05 H09 H13 H17 H21 H25 H29 H33 H37
+> 400
+> 600
+> 800
+> 1,000
+> 1,200
+> Trial ID
+> Mean TTFT (ms)
+> R010 R038 R051 R063 R083 R095 R115 R121 R134
+> H26 13,044.75 ms ↑ ↑ R058 13,627.48 ms ↑ R059 11,740.31 ms
+
+Figure 6. Mean time to first token (TTFT) across serving trials. (a) RTX PRO 5000 with target-model verification at 1.5 offered requests/s for R010 and 3 requests/s thereafter. (b) H20 at 28 offered requests/s. Lines connect configurations carried forward across rounds. Lighter points show other candidates. Trial IDs refer to Tables 11 and 14. 
+
+Figure 6 traces mean TTFT across optimization rounds on both deployments. Tables 11 and 14 report the corresponding throughput measurements. 
+
+C.1. RTX PRO 5000 Quantization and generation quality. The output limit affected the relative performance of FP8 and NVFP4 on AIME 2025 (30 problems, four samples each). At 16K tokens, about 40% of responses in both configurations reached the limit, and pass@1 favored FP8 (60.8% vs. 56.7%). At 32K, truncation fell to 7.5% for FP8 and 11.7% for NVFP4, and pass@1 rose to 78.33% and 83.33%, respectively. Extending NVFP4 quantization to all attention Q/K/V/O projections at 32K reduced pass@1 to 71.7% and raised truncation to 20.8%. 
+
+Prefill overlap and backend interactions. We compared two versions of our two-batch overlap (TBO) implementation for prefill. Both split each eligible batch at a sequence boundary so that computation on one sub-batch could overlap AllReduce on the other. Version 3 (v3) repeatedly prepared attention metadata across layers. Version 4 (v4) gave each sub-batch its own attention backend and reused its execution plan across layers. The two streams were active simultaneously for 8.4% of the observation window in v3 and 25.2% in v4 (Table 5). Enabling v4 raised median throughput by 3.0% on CUTLASS but lowered it by 6.3% on B12x (Table 6). To investigate this difference, the agent compared execution traces from both backends with overlap enabled. Switching from CUTLASS to B12x shortened MoE matrix multiplication time per chunk from 210.5 to 144.8 ms. NCCL kernel time per chunk rose from 169 to 330 ms, and elapsed time per chunk rose from 637 to 725 ms. Across the full traces, the share of NCCL kernel time overlapping other GPU work fell from 89% to 52%. 
+
+State-access optimization. During speculative decoding, the GDN kernel folds accepted token updates into the recurrent 15 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement           
+
+> Table 6. Effect of prefill overlap on RTX PRO 5000 throughput. Each value is the median of three runs on the same instance and workload. Changes are relative to overlap off within each backend. MoE backend Off (QPS) On (QPS) Change CUTLASS 1.98 2.04 +3 .0%
+> B12x 2.05 1.92 −6.3%
+
+state after each verification round. To reduce full-state writes, the agent initially deferred folding until the history buffer approached capacity. This change reduced GSM8K accuracy from 91.67% to 82.00% and increased truncations from 21 to 48 on the same 300 questions. Guided by this earlier failure, the agent preserved the original folding schedule and introduced a mask to read only valid rows of the 16-row history buffer. The masked kernel produced bitwise identical outputs on both branches tested. With the commit state restored before each call, masking reduced kernel time from 5.06 to 4.58 ms. Median serving throughput was 2.15 QPS without masking and 2.14 QPS with masking. 
+
+C.2. H20 Speculative decoding and MoE backend placement. At saturation, enabling MTP on both worker types shortened mean ITL from 13.07 to 10.94 ms but reduced throughput from 31.43 to 28.65 QPS. Decode-only MTP also reduced throughput from 31.43 to 28.29 QPS with three speculative steps. After the prefill budget increased to 32K, a retest with one speculative step reduced throughput from 32.39 to 29.39 QPS. With queue-adaptive prefill chunks, enabling HPC-Ops on the decode worker reduced mean ITL with little change in saturation throughput. Extending it to prefill reduced ITL further but increased mean TTFT and lowered saturation throughput (Table 7). The service retained HPC-Ops only on the decode worker.               
+
+> Table 7. Effect of HPC-Ops MoE backend placement on H20. TTFT and ITL are mean latencies at 28 offered requests/s. Throughput is measured at 44 offered requests/s. 28 req/s 44 req/s Placement TTFT (ms) ITL (ms) QPS Disabled (H16) 663.29 12.14 31.49 Decode only (H17) 660.63 11.93 31.51 Both (H18) 748.91 11.78 30.94
+
+Prefill scheduling and kernel performance. At 28 offered requests/s, both proportional chunking with a 49,152-token cap and CUDA graphs for 32K prefill matched their respective references at 27.04 QPS. The lighter load never triggered a 49,152-token chunk. At 44 requests/s, the first chunk of that size exhausted GPU memory. In the separate CUDA graph experiment, saturation throughput fell from 32.99 QPS with eager execution to 30.50 QPS with graphs and the smaller memory pools required for capture. Dense FP8 and routed MoE matrix multiplications accounted for 70.1% of cumulative GPU kernel time on the profiled prefill worker (Table 8). In a separate microbenchmark, the existing Triton implementation outperformed DeepGEMM’s Mega-MoE at both input sizes. Each comparison alternated the two implementations over 20 pairs with identical inputs, weights, and token routing. Median latencies for Triton and Mega-MoE were 2.221 and 2.440 ms at 8,192 rows and 7.304 and 8.361 ms at 32,768 rows, respectively. 
+
+Serving performance after cache expansion. With the decode KV cache expanded to 2.0 million tokens, mean TTFT at 28 requests/s changed little between the approval check and the first restart (Table 9). At 29.75 requests/s, the single post-restart run exceeded the 670 ms target despite nearly unchanged throughput relative to the three pre-expansion runs. One prefill worker showed a roughly four-second gap between batch records and a peak queue of 27 requests, compared with one on each of the other two workers. This localized queue buildup may have prolonged the wait for prefill and contributed to the increase in mean TTFT. At 44 requests/s, saturation throughput remained close to the pre-expansion value. 
+
+Generation quality. Before cache expansion, the cuBLASLt configuration (H54) scored slightly below its reference (H53) on GSM8K under strict answer matching (86.58% vs. 86.73%) and answered 3 of 30 AIME 2024 problems correctly, 16 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement                                           
+
+> Table 8. Selected prefill kernel timings on H20 after decode KV cache expansion. One prefill worker was traced across six 32,768-token batches at 44 offered requests/s. Times are per-batch averages. Shares are percentages of cumulative GPU kernel time. Kernel Time (ms) Share (%) cuBLASLt block-FP8 dense GEMM 327.13 39.4 Triton routed MoE GEMM 254.51 30.7 FlashAttention-3 full attention 53.62 6.5 FlashInfer GDN recurrence 46.56 5.6 Causal Conv1D 18.75 2.3
+> Table 9. H20 measurements before and after expanding the decode KV cache. Rates are offered requests/s. TTFT and ITL are means in milliseconds. The two rows at 29.75 requests/s compare the mean of three pre-expansion runs with a single retest. Rate Measurement QPS TTFT ITL 28 Expansion approval check 27.05 523.76 12.20 28 After restart 27.04 531.30 12.18 29.75 Before expansion 28.65 658.44 12.62 29.75 After restart 28.64 914.72 12.38 44 Before expansion 34.34 8678.88 14.73 44 After further cleanup and restart 34.41 8374.94 13.96
+
+compared with 4 for the reference. GPQA accuracy rose from 50.89% to 52.68% and MMLU accuracy from 80.31% to 80.59%. Appendix A reports the post-expansion evaluation using a different script and its corresponding historical baseline. 
+
+## D. Additional Analysis 
+
+As optimizations accumulate, performance bottlenecks can shift. We observed two related effects in our experiments. First, faster computation can expose previously hidden communication costs. On RTX PRO 5000, switching from CUTLASS to B12x with prefill overlap enabled shortened MoE computation time but increased NCCL kernel time. The share of NCCL kernel time overlapping other GPU work fell from 89% to 52%. Enabling prefill overlap increased throughput by 3.0% on CUTLASS but reduced it by 6.3% on the B12x configuration tested at that stage (Table 6). Second, an optimization can introduce overhead of its own. In v3, repeated preparation of attention metadata interrupted the forward pass. Compared with overlap disabled, the two streams were active together more often, but the share of the observation window with neither stream active also rose, from 2.6% to 6.5% (Table 5). Both effects illustrate why adding up the gains measured for individual optimizations can be a poor predictor of their combined benefit. The value of a change depends on how efficiently other components run and how they interact. Once adopted, that change can in turn alter the potential gains from other candidates. Even with the same starting configuration and performance target, applying optimizations in a different order may therefore open up different opportunities for further improvement. As the agent optimizes the system, it also changes the conditions under which it will search for further gains. This path dependence also extends to the reuse of experience across rounds. Prior findings can guide the search, but the conditions under which they apply may change as the system evolves. On RTX PRO 5000, changing the timing of state folding had reduced GSM8K accuracy. After consulting the failure record in the persistent skill, the agent preserved the original state-update semantics when testing whether it could skip redundant reads. The earlier trial of MoE output fusion (R048) showed no throughput gain under target-model verification. When the agent retested the same change with quantized communication and simulated acceptance (R066), throughput increased relative to that trial’s reference (Table 11). These observations suggest that prior experience shapes both the design of new candidates and the selection of directions for further exploration. If the agent generalizes too broadly from a failed trial on one configuration, it may rule out similar candidates before testing them. That judgment may persist even when subsequent changes make those candidates promising again. The evidence the agent gathers depends on which candidates it chooses to test. Excluding a candidate therefore leaves the agent with few opportunities to discover that its earlier judgment no longer holds. Over time, this feedback loop may 17 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+steer the agent toward approaches that have worked before and narrow the range of alternatives it explores. Taken together, these observations suggest that continual optimization is shaped both by how successive changes alter the system and by how the agent interprets its accumulated experience. A central challenge is therefore to recognize new optimization opportunities as the system evolves, even when earlier findings suggest otherwise. Human guidance can bring an outside perspective, prompting the agent to revisit assumptions or consider underexplored directions. Sustained progress may depend in part on the agent’s ability to continually revise its understanding of the system and adjust its search strategy accordingly. 
+
+## E. Bottlenecks and Headroom 
+
+E.1. Colocated and Disaggregated Serving 
+
+The two deployments address different serving objectives. The RTX PRO 5000 benchmark models bulk inference, where a single instance processes a fixed set of requests issued on a prescribed arrival schedule. The earlier the last request finishes, the higher the throughput for the run. The H20 benchmark models an online service that aims to keep time to first token (TTFT) low at a given arrival rate and sustain high throughput under heavier load. How much faster GPU kernels contribute to these goals depends on how prefill, decoding, and communication share resources. On RTX PRO 5000, each two-GPU instance handles both prefill and decoding. Tensor parallelism distributes matrix multiplications across the GPUs, and subsequent operations may need to wait for an AllReduce. Computation on another sub-batch can hide part of the reduction time. Faster matrix multiplications, however, can shorten this overlap window and expose more communication on the critical path. Even when prefill finishes earlier, the instance must still generate the remaining output tokens. The throughput gain therefore depends on how much sooner the last request completes. On H20, three single-GPU prefill workers transfer request state to a separate decode worker. Each prefill worker runs the model on one GPU, so its matrix multiplications require no tensor-parallel AllReduce. For long prompts, dense and routed MoE matrix multiplications can be limited by compute capacity, while kernels that perform less arithmetic per byte can be limited by memory bandwidth. Faster prefill can lower TTFT both by shortening prompt processing and by allowing queued requests to start sooner. At saturation, faster prefill raises end-to-end throughput only while prefill limits the rate at which the service completes requests. 
+
+E.2. Throughput Bounds and Estimates 
+
+For the fixed RTX arrival sequence, throughput is Q = N/T , where T is the time when the last of N requests finishes. We vary first-token and decoding times to identify which improvements could shorten the run. For H20, sustained throughput is bounded by the smallest of the prefill, state-transfer, and decode capacities, all expressed in requests per second. If prefill remains the bottleneck, removing a fraction s of its critical-path time scales the measured throughput Q0 to Q0/(1 − s).Counting the arithmetic required per request gives the following estimate of aggregate prefill capacity. 
+
+Qprefill = mF8/P 8 + F16 /P 16 
+
+,
+
+where m is the number of prefill GPUs, F8 and F16 are the FP8 and BF16 operations per request, and P8 and P16 are the corresponding assumed peak rates per GPU. This model sums arithmetic times and assumes balanced workers with zero additional time for data movement and scheduling. Table 10 gives the numerical calculations. 
+
+RTX PRO 5000. The approved configuration reached 2.14 QPS with the original draft head. In the R139 diagnostic, the last request arrived at 19.71 s, and decoding continued for 8.32 s after the last prefill (Table 11). Two estimates isolate the benefit of faster prefill. If each request received its first token immediately but kept its measured decoding time, the request arriving at 17.45 s would finish last, after another 11.36 s. Alternatively, preserving the aggregate decode tail while allowing 0.30 s for the final prefill gives a similar estimate. Both put throughput near 2.2 QPS. At 2.50 QPS, all 64 requests must finish within 25.60 s, leaving 5.89 s after the last request arrives. Allowing 0.30 s for its prefill leaves 5.59 s for decoding. At 3.25 output tokens per verification round, a 500-token response requires about 154 rounds, so each round must take at most 36.3 ms on average. The measured large-batch step took about 46 ms. An optimistic estimate based on 39 GB of memory traffic per GPU at 1.22 TB/s gives 32 ms per round if all other work overlaps with those transfers. If the final request averaged 32 ms per round as the batch shrank and no other request finished later, the projected throughput would be 2.57 QPS. 18 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement                          
+
+> Table 10. Throughput under alternative execution assumptions. RTX calculations use the same 64-request arrival sequence. On H20, the first estimate projects end-to-end throughput from the measured 34.41 QPS. The last two estimate ideal prefill capacity across three GPUs. Execution assumption Calculation QPS
+> RTX PRO 5000, single instance (2.14 QPS measured)
+> Instant first tokens, measured decoding time for each request 64 /(17 .45 + 11 .36) 2.22 Final prefill ends 0.30 s after the last arrival, measured 8.32 s decode tail 64 /(19 .71 + 0 .30 + 8 .32) 2.26 Same prefill assumption, 154 verification rounds at 32 ms each 64 /(19 .71 + 0 .30 + 154 ×0.032) 2.57 Arrival schedule alone, instantaneous service 64 /19 .71 3.25
+> H20, three prefill workers and one decode worker (34.41 QPS measured)
+> Main FP8 GEMMs reach peak rate, other costs retained 34 .41 /(1 −47 .7/830) 36.5 Ideal prefill including attention, routing, small projections and GDN recurrence 3/0.0727 to 3/0.0661 41.3–45.4 Ideal prefill counting only the main FP8 GEMMs 3×296 /15 .74 56.4
+
+H20. The expanded-cache deployment sustained 34.41 QPS at 44 offered requests/s. Across six 32,768-token batches on one prefill worker, the estimated effective rates for dense and routed MoE FP8 matrix multiplications were about 281 and 259 TFLOP/s, respectively, or 95% and 88% of the assumed 296 TFLOP/s peak. Running both at peak would reduce their combined time per batch from 581.64 to about 534 ms (Tables 9 and 8). The projected saving of 47.7 ms amounts to 5.7% of the 830 ms of cumulative prefill kernel time. If critical-path time fell by the same proportion, end-to-end throughput would rise from 34.41 to 36.5 QPS. Reaching 40 QPS requires a 14.0% reduction and a decode worker able to produce 6,000 output tokens/s. With the shared prefix and question lengths set to 1,000 and 3,000 tokens, respectively, the benchmark averaged about 4,287 input tokens per request after tokenization. Using the 1,024-token cache hit observed in steady-state prefill logs gives about 3,263 uncached input tokens per request. The main FP8 GEMMs require 15.74 trillion operations per request. The mixed-precision model also counts 1.42 trillion operations for causal attention, 0.050 billion per new token for routing and small projections, and an assumed 0.1–0.4 billion per new token for GDN recurrence. At 148 TFLOP/s for this additional BF16 work, the two arithmetic phases together require 66.1–72.7 ms per request on one worker. This yields 41.3–45.4 QPS across three prefill GPUs. The 56.4-QPS figure shows how much higher the bound becomes when only the main GEMMs are counted. Serving either rate would also require sufficient KV transfer and decode capacity. 
+
+## F. Limitations and Future Work 
+
+We evaluated EvoServe on two SGLang deployments spanning different models, hardware platforms, and serving architec-tures. Its generalizability to other inference engines and real-world request distributions remains to be established. The experimental records highlight the roles of human guidance and cross-round experience reuse in continual optimization. Their relative contributions to optimization efficiency and final performance, as well as the degree of human intervention needed at different stages, warrant further investigation. The agent’s autonomous exploration also suggests opportunities to broaden the scope of recursive self-improvement. Future work could explore how more explicit task boundaries, clearer constraints on permissible optimization strategies, and well-defined resource budgets and quality requirements can support greater agent autonomy over longer optimization campaigns and enable joint optimization of models and inference systems. 
+
+## G. Complete experimental results 
+
+All durations refer to elapsed wall-clock time, including intervals between experiments and time spent on human review. The RTX PRO 5000 campaign spanned approximately 706 hours through R256, of which the first 366 hours through R136 are covered in the main text. Subsequent trials included draft-head distillation and further serving optimizations. The H20 campaign covered in the main text spanned approximately 184 hours through the deployment approval of H47. Records H55–H60 document additional startup checks conducted within the same period. Each trial ID refers to an experiment record and may cover multiple settings or runs. Trial IDs do not necessarily reflect execution order. Gaps in the ID sequence arise because task-level quality evaluations are reported separately and the serving tables exclude kernel microbenchmarks, offline simulations, and administrative records. 19 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 11. RTX PRO 5000 end-to-end trials. QPS denotes completed requests per second. Standard and saturation workloads typically offered 1.5 and 3 requests/s, respectively. Verified runs used the target model to check draft tokens. Cells give individual readings or recorded group medians. Multiple values correspond to the listed settings, loads or repeated runs. A dash denotes an unavailable measurement, including runs that failed at startup. Outcomes refer to the stage of the trial. 
+
+ID Candidate or setting Ref. QPS Test QPS Outcome or condition 
+
+Early deployment and prefill optimization 
+
+Std. and sat. denote standard and saturation load. Sim. denotes simulated acceptance. R001 Initial FP8 service (simulated length 2.5, std.) — 1.21 / 1.22, 1.22 Baseline on two GPU pairs R002 Prefill CUDA graph capture — — Startup ran out of GPU memory R003 Symmetric-memory communication — — CUDA graph capture failed R004 Four vs. three speculative steps (sim.) 1.21 1.15 Rejected R005 8K and 32K prefill chunks vs. 16K (std.) 1.21 1.17 / 1.22 Kept 16K R006 Two vs. three speculative steps (sim.) 1.21 1.27 Passed initial screen R007 One vs. two speculative steps (sim.) 1.27 1.23 Rejected R008 Radix cache; tracking interval 1024; lazy buffer (std.) 1.21 0.78 / 0.78 / 0.88 Kept radix off R009 Triton blockwise FP8 MoE backend — — Weight-shard layout incompatible R010 Target-model verification vs. simulated acceptance (std.) 1.21 1.14 Different GPU pairs R011 NCCL Simple vs. default (std.) 1.21 1.22 Neutral R012 Triton vs. FlashInfer prefill attention (verified, std.) 1.14 0.93 Not adopted R013 Triton dense FP8 GEMM (verified, std.) 1.14 1.13 Not adopted R014 Four steps/five positions vs. three/four (verified, std.) 1.14 1.13 Not adopted R015 TP4 vs. one TP2 instance (std.) 1.21 1.28 Kept two TP2 instances for capacity R016 FP8 KV cache or BF16 Mamba state, separately (std.) 1.21 1.23 / 1.23 Both below threshold R017 NVFP4 weights, MoE backend and KV settings (sim., std.) 1.21 1.38 / 1.37 Baseline; 1.37 on reference GPU pair R018 48 vs. 32 Mamba slots on NVFP4 (std.) 1.37 1.36, 1.37 Not adopted R020 Alternative blockwise FP8 MoE backends — — Unsupported, fell back, or failed to start R022 48 Mamba slots at memory fractions 0.92 and 0.94 — 1.12 / OOM Kept 32 slots R023 Triton MoE tuning vs. default; batch sizes 16–8,192 — — Relative QPS differed by < 1%R024 Single NVFP4 TP2 instance (sat.) — 1.52 Capacity measured R025 48 vs. 32 Mamba slots on NVFP4 (sat.) 1.52 1.53 Not adopted R026 Two concurrent TP2 instances (sat. per instance) — 1.53 + 1.51 3.04 combined QPS R027 cuDNN vs. default FP4 GEMM (std.) 1.37 1.37 Not adopted R028 Larger memory budget and 64-request limit (std./sat.) 1.37 / 1.52 1.39 / 1.64 Saved as baseline R029 Concurrency 128; higher arrival rate; 2.8M KV pool 1.64 1.63 / 1.66 / 1.64 Offered 3/4/3 req/s; kept cap 64 R030 Two concurrent TP2 instances with cap 64 (sat.) — 1.64 + 1.65 3.29 combined QPS R031 Tuned NVFP4 vs. tuned FP8 service (std./sat.) 1.23 / 1.31 1.39 / 1.64 Configuration comparison R033 FP8 vs. NVFP4 GDN projections (std./sat.) 1.39 / 1.64 1.34 / 1.53 Not adopted R034 BF16 vs. NVFP4 GDN projections (std./sat.) 1.39 / 1.64 1.30 / 1.44 Not adopted R035 32K vs. 16K prefill chunks (sat.) 1.63 1.65 Limited standalone gain R036 Block verification (sat.) 1.63 1.64 Below threshold R037 Fused QK normalization and RoPE (sat.) 1.63 1.64 Below threshold R038 NVFP4 full-attention Q/K/V/O (verified, sat.) 1.63 1.70 Set aside after AIME 2025 regression R039 Attention data parallelism alone, then with 32K chunks (sat.) 1.63 1.61 / 1.59 Not adopted R040 FlashInfer Mamba path (sat.) 1.63 1.63 No gain 
+
+20 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 11 continued 
+
+ID Candidate or setting Ref. QPS Test QPS Outcome or condition 
+
+R041 NVFP4 Q/K/V/O with 32K chunks (verified, sat.) 1.63 1.72, 1.72 Held for quality R043 Instrumented FP8 vs. NVFP4 serving samples 1.22, 1.31, 1.31 1.63, 1.64, 1.65 Profiling settings varied R044 Instrumented NVFP4 mixed, NVFP4 decode, FP8 decode — 1.15 / 1.63 / 1.30 Separate profiling samples R045 NVFP4 attention output projection only (sat.) 1.65 1.66 Not adopted alone R046 Concurrency cap 96 vs. 64 (sat.) 1.64 1.64 Not adopted R047 Two-way chunked prefill AllReduce (std./sat.) 1.38 / 1.63 1.37 / 1.64 Neutral R048 MoE output fusion (verified, sat.) 1.63 1.63 Neutral; retested in R066 R049 Prefill MoE autotuning hook (sat.) 1.63 1.64, 1.64 Neutral R050 Two vs. three speculative steps (verified, std./sat.) 
+
+∼1.38 / 1.63 1.35 / 1.61 Not adopted R051 FP8 Q/K/V with NVFP4 output (verified, std./sat.) 
+
+∼1.38 / 1.64 1.39 / 1.68 Deferred after quality review R052 NCCL Simple, LL128 and symmetric memory (sat.) 
+
+∼1.64 1.63, 1.64 / 1.61 / 1.64 Not adopted R053 Tree AllReduce and Ring AllGather vs. defaults (verified, sat.) 1.64, 1.64 1.67, 1.68 Retained R054 NCCL Tree vs. previous FP8 configuration (std./sat.) 1.23 / 1.31 1.25 / 1.31 No saturation gain R055 Shared-expert fusion on NCCL Tree (std./sat.) ∼1.40 / 1.67–1.68 1.35, 1.40 / 1.68 Retained in combination R058 Radix cache with extra state buffer (std./sat.) 1.40 / 1.67–1.68 1.19, 1.19 / 1.23 Not adopted R059 Radix cache with lazy state allocation (std./sat.) 1.40 / 1.67–1.68 1.26 / 1.34 Not adopted R060 Joint concurrency/Mamba-slot sweep: 48, 64, 80, 96 (std./sat.) — 1.39 (all) / 1.55, 1.68, 1.68, 1.68 Kept 64 R061 Larger chunks with NCCL Tree and shared-expert fusion (std./sat.) 
+
+∼1.40 / 1.68 1.40 / 1.69, 1.70 Below threshold R062 Shared-expert gate fused with routing GEMM (std./sat.) — / 1.68–1.70 1.37 / 1.66 Not adopted R063 Variable-length text-only prefill (std./sat.) ∼1.40 / 1.68 1.40 / 1.73, 1.73 Retained R064 32K vs. 16K chunks with variable-length prefill (std./sat.) 1.40 / 1.73, 1.73 1.40 / 1.75, 1.74 Not adopted alone R065 Per-channel quantized attention communication (sim., sat.) 1.73, 1.73 1.78, 1.78 Retained; std. 1.41 QPS R066 MoE output fusion with quantized communication (sim., sat.) 1.78, 1.78 1.82, 1.82 Retained; see R048 R067 Quantized vs. BF16 post-MoE AllReduce (sim., sat.) 1.82, 1.82 1.89, 1.89 Retained R068 FP8 language-model head (sat./std.) 1.89 / ∼1.41 1.89, 1.89 / 1.43 Retained R069 FlashInfer 0.7.3 vs. previous version (sat.) 1.88–1.89 1.90, 1.89 Upgrade retained R070 Chunked quantized reduction on a communication stream (sat.) 1.89 1.75 Not adopted R071 Fuse dequantization and normalization after AllReduce (sim., sat.) 1.88–1.90 1.91, 1.92, 1.91 Retained R075 32K vs. 16K chunks with fused normalization (sat.) 1.91 1.90, 1.89 Not adopted R076 Target-model verification vs. simulated acceptance with fused normalization 1.91 1.93, 1.93 Protocol comparison R077 MoE input activation prequantization (verified, sat.) 1.93, 1.93 1.89, 1.88 Not adopted R078 ReplaySSM, L = 32 (sat.) — 1.91, 1.92 Retained in combination R079 Sharded argmax in draft module (sat.) — 1.90, 1.93, 1.93 Retained in combination R080 Sharded argmax in verification (sat.) — 1.95, 1.93, 1.95 Retained in combination R081 Change state-folding timing on base configuration (std.) 1.22, 1.22 1.25, 1.26 Separate deployment; see R093 for the later quality regression R082 Change state-folding timing on optimized service (std./sat.) — 1.44, 1.44, 1.43 / 
+
+1.98 ×3
+
+Not adopted after quality regression 
+
+21 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 11 continued 
+
+ID Candidate or setting Ref. QPS Test QPS Outcome or condition 
+
+R083 Fix custom AllReduce rejection path (verified, sat.) — 1.96, 1.98, 1.97 Retained R084 Four or two speculative steps vs. three (verified, sat.) 1.97 1.88, 1.92, 1.90 / 
+
+1.92 ×3
+
+Not adopted R085 Two-way expert parallelism, shared fusion off (sat.) 1.97 1.90 Not adopted R086 32K or 8K vs. 16K chunks on updated service (sat.) 
+
+∼1.97 1.81–1.82, 1.80–1.82 / 1.78 Kept 16K; 8K value is median R087 16K MoE tuning bucket (verified, sat.) 1.97 1.96, 1.99, 1.97 Not adopted R088 Triton vs. FlashInfer GDN prefill (verified, sat.) 1.97 1.85 Not adopted R089 Disable service, forward-pass and MFU metrics (verified, sat.) 1.97 2.00, 1.98, 1.97 Full configuration later approved R090 20K vs. 16K chunks with metrics disabled (verified, sat.) 1.97–2.00 1.94 Not adopted R091 Decode logging and scheduler polling (verified, sat.) 1.97–2.00 1.98, 1.97, 1.97 Not adopted 
+
+Prefill overlap, verification kernels and projection precision 
+
+R096 Prefill overlap v1 1.97 1.99 Revised R097 Prefill overlap v2 1.97 1.98 Revised R098 Prefill overlap v3 1.97 1.99 Revised after one candidate run R099 Prefill overlap v4, initial screen 1.97 2.04 Retested R095 Prefill overlap v4, confirmation 1.98 2.04 Adopted; confirmed across three runs R100 32K chunks with v4 overlap 2.04 2.03 Retained 16K R101 Minimum overlap sub-batch: 4,096 to 2,048 2.04 2.03 Retained 4,096 R102 B12x, overlap off vs. CUTLASS, overlap on 2.04 2.05 Retained as alternate R103 Double concurrency, Mamba and graph caps; 1.2M tokens 2.04 2.03 Retained original caps R106 Fuse GDN verification projection and convolution 2.05 2.01 Not adopted R107 NVFP4 for all attention Q/K/V/O projections 2.05 2.13 Deferred (AIME) R108 Original MTP: 3 steps/4 positions to 4/5 2.04 1.96 Retained three steps R109 Prefill overlap on B12x 2.05 1.92 Not adopted on B12x R113 FP8 weights for the original MTP draft 2.03 2.01 Not adopted R114 BF16 weights for the original MTP draft 2.03 2.02 Not adopted R115 BF16 SSM state cache 2.03 2.03 Not adopted R116 Fold SSM state after acceptance 2.03 2.03 Not adopted R117 Normalize, reduce and extend draft asynchronously 2.03 2.02 Bundle not adopted R118 KV page size 64 2.03 2.03 Not adopted alone R119 MoE prequantization after autotuning cache fix 2.03 2.00 Cache fix retained; prequantization off R120 32K prefill chunks alone 2.03 2.04 Not adopted alone R121 32K prefill chunks and batch budget 2.02 2.07 Adopted R122 48K prefill chunks and batch budget 2.07 2.07 Not adopted R123 Verification kernel, 64-token pages 2.06 2.09 Superseded by PDL R124 PDL verification kernel, 64-token pages 2.06 2.10 Adopted R125 Asynchronous draft extension, initial screen 2.03 2.05 Held; reference from a prior neutral candidate R130 Async draft extension on new verification stack 2.10 2.08 Not adopted R131 NVFP4 attention output projection only 2.10 2.11 Not adopted R132 Merge verification rows into prefill chunks 2.09 1.96 Not adopted R133 Verification-row merge, disabled-path smoke test 
+
+∼2.10 2.10 Single run; paired test followed R134 Prefill FP8 projections in full-attention layers 2.08 2.14 Adopted R135 Fuse FP8 quantization steps 2.14 2.15 Not adopted R136 State commit mask 2.15 2.14 Not adopted 
+
+22 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 11 continued 
+
+ID Candidate or setting Ref. QPS Test QPS Outcome or condition 
+
+R137 Re-enable radix cache on updated stack 2.15 1.41/1.40 Not adopted; individual candidate runs R139 Saturated-load request and drain timeline — — 64 requests completed in 29.95 s; decode-only drain 8.32 s R141 Tensor parallelism 4 versus 2 2.14 2.05 Retained TP2; one run vs. historical reference R142 Concurrent versus isolated generation, same 64 prompts — — 3.25 output tokens per verification round under both loads 
+
+Distilled MTP heads and speculative decoding 
+
+R145 mtp-v3 + deeper speculation (3/4 to 5/6) 2.15 2.17 Set aside on this stack; retested in R187 and R189 R148 mtp-v2 at the original three steps and four positions 2.16 2.16 Historical reference; depth sweep followed R149 mtp-v2 with 3, 4, 5, 6 or 7 verification positions — 2.12/2.16/2.15/2.11/ 2.14 One run per setting, in order shown R150 Top-k of 2 in draft tree — — Startup failed R151 mtp-v3 with 5, 6, 7 or 8 verification positions — 2.16/2.21/2.20/2.16 One run per setting; six positions advanced R152 Simulated acceptance with fixed tokens 2.17 2.39 Length 4.5; fixed tokens altered MoE routing R153 Forced acceptance of actual draft tokens at 6/ 4.5, 6/5.5, 8/7, 8/8 and 10/10 (positions/mean length) 2.17 2.32/2.43/2.47/2.54/ 2.52 Diagnostic; reference used target-model verification 
+
+Backend changes, draft retests and the final configuration 
+
+R158 mtp-v3 at 9 steps and 10 positions — — Acceptance rate fell from 0.69 to about 0.2 beyond training depth R163 Two consecutive decode steps 2.14/2.16 2.16/2.16 Not adopted R164 CUTLASS for FP8 GEMM 2.14/2.16 2.13/2.15 Not adopted R165 FlashInfer Mamba backend 2.14/2.16 2.11/2.14 Not adopted R166 Attention data parallelism of 2 2.14/2.16 1.79/1.81 Not adopted R167 TensorRT-LLM MHA prefill — — Startup failed R168 FlashAttention-4 prefill — — Startup failed R169 Static vs. dynamic AllReduce scaling 2.12/2.15 2.09/2.09 Not adopted R177 B12x vs. CUTLASS, same operation order 2.16 2.18 Retested R178 FFN-first operation order 2.18 2.17 Not adopted R181 B12x cluster cap: 110 to 102 2.195 2.210 Retested R182 B12x cap 102 vs. default, bracketed retest 2.185/2.185 2.215 Adopted in bundle R183 B12x with cap 102 vs. CUTLASS 2.135 2.215 Adopted in bundle R184 B12x cap 94 2.215/2.215 2.210 Not adopted R185 FFN-first order with cap 102 2.225/2.210 2.20 Not adopted R186 B12x cap 106 versus 102 2.215/2.220 2.215 Retained cap 102 R187 mtp-v3 + 5/6 on B12x, first test 2.215/2.225 2.250 Retested R189 mtp-v3 + 5/6 on B12x, confirmation 2.21/2.21 2.275 Approved in bundle (R214); four candidate runs R190 Five versus six verification positions 2.260/2.250 2.285 Retained six R191 Verification positions: six to seven 2.295/2.225 2.235 Retained six; reference drifted 3.1% R192 Repeat final-bundle settings — 2.273 Four-run median; identical configuration R193 Stream interval: one to four 2.270/2.255 2.255 Not adopted R194 Adaptive d5/d6 selection, initial launch — — Tensor-shape error; fixed and retested in R195 R195 Adaptive d5/d6 selection 2.25/2.275 2.26 Not adopted R196 Choose d5/d6 by batch-size bucket 2.245/2.290 2.235 Not adopted R199 16K prefill budget on the new stack 2.29/2.25 2.24 Retained 32K R200 48K prefill budget on the new stack 2.275/2.255 2.275 Retained 32K R201 Drain-phase characterization, two complete runs — 2.276/2.292 64 requests of 500 output tokens per run R203 Compact B12x verification for small batches 2.284/2.255 2.26 Not adopted 
+
+23 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 11 continued 
+
+ID Candidate or setting Ref. QPS Test QPS Outcome or condition 
+
+R204 Compact B12x verification, 96 to 384 tokens 2.255 2.245 Not adopted R206 Dynamic shortlist, initial version — 2.265 Not adopted; reference QPS unreported R207 Per-token shortlist scaling 2.26/2.32 2.23/2.21 Not adopted; later reference may overlap another probe R208 Shortlist with matched BF16 rounding 2.265 2.29 Not adopted R209 Dense FP4 draft head without rescoring 2.265 2.25 Not adopted R212 Split-KV verification for small batches 2.265 2.285 Not adopted; nonadjacent reference R215 B12x GEMM1 tactic 6 2.20 2.16 Not adopted; reference and candidate runs loosely aligned R218 Final approved bundle on two GPU pairs — 2.275 Six-run median. Pair 1: 2.27, 2.28, 2.28. Pair 2: 2.28, 2.24, 2.27. R221 Cold restart from saved configuration 2.275 2.24 Single restart vs. prior six-run median R222 FP8 projection threshold of 192 versus 256 2.275 2.25 Retained 256; historical reference R223 Native FP8 draft 2.25 2.22 Not adopted R225 Selected-row FFN in draft extension 2.28 2.28 Not adopted; execution confirmed in R226 R227 Prune draft prefill FFN, first GPU pair 2.26 2.30 GPU-swap retest R228 Prune draft prefill FFN, pooled GPU swap 2.255 2.29 Includes R227; serial retest followed R229 Prune draft prefill FFN, same-GPU retest 2.245 2.26 Not adopted R230 Last-query draft attention, no prefix 2.28 2.28 Not adopted R231 Last-query draft attention, mixed prefixes 2.280 2.275 Not adopted R241 Separate the shared expert 2.23 2.24 Not adopted R242 BF16 draft KV cache 2.24 2.26 Not adopted R243 4,096-token draft attention window 2.26 2.24 Not adopted R244 2,048-token draft attention window 2.27 2.19 Not adopted R245 Marlin draft, first GPU pair 2.24 2.27 Retested; times differed across pairs R246 Marlin draft, synchronized GPU swap 2.24 2.30 Serial retest R247 Marlin draft, serial same-GPU retest 2.265 2.26 Not adopted R248 High-priority NCCL internal stream 2.26 2.24 Not adopted R252 Synchronous spec-V2 scheduling 2.27 2.25 Not adopted R253 Triton draft attention 2.27 2.17 Not adopted R255 Eager draft extension, CUDA graph disabled 2.28 2.21 Not adopted; included the 1.83 QPS run R256 Deterministic serving mode — — Startup failed; incompatible backends 
+
+Table 12. Completed GSM8K screens on RTX PRO 5000. The reference column reports the quality comparator for each trial. Truncations are counts unless expressed as percentages. Dashes indicate unreported values. R063 and R065 reported partial scores of 271/285 and 272/281, respectively, out of 300 planned questions. ID Configuration under evaluation Questions Ref. (%) Test (%) Test truncated 
+
+Deployment and implementation checks 
+
+R019 NVFP4 served model vs. FP8 200 93.50 91.00 —R055 Shared-expert fusion and Tree AllReduce 300 — 92.0 —R071 Fused dequantization and normalization, two runs 300 each 91.00 86.3 / 90.3 32 / 21 R072 Variable-length prefill, quantized AllReduce, MoE fusion and FP8 output head 300 — 91.00 20 R079 Sharded argmax in the draft module 100 90.0 88.0 1R080 Sharded argmax extended to verification 100 90.0 90.0 0R081 Earlier state folding on the separate base configuration 300 — 91.00 —R083 Custom AllReduce rejection-path fix 300 91.67 89.00 27 R089 Metrics disabled on the corrected AllReduce stack 300 89.00 89.00 —R093 Earlier state folding on the optimized configuration (21 reference truncations) 300 91.67 82.00 48 
+
+24 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 12 continued 
+
+ID Configuration under evaluation Questions Ref. (%) Test (%) Test truncated R095 Prefill overlap v4 300 89.00 90.00 8.0% R102 B12x without overlap 300 90.00 91.00 6.67% R107 NVFP4 attention Q/K/V/O at the later stage 300 — 86.33 10.7% R121 32K prefill chunks and batch budget 300 — 88.67 —R123 Verification kernel with 64-token pages 300 88.67 92.67 5.7% R124 Verification kernel with PDL and 64-token pages 300 — 89.33 8.3% R134 FP8 projections in full-attention layers during prefill 300 — 89.00 8.67% R188 B12x with cap 102 and the original draft 300 — 90.33 —
+
+Targeted checks on questions with long prefixes 
+
+R077 MoE input prequantization 100 — 90.0 0R092 Static vs. dynamic AllReduce scaling (no reference truncations) 100 86.0 1.0 49 
+
+Table 13. Task-level quality on RTX PRO 5000 across configurations. Scores are accuracy (%) or pass@1 (%) for AIME 2025. R032 used 500 questions each from GSM8K, MMLU, and MMLU-Pro, with a 4K output limit for GSM8K. R213 used 300 GSM8K and 500 MMLU questions. Both used 198 GPQA Diamond questions and 30 AIME 2025 problems with four samples each. R045 and R051 used 16 samples per AIME problem. ID Configuration GSM8K MMLU MMLU-Pro GPQA AIME 2025 
+
+Early FP8 and NVFP4 deployments 
+
+R032 FP8, AIME 16K output budget 93.4 90.4 85.8 83.8 60.8 NVFP4, AIME 16K output budget 91.8 90.8 86.6 82.3 56.7 R042 FP8, AIME 32K output budget — — — — 78.33 NVFP4, AIME 32K output budget — — — — 83.33 
+
+GDN and attention-projection precision on the NVFP4 deployment 
+
+NVFP4 reference 91.0 91.0 — 82.3 83.3 R033 FP8 GDN projections 88.8 91.0 — 84.9 80.8 R034 BF16 GDN projections 90.2 90.4 — 85.9 76.7 R038 NVFP4 attention Q/K/V/O 89.0 89.6 — 81.3 71.7 R045 NVFP4 output projection only — — — — 79.6 R051 FP8 Q/K/V and NVFP4 output projection 90.7 91.7 — 83.7 77.7 
+
+Final combination of B12x, cap 102 and distilled draft at five steps/six positions 
+
+R213 Prior approved configuration (GPQA 16K) 89.00 91.00 — 82.32 83.33 Final approved configuration (GPQA 32K) 89.33 90.80 — 82.83 79.17 
+
+Table 14. H20 serving configurations with three prefill workers and one decode worker. TTFT and ITL are means in milliseconds. For H47, measurements at 44 requests/s were obtained after deployment approval. Dashes indicate unavailable measurements. 28 offered requests/s 44 offered requests/s 
+
+ID Configuration Ref. QPS TTFT ITL QPS TTFT ITL Outcome 
+
+H01 Initial 3P1D service — 27.03 670.14 12.05 28.81 14316.14 12.48 Baseline H02 KV page size 64 H01 27.04 717.87 12.10 — — — Rejected H03 Static 16K prefill chunks H01 27.04 735.42 11.95 — — — Rejected H05 Decode-only MTP H01 26.97 1032.44 11.27 — — — Rejected H06 Per-batch notification set to 1 H01 27.05 678.47 12.10 — — — Neutral H07 Fused QK normalization and RoPE H01 27.04 675.79 12.04 — — — Neutral H08 DeepGEMM MoE backend H01 26.46 1155.84 24.38 — — — Rejected H09 16K chunks and larger decode pools H01 — — — 29.86 13338.67 12.88 Advanced H10 Retune large-token-count Triton MoE H09 27.04 985.62 11.92 31.43 11289.50 13.07 Advanced H11 MTP on prefill and decode H10 — — — 28.65 13908.74 10.94 Rejected H12 Decode MTP, verification width 4 H10 — — — 28.29 13614.39 13.02 Rejected 
+
+25 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 14 continued 
+
+28 offered requests/s 44 offered requests/s 
+
+ID Configuration Ref. QPS TTFT ITL QPS TTFT ITL Outcome 
+
+H13 Restore 8K prefill chunks H10 27.03 637.16 12.13 30.44 12334.03 13.65 Adopted H14 Retune both MoE projections H13 27.03 641.92 12.24 30.43 12403.83 13.47 Neutral H15 Decode KV budget 1.2M, first trial H13 27.04 636.20 12.23 30.44 12271.61 13.52 Neutral H16 Queue-adaptive prefill, 2x tier H13 27.03 663.29 12.14 31.49 11255.56 13.09 Adopted H17 HPC-Ops MoE on decode H16 27.03 660.63 11.93 31.51 11256.08 12.93 Adopted H18 HPC-Ops MoE on prefill H17 27.03 748.91 11.78 30.94 11979.96 12.53 Rejected H19 Fuse prefill shared experts H17 27.02 803.31 11.64 30.70 12271.21 12.44 Rejected H20 Adaptive 4x tier and 32K budget H17 27.04 662.16 11.98 32.39 10969.75 12.55 Adopted H21 Decode MTP, verification width 2 H20 27.02 676.14 12.58 29.39 13865.57 13.27 Rejected H22 Triton dense FP8 prefill GEMM H20 26.97 596.91 12.00 32.95 10203.88 13.32 Adopted H23 Tune dense GEMM per shape H22 27.03 605.31 11.97 32.92 10159.07 13.30 Neutral H24 FA3 for decode H22 26.99 909.96 13.68 — — — Rejected H25 Decode KV budget 1.2M, retest H22 a 27.04 836.29 11.80 32.99 10113.78 13.48 Rejected H26 Two-choice prefill routing H22 a 21.45 13044.75 7.11 18.64 34576.05 6.79 Rejected H27 Proportional prefill chunks, 49K cap H22 a 27.04 599.41 12.00 OOM — — OOM at 44 H28 Fuse RMSNorm and grouped quantization H22 a 27.02 729.48 11.72 31.79 11616.29 11.68 Default off H29 Additional dense GEMM shape tuning H22 a 27.02 603.70 12.00 33.04 10230.64 13.70 Neutral H30 Fused MoE summation epilogue H22 a 27.00 781.37 11.74 31.52 11865.08 11.09 Rejected H31 Decode pools: 512 slots, 2.0M KV H22 a 27.03 602.19 11.95 32.94 10093.56 13.20 Neutral H32 32K prefill CUDA graphs H22 a 27.04 609.52 12.00 30.50 11452.67 15.31 Rejected H33 Retune prefill Conv1D launch H22 a 27.04 592.16 12.00 33.14 9815.85 13.08 Retained H34 Retune QK norm and fuse SiLU quantization H33 27.04 568.34 12.14 33.55 9306.45 13.38 Retained H35 Two-token QK norm tiling H34 27.05 569.26 12.08 33.61 9409.86 13.45 Adopted H36 Decode pools: 512 slots, 2.4M KV H35 27.03 574.11 12.09 33.62 9534.36 14.46 Neutral H37 cuBLASLt dense FP8 prefill GEMM H35 27.04 518.90 12.23 34.34 8678.88 14.73 Adopted H38 Write final Q/K/V in Conv1D H37 26.52 3367.94 7.64 — — — Default off H39 Selective GDN checkpoint writes (activation unconfirmed) H37 27.02 1575.29 12.40 — — — Default off H46 Resize prefill pools, decode KV 1.6M H37 27.05 516.67 12.35 — — — Adopted H47 Expand decode KV to 2.0M H46 27.05 523.76 12.20 34.41 8374.94 13.96 Approved 
+
+Startup checks without valid candidate measurements 
+
+H55 UCX transport settings H01 — — — — — — Failed H56 Prefill CUDA graph, first attempt (see H32) H01 — — — — — — Failed H57 TRT-LLM MoE backend, two attempts H01 — — — — — — Failed H58 CUTLASS MoE backend H01 — — — — — — Failed H59 CUTLASS dense FP8 backend H01 — — — — — — Failed H60 MTP on prefill and decode, early attempts (see H11) H10 — — — — — — Revised 
+
+> a
+
+H25–H33 used a restored H22 reference at 28 requests/s (27.04 QPS, 600.45 ms TTFT, 12.02 ms ITL). At 44 requests/s, H25–H32 used the restored reference (32.99 QPS, 9971.33 ms TTFT, 12.59 ms ITL), while H33 used the original H22 reference. 
+
+26 EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement 
+
+Table 15. H20 load sweeps, controls and confirmation runs. Repeated rows at the same offered rate follow execution order. All three H44 runs at 29.75 requests/s met the 670 ms mean-TTFT target, while all three H45 runs at 30 requests/s exceeded it. H46 was tested once at 29.75 requests/s. H47 was initially evaluated at 28 requests/s, with subsequent retests reported in Table 9. 
+
+Configuration or control Offered req/s Completed QPS Mean TTFT (ms) Mean ITL (ms) 
+
+Initial service, tuning and restoration checks 
+
+H01, repeat 28 27.03 674.03 12.06 H01, rate sweep 30 28.80 973.58 12.31 H04, initial service 35 30.03 5081.65 12.44 H04, static 16K chunks 35 31.09 4020.14 11.94 Instrumented profiling run 32 25.27 9987.68 10.97 H10, 16K retuned stack 40 31.39 8156.40 12.65 H10, retuned-stack repeat 44 31.37 11268.43 13.05 H13, first verification run 28 27.03 963.48 12.08 H13, repeated verification 28 27.03 645.59 12.12 H25, first 1.2M KV probe 28 27.02 900.44 11.83 H22, restored reference for H25–H33 28 27.04 600.45 12.02 H22, restored reference for H25–H32 44 32.99 9971.33 12.59 H22, original reference for H33 44 32.95 10203.88 13.32 H28, fusion disabled again 28 27.03 597.87 12.01 Instrumented profiling run 1 44 32.93 10252.24 13.62 Instrumented profiling run 3 44 26.84 20777.37 11.47 Restored stack, analysis run 44 33.02 10080.05 13.37 H35, restart check 28 27.04 869.00 11.92 H35, restart check 44 33.63 9337.98 13.31 H35, warmed repeat 28 27.01 571.40 12.12 
+
+cuBLASLt saturation repeats, controls and latency boundary 
+
+H38, flag disabled 28 — 523.63 —H39, flag disabled 28 — 523.03 —H40, saturation repeat 1 44 32.91 ∼10685 ∼14.2 H40, saturation repeat 2 44 34.37 ∼8639 ∼15.2 H40, later confirmations 44 34.38, 34.40 — —H41, restored control 28 27.04 520.31 12.21 H41, matched prewarm 28 27.055 516.53 12.23 H41, matched prewarm 44 34.3115 8572.41 14.7034 H42 29 27.97 595.03 12.38 H43 29.5 28.42 636.18 12.52 H44, run 1 29.75 28.64 659.06 12.65 H44, run 2 29.75 28.65 658.23 12.62 H44, run 3 29.75 28.66 658.03 12.61 H45, run 1 30 28.83 699.00 12.68 H45, run 2 30 28.88 678.72 12.67 H45, run 3 30 28.87 676.13 12.71 H46, resized pools (1.6M KV) 29.75 28.65 655.27 12.60 
+
+Table 16. H20 task accuracy (%) by configuration. The reference column identifies the quality baseline for each trial. AIME 2024 included 30 problems. H54 reports the four-task evaluation before cache expansion. Appendix A reports the separate three-task evaluation after cache expansion. 
+
+ID Configuration Quality ref. GSM8K strict AIME 2024 GPQA main MMLU 
+
+H01 Initial service — 86.88 13.33 51.56 80.59 H48 8K chunks, retuned MoE H01 86.73 10.00 53.57 80.51 H49 Retune both MoE projections H48 86.73 10.00 50.22 80.46 H50 Twofold adaptive chunks H49 87.11 10.00 53.57 80.30 H51 HPC-Ops decode MoE H50 86.58 13.33 52.68 80.58 H52 Triton dense prefill GEMM H51 86.88 10.00 51.34 80.29 H53 QK retune and fused SiLU H50 86.73 13.33 50.89 80.31 H54 cuBLASLt prefill GEMM H53 86.58 10.00 52.68 80.59 
+
+27
