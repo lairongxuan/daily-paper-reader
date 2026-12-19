@@ -1,0 +1,324 @@
+Title: Assayer: A Self-Applicable Graph Format for Evolving Multi-Agent Systems
+
+URL Source: https://arxiv.org/pdf/2612.28472v1
+
+Published Time: Fri, 18 Dec 2026 02:59:26 GMT
+
+Number of Pages: 10
+
+Markdown Content:
+# Assayer: A Self-Applicable Graph Format for Evolving Multi-Agent Systems 
+
+Jiawen Song, Yinxia Hong, Zhengxin Luo 
+
+Baidu Inc. 
+
+Abstract —An agent that proposes a change to a workflow might revise a prompt, relax a gate, or add a review step. To control such changes, we need a representation that says both how the workflow runs and which parts a proposed revision may change. We introduce ITER, a graph format with an explicit edit surface, and Assayer, its runtime. A candidate can be checked against its parent’s allowed edit paths before evaluation. Afixed evolver expressed in ITER proposes, screens, and evaluates workflows in the same format, making the format self-applicable. In a controlled comparison, two workflows consume the same recorded model response and choose the same route key, yet reach different destinations. We then analyze 15 evaluated revisions from three five-generation searches in repository repair, image super-resolution and model pruning. Ten revisions changed components beyond prompts. We replayed two recordings of one repair issue on a parent workflow and a revision with a higher retry limit. Only the revision made a third attempt after two failed reviews. On each recording, the workflows agreed on whether to release the patch. 
+
+Index Terms —agent orchestration, graph format, self-applicable representation, selective evolvability, record and re-play, differential testing 
+
+I. I NTRODUCTION 
+
+Consider a coding agent that drafts a patch, receives feed-back from a checker, and tries again when the patch fails. Suppose we want to test the effect of allowing one more rewrite. The request is simple, but the experiment depends on what else the agent changes. An extra retry, a looser acceptance gate, and a different reviewer can all change the outcome. If the procedure is spread across orchestration code, the experimenter has to reconstruct these distinctions from the patch. We make these distinctions explicit with ITER, an exe-cutable graph format that pairs a workflow with a declaration of what may change. In the scripted comparison in Fig. 1, the parent permits changes only to maxRewrites. A proposal that raises the limit and revises the prompt fails screening. The next proposal raises the limit from one to two and leaves the prompt, graph and acceptance rule unchanged. When the first two drafts fail, the parent hands off to a human while the candidate retries (Section VI-A). The same mechanism can expose a gate, a prompt, or a graph fragment when those are the intended variables. We call the format self-applicable because an executable ITER can orchestrate the derivation of other executable ITER specifications. In Assayer, that evolver graph invokes a pro-poser, routes on candidate checks, and evaluates candidates that clear screening. The candidates use the same schema and run on the same interpreter. This makes decisions such as when to reject a proposal or request another one part of the executable graph. The prototype keeps the evolver fixed. The design has three parts.  
+
+> •
+
+Executable workflow graphs. Five node kinds and four route primitives express control flow, with prompts, poli-cies, and executable steps available as separately address-able components (Section III).  
+
+> •
+
+Explicit edit scope. A parent enumerates the paths and referenced files that may change. The candidate’s diff and lineage can be checked before evaluation, and selected effects can be compared under scripted or recorded inputs (Section IV).  
+
+> •
+
+An evolver in the same format. Touchstone expresses its proposal, screening, and evaluation loop as an ITER with its own edit surface closed for the runs described here (Section V-B). Repository repair, GEPA, and DGM exercise the vocabulary with different control-flow patterns. We first isolate the effects of individual edits under controlled inputs. We then examine 15 candidates from three model-driven searches. Three repair candidates retained their parent’s 13 nodes while changing different parts of the workflow. For the candidate that raised a retry limit, we replay two recordings on both graphs to identify the first step affected by the edit (Section VI-D). II. M OTIVATION AND OVERVIEW 
+
+The rewrite example separates three decisions. The scorer reports facts about the draft, the acceptance check decides whether to return the result, and the budget check decides whether another draft is allowed. With these decisions explicit, an experimenter can expose a budget, an acceptance rule, or the placement of a new check as different edits. The execution logic behind a runner can stay in code. We arrived at this vocabulary by comparing three work-flows. Repository repair uses gates to send a patch back for rework. GEPA uses a minibatch gate to decide whether a re-flected prompt reaches full validation. DGM evaluates children in parallel before updating an archive. These workflows differ in how they generate and select candidates, but each combines agent calls, executable steps, routing, and state. Section V shows where each workflow puts those pieces. The edit boundary is useful precisely because a proposal has to clear several distinct checks. The graph can be structurally valid while a change falls outside the parent’s authorization. A valid, authorized change may still perform poorly. Assayer arXiv:2612.28472v1 [cs.SE] 15 Dec 2026 Parent ITER    
+
+> Draft Score Checks On failure, retry if allowed
+> maxRewrites
+> Only this field is editable
+
+## 1
+
+Candidate ITER    
+
+> Draft Score Checks On failure, retry if allowed
+> maxRewrites
+> Same prompt and checks
+
+## 2
+
+Fixed evolver ITER    
+
+> Raise limit 1→2
+> Screen candidate
+> Structure, lineage, edit scope Pass Prompt also changed Revise
+
+Budget checks when every draft fails Available rewrite Used rewrite 
+
+> Rewrite limit
+> Per workflow
+> After the initial failure
+> Step 4
+> After the first failed rewrite
+> Step 8
+> After the second failed rewrite
+> Step 12 Routes diverge
+
+## 1 Parent 
+
+## 2 Candidate       
+
+> 1 left 0 left 2 left 1 left 0 left Retry with feedback Retry with feedback Retry with feedback
+> Hand off after 2 drafts Hand off after 3 drafts
+> Fig. 1. Changing only the rewrite limit. The parent permits edits only to /iterator/config/maxRewrites. In a scripted run, the evolver requests a revision when the proposal also changes the prompt. The corrected proposal raises the limit from one to two. At the second budget check (step 8), the parent hands off to a human and the candidate retries. Both eventually hand off.
+
+keeps structural checking, derivation checking, and task evalu-ation distinct. The evolver expresses the sequence in the same graph vocabulary as the candidate workflow. III. T HE ITER F ORMAT 
+
+An ITER file (v0.3, strict JSON) specifies a graph, its configuration, policies and permitted edits. It can reference prompts and reusable graph templates. The parent’s editable list identifies which fields or files a candidate may change (Fig. 1). A derived ITER can also record lineage. 
+
+A. Nodes 
+
+After a failed draft, the budget node increments tries. If the new count is at most maxRewrites, the graph returns to draft with feedback from chk. Otherwise it hands off to a human (Fig. 2). The excerpt shows the entire decision node. The Appendix gives the full example. 
+
+{"id":"budget", "kind":"check", "eval":"limit", "counter":"tries", "increment":true, "max":"iter.maxRewrites", "writes":["tries"], "on":{"under":{"to":"draft", "limit":10}, "over":{"escalate":"human"}}} 
+
+Table I lists the five node kinds. In the example, draft is an agent node, which represents a model-backed step. The schema includes llm, coding-agent, and candidate backends. chk is a run node that calls a scorer. A run declares a category: materialize, exec, score, or operator. A check maps facts to a route key using a rule table, a value lookup, a counter limit, or a budget test. The tries store holds the counter across steps. A subgraph opens a scope and runs an inline graph or a reusable template. 
+
+> TABLE I NODE KINDS AND REPRESENTATIVE FIELDS
+
+Kind Variants Representative fields Agent LLM, coding agent, candidate Prompt template and partials, skills, inputs, parser, retries, model chain, sampling, tools, session mode (fresh or reuse) Run Materialize, execute, score, operator Implementation (registry:// or file:), inputs, configuration, sandbox Check Rule, route lookup, limit, budget Rule table, route keys, on[key] destinations Store Counter, key–value, archive, RNG Backend parameters Subgraph Template or inline graph Configuration, items, concurrency, join, order, gather, policies, onExhausted 
+
+The design separates model judgment from routing. An agent can produce a verdict, and a built-in check can route on that verdict and the graph state. This exposes both the verdict and the routing rule for inspection. The schema also retains a legacy check form for migration. Section IV-B describes what the runtime can compare from a recording. 
+
+B. Edges 
+
+A node declares its exits in next, on[key], or onExhausted, depending on its kind. The four route primitives are to (a target in the same graph), return (a result for the caller), done (a run agent run check store Control flow State access      
+
+> draft
+> Generate code
+> chk
+> Score draft
+> pass
+> Did the draft pass?
+> Return code
+> status = ok
+> yes budget
+> tries ≤maxRewrites?
+> no tries Increment first
+> under
+> Retry with chk.feedback
+> Hand off to human
+> End this run
+> over
+> No rewrites left
+> Fig. 2. Control flow and state in the rewrite loop. On failure, budget increments tries before comparing it with maxRewrites. Equality permits another draft. Neither run in Fig. 1 reaches the separate limit of ten traversals on the back edge.
+
+exit), and escalate (a handoff or abort). A to edge can return to an earlier node and carry a traversal limit. A concern flag can annotate such a route. At a subgraph boundary, the caller receives a returned status and values and can route on them with a check. The rewrite example escalates at the top level. A subgraph can return needs_human to let its caller handle escalation. 
+
+C. Scopes, Templates and Budgets 
+
+A subgraph opens a scope for variables and configuration. Lookups can walk outward to an enclosing scope. Stores are instantiated per graph path, so distinct instances can have independent stores and re-entry at the same path can reuse state. Each execution frame has its own back-edge ledger. The validator checks nesting depth, local route targets, and attempts to route to a store. A subgraph may carry over : the body runs once per item of a collection, concurrently up to concurrency, joined by all, first-k, quorum or timeout, with per-item timeouts recorded as status=timeout; results are written to a gather store by index, or by completion order when the algorithm depends on it. 
+
+D. Executable Leaves 
+
+A runner receives inputs and config and returns a result. Its node declares the next graph transition. The host can register a runner under a registry:// reference. It can also provide an executor for a file: runner in the operator or score category. The repository-repair host registers an exec-script runner that executes a supplied script and can extract facts from its output. These extension points support new computations within a graph step. Runner internals and host effects remain outside the graph routing vocabulary. Section IV-B explains the recording boundary. 
+
+E. Policies and Governance 
+
+A node inherits policy from the enclosing graph through its subgraph. The runtime combines inherited and local settings. Policies specify how channel failures, environment errors and timeouts trigger a retry, a model change or a stop. They also cover quotas, liveness, read-only access, network use, execution tiers and probes. The host backend implements the applicable controls. The candidate checker treats fields such as governance, evaluator, and taskSuite as frozen. The parent can separately authorize editing specific graph paths, configuration fields, or referenced files. These declarations constrain changes to the specification. For example, preserving a gate declaration leaves open how an authorized change elsewhere affects whether that gate is reached. Visibility and tool restrictions depend on the execution environment (Section V-C). Section IV-A describes exactly what the derivation check compares. 
+
+F. Operational Semantics 
+
+We describe a graph execution as a small-step machine. Section VI-B compares selected execution observables in the prototype. A configuration is C = ( κ, S, V, Σ, L, n ): the cursor 
+
+κ (the id of the node about to run), the scope stack S, the node variables V (each node’s latest result, including its status), the stores Σ (instantiated per path), the back-edge ledger L of the current frame, and the step counter n. Leaving a graph pro-duces an exit e ∈ { return , done , escalated , exhausted , error }.An exception at an executable leaf becomes a result with status:error (Section IV-C). The interpreter can also exit with error, for example when a route target is absent or the step cap is reached. Table II summarizes selected transitions. In the table, V [κ ↦ → v] replaces the current node result, and P is the effective policy at that node. The rules expose a useful boundary for edits. For example, a new routing decision can be expressed as a check on existing facts or on the output of a new runner. Its rule and routes are visible in the graph diff. The derivation checker operates on changed paths and file references (Section IV-A). IV. D ERIVATION AND REPLAY 
+
+The interpreter (runGraph3) executes an ITER graph through host-supplied backends. Touchstone applies structural and derivation checks before a candidate enters evaluation. The runtime records port events and step traces to compare selected behavior under controlled inputs. TABLE II SELECTED EXECUTION RULES AND EXIT CONDITIONS                                        
+
+> Rule Transition Agent / run Evaluate the node with policy P, bound inputs and host ports. An exception yields a result vwith status:error. Set V←V[κ↦→v]and follow next or the default exit. Check Evaluate the built-in check on (V, S, Σ) and follow on [k]for the returned key k. A limit check can update a counter. A fault yields status:error. Subgraph Run the body in a fresh frame with stores keyed by instance path. On return, save status and values in V[κ]
+> and follow the next route. On exhaustion, follow onExhausted if present. Propagate other exits.
+> over Resolve items in the current scope. Run the leaf or subgraph once per item with its index. Use the aggregate as the result and write it to the gather store if configured. Record completion order on request. Route rFor to twith limit m, exit as exhausted if L[κ→t]≥m.Otherwise increment the entry if a limit applies and move to t. The other routes produce their respective exits. Budgets Increment nat each step. Exceeding maxSteps yields error. The wall-clock deadline yields exhausted.
+
+A. Edit Permissions 
+
+The parent ITER declares editable as a list of JSON Pointer patterns and file: globs. On the Touchstone candidate path, the host attaches the parent’s identifier, version, and content hash to the candidate, then validates its structure. The parent hash covers the specification, excluding its lineage record, and the hashes of its referenced files. The derivation check verifies the candidate’s parent identi-fier and hash. It compares the parent and candidate specifica-tions outside metadata and lineage, and compares the hashes of the candidate’s referenced files against the parent’s recorded hashes. It rejects a changed path outside the parent’s allowed scope or inside a frozen field such as governance, evaluator, taskSuite, or budget. Newly referenced files and referenced files with changed content must match an allowed glob. Other screening and task evaluation follow the derivation check. In Fig. 1, the checker verifies that the candidate changes only the authorized field, maxRewrites, among the governed paths. One authorized edit can still change many downstream steps. For example, another rewrite can produce a new draft, a different score, and a different exit. Edit scope answers where the specification changed. Execution comparison addresses the consequences under specified inputs. 
+
+B. Ports, Tape and Replay 
+
+The engine exposes five ports: llm for model calls, ses-sion for coding-agent sessions, exec for host-backed exe-cution, random for sampled choices, and clock for time reads routed through the port. For an over configured with order=completion, the engine records the observed completion order as an over-order event on the random port. In live mode, the tape records port events keyed by node path, port, and per-path sequence number. In replay, a matched event supplies its recorded response and the runtime compares the relevant request fields. For instance, the model comparison covers messages and selected request parameters. A differing request, a differing input distribution to a random draw, or an absent event is reported as a divergence. Recorded events left unused are counted separately. The prototype can also execute an unrecorded file: runner through a host-supplied fallback while reporting the missing event. A replay with no divergences or unconsumed events estab-lishes agreement for the recorded events under that compar-ison. A check can change the route without making a port call, so graph visits, routes, and outputs require their own comparisons. Host operations outside the ports and timing decisions outside clock fall outside the tape’s coverage. Table III distinguishes graph decisions from host operations in three workflows. 
+
+C. Conditional Equivalence and Comparison Definition 1 (Conditional equivalence on a case): Given a correspondence between steps and a specified set of ob-servables, two implementations are conditionally equivalent on a case if those observables agree under the same supplied external outcomes. For example, the scripted repository-repair comparison in Section VI-B specifies which node visits and routes to compare and also checks the final release decision and agent prompts. This is a comparison for those cases and observables. A dis-tributional comparison would require independently sampled runs. The graph exposes decision points that can be inspected during comparison. Built-in checks route on explicit values. An exception from an executable leaf becomes a result with status=error, which a subsequent check can route on. When comparing a workflow with native orchestration, such a check can represent an early exit that the native code implements by throwing. We expose the behavior switches of interest as configuration fields and supply controlled port inputs where the comparison needs them. 
+
+D. Failure Handling and Recovery 
+
+The runtime and its hosts support model fallback, retries, session timeouts, and execution budgets. Routing after a failure and limits on back edges can be expressed in the graph. Node and host policies govern retry and timeout behavior. Section VI examines edit screening and selected execution behavior. Reliability under faults is a separate evaluation question. At each step boundary, a callback exposes a snapshot of the frame stack, store, port counters, parallel progress and step count. A caller can save it and resume from it. The console restarts Touchstone from the run directory at generation boundaries, rejecting the interrupted generation and continuing with the remaining budget. TABLE III GRAPH STRUCTURE AND HOST OPERATIONS ACROSS THREE WORKFLOWS            
+
+> Component Repository repair (released seeds) GEPA (prompt evolution) DGM (coding-agent evolution) Proposal Coding-agent node drafts a patch Agent reflects on minibatch feedback Parallel over items propose child agent edits Routing Checks route on patch facts and verifier output. Later seeds use back edges for rework Minibatch gate routes candidates to full validation. Merge is an optional branch Checks route through evaluation tiers before the archive update State and limits Solve-scope results and limits on rework Evaluation budget and candidate state accessed by graph steps Generation counter and archive store Host operations Workspace operations and coding-agent sessions Evaluation and selection routines implemented through a Python bridge Candidate execution and evaluation through a Python bridge
+
+V. W ORKFLOWS AND THE ASSAYER PROTOTYPE 
+
+We used repository repair, GEPA, and DGM to develop the graph vocabulary. They show how ITER can expose different kinds of orchestration while retaining host implementations for individual steps. 
+
+A. Three Workflows 
+
+Codemodifier motivated the repository-repair representation through its use of explicit checks and rework loops. The released repository-repair graphs are the seed-min, seed-gen4, and seed-gen9 variants. They share a top-level solve subgraph, whose body ranges from drafting and a release check to explicit specification, patch verification, and rework. Sec-tion VI-B reports a comparison of this path with r2 fixtures. GEPA uses reflection on minibatch feedback to propose a prompt revision. A gate determines whether the candidate reaches full validation, and an optional merge step combines prior candidates. DGM proposes edits to a coding agent. Its graph evaluates children in parallel, performs staged evalu-ation, and updates an archive. Table III shows how these workflows compose the node kinds. All three use subsets of the same five node kinds and four route primitives. In the released seed-gen9 graph, for example, the landed script checks whether tracked files differ from the base checkout. A separate check routes on its result. In a migration, we expose decisions of interest as graph checks and represent their allowed destinations as edges. Registered runners and host adapters retain computations such as scoring and workspace operations. A runner can also wrap a longer native segment, leaving its internal branches outside the graph. Scripted comparisons can check the behavior exposed at the chosen boundary. 
+
+B. The Evolver as an ITER Graph 
+
+Touchstone derives candidate ITER specifications. Its fixed graph evaluates the seed at generation 0, then checks the generation counter at genGate (Fig. 3(a)). Each available slot runs the generation subgraph. When no slots remain, final invokes the selection rule. Within a generation (Fig. 3(b)), the Resumer agent proposes an edit using the parent and evidence from previous runs. The mat runner asks the host to attach lineage, validate the graph and check the diff against the parent’s authorized paths and frozen fields (Section IV-A). The graph routes on the result at matCheck. Its bad edge allows two retries with feedback. A third failure exhausts that edge. The outer graph records the rejection at rejectGen and checks for another slot. After screening, eval calls the host evaluator, which runs the candidate through the same interpreter as the evolver (Fig. 3(c)). Following any further checks, admit records the result in the archive. Final selection occurs separately. In repository repair, the host can supply validation results to inform that selection. The evolver itself has an empty edit scope (Section VIII). 
+
+C. Prototype and Execution Environment 
+
+The catalog entry point, evo iter run -iter <id> ,loads a catalog specification and dispatches its registered strategy. The released repository-repair path uses runSeed.ts, while runTouchstone.ts runs the evolver from an experiment specification. The GEPA and DGM graph adapters use Python bridges for host operations. Section VI-B describes the ex-ported r2 fixtures used for the repository-repair comparison. Run artifacts depend on the entry point. The repository-repair host can save port events in seed_tape.json and records its trace and outcome in seed_summary.json. Touchstone writes an evolution trace and a separate progress.json for the console. The console uses catalog intents to suggest workflows and displays run and generation records. A task can hand off to a human via escalate, as in Fig. 2, or return a needs_human status to its caller. Generation-level recovery in Touchstone operates on the evolution run (Section IV-D). The repository-repair host can configure filesystem visibil-ity, network access, and session tools. For file: runners, the host checks the loaded file hash and applies the execution profile supported by the platform. Session isolation and retries depend on the host and the selected backend. These controls help protect the evaluation environment. The parent-relative derivation check separately checks the candidate specification. The project repository contains code and artifacts at https: //github.com/baidu/assayer. (a) Fixed Touchstone evolver Each generation consumes one slot, including a rejected generation.  
+
+> Evaluate seed
+> Record generation 0
+> genGate
+> Generations left?
+> generation
+> Subgraph in (b)
+> rejectGen
+> Record rejection
+> final
+> Select a workflow
+> under Exhausted
+> over
+> Return Check next slot
+
+(b) One generation Selected paths through the generation subgraph  
+
+> propose
+> Resumer agent
+> mat
+> Host validation
+> matCheck
+> Valid edit?
+> eval
+> Run candidate
+> admit
+> Record result
+> ok
+> via further screening
+> bad Retry with feedback
+> First or second failure Third failure Exit as exhausted
+> Handled by rejectGen in (a)
+
+(c) Shared interpreter    
+
+> Touchstone ITER
+> Controls the evolution loop
+> Assayer interpreter
+> runGraph3
+> Candidate ITER
+> Performs the task runs runs
+> Fig. 3. The fixed evolver and its candidates share an interpreter. (a) The generation budget determines when selection begins. (b) The host checks structure, lineage and edit scope in mat. The graph routes on that result in matCheck. We omit intermediate steps such as workspace setup, lint checks and optional audits. (c) The host evaluator calls runGraph3 on the candidate.
+
+VI. E VALUATION 
+
+Does the parent authorize an edit? Where do executions first differ? Which edits reach evaluation? We use scripted comparisons, summaries of three searches and a replay of two archived runs on one repair issue. 
+
+A. Candidate Screening 
+
+We ran the fixed Touchstone graph three times, allowing one generation per run. Each run starts from the rewrite example in Section III-A. We script the proposals and model replies and retain the host’s structural and derivation checks. A deterministic local scorer evaluates drafts produced by the interpreter. When comparing the two live executions, we exclude per-call elapsed time from the scripted model events. Replay uses the original recorded events. 
+
+Repairing an edit. In the first run, the parent opens only maxRewrites. The first proposal raises the limit and changes the prompt. The host returns it for revision. The revised proposal changes only the limit, from one to two, and reaches evaluation (Fig. 1). With all drafts failing, the traces first diverge at step 8, when the parent hands off and the candidate allows a third draft. If the third draft passes, the candidate returns code. The parent never requests that draft. 
+
+Varying the authorization. The remaining two runs hold the proposed change fixed. It redirects the yes branch of pass to a new review check that requires approval. The parents differ only in the paths they open. The host attaches each candidate’s own parent hash. When only the limit is editable, all three attempts fail and the host skips evaluation. Opening the route and the new node admits the first attempt (Fig. 4a). Separate tests exercise changes to authorized prompt files, out-of-scope model changes, frozen fields, and stale lineage. 
+
+B. Execution under Replay 
+
+Can a replay agree at every recorded model call and still yield a different outcome? We replayed the parent’s one recorded model response on the permitted candidate. The request matched, with no unused events. The local scorer returned pass=true and approved=false in both executions. At step 3, both checks selected yes. The parent returned code, whereas the candidate visited review and handed off to a human (Fig. 4b). The first observable difference was the destination of a route whose key had stayed the same. Two further checks exercise other observables. In the rewrite test, the second prompt includes feedback from the failed draft, and replay preserves node visits and routes. Mutating a prompt produces a request mismatch. For repository repair, 12 scripted cases compare the v0.3 solve path with fixtures exported from its r2 predecessor. The comparisons cover projected node visits, route keys, release decisions and coding-agent prompts. They establish agreement on the observables and inputs tested. 
+
+C. Edits across Three Searches 
+
+We studied one five-generation search each for repository repair, 4× image super-resolution (SR) and model pruning. GLM-5.4 proposed edits and executed the agent steps. Each seed had one task agent and no task-level review loop. The (a) One structural edit under two parent policies          
+
+> Insert a review check before returning a passing draft.
+> Editable paths Derivation checks Candidate evaluation Archive
+> maxRewrites only Failed all 3 attempts Skipped Rejected
+> pass.on.yes and new review node Passed on first attempt Executed Evaluated
+
+(b) Replaying the permitted edit on a passing draft                                                    
+
+> Same model event, score and route key Different destinations at step 3 Parent draft chk pass yes Candidate draft chk pass yes Return code review Hand off to human defer Port replay 1 matched event, 0 mismatches, 0 unused events Local scorer approved = false
+> Fig. 4. The same recorded response leads to different exits. (a) A scripted proposer submits the same edit in two one-generation runs. Only the second policy permits evaluation. (b) In a separate replay, the candidate consumes the parent’s single recorded model response. The local scorer sets approved to false. Both workflows take the yes branch of pass, but the candidate now visits review and hands off to a human. TABLE IV CANDIDATE EDITS AND WORKFLOW SIZE ACROSS THREE SEARCHES
+> Measure Repair SR Pruning Total
+> Candidate edits (five candidates per task)
+> Changed a prompt file 35513 Added a check 1326Added an agent or run node 2428Changed only prompts 1135Registered a new host operation 0000
+> Graph size (nodes)
+> Nodes in seed 611—Nodes in selected graph 13 17 6—Largest graph observed 13 17 9—Edits are relative to the parent. Categories can overlap. Node counts for repair include the fixed wrapper.
+
+companion study [1] reports held-out performance for these same runs. Here the unit of analysis is an evaluated candidate and its declared parent. We count each generation once, after any revisions, and exclude the seeds. 
+
+Which edits occurred? We identify node additions by com-paring each graph with its parent and prompt edits from the recorded file changes. Of 15 evaluated candidates, 13 changed prompts, but only five changed prompts alone (Table IV). Thus eight combined prompt and other edits, and two changed the workflow without changing a prompt. All three searches added checks in their first generation. 
+
+Where did new behavior come from? The repair graph used script execution and workspace differences to inform review. The SR graph scored three alternative transformations before combining them. The pruning graph used a score to decide whether to spend another session improving an already passing artifact. These workflows combined existing host operations. None registered a new one. A script can still introduce new computation within a node. 
+
+D. A Retry-Limit Case Study 
+
+We denote the seed by g0 and the candidate evaluated in generation i by gi. The repair seed had six nodes. g1 added testing and review, bringing the count to 12. g2 added a workspace check for a total of 13. Its three direct children, 
+
+g3, g4 and g5, each retained that count (Fig. 5). g3 revised the prompt to share prior check results with the next session. 
+
+g4 raised the retry limit by one. g5 changed when patches affecting neighboring behavior require rework. A comparison with the preceding generation would suggest that g4 reversed the prompt change in g3. In fact, g4 inherited its prompts directly from g2.
+
+Verifying the edit. The hash we recomputed for g2 matched the parent record of g4. The derivation check on the archived graphs and files confirmed a single permitted edit in the repair subgraph. After a failed review, g2 allowed one return from reviewCheck to modify. g4 allowed two. Both prompt files were unchanged. We examined one training issue in which Django’s devel-opment server returned a response body for a HEAD request (django__django-16502). The two live runs sent the same initial request to the coding agent but produced different patches. Their routes first differed at step 9. g2 passed the first review and released its patch. g4 failed that review, used both retries and withheld its patch after a third failed review. Both final patches failed external evaluation. To test when the limit affected execution, we replayed each run’s recorded port responses on both graphs (Table V). We compared the node path, route key and destination at each step, g2 Shared parent 13 nodes                                           
+
+> g313 nodes Prompt
+> Share prior check results with the next session.
+> g413 nodes Retry limit
+> Raise the limit from one retry to two.
+> g513 nodes Review policy
+> Change which patches require rework.
+> Fig. 5. Same parent, same node count, different edits. In the repository repair search, g3,g4and g5each derive directly from g2. Each branch highlights one change relative to g2. The 13 nodes include the fixed wrapper. Table V compares g2and g4on the same recordings. TABLE V CROSS -REPLAY ON ONE DJANGO TRAINING ISSUE
+> Tape source Graph Steps Events Retries Decision
+> g2g212 6/6 0Release
+> g2g412 6/6 0Release
+> g4g219 10/14 1Withhold
+> g4g426 14/14 2Withhold Each graph replays the tape from the indicated run. Events show port calls consumed out of those recorded. Retries count returns to modification.
+
+starting at one. On its own recording, each graph reproduced its trace and release decision. All replayed requests matched their recorded counterparts. With g2’s recording, both graphs passed the first review and their traces agreed throughout. With g4’s recording, the traces agreed through step 16. Both graphs selected the edge back to modify after the second failed review. At step 17, 
+
+g2 exited the repair subgraph with its retry budget exhausted, while g4 began a third modification. g2 left the four events of that round unused. These covered modification, workspace inspection, regression testing and review. Both graphs withheld the patch. 
+
+Scope. Only g4’s recording exposed a difference in exe-cution length. Neither recording yielded a different release decision across graphs. The limit alone cannot explain the different decisions in the live runs. VII. R ELATED WORK 
+
+We compare systems by the object they change, the mech-anism that constrains an edit, and the representation of the procedure that proposes and screens edits. Table VI focuses on representative approaches. A vocabulary bounds the candidates a search can construct. A parent-relative check addresses a separate question, whether a particular revision follows the edit policy of its parent. 
+
+A. Workflow Representation and Search 
+
+Agent frameworks such as AutoGen, MetaGPT, and AgentScope provide abstractions for conversations, roles, and pipelines [2]–[4]. Declarative workflow languages and static workflow analyzers give structure to the procedure itself, so a graph can be checked against specified properties [5]–[7]. Assayer uses this structure to compare two artifacts at candi-date admission. It checks the proposed graph and computes its changes relative to the particular parent that authorizes the edit. The object of search varies across optimization systems. DSPy and GEPA optimize components of a compound system such as prompts or demonstrations [8], [9]. ADAS and AFlow generate executable programs or workflow structures [10], [11]. AutoRAS searches sequences drawn from a vocabulary of structural and agent primitives [12]. These approaches illustrate different ways to bound a search space. An ITER defines the edit scope for a particular parent. The same schema can express a prompt-only experiment or permit edits to nodes and routes when the parent opens those paths. 
+
+B. Representation of the Evolver 
+
+DGM modifies a coding agent’s codebase and uses an outer loop for parent selection, evaluation, and archive updates [13]. Harness evolution systems similarly make parts of the program around a model the object of improvement [14], [15]. Gener-alized Agent Iteration distinguishes the modifier, the system being modified, and the standard used to evaluate it [16]. We focus on how to represent the modifier’s workflow. Touchstone executes that workflow as an ITER and produces candidate specifications that the same interpreter can run after screening. Its evaluator remains supplied by the host, and its own edit scope is closed in this prototype. 
+
+C. Execution Evidence 
+
+Coding-agent platforms provide the agents, tools, and execution environments around which a workflow can be built [17], [18]. Replay and event-sourced agent runtimes make selected execution events available for inspection or replay [19]–[21]. Assayer uses port events and step traces to compare selected observables after an edit or migration (Section IV-B). The parent-relative diff records where the artifact changed. Comparing executions addresses whether and where the specified observables differ in the cases being compared. VIII. L IMITATIONS 
+
+Representation and edit scope. We keep the evolver fixed. The format exposes the evolver’s graph as a possible object of study. A second level would need a protocol for running and assessing successor evolvers, including an external evaluation standard and rules for which of the evolver’s own gates can change [16]. A graph declares branch exits and join conditions for parallel items, but an exec node can hide the control flow of a native function. The diff locates changes to prompts and runner references. Changes to the host implementation require separate version tracking. An authorized runner can still produce undesirable results. Comparisons expose only the effects visible in the selected cases and recorded observables. TABLE VI EDITABLE OBJECTS , EDIT CONSTRAINTS AND SEARCH PROCEDURES 
+
+Approach Editable object Mechanism that limits edits Representation of the search procedure GEPA [9] Text components Component selection chooses which text to revise Optimizer code implements reflection, evaluation, and selection ADAS [10] Agent program Code defines the candidate agent Meta-agent search program prompts a proposer and evaluates agent code AFlow [11] Executable workflow Workflow code composes available operators Tree search program proposes and evaluates workflow revisions AutoRAS [12] Sequence of agent and structural primitives Predefined primitives delimit the sequence vocabulary Learned policy generates sequences scored through execution DGM [13] Coding agent’s codebase Candidate codebase defines the target of self-edits Outer program selects parents, evaluates descendants, and updates the archive Assayer (this paper) Executable ITER specification and referenced files Derivation check compares a candidate with its parent’s declared edit paths and frozen fields Executable ITER graph orchestrates proposal, screening, and host evaluation 
+
+Execution environment and isolation. The derivation check constrains edits. Visibility checks and audits depend on the host and its configuration. In an earlier smoke run, the Re-sumer read evaluation data outside its intended scope. The prototype has no seccomp filtering, PID namespaces or re-source limits. Our evidence concerns edit constraints. Isolation supports evaluation validity and offers no guarantee against adversaries. 
+
+Evidence and generalization. The three live searches share one model and start from simple workflows. Each task con-tributes five related candidates. The repair replay covers one training issue and reuses the recorded audit. It cannot assess an intermediate patch or estimate the benefit of retries. The observed edit frequencies depend on the task, the exposed paths, the proposer’s instructions and the available runners. A comparison that varies edit permissions under matched budgets would help separate their effects. 
+
+Trace storage. Recording requests and responses can in-crease artifact size, especially when a runner passes substantial state across a port. IX. C ONCLUSION 
+
+ITER makes a workflow’s control flow and edit scope explicit in one executable representation. A parent can expose a single retry limit or a graph fragment, and a candidate can be checked against that scope before task evaluation. The format is self-applicable because the executable Touchstone graph proposes, screens, and evaluates candidates that the same interpreter can run. The controlled comparisons show why an execution trace must include route destinations even when recorded model calls agree. In three live searches, ten of fifteen candidates changed more than prompt text. In repository repair, the parent and three children all had 13 nodes. Comparing a child with its parent isolated a single change to a retry limit. Replaying the same inputs showed how that change could add a full round of modification and review while leaving the release decision unchanged. APPENDIX 
+
+REWRITE EXAMPLE 
+
+The JSON below gives the graph from Fig. 2. The enclosing ITER supplies maxRewrites. The separate limit of ten applies to traversals of the back edge. 
+
+{"entry":"draft","nodes":[ {"id":"tries","kind":"store", "backend":"counter"}, {"id":"draft","kind":"agent","backend":"llm", "prompt":{ "template":"Write add(a,b). {{feedback}}"}, "inputs":{"feedback":"chk.feedback"}, "next":{"to":"chk"}}, {"id":"chk","kind":"run","category":"score", "impl":"registry://example/check-add@1", "inputs":{"code":"draft.raw"}, "next":{"to":"pass"}}, {"id":"pass","kind":"check","eval":"rule", "rules":[{"when":{"op":"eq", "args":[{"var":"chk.pass"},{"lit":true}]}, "key":"yes"}],"default":"no", "on":{"yes":{"return":{"status":"ok", "set":{"code":"draft.raw"}}}, "no":{"to":"budget"}}}, {"id":"budget","kind":"check","eval":"limit", "counter":"tries","increment":true, "max":"iter.maxRewrites","writes":["tries"], "on":{"under":{"to":"draft","limit":10}, "over":{"escalate":"human"}}}]} 
+
+REFERENCES [1] J. Song, Y. Hong, and Z. Luo, “Touchstone: An objective-agnostic evolution algorithm for multi-agent systems expressed as graphs,” 2026, companion manuscript. [2] Q. Wu, G. Bansal, J. Zhang, Y. Wu, B. Li, E. Zhu, L. Jiang, X. Zhang, S. Zhang, J. Liu, A. H. Awadallah, R. W. White, D. Burger, and C. Wang, “AutoGen: Enabling next-gen LLM applications via multi-agent conversations,” in Conference on Language Modeling (COLM) , 2024. [Online]. Available: https://openreview.net/forum?id=BAakY1hNKS [3] S. Hong, M. Zhuge, J. Chen, X. Zheng, Y. Cheng, C. Zhang, J. Wang, Z. Wang, S. K. S. Yau, Z. Lin, L. Zhou, C. Ran, L. Xiao, C. Wu, and J. Schmidhuber, “MetaGPT: Meta programming for a multi-agent collaborative framework,” in International Conference on Learning Representations (ICLR) , 2024, arXiv:2308.00352v7. [4] D. Gao, Z. Li, W. Kuang, Z. Li, Y. Zhang, X. Chen, F. Lu, Y. Xing, J. Yan, Q. He, H. Xu, H. Li, Y. Zhu, J. Xu, L. Chen, C. Wang, Y. Wu, Z. Zhao, H. Wang, X. Liang, J. Han, L. Zhang, S. Yan, X. Zhang, Y. Chen, S. Wang, Y. Zhang, Y. Li, W. Zhang, K. Xiong, Y. Li, Y. Zhao, C. Song, W. Wang, Y. Xu, W. Yang, and J. Yan, “AgentScope: A flexible yet robust multi-agent platform,” arXiv preprint arXiv:2402.14034 , 2024. [5] I. Daunis, “A declarative language for building and orchestrating LLM-powered agent workflows,” arXiv preprint arXiv:2512.19769 , 2025, arXiv v1, 22 Dec 2025. [6] B. Niu, Y. Song, K. Lian, Y. Shen, Y. Yao, K. Zhang, and T. Liu, “Flow: Modularized agentic workflow automation,” arXiv preprint arXiv:2501.07834 , 2025. [Online]. Available: https://arxiv.org/abs/2501. 07834 [7] M. Xavier, Vaisakh M A, M. Jolly, and M. Xavier, “Agentproof: Static verification of agent workflow graphs,” 
+
+arXiv preprint arXiv:2603.20356 , 2026. [Online]. Available: https://arxiv.org/abs/2603.20356 [8] O. Khattab, A. Singhvi, P. Maheshwari, Z. Zhang, K. Santhanam, S. Vardhamanan, S. Haq, A. Sharma, T. T. Joshi, H. Moazam, H. Miller, M. Zaharia, and C. Potts, “DSPy: Compiling declarative language model calls into self-improving pipelines,” in International Conference on Learning Representations (ICLR) , 2024. [Online]. Available: https://arxiv.org/abs/2310.03714 [9] L. A. Agrawal, S. Tan, D. Soylu, N. Ziems, R. Khare, K. Opsahl-Ong, A. Singhvi, H. Shandilya, M. J. Ryan, M. Jiang, C. Potts, K. Sen, A. G. Dimakis, I. Stoica, D. Klein, M. Zaharia, and O. Khattab, “GEPA: Reflective prompt evolution can outperform reinforcement learning,” in 
+
+International Conference on Learning Representations (ICLR) , 2026, oral; arXiv:2507.19457v2. [10] S. Hu, C. Lu, and J. Clune, “Automated design of agentic systems,” in International Conference on Learning Representations (ICLR) , 2025, arXiv:2408.08435v2. [11] J. Zhang, J. Xiang, Z. Yu, F. Teng, X.-H. Chen, J. Chen, M. Zhuge, X. Cheng, S. Hong, J. Wang, B. Zheng, B. Liu, Y. Luo, and C. Wu, “AFlow: Automating agentic workflow generation,” in In-ternational Conference on Learning Representations (ICLR) , 2025, arXiv:2410.10762v4. [12] Y. Yue, X. Zhu, Y. Ma, G. Nan, Z. Dou, J. Shan, C. Guo, J. Zhang, H. Wang, and J. Zhang, “AutoRAS: Learning robust agentic systems with primitive representations,” in International Conference on Machine Learning (ICML) , ser. Proceedings of Machine Learning Research, vol. 306. PMLR, 2026, pp. 152 328–152 358. [Online]. Available: https://proceedings.mlr.press/v306/yue26d.html [13] J. Zhang, S. Hu, C. Lu, R. Lange, and J. Clune, “Darwin Gödel machine: Open-ended evolution of self-improving agents,” in In-ternational Conference on Learning Representations (ICLR) , 2026, arXiv:2505.22954v3. [14] D. Shah and N. Kathrotia, “Harnesses that improve themselves: A unifying framework for self-improving agent harnesses,” arXiv preprint arXiv:2611.22299 , 2026. [15] H. Lee, J. Xu, J. Seely, D. Lee, M. Zaharia, and Y. Tang, “Recursive harness self-improvement,” arXiv preprint arXiv:2607.15524 , 2026. [Online]. Available: https://arxiv.org/abs/2607.15524 [16] H. Tang, Y. Ma, P. Li, and Y. Yuan, “Generalized agent iteration: One formal framework for iterative policy improvement and recursive self-improvement,” arXiv preprint arXiv:2609.13406 , 2026, arXiv v2, 29 Oct 2026. [17] J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan, and O. Press, “SWE-agent: Agent-computer interfaces enable automated software engineering,” in Advances in Neural Information Processing Systems (NeurIPS) , 2024. [18] X. Wang, B. Li, Y. Song, F. F. Xu, X. Tang, M. Zhuge, J. Pan, Y. Song, B. Li, J. Singh, H. H. Tran, F. Li, R. Ma, M. Zheng, B. Qian, Y. Shao, N. Muennighoff, Y. Zhang, B. Hui, J. Lin, R. Brennan, H. Peng, H. Ji, and G. Neubig, “OpenHands: An open platform for AI software developers as generalist agents,” in International Conference on Learning Representations (ICLR) , 2025, arXiv:2407.16741. [19] R. Mudasiru, “Deterministic replay for AI agent systems,” arXiv preprint arXiv:2607.16200 , 2026. [20] T. Chawla and S. Koul, “Chronicle: Cut-point replay for regression testing of LLM agents,” arXiv preprint arXiv:2609.20625 , 2026. [21] Y. Nakajima, “The log is the agent: Event-sourced reactive graphs for auditable, forkable agentic systems,” arXiv preprint arXiv:2605.21997 ,2026. [Online]. Available: https://arxiv.org/abs/2605.21997

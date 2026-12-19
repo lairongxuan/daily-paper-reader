@@ -1,6 +1,9 @@
 * <a class="dpr-sidebar-root-link" href="#/">首页</a>
 * <a class="dpr-sidebar-root-link dpr-sidebar-noactive-link" href="javascript:void(0)" data-dpr-hash="#/tutorial/README">使用教程</a>
 * Daily Papers
+  * 2026-12-19 <!--dpr-date:20261219-->
+    * 精读区
+      * <a class="dpr-sidebar-item-link dpr-sidebar-item-structured" href="#/202612/19/2612.28472v1-assayer-a-self-applicable-graph-format-for-evolving-multi-agent-systems" data-sidebar-item="{&quot;title&quot;: &quot;Assayer: A Self-Applicable Graph Format for Evolving Multi-Agent Systems&quot;, &quot;link&quot;: &quot;https://arxiv.org/abs/2612.28472v1-assayer-a-self-applicable-graph-format-for-evolving-multi-agent-systems&quot;, &quot;score&quot;: &quot;8.0&quot;, &quot;tags&quot;: [{&quot;kind&quot;: &quot;query&quot;, &quot;label&quot;: &quot;rsi&quot;}], &quot;evidence&quot;: &quot;可编辑工作流图格式，由演化器提出、筛选并评估修订方案&quot;}">Assayer: A Self-Applicable Graph Format for Evolving Multi-Agent Systems</a>
   * 2026-12-18 <!--dpr-date:20261218-->
     * 精读区
       * <a class="dpr-sidebar-item-link dpr-sidebar-item-structured" href="#/202612/18/2612.29132v1-recurva-explicit-recursive-self-improvement-via-nested-loops" data-sidebar-item="{&quot;title&quot;: &quot;Recurva: Explicit Recursive Self-Improvement via Nested Loops&quot;, &quot;link&quot;: &quot;https://arxiv.org/abs/2612.29132v1-recurva-explicit-recursive-self-improvement-via-nested-loops&quot;, &quot;score&quot;: &quot;9.0&quot;, &quot;tags&quot;: [{&quot;kind&quot;: &quot;query&quot;, &quot;label&quot;: &quot;rsi&quot;}], &quot;evidence&quot;: &quot;显式递归自我改进框架，采用嵌套自改进循环&quot;}">Recurva: Explicit Recursive Self-Improvement via Nested Loops</a>
