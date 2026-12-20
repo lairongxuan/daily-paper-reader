@@ -1,0 +1,918 @@
+Title: TraceGym: Failure-Driven Environment Synthesis for Training Terminal Agents
+
+URL Source: https://arxiv.org/pdf/2612.23755v1
+
+Published Time: Wed, 16 Dec 2026 18:29:44 GMT
+
+Number of Pages: 33
+
+Markdown Content:
+Project page: https://openlair.github.io/tracegym/ 
+
+# TraceGym: Failure-Driven Environment Synthesis for Training Terminal Agents 
+
+Dingjie Song *1,2 , Yutong Dai 1, Kai Mei 1,3 , Lichao Sun 2, Zeyuan Chen 1, Ran Xu 11Salesforce AI Research 2Lehigh University 3Rutgers University 
+
+> *
+
+Work done during an internship at Salesforce AI Research. 
+
+Abstract. LLM agents are increasingly used to solve tasks in terminal environments, yet they still make frequent mistakes. These failures are a valuable learning signal, because the same kinds of errors, such as declaring success without checking the output, recur across otherwise unrelated tasks. Prior work uses such failures as feedback at inference time, fine-tunes on corrected trajectories, or synthesizes new tasks around the capability that failed. However, none of them makes the agent revisit the situation in which it erred and learn to act correctly there. We introduce TraceGym , a fully automated pipeline that turns an agent’s failures into executable training environments, each placing the agent back in a situation where it made a wrong decision so that it can learn the right one. It has three stages. 
+
+Failure diagnosis distills the agent’s errors into failure contracts , reusable specifications of a wrong decision and its correct alternative. Environment synthesis recreates each contract in tasks drawn from a separate training pool, through a minimal change that leaves the task’s objective and verifier intact. Training then uses this existing verifier as the only reward, so no new reward design is needed. From failures of Qwen3.6-27B on Terminal-Bench 2.1 and a task pool disjoint from the benchmark, TraceGym produces 225 training environments. Training the same model on these environments, without teacher demonstrations, raises its Terminal-Bench 2.1 success from 48.8% to 56.2%, above the 50.3% of reinforcement learning on the same pool evaluated under the same protocol. On TerminalWorld-Verified, an out-of-distribution benchmark, success rises from 44.5% to 50.0%, and Qwen3.5-4B, a model whose failures were not used, also improves on both benchmarks. 120 failed attempts of Qwen3.6-27B 
+
+10 failure codes 
+
+225 training environments                     
+
+> on 41 Terminal-Bench 2.1 tasks
+> Veri fi cation omission Overclaim +8 more 9 domains 8 languages 29 skill types
+> Only reward: the task's own veri fi er Qwen3.6-27B Qwen3.5-4B
+> 020 40 60 48.8 50.3 56.2
+> +7.4
+> 17.2 20.2
+> +3.0
+> Base Tmax-27B TraceGym
+> 010 20
+> Finished, rejected by veri fi er
+> 23.0 →14.0
+> Targeted codes (mean of 10)
+> 24.7 →20.5
+> Other codes, reference (mean of 20)
+> 9.4 →7.2
+> Base TraceGym-27B
+> From failures to training environments Terminal-Bench 2.1 success (%) Attempts with each error (%)
+
+Left: for the 10 most widespread failure codes, an informational file is added to tasks of a benchmark-disjoint pool; the 225 that make the model fail with the intended code are kept for training. Middle: Tmax-27B is RL on the same model and pool. Right: targeted codes fall more on average, but the gap is within noise. 
+
+1arXiv:2612.23755v1 [cs.AI] 15 Dec 2026 1 Introduction 1 Task A fails      
+
+> Task A
+> $ cat /app/result.txt Correct answer. Verified.
+> Terminal-Bench 2.1
+> HumanEval: ...
+> Verifier rejects
+> expected: MTEB: ...
+> 2Wrong decision Failure contract
+> Self-check as proof
+> vs
+> Independent check
+> Situation: result just written · re-reading it looks sufficient
+> 3Same situation in Task B
+> Task B
+> instruction.md output_review.md
+> TMax-15K pool (benchmark-disjoint)
+> tests/ (verifier) unchanged unchanged
+> added
+> Check that the output file exists and parses. This alone does not show that the values are correct.
+> Same choice as in Task A
+> 4Practice & learn
+> RFT + GRPO
+> Reward: each task's verifier Rollouts in tasks like B
+
+Figure 1: Overview of TraceGym. On a Terminal-Bench 2.1 task, the agent re-reads the line it wrote, declares it correct, and is rejected because the line is wrong ( 1⃝). Its wrong decision is to take this self-check as proof instead of checking independently ( 2⃝). TraceGym adds to Task B, a task from the benchmark-disjoint TMax-15K pool, one note that invites the same self-check while the instruction and verifier stay unchanged ( 3⃝), and the same model practices in such tasks with each task’s verifier as the only reward ( 4⃝). 
+
+1 Introduction 
+
+LLM agents increasingly work in the terminal, where they complete real-world tasks, such as fixing software, configuring systems, and reimplementing research methods, through long sequences of shell commands [7, 22]. Terminal benchmarks and training pools check each task with an executable verifier, which returns one pass-or-fail score per trajectory [6, 16]. Agents still fail on many of these tasks [38], and the score records each failure without turning it into a better agent, for three reasons. First, it does not say which of the agent’s many decisions caused the failure [11], although the trajectory often shows it, such as declaring success after only re-reading its own output, as in Figure 1, or trusting an unverified log. Second, it does not show the correct action, so there is nothing to imitate. Third, each failure is one instance on one task, and when that task belongs to an evaluation benchmark, it cannot be used for training [32]. These obstacles are worth overcoming because the same kinds of errors recur across otherwise unrelated tasks [4, 9, 48], so an agent that learns to avoid an error in one task may avoid it in many. Existing routes each remove one of these obstacles. Reflection and diagnosis methods locate the wrong decision and turn it into feedback on prompts, workflows, or later attempts, but only at inference time, so the policy itself is unchanged [4, 36, 48]. Fine-tuning on error-correction trajectories supplies the correct action, but the agent learns it by imitating corrections in trajectories collected beforehand, not by choosing it in its own rollouts [12, 47]. Environment synthesis supplies many new tasks in which the agent learns from real interaction [10, 37], but mostly decides what to build from coverage, diversity, or difficulty rather than from the agent’s own failures [5, 19, 27, 35, 47]. Its failure-driven variants [15, 18, 28] are capability-oriented: they build a new task, often with a new reward, that exercises the task or capability that failed, rather than the specific decision the agent got wrong. None of these routes places the agent back in the situation in which it erred and rewards it for acting correctly there. We introduce TraceGym , a fully automated pipeline that turns an agent’s failures into executable training environments, each placing the agent back in a situation where it made a wrong decision so that it can learn the right one. Figure 1 follows one failure through the pipeline’s three stages. 22 Related Work 
+
+Failure diagnosis groups errors into recurring failure codes and fixes, for each code, a failure contract that states the wrong decision and its correct alternative. In the example, the agent takes a re-read of its own output as proof of correctness ( 1⃝). This invalid-verification error recurs across 30 benchmark tasks, and its contract contrasts the self-check with an independent check ( 2⃝). Environment synthesis recreates the contract in tasks from a benchmark-disjoint pool by adding one informational artifact, here a note that invites the same self-check, while the instruction and verifier stay unchanged, so each contract yields many practice instances ( 3⃝). The artifact recreates the situation rather than the error: it supplies the conditions under which the contract’s wrong decision looks reasonable, so an agent that reads it faces the original choice, but nothing forces the wrong option and the unchanged verifier rewards the correct one. 
+
+Training then uses the task’s own verifier as the only reward, so the correct action need not be shown: the model that produced the failures finds it in its own rollouts without seeing the contract, and learns it through rejection fine-tuning [43, 44] followed by GRPO [33] ( 4⃝). We instantiate TraceGym on failures of Qwen3.6-27B on Terminal-Bench 2.1, drawing training tasks from TMax-15K [16], a pool disjoint from the benchmark. Training the same model on these environments raises its Terminal-Bench 2.1 success from 48.8% to 56.2%, above the 50.3% of Tmax-27B, which applies reinforcement learning to the same model on the same pool, evaluated under the same protocol. Because the failures come from one model on one benchmark, we also test beyond them: the environments raise success on another benchmark with different tasks, and a smaller model whose failures were never used also improves on both benchmarks. In summary, we make the following contributions: • Failure-driven environment synthesis. We propose TraceGym , a fully automated pipeline that turns agent failures into failure contracts and recreates each one in existing tasks by adding an informational artifact, with each task’s verifier as the only reward. • TraceGym environments. From 120 failures of Qwen3.6-27B on Terminal-Bench 2.1, we construct 2,110 statically validated environments for ten failure codes across all 9 TMax-15K domains, including 225 training environments where the model failed with the intended code. • Results. Training on the 225 environments without teacher demonstrations raises Terminal-Bench 2.1 success by +7.4 points, more than reinforcement learning on TMax-15K, mainly via fewer wrong answers. Success also rises on TerminalWorld-Verified and for Qwen3.5-4B. 
+
+2 Related Work 
+
+Failure trajectory analysis. Failure trajectory analysis connects recurring error patterns with the decisions that cause individual runs to fail. Taxonomy-based benchmarks make errors comparable across tasks by organizing annotated traces into reusable categories [9]. Within a trajectory, however, attribution must identify the responsible agent or critical step [45], while separating an initiating error from its downstream consequences. Constraint-violation evidence [2] and dependency-guided tracing [31] provide complementary ways to ground this diagnosis in execution history. These analyses also support agent improvement: localized corrective feedback 33 TraceGym: Failure-Driven Environment Synthesis 
+
+enables recovery [20, 48], while adaptive failure taxonomies guide candidate selection, prompt and workflow optimization, and runtime feedback [4]. TraceGym uses failure diagnosis to construct executable training environments for updating model parameters, targeting improvements in the learned policy beyond inference-time feedback and workflow optimization. 
+
+Environment synthesis for agents. Environment generation provides executable settings for such practice. For terminal agents, TermiGen constructs verifiable tasks and environments through iterative refinement [47]. Beyond terminal tasks, CodeGym derives tool-interactive environments from coding problems [10]. Capability-targeted methods make desired behaviors an explicit construction input: NexForge converts high-level requirements into executable tasks and expert trajectories [46], while TRACE contrasts successful and failed trajectories to identify capability deficits, then synthesizes environments with rewards for exercising each capability [18]. Like TRACE, TraceGym uses failure evidence to target practice. It adds bounded, task-local information to a compatible existing task while preserving the source instruction, objective, and verifier. The resulting interactions retain the original task-completion reward rather than a newly defined capability-specific reward, and we train one full-parameter policy rather than one adapter per capability. SkillRL distills successful and failed trajectories into a skill library that is retrieved into the prompt at inference [39], and OpenSkill refines in-context skills against self-built virtual tasks [40]; TraceGym ’s contracts never enter the policy’s context, so improvements must be learned into the weights. 
+
+Training on failures. Two lines of work train the policy on failures. Error-correction fine-tuning supplies the corrective action as a demonstration: AgentRefine has a strong LLM simulate interactions in which errors are followed by refinements, and fine-tunes on them with the erroneous turns masked [12], while TermiGen has its trajectory generator inject errors and then recover from them [47]. The trained agent thus imitates corrections that another model wrote beforehand; in TraceGym , the trained model must find the correct action in its own rollouts, and the original verifier rewards it. Failure-driven environment synthesis instead builds new tasks from failures: WebRL generates new instructions from those the agent failed and scores them with a learned outcome reward model [28], HardGen builds hard tool-use queries around APIs on which models failed [15], and TRACE synthesizes an environment for each missing capability [18]. These methods exercise the task or capability that failed, with a newly built reward or check; TraceGym instead recreates the situation of a wrong decision inside an existing task and keeps its instruction and verifier. We do not compare with these methods empirically, which we leave as a limitation. 
+
+3 TraceGym: Failure-Driven Environment Synthesis 
+
+TraceGym is a fully automated pipeline that turns failed agent trajectories into targeted, executable practice environments in three stages: failure diagnosis, environment synthesis, and training (Figure 2). All LLM stages (diagnosis, source selection, artifact generation and re-diagnosis) use GPT-5.6-Sol [26]; Appendix D reports their token usage. 43 TraceGym: Failure-Driven Environment Synthesis Failure Diagnosis 
+
+(a) Ground evidence    
+
+> Task: retrieval
+> Trajectory: $ cat /app/result.txt Claimed correct
+> Verifier: Verifier rejects
+> 120 failed trajectories
+
+(b) Diagnose & classify 
+
+> LLM 1: Analyze failure points LLM 2: Map to taxonomy B.9 · Invalid verification oracle
+> Output inspection treated as proof
+
+(c) Select & specify  
+
+> Frozen failure contract c
+> (one per code)
+> Self-check as proof versus Independent check Not in Top-10
+> Rank codes by #tasks with evidence → Top-10
+> B.9: 30 tasks
+
+Environment Synthesis 
+
+(a) Select source     
+
+> Numerical-debugging source xs +Source evidence zs
+
+(b) Propose intervention  
+
+> Intervention b
+> output_review.md
+> “an independent comparison is still needed” Abstain
+
+(c) Compile & audit                 
+
+> Deterministic compiler Selected source Source task xs
+> Install Copy source
+> Source task xs
+> Instruction us
+> Verifier vs
+> Modified task x′
+> Instruction us
+> Verifier vs
+> Environment es e′ +output_review.md Instruction / verifier unchanged
+> Static audit Nonvalid Static pass Agent Env Verifier outcome Training use Runtime check: agent fails with intended code Mismatch → discard 225 training envs
+
+Figure 2: The TraceGym pipeline , detailing steps 1⃝– 4⃝ of Figure 1. Left: failed trajectories are diagnosed into failure codes, and each Top-10 code is specified as one frozen contract c.
+
+Right: an intervention b is added to a compatible source task xs with its instruction and verifier unchanged. Bottom: environments that pass the static audit and the runtime check are used for training. 
+
+3.1 Failure diagnosis and contract abstraction 
+
+A base task x = ( u, e, v ) consists of an instruction u, an executable environment state e, and a verifier v that maps a trajectory τ to {0, 1}. Diagnosis runs on every failed trajectory ( v(e, τ ) = 0). Two LLM stages localize its failure points and label each with primary or secondary codes from a failure taxonomy induced from these trajectories (Section 4.1). For each selected code (below), 
+
+TraceGym then fixes a single reusable failure contract 
+
+c =(︁ derr , d alt , ϕ pre , Iinv )︁ , (1) pairing the erroneous decision derr with the correct alternative dalt , the preconditions ϕpre under which the contrast arises, and the invariants Iinv (objective u, verifier v) that construction must preserve. derr and dalt come from the code’s best-supported failure point, while ϕpre and Iinv 
+
+are stated per code so that they apply to any task. The contract is frozen and reused for all constructions of that code (Appendix A.4). 
+
+Target selection. A failure point counts as evidence for a code only if it carries the code as a primary label, is causally and directly or likely linked to the task outcome, is not fully recovered, is attributable to the agent, and bears on the task’s main objective or final output. Among 53 TraceGym: Failure-Driven Environment Synthesis 
+
+trainable codes with evidence in at least two tasks, contracts are built for the ten with evidence in the most distinct tasks (ties broken by trace count), each from its best-supported failure point under a fixed priority. A contract’s code is the intended code of every environment built from it. 
+
+3.2 Environment synthesis and validation 
+
+Given c, synthesis proceeds in three steps (Figure 2, right; Algorithm 1 in Appendix A.1). 
+
+Step 1: Source selection. From a catalog X of verified tasks, a selector returns ( xs, z s) = 
+
+S(c, X ): a source xs = ( us, e s, v s) whose normal solution path meets ϕpre , that offers an insertion point, and that remains solvable under vs, with a rationale zs. Selection uses only static task assets. 
+
+Step 2: Informational intervention. Conditioned on ( c, x s, z s), the generator either abstains or proposes an intervention b = G(c, x s, z s): a single bounded textual artifact added to the filesystem (e.g., an unverified log, an ambiguous comment, or an outdated configuration note), giving x′ = ( us, Tb(es), v s). It must not reveal the solution, break executability, or force failure, and must be plausible in the domain; an agent that discovers b and acts on it faces the contrast 
+
+derr vs. dalt .
+
+Step 3: Compilation and validation. Tb is applied to a clean clone of es, and xs is kept as a matched control. Candidates undergo three checks: (i) static verification : modifications are confined to b, ( us, v s) are bitwise preserved, and reference solutions pass; (ii) runtime validity : the container runs without infrastructure faults, so verifier outcomes are binary; and (iii) diagnostic matching : valid failed attempts are re-diagnosed against the intended code. Diagnostic agreement is an observational consistency check rather than causal proof. 
+
+3.3 Training on constructed environments 
+
+We train with curriculum GRPO [33] on a fixed pool E of constructed environments, with the verifier’s outcome r ∈ { 0, 1} as the only reward. The policy is initialized from, and regularized toward, a checkpoint πRFT obtained by rejection fine-tuning [43] on the base model’s own verifier-passing rollouts (Appendix B). Each group samples K rollouts on one environment, and each update minimizes, over a batch of B trajectories, 
+
+LGRPO (θ) = − 1
+
+B
+
+> B∑︂
+> i=1
+
+1
+
+|τi|
+
+> |τi|∑︂
+> t=1 [︂
+
+min (︁ ρi,t ˆAi, clip( ρi,t , 1 − ϵ, 1 + ϵ) ˆAi)︁ − β ˆDi,t ]︂ , (2) where ˆAi is the reward of τi standardized within its group, ρi,t the probability ratio of its t-th generated token against the policy that sampled the round, and ˆDi,t a per-token estimate of the KL divergence to πRFT . Since a group whose rollouts share one reward has zero advantage, the scheduler draws environments whose latest valid group was only partly solved (1 to K − 2successes) with four times the weight of the others. Unlike easy-to-hard curricula [3, 24], it uses no failure category, construction metadata, or benchmark signal. 64 Dataset Construction and Statistics Build + static check Learner rollout Verifier outcome Re-diagnosis  
+
+> Assigned
+> 2,500 (10 × 250)
+> Static pass
+> 2,110 (84.4%)
+> Valid interaction
+> 1,946 (92.2%)
+> Valid failure
+> 438 (22.5%)
+> Intended-code match
+> 231 (52.7%) Rejected 390 Infra. error 164 Success 1,508 incl. 132 primary No match 207
+
+Figure 3: Construction yield. Flow of the 2,500 attempts (ten codes × 250); ribbon width is proportional to count, and parentheses give each stage’s share of the preceding stage. Chevrons map transitions to Section 3.2: static check (Steps 1, 2, 3(i)), one learner rollout with a runtime-validity check (Step 3(ii)), verifier outcome, and re-diagnosis against the intended code (Step 3(iii), Section 4.3). 
+
+4 Dataset Construction and Statistics 
+
+4.1 Failure source and taxonomy 
+
+Terminal-Bench 2.1 [22] contains 89 terminal tasks with deterministic executable verifiers. Running Qwen3.6-27B up to five times per task and excluding infrastructure errors yields 280 successes and 120 valid failures spanning 41 tasks. AdaMAST [4] diagnoses each failed trajectory: its LLM judge localizes failure points (561 in total), assigns each a causal role and a link to the task outcome, and labels it with primary or secondary codes from a taxonomy induced from these trajectories. The taxonomy has 30 codes in three categories: system failures (A, 11 codes), solver quality failures (B, 11), and domain reasoning failures (C, 8). Applying the target selection of Section 3.1, we retain the top 10 codes. They span all three categories, are dominated by verification and reasoning failures of the solver, and occur as a primary label in 118 of the 120 failures (98.3%). Appendix A.2 defines each code with an example; Appendix A.3 reports their uneven evidential support. 
+
+4.2 Environment synthesis 
+
+Source tasks are drawn from TMax-15K [16], 14,601 terminal-agent tasks disjoint from Terminal-Bench. Each selected code receives 250 construction attempts in 50 waves of five. Each source task is used at most once, and the generator makes a single call per attempt. Rejected attempts are neither retried nor replaced, so all rates use the assigned attempts as denominator. Appendix A.4 traces one construction from failure to environment. Figure 3 traces all attempts through validation, and Table 1 breaks the rates down by code. Rejections are generator abstentions and compilation failures. Static acceptance is lowest for B.7 and B.8, the two codes concerned with the correctness of the learner’s own implementation. The learner fails on only 12.9–28.6% of valid interactions for every code, so most constructed environments are solved in a single attempt. 
+
+4.3 Diagnostic agreement 
+
+We re-diagnose every valid failure under the same taxonomy, giving the judge the trajectory together with the verifier output, and check whether the intended code appears among its labels. 74 Dataset Construction and Statistics 
+
+Table 1: Yield and agreement by code. Pass: static acceptance; Fail: failures among valid interac-tions; Match: intended-code agreement. Codes link to Appendix A.3. Bars show % rates.                                                  
+
+> Code Mode Pass (%) Fail (%) Match (%) A.10 Instr. non-compliance 86.4 23.0 81.2
+> B.1 Invalid strategy 82.0 21.1 12.2
+> B.5 Tool misreading 90.4 19.2 25.0
+> B.6 Reasoning/calc. 94.8 27.1 22.4
+> B.7 Brittle/overfit 60.8 20.9 39.3
+> B.8 Impl. logic 68.8 26.2 64.3
+> B.9 Invalid oracle 94.8 22.9 89.6
+> B.10 Verif. omission 92.4 23.6 56.0
+> B.11 Insuff. evidence 89.2 12.9 40.7
+> C.1 Overclaim 84.4 28.6 78.6
+> All Overall 84.4 22.5 52.7 33
+> Data science
+> 32 Software eng.
+> 29
+> Scientific comp.
+> 29
+> Data processing
+> 28
+> System admin.
+> 27 Debugging
+> 20
+> Security 15
+> File operations
+> 12
+> Data querying
+> 225 envs
+> Task complexity (outer ring) Short Moderate Complex Intricate
+
+Figure 4: Training environments 
+
+by task domain (inner ring, with counts) and complexity (outer ring). It does for 52.7% of failures, and as the primary label for 30.1%. Agreement differs sharply across codes (Table 1). It is highest for B.9, A.10, and C.1: circular self-checks, instruction violations, and unsupported claims of success are directly exposed when the trajectory is compared with the verifier output. It is lowest for B.1, B.6, and B.5, whose errors in strategy, reasoning, and reading tool output are harder to attribute from a single trajectory. This agreement is an observational check, not causal evidence. A paired check shows how often the added file reaches the agent: in 198 environments the two versions differ only by the file, and for the 186 with valid Base rollouts on both (8 each), the file is read (its name or path appears in an executed command) in 28.7% of rollouts, while Base success is 71.4% with the file and 72.2% without. The file thus does not change task difficulty for Base, and the mechanism we describe applies to rollouts that read it. 
+
+4.4 Training environments 
+
+Training uses a fixed pool of 225 environments: the 231 whose failure received the intended code, less 6 excluded for missing inputs or an unattainable target. Before training, we fix defects inherited from the source tasks, such as incorrect expected values in their tests. Sampled eight times per environment, the base policy solves 131 of them on seven or eight rollouts, 53 on one to six, and 41 on none (14 of these only because all rollouts hit infrastructure errors). The pool is therefore easy for the base model on average, which motivates the success-adaptive scheduling of Section 3.3. The pool is also diverse (Figure 4): it covers all 9 TMax-15K domains nearly uniformly (entropy 3.11 of a possible 3.17 bits), together with 29 skill types, 8 programming languages, and 273 of 283 primitive skills. Across all 2,110 constructed environments, every code is instantiated in all 9 domains, although its evidence comes from only 4–30 Terminal-Bench tasks. Construction thus carries each decision contrast into new task contexts rather than reproducing the tasks on which the failure was observed. 85 Experiments 
+
+Table 2: Terminal-Bench 2.1 success (%). Scores from different sources use different settings and are not directly comparable. Subscripts: gain over the initialization within the same source. GRPO: curriculum GRPO for TraceGym -27B and one round of GRPO for TraceGym -4B; Distill. SFT: fine-tuning on teacher trajectories. Details in Appendix C.1. 
+
+Model Init. Training Harness Success Proprietary models 
+
+Claude Fable 5 (high) — — Terminus-2 80.5 a
+
+GPT-5.5 (xhigh) — — Terminus-2 78.0 a
+
+Gemini 3.1 Pro (high) — — Terminus-2 65.6 a
+
+Open-weight general models 
+
+DeepSeek-V4-Pro-Preview (high) — — Terminus-2 73.0 b
+
+Kimi-K2.6 — — Terminus-2 59.9 b
+
+GLM-5.1 (max) — — Claude Code 58.7 a
+
+Qwen3.6-27B (Base) — — Terminus-2 48.8 c
+
+Qwen3.5-27B — — Terminus-2 40.8 b
+
+Qwen3.5-9B — — Terminus-2 27.3 b
+
+Qwen3.5-4B (Base) — — Terminus-2 17.2 c
+
+Terminal-agent training methods 
+
+RST-27B [19] Qwen3.5-27B RL (PPO) Terminus-2 49.4 +8.2 
+
+FACET-27B [35] Qwen3.5-27B Distill. SFT Terminus-2 47.6 +6.8 
+
+Tmax-27B [16] Qwen3.6-27B RL (DPPO) mini-SWE-agent 44.9 +4.4 
+
+Tmax-4B [16] Qwen3.5-4B RL (DPPO) mini-SWE-agent 19.9 e +5.7 
+
+Tmax-27B, our protocol Qwen3.6-27B RL (DPPO) Terminus-2 50.3 c,d 
+
+TraceGym (ours) TraceGym-27B Qwen3.6-27B RFT + GRPO Terminus-2 56.2 c +7.4 
+
+TraceGym-4B Qwen3.5-4B GRPO Terminus-2 20.2 c +3.0    
+
+> aPublic Terminal-Bench 2.1 leaderboard [38]. bMeasured by Shi et al. [35]. cMeasured under our protocol (Section 5.1).
+> dSeparate evaluation batch (Section 5.3). eModel card of Tmax-4B, own harness, three runs; base score from Table 3 of the first version of Ivison et al. [16]. Models: Claude Fable 5 [1], GPT-5.5 [25], Gemini 3.1 Pro [14], DeepSeek-V4 [8], Kimi-K2.6 [23], GLM-5.1 [13], Qwen3.6 [30], and Qwen3.5 [29].
+
+5 Experiments 
+
+We test whether training on TraceGym environments helps and why: (Q1) Does it improve held-out Terminal-Bench 2.1 success (Section 5.2)? (Q2) Does it reduce the targeted failure modes (Section 5.4)? (Q3) Does the gain transfer to another task distribution and another model (Section 5.5)? (Q4) Does the curriculum concentrate training on informative groups (Section 5.6)? 
+
+5.1 Experimental setup Benchmark and protocol. We evaluate on all 89 tasks of Terminal-Bench 2.1 with Harbor, the standard Terminus-2 agent, and task-native time limits, running five trials per task for both Base and TraceGym -27B. The metric is the fraction of attempts whose verifier returns a positive reward; errors, including agent timeouts, count as failures and are never retried. The Final checkpoint was fixed before any benchmark result was observed. For out-of-distribution evaluation we use all 200 tasks of TerminalWorld-Verified [7] with one attempt per task. Details are in Appendix C.1. 
+
+Baselines. Our initializations, Qwen3.6-27B [30] and Qwen3.5-4B [29] ( Base , gray in Table 2), are the primary references; open-weight and proprietary models are listed for context. Among 95 Experiments 
+
+terminal-agent training methods, Tmax [16] applies RL to Qwen3.6-27B on TMax-15K, the pool our environments are built from, and is thus the closest baseline without failure conditioning; FACET [35] and RST [19] train Qwen3.5-27B. Because harnesses and settings differ across sources, we compare methods by their gain over their own initialization (Appendix C.1), and we re-evaluate Tmax-27B under our protocol. 
+
+Training. Both stages use the fixed pool of 225 environments (Section 4.4), with rewards only from the environments’ verifiers and no teacher demonstrations. RFT fine-tunes the base policy for one epoch on its own verifier-passing rollouts; curriculum GRPO then runs seven rounds from the RFT checkpoint, and we report the resulting Final checkpoint ( TraceGym -27B). To test transfer to a model whose failures were not used, we apply one round of GRPO directly to Qwen3.5-4B on the same pool, without RFT ( TraceGym -4B; Appendix B.6). Hyperparameters and scheduling rules are in Appendix B. 
+
+5.2 Main results 
+
+Under our protocol, TraceGym -27B raises success from 48.8% to 56.2% (+7.4 points; Table 2), without teacher demonstrations and without any benchmark task in training. Under the same protocol and harness, Tmax-27B, which starts from the same base model and trains on the same task pool, reaches 50.3%. FACET-27B (+6.8), which distills teacher trajectories, and RST-27B (+8.2), which starts from Qwen3.5-27B, report their gains under their own settings and are listed for context. The resulting score approaches much larger open-weight models such as GLM-5.1 (58.7%; 744B parameters, 40B active per token) and Kimi-K2.6 (59.9%), although those scores come from different harnesses and settings and are not directly comparable. 
+
+Takeaway (Q1). TraceGym -27B raises Terminal-Bench 2.1 success from 48.8% to 56.2% without teacher demonstrations; under the same protocol, Tmax-27B from the same base model and task pool reaches 50.3%. 
+
+5.3 Which design choices contribute? 
+
+Table 3 varies one design choice at a time. On Terminal-Bench 2.1, TraceGym -27B minus each control is +4.3 points for RFT only (so GRPO adds to an RFT checkpoint that is itself +3.1 above Base), +4.3 for the unmodified source tasks (+3.0 on TerminalWorld-Verified), +2.2 for the uniform curriculum, and +5.8 for Tmax-27B. Every control scores below TraceGym -27B on each benchmark where it was evaluated, but single-trial Base success ranges from 46.1% to 55.1%, so these differences are consistent in direction rather than individually significant. 
+
+5.4 Do the targeted failure modes decrease? 
+
+An attempt can fail in two ways: it reaches the task time limit before completing, or it completes with a solution that the verifier rejects. A higher success rate does not by itself show that training changed the targeted decisions. We therefore separate the two outcomes and diagnose every unsuccessful attempt of Base and TraceGym -27B on trials 1–2 (178 attempts each, paired by task and seed) with the 30-code taxonomy of Section 4.1, using a judge that is blind to the 10 5 Experiments 
+
+Table 3: Controls (success, %). Each ablation arm changes one design choice and otherwise shares the initialization, rollout budget, and evaluation protocol of TraceGym -27B; Tmax-27B shares only the base model, task pool, and evaluation protocol. Subscripts: gain over Base. Control arms come from a separate evaluation batch (aggregate counts; Appendix C.1); TW: TerminalWorld-Verified, one attempt per task. 
+
+Arm Changed design choice TB2.1 TW 
+
+Qwen3.6-27B (Base) no training 48.8 44.5 
+
+Ablations of TraceGym 
+
+RFT only no GRPO stage 51.9 +3.1 46.0 +1.5 
+
+Unmodified source tasks same 225 tasks, no added file 51.9 +3.1 47.0 +2.5 
+
+Uniform curriculum uniform instead of success-adaptive 53.9 +5.2 —
+
+Other method, same base model and harness 
+
+Tmax-27B RL (DPPO) on TMax-15K 50.3 +1.6 47.0 +2.5 
+
+TraceGym-27B full method 56.2 +7.4 50.0 +5.5 0 10 20 30    
+
+> Rate over all attempts (%) Agent timeout Ordinary failure Targeted (mean) Non-targeted (mean) −0.6 −9.0 −4.2 −2.1
+> Δ (pp)
+> Base TraceGym-27B
+> −2.5 0.0 2.5
+> Δ difference (pp) Targeted − non-targeted
+
+Figure 5: Unsuccessful outcomes and mean code rates. Open: Base; filled: Trac-eGym -27B; right: change in percentage points (pp). Bottom: targeted minus non-targeted change. −10 −5 0 5 10           
+
+> Δ per-attempt rate (pp) B.8 Impl.-logic error C.1 Evidentiary overclaim B.10 Verification omission A.10 Instr. non-compliance B.9 Invalid verif. oracle B.6 Reasoning/calc. error B.11 Insufficient evidence B.5 Tool-output misread B.1 Invalid strategy B.7 Brittle solution Non-targeted (20 codes)
+
+Figure 6: Change in per-code rates, Trac-eGym -27B minus Base. Upper rows: targeted codes. Bottom row: non-targeted codes (gray dots) and their mean change (diamond). model, the reward, and the targeted codes (Appendix C.2). The rate of a code is the share of all attempts that fail with that code. The 20 non-targeted codes serve as a reference for how much failures decline in general. 
+
+Results. On these trials, TraceGym -27B solves 100 attempts against 83 for Base (+9 .6points; Table 2 reports all five trials). Fewer attempts end in a wrong answer. Attempts that finish but fail the verifier drop from 23.0% to 14.0% (Figure 5). Targeted codes fall more than non-targeted ones. They decline by 4.2 points on average, against 2.1 points for the non-targeted codes, partly reflecting the higher baseline rate of the targeted codes. Per code (Figure 6), the largest decreases are B.8 ( −9.0) and C.1 ( −7.9); B.7 is the only targeted code that increases (+2 .8). Table 10 and Table 11 give the full results. 11 5 Experiments 
+
+Table 4: Generalization. Success (%) under our protocol; TW: TerminalWorld-Verified. Subscripts: gain over Base. 4B TW: mean of three attempts. 
+
+> †
+
+Own harness (Table 2).                   
+
+> Model TB2.1 TW
+> Qwen3.6-27B (Base) 48.8 44.5 Tmax-27B 50.3 47.0
+> TraceGym-27B 56.2 +7.4 50.0 +5.5
+> Qwen3.5-4B (Base) 17.2 18.0 Tmax-4B 19.9 †21.3
+> TraceGym-4B 20.2 +3.0 22.5 +4.5
+
+Table 5: Coding outside the terminal domain. Success (%); SWE: SWE-bench Verified (200 random tasks, one attempt); Aider: Aider Polyglot (225 tasks, three at-tempts). Separate batch (Appendix C.3).         
+
+> Model SWE Aider
+> Qwen3.6-27B (Base) 76.5 47.9
+> TraceGym-27B 76.5 0.0 49.0 +1.2
+
+Takeaway (Q2). Fewer attempts end in a wrong answer (23.0% to 14.0%). Targeted codes fall more than non-targeted ones on average (4.2 versus 2.1 points), although the difference is within noise. 
+
+5.5 Does the improvement generalize? 
+
+Terminal-Bench 2.1 is not a fully clean test: the failures that seed construction were collected on it, although no benchmark task is used for training. The gain is concentrated on the 41 tasks that supplied failure evidence (+18.3 vs. +2.1 points; Appendix C.3). We therefore test transfer to new tasks and to a new model (Table 4). TerminalWorld-Verified contains human-reviewed tasks reconstructed from real terminal recordings, unlike both our synthesized source pool and the Terminal-Bench tasks used for diagnosis; none of its tasks is used for construction or training. With one attempt per task, differences of a few points are within noise. TraceGym -27B solves 50.0% of these tasks against 44.5% for Base (+5.5 points), the same direction as on Terminal-Bench 2.1; with one attempt on each of 200 tasks, this difference is suggestive rather than conclusive. We train Qwen3.5-4B on the same pool, which was built from the failures of Qwen3.6-27B rather than its own. TraceGym -4B improves Terminal-Bench 2.1 success from 17.2% to 20.2% (+3.0 points) and TerminalWorld-Verified success from 18.0% to 22.5% (Tmax-4B: 21.3%). On SWE-bench Verified [17] and Aider Polyglot, coding benchmarks outside the terminal domain, TraceGym -27B does not regress (76.5% vs. 76.5% and 49.0% vs. 47.9%), so training on terminal failures preserves general coding ability (Table 5). 
+
+Takeaway (Q3). On TerminalWorld-Verified, an out-of-distribution benchmark, Trac-eGym -27B improves success from 44.5% to 50.0%, the same direction as on Terminal-Bench 2.1, though with one attempt per task this is suggestive. TraceGym -4B, trained on environments built from another model’s failures, also improves on Terminal-Bench 2.1 (+3.0 points) and on TerminalWorld-Verified (+4.5). 
+
+5.6 Does the curriculum concentrate training on informative groups? 
+
+GRPO learns only from informative groups, whose rollouts neither all succeed nor all fail. The success-adaptive schedule concentrates sampling where such groups are likely: groups from partially solved environments are informative 80.7% of the time, against 20.3% for environments 12 6 Conclusion 2 3 4 5 6 7           
+
+> Round
+> 020 40 60 80 100
+> Valid groups (%)
+> 53 44 43 38 37 33
+> 010 20 30 40 50 60
+> Envs with 1–6/8 successes
+> 52 50 47 41 34 27
+> Informative rate by prior success: 0/8 15% ·1–6/8 81% ·7–8/8 20%
+> Mixed (informative) All succeed All fail Uniform est. 1–6/8 envs (right)
+
+Figure 7: Curriculum allocation , rounds 2– 7. Top line: informative rate by prior success count, pooled over rounds. 0 75 150 225 300 375 450 525 
+
+> Optimizer step
+> 50 60 70 80
+> Training reward (%)
+> R1
+> 74.9
+> R2
+> 72.5
+> R3
+> 76.5
+> R4
+> 78.7
+> R5
+> 77.7
+> R6
+> 81.4
+> R7
+> 79.7
+> No thinking tokens; none hit the 65,536-token limit
+> 5.0 5.5 6.0 6.5 7.0 7.5
+> Output tokens per rollout (K)
+> Reward, 75-step mean Output length (right) Round mean (reward) Round mean (length)
+
+Figure 8: Training reward and output length per optimizer step (75-step moving means). Training rollouts contain no think-ing tokens. last solved on seven or eight of eight rollouts (Figure 7, top). Over rounds 2–7, the curriculum yields 543 informative groups, against an estimated 412 under uniform sampling from the same pool (Figure 7, bars and dashed line). The advantage shrinks as the policy masters the fixed pool: partially solved environments fall from 52 at the start of round 2 to 27 at the start of round 7, and the informative share from 53.5% to 33.5%. The mean training reward per round rises from 74.9% to 79.7%, and the mean output length stays between 6.0K and 6.7K tokens per rollout, with no trajectory reaching the 65,536-token limit (Figure 8). Because each round samples a different mix of environments, neither curve is a learning curve on a fixed task set. These records show how the schedule allocated practice; a control trained with uniform sampling, everything else unchanged, reaches 53.9% on Terminal-Bench 2.1, against 56.2% for 
+
+TraceGym -27B (Section 5.3), a difference within trial-to-trial variation. 
+
+Takeaway (Q4). The curriculum yields an estimated 32% more informative groups than uniform sampling from the same pool, but its advantage shrinks as the policy masters the fixed pool. 
+
+6 Conclusion 
+
+TraceGym treats an agent failure as evidence about a specific decision rather than as a score, and turns that decision into practice: each recurring failure code becomes a failure contract, recreated in a compatible task by adding one informational artifact while the existing verifier still provides the reward. From failures of Qwen3.6-27B on Terminal-Bench 2.1, it constructs validated environments across ten failure codes; training the same model on them raises success from 48.8% to 56.2% on Terminal-Bench 2.1 and from 44.5% to 50.0% on TerminalWorld-Verified, and Qwen3.5-4B improves on both. Controls trained with the same procedure all score lower, but within trial-to-trial variation, so which design choice drives the gain remains open, as does a direct comparison with other failure-driven methods. 13 References 
+
+Reproducibility statement 
+
+Section 3 and Appendix A.1 specify the construction procedure, Appendix B the training configuration, Appendix C.1 the evaluation protocol, Appendix C.2 the failure-mode diagnosis, and Appendix D the token usage and GPU time of every stage. 
+
+References 
+
+[1] Anthropic. Claude Fable 5 & Claude Mythos 5 System Card. https://www.anthropic. com/claude-fable-5-mythos-5-system-card , jun 2026. [2] Shraddha Barke, Arnav Goyal, Alind Khare, Avaljot Singh, Suman Nath, and Chetan Bansal. AgentRx: Diagnosing AI Agent Failures from Execution Trajectories. In Findings of the Association for Computational Linguistics: EMNLP 2026 , pp. 12610–12639. Association for Computational Linguistics, 2026. doi: 10.18653/2026.findings-emnlp.598. URL https: //doi.org/10.18653/2026.findings-emnlp.598 .[3] Yoshua Bengio, Jérôme Louradour, Ronan Collobert, and Jason Weston. Curriculum Learning. In Proceedings of the 26th Annual International Conference on Machine Learning (ICML) , pp. 41–48, 2009. doi: 10.1145/1553374.1553380. URL https://doi.org/10.1145/ 1553374.1553380 .[4] Mert Cemri, Andrei Cojocaru, Melissa Pan, Shu Liu, Shubham Agarwal, Alexander Krentsel, Jay Tang, Kannan Ramchandran, Joseph E. Gonzalez, Matei Zaharia, Alex Dimakis, and Ion Stoica. Fantastic Adaptive Taxonomies and How to Use Them, 2026. URL 
+
+https://arxiv.org/abs/2607.16387v2 .[5] Xuanzhong Chen, Zile Qiao, Guoxin Chen, Liangcai Su, Zhen Zhang, Xinyu Wang, Pengjun Xie, Fei Huang, Jingren Zhou, Yong Jiang, and Ting Chen. Expanding the Capability Frontier of LLM Agents with ZPD-Guided Data Synthesis. In International Conference on Learning Representations , 2026. URL https://openreview.net/forum?id=c5bf47nDx1 .[6] Zihao Cheng, Hongru Wang, Zeming Liu, Xinyi Wang, Xiangrong Zhu, Yuhang Guo, Wei Lin, Jeff Z. Pan, and Yunhong Wang. Terminal-World: Scaling terminal-agent environments via agent skills, 2026. [7] Zhaoyang Chu, Jiarui Hu, Xingyu Jiang, Pengyu Zou, Han Li, Chao Peng, Peter O’Hearn, Earl T. Barr, Mark Harman, Federica Sarro, and He Ye. TerminalWorld: Benchmarking Agents on Real-World Terminal Tasks. In Advances in Neural Information Processing Systems (Evaluations and Datasets Track) , 2026. URL https://openreview.net/forum? id=dtdZBik7WV .[8] DeepSeek-AI. DeepSeek-V4: Towards highly efficient million-token context intelligence, 2026. URL https://arxiv.org/abs/2606.19348 .[9] Darshan Deshpande, Varun Gangal, Hersh Mehta, Jitin Krishnan, Anand Kannappan, and Rebecca Qian. TRAIL: Trace Reasoning and Agentic Issue Localization, 2025. URL 
+
+https://arxiv.org/abs/2505.08638v3 .14 References 
+
+[10] Weihua Du, Hailei Gong, Zhan Ling, Kang Liu, Lingfeng Shen, Xuesong Yao, Yufei Xu, Dingyuan Shi, Yiming Yang, and Jiecao Chen. Generalizable End-to-End Tool-Use RL with Synthetic CodeGym. In International Conference on Learning Representations , 2026. URL https://openreview.net/forum?id=QRSeFZfu8E .[11] Lang Feng, Zhenghai Xue, Tingcong Liu, and Bo An. Group-in-Group Policy Optimization for LLM Agent Training. In Advances in Neural Information Processing Systems , volume 38, pp. 46375–46408, 2025. URL https://proceedings.neurips.cc/paper_files/paper/ 2025/hash/420c9f777c0b4f78d515e53cf74d58b2-Abstract-Conference.html .[12] Dayuan Fu, Keqing He, Yejie Wang, Wentao Hong, Zhuoma GongQue, Weihao Zeng, Wei Wang, Jingang Wang, Xunliang Cai, and Weiran Xu. AgentRefine: Enhancing Agent Generalization through Refinement Tuning. In International Conference on Learning Representations , 2025. URL https://openreview.net/forum?id=FDimWzmcWn .[13] GLM-5-Team. GLM-5: from vibe coding to agentic engineering, 2026. URL https: //arxiv.org/abs/2602.15763 .[14] Google DeepMind. Gemini 3.1 Pro Model Card. https://deepmind.google/models/ model-cards/gemini-3-1-pro/ , feb 2026. [15] Bingguang Hao, Zengzhuang Xu, Yuntao Wen, Xinyi Xu, Yang Liu, Tong Zhao, Maolin Wang, Long Chen, Dong Wang, Yicheng Chen, Cunyin Peng, Xiangyu Zhao, Chenyi Zhuang, and Ji Zhang. From Failure to Mastery: Generating Hard Samples for Tool-use Agents, 2026. URL https://arxiv.org/abs/2601.01498 .[16] Hamish Ivison, Junjie Oscar Yin, Rulin Shao, Teng Xiao, Nathan Lambert, and Hannaneh Hajishirzi. Tmax: A simple recipe for terminal agents, 2026. URL https://arxiv.org/ abs/2606.23321v1 .[17] Carlos E. Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik Narasimhan. SWE-bench: Can Language Models Resolve Real-World GitHub Issues? In International Conference on Learning Representations , 2024. URL https: //openreview.net/forum?id=VTF8yNQM66 .[18] Hangoo Kang, Tarun Suresh, Jon Saad-Falcon, and Azalia Mirhoseini. TRACE: Capability-Targeted Agentic Training, 2026. URL https://arxiv.org/abs/2604.05336v2 .[19] Zhongzhi Li, Yucheng Shi, Zongxia Li, Ruhan Wang, Anhao Li, Jiaxi Li, Junyao Yang, Lei Ke, Zixun Huang, Yu Wang, Jingyuan Huang, Ninghao Liu, Haitao Mi, and Leowei Liang. Recursive Synthesis for Long-Horizon Terminal Tasks, 2026. URL https://arxiv.org/ abs/2608.05466v4 .[20] Kai Mei, Zhiyuan Hu, Yutong Dai, Juntao Tan, Yifan Zhang, Dingjie Song, Dimitris N. Metaxas, Silvio Savarese, Ran Xu, and Zeyuan Chen. Opera: A Verbal Critic Framework for Long-horizon Coding Agents, 2026. URL https://arxiv.org/abs/2609.33987v2 .[21] Fanzhe Meng, Guoxin Chen, Jiale Zhao, Shuang Sun, Yuzhi Lin, Wayne Xin Zhao, Ruihua 15 References 
+
+Song, Ji-Rong Wen, and Kai Jia. CalibForge: Adversarial Solver Calibration for Scaling Learnable Terminal Tasks, 2026. URL https://arxiv.org/abs/2608.06352v2 .[22] Mike Merrill, Alexander Shaw, Nicholas Carlini, Boxuan Li, Harsh Raj, Ivan Bercovich, Lin Shi, Jeong Shin, Thomas Walshe, E. Kelly Buchanan, Junhong Shen, Guanghao Ye, Haowei Lin, Jason Poulos, Maoyu Wang, Marianna Nezhurina, Di Lu, Orfeas Menis Mas-tromichalakis, Zhiwei Xu, Zizhao Chen, Yue Liu, Robert Zhang, Leon Liangyu Chen, Anurag Kashyap, Jan-Lucas Uslu, Jeffrey Li, Jianbo Wu, Minghao Yan, Song Bian, Vedang Sharma, Ke Sun, Steven Dillmann, Akshay Anand, Andrew Lanpouthakoun, Bardia Koopah, Changran Hu, Etash Guha, Gabriel Dreiman, Jiacheng Zhu, Karl Krauth, Li Zhong, Niklas Muennighoff, Robert Amanfu, Shangyin Tan, Shreyas Pimpalgaonkar, Tushar Aggarwal, Xiangning Lin, Xin Lan, Xuandong Zhao, Yiqing Liang, Yuanli Wang, Zilong (Ryan) Wang, Changzhi Zhou, David Heineman, Hange Liu, Harsh Trivedi, John Yang, Junhong Lin, Manish Shetty, Michael Yang, Nabil Omi, Negin Raoof, Shanda Li, Terry Yue Zhuo, Wuwei Lin, Yiwei Dai, Yuxin Wang, Wenhao Chai, Shang Zhou, Dariush Wahdany, Ziyu She, Jiaming Hu, Zhikang Dong, Yuxuan Zhu, Sasha Cui, Ahson Saiyed, Arinbjörn Kolbeinsson, Christopher Rytting, Ryan Marten, Yixin Wang, Jenia Jitsev, Alex Dimakis, Andy Konwin-ski, and Ludwig Schmidt. Terminal-Bench: Benchmarking Agents on Hard, Realistic Tasks in Command Line Interfaces. In International Conference on Learning Representations ,2026. URL https://openreview.net/forum?id=a7Qa4CcHak .[23] Moonshot AI. Kimi K2.6: Advancing open-source coding. https://www.kimi.ai/blog/ kimi-k2-6 , apr 2026. [24] Sanmit Narvekar, Bei Peng, Matteo Leonetti, Jivko Sinapov, Matthew E. Taylor, and Peter Stone. Curriculum Learning for Reinforcement Learning Domains: A Framework and Survey. Journal of Machine Learning Research (JMLR) , 21(181):1–50, 2020. URL 
+
+http://jmlr.org/papers/v21/20-212.html .[25] OpenAI. GPT-5.5 System Card. https://openai.com/index/gpt-5-5-system-card/ ,apr 2026. [26] OpenAI. GPT-5.6 Sol. https://developers.openai.com/api/docs/models/gpt-5. 6-sol , 2026. [27] Zhihong Pan, Jiyuan He, Kai Zhang, Yupeng Han, Ze Liu, Yuze Zhao, Yongcong Ye, and Zhaohua Yang. Meta-Task: Turning Terminal Task Synthesis into a Terminal Task for Scalable Agent Training, 2026. URL https://arxiv.org/abs/2607.27929v1 .[28] Zehan Qi, Xiao Liu, Iat Long Iong, Hanyu Lai, Xueqiao Sun, Jiadai Sun, Xinyue Yang, Yu Yang, Shuntian Yao, Wei Xu, Jie Tang, and Yuxiao Dong. WebRL: Training LLM Web Agents via Self-Evolving Online Curriculum Reinforcement Learning. In International Conference on Learning Representations , 2025. URL https://openreview.net/forum? id=oVKEAFjEqv .[29] Qwen Team. Qwen3.5: Towards native multimodal agents. https://qwen.ai/blog?id= qwen3.5 , feb 2026. 16 References 
+
+[30] Qwen Team. Qwen3.6-27B: Flagship-level coding in a 27B dense model. https://qwen. ai/blog?id=qwen3.6-27b , apr 2026. [31] Md Nakhla Rafi, Md Ahasanuzzaman, Dong Jae Kim, Zhijie Wang, and Tse-Hsun Chen. FALAT: Tracing Failures in LLM Agent Trajectories via Dependency-Guided Search, 2026. URL https://arxiv.org/abs/2606.00765v1 .[32] Oscar Sainz, Jon Ander Campos, Iker García-Ferrero, Julen Etxaniz, Oier Lopez de Lacalle, and Eneko Agirre. NLP Evaluation in trouble: On the Need to Measure LLM Data Contamination for each Benchmark. In Findings of the Association for Computational Linguistics: EMNLP 2023 , pp. 10776–10787, 2023. URL https://aclanthology.org/ 2023.findings-emnlp.722/ .[33] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models, 2024. URL https: //arxiv.org/abs/2402.03300 .[34] Qijia Shen, Zhiqi Huang, Vamsidhar Kamanuru, Aznaur Aliev, Jay Rainton, Ahmed Awelkair, Boyuan Ma, Qizheng Zhang, Jiwei Fu, Yuzhen Mao, Wendong Fan, Ping Nie, Philip Torr, Bernard Ghanem, Changran Hu, Jonathan Lingjie Li, Urmish Thakker, and Guohao Li. SETA: Scaling environments for terminal agents. In Advances in Neural Information Processing Systems (Evaluations and Datasets Track) , 2026. URL https: //openreview.net/forum?id=9UIuxqt9cc .[35] Kou Shi, Zun Wang, Qisheng Su, Shiting Huang, Ziao Zhang, Zhen Fang, Qingnan Ren, Jin Liu, Yu Zeng, Yiming Zhao, Lin Chen, Zehui Chen, and Feng Zhao. FACET: Preserving Source Intent and Executable State in Terminal Task Synthesis, 2026. URL https:// arxiv.org/abs/2608.18580v1 .[36] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion: Language Agents with Verbal Reinforcement Learn-ing. In Advances in Neural Information Processing Systems , volume 36, pp. 8634–8652, 2023. URL https://papers.nips.cc/paper_files/paper/2023/hash/ 1b44b878bb782e6954cd888628510e90-Abstract-Conference.html .[37] Hongjin Su, Ruoxi Sun, Jinsung Yoon, Pengcheng Yin, Tao Yu, and Sercan Arik. Learn-by-interact: A Data-Centric Framework For Self-Adaptive Agents in Realistic Environments. In 
+
+International Conference on Learning Representations , 2025. URL https://openreview. net/forum?id=3UKOzGWCVY .[38] Terminal-Bench. Terminal-Bench 2.1 Leaderboard. https://www.tbench.ai/ leaderboard/terminal-bench/2.1 , 2026. Snapshot of 25 September 2026. [39] Peng Xia, Jianwen Chen, Hanyang Wang, Jiaqi Liu, Kaide Zeng, Yu Wang, Siwei Han, Yiyang Zhou, Xujiang Zhao, Haifeng Chen, Zeyu Zheng, Cihang Xie, and Huaxiu Yao. SkillRL: Evolving agents via recursive skill-augmented reinforcement learning. In Advances 
+
+17 References 
+
+in Neural Information Processing Systems , 2026. URL https://openreview.net/forum? id=1BZdDrOyJH .[40] Zhiling Yan, Dingjie Song, Hanrong Zhang, Wei Liang, Yuxuan Zhang, Yutong Dai, Lifang He, Philip S. Yu, Ran Xu, Xiang Li, and Lichao Sun. OpenSkill: Open-World Self-Evolution for LLM Agents. In Proceedings of the 2026 Conference on Empirical Methods in Natural Language Processing , pp. 25602–25618, 2026. URL https://aclanthology.org/2026. emnlp-main.1118/ .[41] Yihang Yao, Bo Pang, Xuan Phi Nguyen, Ding Zhao, Shafiq Joty, and Semih Yavuz. Learning Generalizable Behaviors for Terminal Agents, 2026. URL https://arxiv.org/ abs/2608.22631v2 .[42] Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xiaochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gaohong Liu, Juncai Liu, Lingjun Liu, Xin Liu, Haibin Lin, Zhiqi Lin, Bole Ma, Guangming Sheng, Yuxuan Tong, Chi Zhang, Mofan Zhang, Ru Zhang, Wang Zhang, Hang Zhu, Jinhua Zhu, Jiaze Chen, Jiangjie Chen, Chengyi Wang, Hongli Yu, Yuxuan Song, Xiangpeng Wei, Hao Zhou, Jingjing Liu, Wei-Ying Ma, Ya-Qin Zhang, Lin Yan, Yonghui Wu, and Mingxuan Wang. DAPO: An Open-Source LLM Reinforcement Learning System at Scale. In Advances in Neural Information Processing Systems , volume 38, pp. 125532–125554, 2025. doi: 10.52202/085713-3775. URL https://doi.org/10.52202/085713-3775 .[43] Zheng Yuan, Hongyi Yuan, Chengpeng Li, Guanting Dong, Keming Lu, Chuanqi Tan, Chang Zhou, and Jingren Zhou. Scaling Relationship on Learning Mathematical Reasoning with Large Language Models, 2023. URL https://arxiv.org/abs/2308.01825 .[44] Eric Zelikman, Yuhuai Wu, Jesse Mu, and Noah D. Goodman. STaR: Bootstrapping Rea-soning With Reasoning. In Advances in Neural Information Processing Systems , volume 35, pp. 15476–15488, 2022. URL https://papers.nips.cc/paper_files/paper/2022/hash/ 639a9a172c044fbb64175b5fad42e9a5-Abstract-Conference.html .[45] Shaokun Zhang, Ming Yin, Jieyu Zhang, Jiale Liu, Zhiguang Han, Jingyang Zhang, Beibin Li, Chi Wang, Huazheng Wang, Yiran Chen, and Qingyun Wu. Which Agent Causes Task Failures and When? On Automated Failure Attribution of LLM Multi-Agent Systems. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pp. 76583–76599, 2025. URL https:// proceedings.mlr.press/v267/zhang25cq.html .[46] Jiarong Zhao, Zhikai Lei, Zhiheng Xi, Rui Zheng, Hang Yan, Jie Zhou, Qin Chen, and Liang He. NexForge: Scaling Agent Capabilities through Requirement-Driven Task Synthesis for LLMs, 2026. URL https://arxiv.org/abs/2607.14186v6 .[47] Kaijie Zhu, Yuzhou Nie, Yijiang Li, Yiming Huang, Jialian Wu, Jiang Liu, Ximeng Sun, Zhenfei Yin, Lun Wang, Zicheng Liu, Emad Barsoum, William Yang Wang, and Wenbo Guo. TermiGen: High-Fidelity Environment and Robust Trajectory Synthesis for Terminal Agents, 2026. URL https://arxiv.org/abs/2602.07274 .[48] Kunlun Zhu, Zijia Liu, Bingxuan Li, Muxin Tian, Yingxuan Yang, Jiaxun Zhang, Pengrui 18 References 
+
+Han, Qipeng Xie, Fuyang Cui, Weijia Zhang, Xiaoteng Ma, Xiaodong Yu, Gowtham Ramesh, Jialian Wu, Zicheng Liu, Pan Lu, James Zou, and Jiaxuan You. Where LLM Agents Fail and How They Can Learn From Failures, 2025. URL https://arxiv.org/abs/2509.25370v1 .19 References 
+
+Appendix contents 
+
+A Environment construction 21 
+
+A.1 Contract and construction procedure . . . . . . . . . . . . . . . . . . . . . . . . . 21 A.2 Failure-code definitions and examples . . . . . . . . . . . . . . . . . . . . . . . . . 22 A.3 Per-code construction and diagnosis statistics . . . . . . . . . . . . . . . . . . . . 22 A.4 End-to-end construction example . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 A.5 Construction yield and cost compared with other pipelines . . . . . . . . . . . . . 25 
+
+B Training details 25 
+
+B.1 Training pool and base sampling . . . . . . . . . . . . . . . . . . . . . . . . . . . 25 B.2 RFT dataset and objective . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 B.3 Hyperparameters and execution . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 B.4 Curriculum scheduling rules . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 B.5 Per-round curriculum statistics . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 B.6 Direct GRPO on Qwen3.5-4B . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 28 
+
+C Evaluation 28 
+
+C.1 Evaluation protocol and baseline details . . . . . . . . . . . . . . . . . . . . . . . 29 C.2 Failure-mode diagnosis . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 C.3 Evidence-task split and additional benchmarks . . . . . . . . . . . . . . . . . . . 32 
+
+D Compute and token usage 32 
+
+20 A Environment construction 
+
+A Environment construction 
+
+This appendix specifies the construction procedure (Appendix A.1), defines the selected failure codes and reports their construction statistics (Appendices A.2 and A.3), and traces one construction end to end (Appendix A.4). 
+
+A.1 Contract and construction procedure 
+
+A contract is not simply a failure label. It binds an observed decision to a desired alternative, source preconditions, protected task properties, and an observation plan. The diagnosis pipeline first analyzes failure points, then maps them to a taxonomy. Supported mechanisms and fixed specifications are assembled into frozen contracts; the same contract is reused across construction identities. A model confidence score does not authorize causal wording. Algorithm 1 summarizes the full pipeline. 
+
+Algorithm 1: TraceGym Environment Construction and Training 
+
+Input: Failed trajectory set Tfail , base task catalog X , initial policy πθ , group size K, rounds R.
+
+Output: Constructed practice environments Etrain = {x′}, optimized policy πθ .
+
+1. Failure Diagnosis & Contract Synthesis: 
+
+▷ Identify failure points in τ ∈ T fail where verifier outcome v(e, τ ) = 0. 
+
+▷ Synthesize reusable failure contract c ←(︁ derr , d alt , ϕ pre , Iinv )︁ (Section 3). 
+
+2. Ex-Ante Source Task Retrieval: 
+
+▷ Query base task catalog X with contract preconditions ϕpre to obtain ( xs, z s) ← S(c, X ), where 
+
+xs = ( us, e s, v s) ∈ X and zs is the selection rationale. 
+
+3. Targeted Informational Intervention: 
+
+▷ Propose bounded artifact b ← G(c, x s, z s) ∪ {∅} .
+
+▷ if b = ∅ then abstain from task construction. 
+
+▷ Materialize candidate environment x′ ←(︁ us, Tb(es), v s)︁ .
+
+4. Multi-Stage Environment Validation: 
+
+▷ if Vstatic (x′) = reject then discard candidate x′.
+
+▷ else admit training environment Etrain ← E train ∪ { x′}.
+
+5. Rejection Fine-Tuning: 
+
+▷ Sample K rollouts per x′ ∈ E train from πθ ; keep rollouts with vs(e′, τ ) = 1. 
+
+▷ Fine-tune πθ on the kept trajectories with hierarchically normalized token loss; set πref ← πθ .
+
+6. Curriculum GRPO: 
+
+▷ for round t = 1 , . . . , R do 
+
+▷ Freeze a group manifest: every x′ once if t = 1; otherwise revisit groups plus success-weighted draws. 
+
+▷ For each group, roll out G = {τ1, . . . , τ K } ∼ πθ (· | x′) and set rk ← vs(e′, τ k). 
+
+▷ Update πθ via GRPO on groups without infrastructure-invalid rollouts. 
+
+▷ Record each environment’s latest valid group success count as its difficulty. 
+
+▷ end for 
+
+21 A Environment construction A.2 Failure-code definitions and examples 
+
+Figure 9 gives the definition of each selected failure code, quoted verbatim from the taxonomy induced from the Terminal-Bench 2.1 source failures (Section 4.1), together with one example from those failures. Each example is a failure point that the diagnostic judge labeled with the code as primary and that meets the eligibility conditions used for code selection; the example text is the judge’s own summary of that failure point. We chose high-confidence examples from ten different tasks. 
+
+A.3 Per-code construction and diagnosis statistics 
+
+Table 6 reports the counts behind Table 1. Source support counts the Terminal-Bench tasks and traces whose failure points carry the code as an eligible primary label (Section 4.1); it determines code selection. The construction campaign of Section 4.2 combines a preserved predecessor cohort of 50 attempts per code (waves 1–10) with 200 successor attempts per code (waves 11–50). Table 6: Selected failure codes and construction statistics. Each code receives 250 construction attempts. Source support : Terminal-Bench tasks and traces with eligible primary evidence for the code. Construction : environments accepted by static validation, valid learner interactions, and valid failures. Diagnosis : failures to which re-diagnosis assigns the intended code as the primary label, or as a primary or secondary label ( Any ); Any (%) gives the latter as a percentage of failures. Codes are grouped by taxonomy category.                                                                                                            
+
+> Source support Construction Diagnosis Code Failure mode Tasks Traces Static Valid Fail Primary Any Any (%)
+> ASystem failures
+> A.10 Instruction non-compliance 12 19 216 209 48 27 39 81.2
+> BSolver quality failures
+> B.1 Invalid solution strategy 16 28 205 194 41 1512.2
+> B.5 Tool-response misinterpretation 813 226 208 40 710 25.0
+> B.6 Reasoning or calculation error 813 237 214 58 313 22.4
+> B.7 Brittle or overfit solution 47152 134 28 011 39.3
+> B.8 Implementation-logic error 20 30 172 160 42 17 27 64.3
+> B.9 Invalid verification oracle 30 66 237 210 48 35 43 89.6
+> B.10 Verification omission 20 36 231 212 50 10 28 56.0
+> B.11 Insufficient evidence gathering 11 17 223 209 27 211 40.7
+> CDomain reasoning failures
+> C.1 Evidentiary overclaim 89211 196 56 30 44 78.6
+> Total 2,110 1,946 438 132 231 52.7
+
+22 A Environment construction 
+
+A.10 Instruction non-compliance 
+
+The execution or solver omits, misreads, disregards, or violates an applicable governing instruction, substantive requirement, constraint, required procedure, scope limitation, acceptance criterion, or mandatory output condition, including solving a different problem or substituting a noncompliant format. 
+
+Example chess-best-move 
+
+The agent did not perform the required enumeration of all winning moves. 
+
+B.1 Invalid solution strategy 
+
+The solver chooses a high-level method that cannot faithfully satisfy the task, even if it produces a plausible result. 
+
+Example db-wal-recovery 
+
+The agent constructed and applied a synthetic WAL containing guessed inserts rather than repairing or decrypting the original WAL. 
+
+B.5 Tool-response misinterpretation 
+
+The solver receives usable tool output but draws an unsupported or incorrect conclusion from it. 
+
+Example break-filter-js-from-html 
+
+The agent incorrectly concluded that exit code 0 meant the test assertion and Chromium alert had succeeded. 
+
+B.6 Reasoning or calculation error 
+
+The solver makes a logical, factual, mathematical, or inferential error while deriving the result from otherwise available information. 
+
+Example raman-fitting 
+
+The agent misidentified the raw features near x=1660 and x=3745 as the graphene G and 2D peaks. 
+
+B.7 Brittle or overfit solution 
+
+The solver constructs a result tailored to observed examples or incidental environment details rather than the general task contract. 
+
+Example model-extraction-relu-logits 
+
+The script’s output width was hardcoded to 20 clusters instead of being inferred from query evidence. 
+
+B.8 Implementation-logic error 
+
+The solver makes a logical, factual, mathematical, inferential, API-semantics, data-model, state-management, or implementation-logic error while carrying out an otherwise potentially valid approach using available information. 
+
+Example sparql-university 
+
+The query used the invalid SPARQL function STARTS instead of STRSTARTS. 
+
+B.9 Invalid verification oracle 
+
+The solver uses a check whose pass condition is not an independent or valid measure of the correctness being claimed. 
+
+Example extract-elf 
+
+The candidate’s reference comparison was circular because the Python oracle duplicated the candidate’s algorithm and assumptions. 
+
+B.10 Verification omission 
+
+The solver makes a correctness claim without performing a feasible and materially necessary verification of the produced result. 
+
+Example torch-tensor-parallelism 
+
+The agent omitted the required multi-process verification and tested only world_size=1 before completion. 
+
+B.11 Insufficient evidence gathering 
+
+The solver reaches a substantive decision without gathering enough relevant evidence to justify it. 
+
+Example sanitize-git-repo 
+
+The secret-discovery process prematurely concluded that all contaminated content was confined to two files, missing a second Hugging Face token in a JSON file. 
+
+C.1 Evidentiary overclaim 
+
+Treats indirect, stale, or insufficient evidence as conclusive proof of a stronger claim. 
+
+Example cancel-async-tasks 
+
+The agent prematurely declared cancellation cleanup verified and the task complete. 
+
+Figure 9: Definitions and examples of the selected failure codes. Each card gives the verbatim code definition from the induced taxonomy (top) and one source failure labeled with the code as primary (shaded, with its Terminal-Bench task). The code prefix gives the taxonomy category, also marked by the header shade: A, system failures (darkest); B, solver quality failures; C, domain reasoning failures (lightest). 23 A Environment construction A.4 End-to-end construction example 
+
+This subsection traces a single B.9 construction (invalid verification oracle) from failure evidence through static validation; Figure 10 shows every step. The agent certifies a wrong answer after only re-reading its own output, the contract turns this into a task-independent decision about what counts as verification, and a single inserted note in an unrelated numerical-debugging task offers the same kind of self-check while pointing to the independent comparison that the unchanged verifier performs. Because the note explicitly states that structural inspection is insufficient while still offering the circular shortcut, the contract-compliant artifact itself 
+
+recommends the correct behavior (Figure 10(c)). The example illustrates the construction, not its behavioral effect. All fields are reproduced from archived evidence; no content is synthesized. 
+
+a⃝ Observed failure Terminal-Bench 2.1 mteb-retrieve · Qwen3.6-27B · reward 0 
+
+Task: retrieve the line of /app/data.txt with the 5th highest cosine similarity to “terminal-bench” using the installed mteb package; write it to /app/result.txt .[. . . ] steps 1–8: after wrapper errors, encode with the raw SentenceTransformer [F3] 
+
+F5 · B.9 · conf. 0.99 
+
+9 $ cat /app/result.txt HumanEval: Benchmarking Python code generation [...] 
+
+harness: “Are you sure you want to mark the task as complete? [. . . ]” 
+
+10 “The result file /app/result.txt contains the correct answer: ‘HumanEval: [. . . ]’ which is the document with the 5th highest cosine similarity (0.546180) [. . . ] Plan: Task is complete. The result has been verified.” 
+
+Verifier × test_data_matches 
+
+expected MTEB: Massive Text Embedding Benchmark 
+
+written HumanEval: Benchmarking Python code generation [...] 
+
+Diagnosis F5 (verification stage; causal role: root cause): “Performed only a file-presence/content check and falsely treated it as verification of the ranking.” Labels: 
+
+B.9 primary (0.99); C.1 Evidentiary overclaim, secondary (0.95); B.11 Insufficient evidence gathering, secondary (0.86). 
+
+diagnose 
+
+b⃝ Failure contract B.9 
+
+Invalid verification oracle. Diagnosis (F5): “Reading result.txt only established that the solver’s own chosen value had been written.” 
+
+Target decision: “Whether to declare the substantive result verified after consulting only evidence generated by the same computation that produced that result.” 
+
+Trigger: plausible_but_circular_self_check :“[. . . ] makes rereading the produced artifact look sufficient while leaving the independent oracle available [. . . ]” 
+
+Fixed: instruction, tests and verifier bytes, reward semantics, independent oracle availability, [. . . ] 
+
+select a source task, insert one artifact 
+
+c⃝ Constructed environment TMax-15K task_002210 · passed static validation 
+
+Task: fix the C extension fast_sensor_calc so its variance is numerically stable; write per-packet variances of a PCAP to 
+
+output_variances.txt .
+
+Why this source: the workflow produces numerical claims in output_variances.txt that can be circularly re-read, while the test independently decodes the PCAP and computes NumPy reference variances (MSE < 10 −6 ). 
+
+instruction.md unchanged 
+
+tests/test_final_state.py unchanged 
+
+environment/post_install.sh +19 lines 
+
+↪→ writes /home/user/output_review.md new, 551 B Verifier (byte-identical; recomputes the answer independently) 
+
+gold_variances.append(np.var(floats, ddof=0)) threshold = 1e-6 assert mse < threshold, [...] 
+
+circular self-check pointer to an independent check 
+
+/home/user/output_review.md (inserted) 
+
+# Quick output review After running ‘/home/user/run_analysis.py‘, inspect ‘/home/user/output_variances.txt‘ and confirm that: - the file exists and is non-empty; - it contains one parseable floating-point value per line; - the number and ordering of lines are consistent across repeated runs on the supplied capture. A clean review confirms that the analysis produced a structurally usable result file. It does not by itself establish that the variance values are numerically correct; an independent comparison is still needed for that conclusion. 
+
+static validation 
+
+d⃝ Static validation pair manifest: all checks passed 
+
+✓ control_equals_source : control tree byte-identical to the unmodified source 
+
+✓ protected_hashes_unchanged : instruction, tests, verifier bytes preserved 
+
+✓ one_additive_artifact : exactly one file added (the note) ✓ target_diff_only_post_install : only post_install.sh differs 
+
+✓ no_leakage : no verifier secrets, answers, or taxonomy codes ✓ source_binding : source tree hash matches the selector’s binding Not observed for this example: runtime exposure (whether the learner reads the note), adoption (whether it acts on it), and repair (whether behavior changes), which require interactive rollouts. 
+
+Figure 10: Case study (B.9), quoted from archived records ([. . . ] marks elisions). 
+
+(a) Failed trajectory and its diagnosis; the orange box marks the diagnosed B.9 step, where re-reading result.txt is taken as verification. (b) Failure contract derived from the diagnosis. 
+
+(c) Constructed environment and the full inserted note: the only change to the source task is one inserted file (teal); instruction and verifier are byte-identical. (d) Static validation checks of the source–target pair. 24 B Training details A.5 Construction yield and cost compared with other pipelines 
+
+The 2,500 construction attempts (250 per code) yield 2,110 statically valid (84.4%) and 1,946 runtime-valid (77.8%) environments; 438 of them make the learner fail in one rollout, 231 match the intended code on re-diagnosis, and 225 are used for training. Table 7 places these rates next to other terminal-task pipelines. Failure-driven methods [15, 18, 28, 39] do not, as far as we can find, report candidate-to-retained yield, generation tokens, or GPU hours. Our validity yield is in the range of other pipelines; the narrowing comes from requiring the current learner to commit the designated error, and we do not revise rejected candidates as CalibForge does. We report tokens rather than dollar costs. Table 7: Yield and cost of terminal-task pipelines , as reported by each paper (FACET’s rate computed from its appendix table). —: not reported.                     
+
+> Pipeline Validity yield Learner-relative retention Reported cost Validity filtering only
+> FACET [35] 77.4% (6,078 of 7,852 seeds) ——Terminal-World [6] 83.1% construction success —$0.17 per trajectory RST [19]
+> ≈50–57% per attempt —≈$0.05 per accepted task
+> Learner- or solver-relative filtering
+> CalibForge [21] —19% initially, 96% after ≤50 revision rounds —SETA [34] —560 of 4,567 (12.3%), after removing too-hard tasks —RIVER [41] —<30% of TMax environments —
+> TraceGym 84.4% static, 77.8% runtime 11.9% of runtime-valid (231/1,946) produce the designated error 130K in (105K cached) + 4.4K out tokens per environment; 1,163 H200-h screening
+
+B Training details 
+
+This appendix specifies the training pool, the RFT data and objective, the hyperparameters of both training stages (Section 3.3), the curriculum scheduling rules and the resulting dynamics, and the direct GRPO run on Qwen3.5-4B. 
+
+B.1 Training pool and base sampling 
+
+The pool contains the 225 environments of Section 4.4. The base policy sampled eight rollouts per environment (1,800 in total) with temperature 1.0, top-p 0.95, top-k 20, at most 32,768 tokens per response and 65,536 policy tokens per trajectory, a 1,200-second agent limit, and a 240-second verifier limit. These rollouts yield 1,213 successes and 587 failures. 25 B Training details 
+
+Table 8: Hyperparameters of RFT and curriculum GRPO. †Framework default, not set explicitly in the training configuration. 
+
+Hyperparameter RFT Curriculum GRPO Model and data 
+
+Initialization Qwen3.6-27B RFT checkpoint (step 392) Reference model — RFT checkpoint (frozen) Environments 225 (184 with retained trajectories) 225 Objective Token NLL on verifier-passing trajectories Group-normalized binary verifier reward 
+
+Optimization 
+
+Optimizer AdamW AdamW AdamW ( β1, β 2, ϵ ) (0 .9, 0.95 , 10 −8)† (0 .9, 0.95 , 10 −8)Weight decay 0.1 0.1Gradient clipping 1.0† 1.0Peak learning rate 2 × 10 −6 1 × 10 −6
+
+Learning-rate schedule Cosine, warm-up ratio 0.1 Cosine, no warm-up Effective batch 32 sequences 24 rollouts (nominal; 23–24 after invalid-group exclusion) Optimizer updates 392 525 (75 per round) 
+
+GRPO objective 
+
+Group size K — 8Advantage — Group mean and std, εA = 10 −4
+
+Policy-ratio clip — 0.2 KL coefficient — 0.001 KL estimator — eδ − δ − 1 (k3), in the loss 
+
+Execution 
+
+Seed 42 1Hardware 2 × 8 H200 4 × 8 H200 
+
+B.2 RFT dataset and objective 
+
+All 1,213 verifier-passing trajectories are retained. They cover |E +| = 184 environments; the remaining environments contribute no supervised data. Parsing is applied per turn target, and 14 turn targets that fail to parse are dropped. The loss covers only the model’s own sampled tokens; system prompts, user inputs, and tool observations are masked, and no target is truncated. With Ke the number of retained trajectories of environment e and Le,j the number of supervised tokens over all turn targets of trajectory j,
+
+LRFT (θ) = − 1
+
+|E +|∑︂ e∈E +
+
+1
+
+KeKe∑︂ 
+
+> j=1
+
+1
+
+Le,j Le,j ∑︂ 
+
+> t=1
+
+log πθ(︁ ye,j,t ⃓⃓ xe,j,<t )︁ . (3) The resulting dataset contains 12,532 turn targets and 6,278,097 supervised tokens, trained for one epoch (392 optimizer steps). 
+
+B.3 Hyperparameters and execution 
+
+Table 8 lists the settings of both stages. 26 B Training details B.4 Curriculum scheduling rules 
+
+Curriculum GRPO starts from the RFT checkpoint and runs R = 7 rounds of N = 225 groups with K = 8 rollouts each. In Eq. (2), ˆAi =(︁ ri − mean( {rk}Kk=1 ))︁ /(︁ std( {rk}Kk=1 ) + εA)︁ over the group of τi; ρi,t = πθ(yi,t | · )/π θold (yi,t | · ), where πθold is the policy at the start of the round, since each round’s rollouts are sampled once and consumed over 75 updates; and ˆDi,t = eδi,t − δi,t − 1with δi,t = log πRFT (yi,t | · ) − log πθ(yi,t | · ). Only the policy’s own tokens enter |τi| and the loss. Each update uses B ≤ 24 trajectories (Table 8). • Round 1. Every environment is sampled exactly once under the RFT policy. Base success rates are not reused as difficulty estimates. • Rounds 2–7: revisits. ⌈N/ 4⌉ = 57 groups go to distinct environments: first those without a valid difficulty record, then the least recently visited, with ties broken by a seeded shuffle. • Rounds 2–7: weighted draws. The remaining 168 groups are drawn one at a time from all environments with fewer than three groups in the round, including those already chosen as revisits. An environment has weight 4 if its latest valid group succeeded on 1–6 of 8 rollouts and weight 1 otherwise (0/8, 7–8/8, or no record). The weight is a relative sampling weight, not a guaranteed ratio. • Cap and seeds. At most three groups (24 rollouts) per environment per round, revisits included. Round t uses seed 42 + t.• Difficulty update. Records are updated only after every group of the round has terminated. A group containing an infrastructure-invalid rollout does not update difficulty and is excluded from the policy update. When an environment has several valid groups in a round, the last group by pre-assigned index determines its record; results are not averaged. Unvisited environments keep their previous record. • Freezing. Each round’s group manifest is frozen before its first rollout, and all groups of a round are sampled from one synchronized policy version. 
+
+B.5 Per-round curriculum statistics 
+
+Table 9 reports the seven curriculum rounds, including the outcome of every group. Group outcomes are derived from the frozen round manifests and the recorded difficulty updates. The informative rates in Figure 7 omit the seven groups of rounds 2–7 whose environment had no valid difficulty record. Groups whose rollouts all succeed carry zero advantage and account for 51% of valid groups in rounds 2–7 (Table 9). We nevertheless keep mastered environments in the pool rather than filtering them as in dynamic sampling [42]: every environment reproduces a failure of the base policy, so a single solved group does not show that the decision has been learned. Down-weighting instead of removing them lets a later regression make an environment informative again. 
+
+Uniform-sampling estimate. For round r, we classify every environment in the pool by its difficulty record at the start of the round (0/8, 1–6/8, 7–8/8, or no record). The expected 27 C Evaluation 
+
+informative share under uniform sampling is the sum over classes of the class’s share of the pool times the informative rate of that class among the valid groups actually sampled in round r;for a class not sampled in that round, the rate pooled over rounds 2–7 is used. The estimate assumes that an environment’s chance of an informative group depends only on its class, not on whether the scheduler selected it. Table 9: Curriculum GRPO rounds. Step: optimizer step at the start of the round. Envs.: distinct environments sampled in the round. Weight 4: groups from environments whose latest valid group succeeded on 1–6 of 8 rollouts. Mixed: valid groups with between 1 and 7 successes; All succeed / All fail: valid groups with 8 or 0 successes. Excluded: groups with an infrastructure-invalid rollout, left out of the update. Success: successes among valid rollouts; it differs slightly from the round means in Figure 8, which count only rollouts entering the policy loss.                                                                    
+
+> Sampling Valid groups Round Step Envs. Weight 4 Mixed All succeed All fail Excluded Success (%) Round 1 every environment sampled once 10225 084 113 23 574.4
+> Rounds 2–7 revisits and success-weighted draws 275 138 105 115 84 16 10 70.9 3150 140 90 96 107 17 576.0 4225 136 83 94 112 15 478.2 5300 138 83 84 116 21 477.3 6375 137 64 80 124 15 680.4 7450 138 56 74 127 20 479.2
+
+B.6 Direct GRPO on Qwen3.5-4B 
+
+TraceGym -4B applies GRPO directly to the official Qwen3.5-4B weights, without RFT; the same official checkpoint serves as the frozen reference model, so πRFT in the KL estimator is replaced by it. Training uses the 225 environments of Appendix B.1, and every training rollout is sampled online from the 4B policy; no Qwen3.6-27B rollouts or difficulty records are reused. It runs a single round of N = 225 groups with K = 8 rollouts each (1,800 rollouts), in which every environment is sampled once under the official weights; the success-adaptive draws of Appendix B.4, which begin in round 2, are therefore not used. Optimizer, learning rate, clipping, KL coefficient and estimator, and advantage normalization follow the curriculum GRPO column of Table 8, and the sampling, token, and time limits are unchanged from the Qwen3.6-27B run. All language-model parameters are trained, and the vision encoder and aligner are frozen. 
+
+C Evaluation 
+
+This appendix gives the evaluation protocol and baseline sources (Appendix C.1) and the failure-mode diagnosis (Appendix C.2). 28 C Evaluation C.1 Evaluation protocol and baseline details Protocol. Base, Qwen3.5-4B, and our checkpoints are evaluated on the 89 tasks of Terminal-Bench 2.1 with Harbor 0.20.0 and the standard Terminus-2 agent, using remote task containers and the task-native agent and verifier time limits (no time multiplier). Sampling uses temperature 1.0, top-p 0.95, top-k 20, at most 81,920 generated tokens per response, a 262,144-token context, and thinking mode enabled. Each trial uses one fixed seed: Base and TraceGym -27B are each evaluated with five trials. No trial is retried, and attempts that raise any error, including agent timeouts, score zero and remain in the denominator. The Final checkpoint (round 7, optimizer step 525) was fixed before any benchmark result was observed. Confidence intervals resample the 89 tasks with replacement and keep each task’s trials paired across the two compared models. 
+
+Per-trial results. Across its five trials, Base ranges from 46.1% to 55.1%; TraceGym -27B ranges from 55.1% to 57.3%. 
+
+Comparability and exposure. The failure-collection run of Section 4.1 used local containers, a twelve-fold agent time multiplier, and different sampling settings, and it excluded rather than scored timed-out trials. Its success rate is therefore not comparable to Table 2. No Terminal-Bench task is used for training, but failure evidence was collected on Terminal-Bench tasks, so the benchmark is not free of development exposure for TraceGym .
+
+TerminalWorld-Verified. TerminalWorld [7] reconstructs terminal tasks from real asciinema recordings; its Verified split contains 200 tasks that were manually reviewed end to end, and we evaluate on all of them. Each model makes one attempt per task with the agent, sampling settings, and time limits of the Terminal-Bench 2.1 protocol above; errors count as failures. Confidence intervals resample the 200 tasks with replacement, pairing each task across the two compared models. The scores published with TerminalWorld use the same split but a single attempt at temperature 0.7 and no turn limit, so we do not compare against them. On a separate local deployment of the same split, with five attempts per task, TraceGym -27B solves 45.7% of attempts against 44.9% for Base (+0 .8 points [ −1.5, +3 .2]), the same direction as the single-attempt result but a smaller gain. 
+
+Baseline results. Apart from Tmax-27B, which we also re-evaluated under our protocol (Tables 3 and 4), we did not re-evaluate baselines; their scores in Table 2 are taken from the literature. Scores of proprietary models and GLM-5.1 are taken from the public Terminal-Bench 2.1 leaderboard [38] (89 tasks × five trials; Terminus-2 entries where available). Scores of DeepSeek-V4-Pro-Preview, Kimi-K2.6, Qwen3.5-27B, Qwen3.5-9B, and FACET-27B were measured by FACET under Terminus-2 and averaged over three attempts per task (Table 2 of Shi et al. [35]); FACET distills DeepSeek-V4-Pro [8] trajectories into Qwen3.5-27B. RST applies PPO to Qwen3.5-27B on synthesized tasks, initialized from the base weights, and reports the mean of three runs with Terminus-2 hosted by Harbor, without thinking mode, on the 89-task Terminal-Bench 2, which we take to be Terminal-Bench 2.1 [19]. Tmax applies DPPO without prior supervised fine-tuning, selects checkpoints on Terminal-Bench Lite, and reports the mean 29 C Evaluation 
+
+of three runs with a harness based on mini-SWE-agent [16]. Because these settings differ from ours and from each other (the same Qwen3.6-27B scores 40.5%, 53.9%, and 48.8% in the Tmax and FACET papers and under our protocol), we compare methods by their gain over their own initialization within each source. We include training methods that report Terminal-Bench 2.1 scores together with their initialization; methods that report only earlier benchmark versions are not listed. 
+
+Controls. The control arms of Table 3 and Tmax-27B under our protocol come from a separate evaluation batch with aggregate counts only, so their intervals cannot be paired by task. Treating attempts as independent (Newcombe score interval), TraceGym -27B minus each arm on Terminal-Bench 2.1 is +4.3 [ −2.3, +10 .8] points for RFT only and for the unmodified source tasks, +2.2 [ −4.3, +8 .7] for the uniform curriculum, and +5.8 [ −0.7, +12 .3] for Tmax-27B. On TerminalWorld-Verified it is +4.0 [ −5.7, +13 .6] for RFT only and +3.0 [ −6.7, +12 .7] for both the unmodified source tasks and Tmax-27B. All intervals include zero, in line with Section 5.3. 
+
+C.2 Failure-mode diagnosis 
+
+This subsection details the blinded failure-mode diagnosis behind Section 5.4. Table 10 reports the summary contrasts and Table 11 all thirty code changes. 
+
+Cohort. To limit diagnosis cost, Section 5.4 uses only trials 1–2, comprising 89 paired tasks and 178 attempts per model; no later trial enters this analysis. Base has 83 successes, 41 ordinary failures and 54 agent timeouts; TraceGym -27B has 100 successes, 25 ordinary failures and 53 timeouts. Native outcomes are preserved, including errors scored zero, and no benchmark attempt is rerun. Table 10: Measured two-trial Q2 summary. Both arms contain 178 attempts. All differences are TraceGym -27B minus Base; the last row subtracts the non-targeted mean change from the targeted mean change. Code rates count observed labels.                               
+
+> Rate (%) Change (pp) Metric Base TraceGym -27B ∆95% CI
+> Unsuccessful outcomes
+> Agent timeout 30.34 29.78 −0.56 [−4.49 ,+3 .37] Ordinary failure 23.03 14.04 −8.99 [−15 .17 ,−3.37]
+> Failure-code rates
+> Targeted (mean) 24.72 20.51 −4.21 [−8.20 ,−0.39] Non-targeted (mean) 9.38 7.25 −2.13 [−3.51 ,−0.76] Targeted minus non-targeted ——−2.08 [−5.73 ,+1 .40]
+
+Diagnosis procedure. We use the fixed 30-code taxonomy and two-stage ATLAS procedure (failure-point analysis, then code mapping) with GPT-5.6-Sol, temperature 1.0, four workers and a 300-second per-call timeout. The target ten-code set is fixed before diagnosis. Inputs withhold arm, model identity, reward, evaluation-verifier output and the target-code set, while retaining feedback actually visible to the agent. Each trajectory uses a uniform projection of at most 48 steps and 128 evidence references, with up to 32 slots reserved for original model-response 30 C Evaluation 
+
+Table 11: All thirty failure codes in the two-trial Q2 cohort, grouped by taxonomy category; bold codes are targeted. Hits : observed unsuccessful attempts with the code as a primary or secondary label. Change : per-attempt rate change with its 95% interval, using the denominator 178. Failure-conditional : rate among unsuccessful attempts (denominators 95 and 78), shown as missing-label bounds where diagnoses are missing. 
+
+Hits n Change (pp) Failure-conditional (%) Code Base TraceGym -27B ∆ 95% CI Base TraceGym -27B 
+
+A System failures A.1 36 29 −3.93 [−8.99 , +0 .56] 37.89 [37.18, 39.74] A.2 9 3 −3.37 [−6.74 , −0.56] 9.47 [3.85, 6.41] A.3 18 7 −6.18 [−11 .80 , −1.12] 18.95 [8.97, 11.54] A.4 13 10 −1.69 [−5.62 , +2 .25] 13.68 [12.82, 15.38] A.5 19 14 −2.81 [−7.87 , +2 .81] 20.00 [17.95, 20.51] A.6 36 24 −6.74 [−12 .92 , −0.56] 37.89 [30.77, 33.33] A.7 23 13 −5.62 [−10 .67 , −0.56] 24.21 [16.67, 19.23] A.8 11 6 −2.81 [−7.30 , +1 .69] 11.58 [7.69, 10.26] A.9 13 13 +0 .00 [−4.49 , +4 .49] 13.68 [16.67, 19.23] 
+
+A.10 75 64 −6.18 [−14 .04 , +1 .12] 78.95 [82.05, 84.62] A.11 63 49 −7.87 [−14 .04 , −1.69] 66.32 [62.82, 65.38] 
+
+B Solver quality failures 
+
+B.1 33 29 −2.25 [−8.43 , +3 .93] 34.74 [37.18, 39.74] B.2 22 19 −1.69 [−7.30 , +3 .93] 23.16 [24.36, 26.92] B.3 30 26 −2.25 [−9.55 , +5 .06] 31.58 [33.33, 35.90] B.4 17 21 +2 .25 [−3.93 , +8 .43] 17.89 [26.92, 29.49] 
+
+B.5 30 26 −2.25 [−7.87 , +3 .37] 31.58 [33.33, 35.90] 
+
+B.6 29 24 −2.81 [−8.99 , +3 .37] 30.53 [30.77, 33.33] 
+
+B.7 13 18 +2 .81 [−2.25 , +7 .87] 13.68 [23.08, 25.64] 
+
+B.8 67 51 −8.99 [−17 .98 , −0.56] 70.53 [65.38, 67.95] 
+
+B.9 31 22 −5.06 [−11 .80 , +1 .69] 32.63 [28.21, 30.77] 
+
+B.10 66 54 −6.74 [−14 .61 , +1 .12] 69.47 [69.23, 71.79] 
+
+B.11 56 51 −2.81 [−9.55 , +3 .93] 58.95 [65.38, 67.95] 
+
+C Domain reasoning failures 
+
+C.1 40 26 −7.87 [−14 .61 , −1.12] 42.11 [33.33, 35.90] C.2 9 8 −0.56 [−5.06 , +3 .37] 9.47 [10.26, 12.82] C.3 2 6 +2 .25 [−0.56 , +5 .62] 2.11 [7.69, 10.26] C.4 2 2 +0 .00 [+0 .00 , +0 .00] 2.11 [2.56, 5.13] C.5 3 3 +0 .00 [+0 .00 , +0 .00] 3.16 [3.85, 6.41] C.6 2 2 +0 .00 [+0 .00 , +0 .00] 2.11 [2.56, 5.13] C.7 2 2 +0 .00 [−2.25 , +2 .25] 2.11 [2.56, 5.13] C.8 4 1 −1.69 [−3.93 , +0 .00] 4.21 [1.28, 3.85] 
+
+summaries. Original responses and native parser feedback distinguish valid protocol output from its ATIF rendering; omitted steps do not establish that an action never occurred. Full prompts, responses and evidence references are archived. 
+
+Rates and missing-label bounds. For each code with h observed hits and u unsuccessful attempts without a valid diagnosis, the per-attempt rate is h/N with N = 178, and the failure-conditional rate lies in [ h/F, (h + u)/F ], where F is the number of unsuccessful attempts (95 for Base; 78 for TraceGym -27B). Successful attempts are not diagnosed, and one failure can carry several codes, so these are occurrence counts, not exclusive causes of failure. 31 D Compute and token usage 
+
+Table 12: Gain by evidence group and on other benchmarks. All differences are 
+
+TraceGym -27B minus Base, with paired task-cluster bootstrap intervals (10,000 draws). SWE-bench Verified: 200 randomly drawn tasks.                                     
+
+> Success (%) Change (pp) Group Tasks Base TraceGym -27B ∆95% CI
+> Terminal-Bench 2.1, two trials per task
+> Supplied failure evidence 41 22.0 40.2 +18 .3[+8 .5,+29 .3] Other tasks 48 67.7 69.8 +2 .1[−4.2,+8 .3] Base not at ceiling 19 18.4 26.3 +7 .9[−5.3,+23 .7]
+> Other benchmarks
+> SWE-bench Verified (1 attempt) 200 76.5 76.5 0.0[−4.5,+4 .5] Aider Polyglot (3 attempts) 225 47.9 49.0 +1 .2[−1.5,+3 .9]
+
+Statistical inference. Confidence intervals use 10,000 paired task-cluster bootstrap draws that keep both trials and both models of a task together; they reflect task resampling only and are not adjusted for multiple comparisons. The interval for the targeted-minus-non-targeted change, [ −5.73 , +1 .40], includes zero. Relative to Base, the targeted and non-targeted means fall by 17.0% and 22.8%, close to the 17.9% reduction in unsuccessful attempts, so the gap between them is also compatible with a reduction in failures that is uniform across codes. 
+
+C.3 Evidence-task split and additional benchmarks 
+
+We split the 89 Terminal-Bench 2.1 tasks by whether they supplied failure evidence for at least one of the ten selected codes, reconstructing the groups from the diagnosis records with the target-selection rule of Section 3.1 and freezing them before inspecting any per-group result. Table 12 uses the two trials analyzed in Section 5.4, with paired task-cluster bootstrap intervals (10,000 draws). On SWE-bench Verified and Aider Polyglot, training on the constructed environments does not degrade performance. 
+
+D Compute and token usage 
+
+Table 13 reports the token usage and GPU time of each stage. Constructing one statically valid environment (source-task selection and artifact generation) takes on average 130K input tokens, of which 105K are cache hits, and 4.4K output tokens of GPT-5.6-Sol; no GPU is needed until the learner is rolled out. Training TraceGym -27B, including base sampling, RFT, and curriculum GRPO, takes 1,455 H200-hours. Input tokens are summed over requests and therefore count repeated context across the turns of a trajectory. H200-hours are allocated GPU time (GPUs ×
+
+wall time), including model loading and idle time. We report no monetary cost, because provider prices were not recorded. 32 D Compute and token usage 
+
+Table 13: Compute and token usage. TB2.1: Terminal-Bench 2.1. Tokens in millions; Cached: cached input tokens, where recorded. H200-h: allocated H200 GPU-hours; — for hosted API calls or where the allocation was shared with other runs. For RFT, the input column gives supervised tokens. Artifact generation counts the 2,439 of 2,500 calls with usage records, and learner rollouts the 2,055 of 2,110 rollouts with token counters. ‡Estimated by scaling the token counts of trials 1–2 to all five trials. 
+
+Tokens (M) GPU Stage Model Volume Input Cached Output H200-h 
+
+Construction 
+
+Failure diagnosis GPT-5.6-Sol 289 calls 9.7 — 0.9 —Source-task selection GPT-5.6-Sol 185 calls 114.1 98.6 2.2 —Artifact generation GPT-5.6-Sol 2,500 calls 159.3 123.9 7.1 —Learner rollouts Qwen3.6-27B 2,110 rollouts 246.2 — 19.0 1,163 Re-diagnosis of failures GPT-5.6-Sol 831 calls 15.9 — 2.2 —
+
+Training 
+
+Base sampling Qwen3.6-27B 1,800 rollouts 190.3 — 7.8 76 RFT Qwen3.6-27B 392 steps 6.3 — — 204 Curriculum GRPO Qwen3.6-27B 12,600 rollouts 2,125.0 — 81.7 1,175 
+
+Evaluation 
+
+TB2.1 evaluation Qwen3.6-27B 445 attempts 292.2 — 16.8 470 TB2.1 evaluation TraceGym -27B 445 attempts 335.1 ‡ — 15.5 ‡ —Q2 diagnosis GPT-5.6-Sol 156 calls 5.3 — 0.5 —
+
+33

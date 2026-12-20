@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-19</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-20</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 1 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 6 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>0</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>4</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-19 22:16:50 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-20 22:49:11 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精读 1 篇关于多智能体系统演化的论文《Assayer: A Self-Applicable Graph Format for Evolving Multi-Agent Systems》，评分为 8.0/10，速读为 0 篇。</p>
-<p>最值得看的方向是“自适用图格式”如何描述并支撑多智能体系统的演化；该格式自称可作用于自身，因此对多智能体系统的建模与结构分析有参考价值。</p>
-<p>建议普通读者先快速浏览该文对图格式的定义与适用场景，再判断是否值得结合自己的多智能体项目深入阅读。</p>
+<p>今日成功筛选出6篇智能体方向论文，其中精读2篇，聚焦“数据高效深度研究”与“终端智能体训练环境合成”。最值得关注的是《daVinci-Searcher》（9.0/10）用更少数据激发深度研究能力，以及《TraceGym》（8.0/10）从失败轨迹反推训练环境；另有《HintTrees》《ExperienceCompiler》《GigaBrain-R0》三篇7分速读，分别涉及自我引导强化学习的信用分配、经验验证与机器人操作在线强化学习。普通读者可先读daVinci-Searcher了解数据效率思路，再视自身场景挑选一篇7分速读。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">1 篇</strong>
+    <strong class="dpr-home-dashboard-count">2 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Assayer: A Self-Applicable Graph Format for Evolving Multi-Agent Systems">Assayer: A Self-Applicable Graph Format for Evolving Multi-Agent Systems</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="daVinci-Searcher: Eliciting Deep Research Capabilities Data Efficiently">daVinci-Searcher: Eliciting Deep Research Capabilities Data Efficiently</span></li><li><span class="dpr-home-dashboard-paper-title" title="TraceGym: Failure-Driven Environment Synthesis for Training Terminal Agents">TraceGym: Failure-Driven Environment Synthesis for Training Terminal Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -93,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">0 篇</strong>
+    <strong class="dpr-home-dashboard-count">4 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="HintTrees: Counterfactual Credit Assignment for Self-Guided Agent Reinforcement Learning">HintTrees: Counterfactual Credit Assignment for Self-Guided Agent Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="ExperienceCompiler: Grounding Agent Experience in Verified Instances">ExperienceCompiler: Grounding Agent Experience in Verified Instances</span></li><li><span class="dpr-home-dashboard-paper-title" title="GigaBrain-R0: Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation">GigaBrain-R0: Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation</span></li></ul>
   </div>
-
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>4</strong></span></div>
 </section>
 </div>
 
