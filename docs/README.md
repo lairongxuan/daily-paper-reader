@@ -51,14 +51,14 @@
       <span class="dpr-home-dashboard-kicker">2026-12-22</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 12 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 26 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>7</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>11</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>15</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-22 01:52:47 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-22 23:40:27 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>2026-12-22 日报精选 12 篇论文，精读 5 篇、速读 7 篇，聚焦智能体评测与自我改进。最值得看的是《GEvol》用图引导构建终端智能体基准（9.0/10），以及《Learning Dynamics for Feedback-Aware Recursive Self-Improvement》研究反馈驱动的递归自我改进机制（9.0/10）。普通读者可先读这两篇精读，再结合速读中《DuoGate》对智能体动作与上下文控制的思路，思考如何更可靠地评测并约束智能体。</p>
+<p>今日精读 11 篇、速读 15 篇，共 26 篇，聚焦智能体自我进化：反馈感知的递归自我改进与技能-策略协同进化均获 9.0 分。最值得看的是这两条路线如何共同支撑自我改进：精读中的技能-策略协同进化，以及速读中“证据门控记忆”对幸运偶发与真实教训的区分。普通读者可先读两篇 9.0 分精读，建立反馈与协同进化的整体框架，再按需补读速读中的相关方法。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">5 篇</strong>
+    <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="GEvol: Graph-Guided Benchmark Evolution for Terminal Agents">GEvol: Graph-Guided Benchmark Evolution for Terminal Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning Dynamics for Feedback-Aware Recursive Self-Improvement">Learning Dynamics for Feedback-Aware Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Benchmarking and Developing Optimized Agentic AI Workflows for Enterprise Customer Service in Dual-Control Environments">Benchmarking and Developing Optimized Agentic AI Workflows for Enterprise Customer Service in Dual-Control Environments</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Learning Dynamics for Feedback-Aware Recursive Self-Improvement">Learning Dynamics for Feedback-Aware Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning to Evolve: Skill-Policy Co-Evolution for Self-Evolving Agents">Learning to Evolve: Skill-Policy Co-Evolution for Self-Evolving Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Failures to Evolution: Behavioral Rubrics for Self-Evolving Agent Harnesses">From Failures to Evolution: Behavioral Rubrics for Self-Evolving Agent Harnesses</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>5</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">7 篇</strong>
+    <strong class="dpr-home-dashboard-count">15 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DuoGate: Action and Context Control for Reliable Language Agents">DuoGate: Action and Context Control for Reliable Language Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="PG-SB: Benchmarking Schema Discovery for Property Graphs">PG-SB: Benchmarking Schema Discovery for Property Graphs</span></li><li><span class="dpr-home-dashboard-paper-title" title="GO-KGC: A Family of Compact Open LLMs for Knowledge Graph Extraction from Text">GO-KGC: A Family of Compact Open LLMs for Knowledge Graph Extraction from Text</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Lucky Runs or Real Lessons? Evidence-Gated Memory for Self-Improving Multimodal Agents">Lucky Runs or Real Lessons? Evidence-Gated Memory for Self-Improving Multimodal Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Runtime Intervention for Reliable Coding Agents">Runtime Intervention for Reliable Coding Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="MUSEA: Towards Sample-Efficient Recursive Self-Improvement in Algorithm Synthesis">MUSEA: Towards Sample-Efficient Recursive Self-Improvement in Algorithm Synthesis</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>9</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>6</strong></span></div>
 </section>
 </div>
 

@@ -1,0 +1,2153 @@
+Title: Learning to Evolve: Skill-Policy Co-Evolution for Self-Evolving Agents
+
+URL Source: https://arxiv.org/pdf/2612.32082v1
+
+Published Time: Tue, 22 Dec 2026 02:13:13 GMT
+
+Number of Pages: 47
+
+Markdown Content:
+Published as a conference paper at ICLR 2027 
+
+# LEARNING TO EVOLVE : S KILL –P OLICY CO-E VOLUTION FOR SELF -E VOLVING AGENTS 
+
+Xingyuan Hua 1, Sheng Yue 2∗
+
+, Yuyao Wang 3, Ju Ren 11Department of Computer Science and Technology, Tsinghua University, 
+
+> 2
+
+School of Cyber Science and Technology, Sun Yat-sen University, 
+
+> 3
+
+Institute of Medical Technology and National Biomedical Imaging Center, Peking University 
+
+ABSTRACT 
+
+Agent self-evolution has garnered increasing attention, where LLM agents im-prove their policies by extracting and internalizing reusable skills from their own interactions. However, we find that current methods can exhibit evolutionary stag-nation , where policy improvement gradually diminishes over successive evolution rounds as skill-extraction quality degrades and skill extraction becomes increas-ingly misaligned with policy optimization. In this paper, we introduce a skill-policy co-evolution method ( SCALE ) that evaluates candidate skills by their effects on long-term policy evolution. Specifically, SCALE learns a skill-conditioned velocity field to model how each skill transforms the trajectory distribution and constructs an evolution-aware reward based on the Wasserstein distance to a reward-reweighted target distribution. It enables the agent to continuously extract skills aligned with its evolving policy and sustain improvement across evolution rounds. We evaluate 
+
+SCALE on nine challenging benchmarks spanning scientific reasoning, coding, agentic tasks, GUI control, and real-world environment learning. The results show that SCALE consistently surpasses existing methods across diverse model scales and exhibits strong active learning capability from interaction. 
+
+1 INTRODUCTION 
+
+Recent advances in agentic RL have demonstrated transformative impact across a wide range of real-world domains, where agents continuously interact with dynamic environments and improve their decision-making policies (Wang et al., 2023; Yue et al., 2024c;d; Zhu et al., 2026a; Geng et al., 2026). Yet, existing methods still struggle in long-horizon and subjective tasks, such as AI coding (Wang et al., 2025; Kong et al., 2025; Zhang et al., 2025a), web navigation (Deng et al., 2023; Kong et al., 2026; Hua et al., 2026a), and embodied control (Yue et al., 2024a;e;b; Zhang et al., 2025b; Liu et al., 2026), because it is difficult to accurately evaluate the value of each intermediate step or generated action, causing agents to over-optimize superficial reward signals, exploit imperfect verifiers, and converge to behaviors that appear successful under the feedback but fail to reflect genuine task-solving ability (Sun et al., 2026; Chen et al., 2026). Very recently, research has shifted towards agentic self-evolution , where agents can enhance their problem-solving capability without relying on external knowledge or guidance (Yu et al., 2025; Xia et al., 2025; Yue et al., 2026; Zhao et al., 2026; Yang et al., 2026b; Hua et al., 2026b). In a typical self-evolving framework, an agent interacts with the environment and summarizes reusable skills from its own trajectories. Equipped with these skills, agent can generate dense training guidance to refine its policy, without depending on human annotations or external teachers (Zhang et al., 2026b; Ju et al., 2026; Cheng et al., 2026). Such self-improving paradigms are expected to continuously improve task-solving capability by accumulating interaction experience and correcting previous mistakes, and have shown great potential for building agents that can autonomously evolve their capabilities, including agentic search (Jin et al., 2025; Chen et al., 2025) and scientific discovery (Zhu et al., 2026b; Du et al., 2026). Albeit achieving promising performance, we find that current self-evolution methods typically suffer from evolutionary stagnation , that is, the effectiveness of self-evolution gradually diminishes as 
+
+> ∗
+
+Correspondence to: yuesh5@mail.sysu.edu.cn 
+
+1arXiv:2612.32082v1 [cs.LG] 19 Dec 2026 Published as a conference paper at ICLR 2027 0 30 60 90 120 150              
+
+> Steps
+> 40 45 50 55 60 65
+> Success Rate (%)
+> GRPO
+> 030 60 90 120 150
+> Steps
+> 40 45 50 55 60 65
+> Success Rate (%)
+> ReSkill
+> 030 60 90 120 150
+> Steps
+> 40 45 50 55 60 65
+> Success Rate (%)
+> Skill-SD
+> 030 60 90 120 150
+> Steps
+> 40 45 50 55 60 65
+> Success Rate (%)
+> OPID
+> 4
+> 2
+> 024
+> Skill Score
+> 4
+> 2
+> 024
+> Skill Score
+> 4
+> 2
+> 024
+> Skill Score
+> 4
+> 2
+> 024
+> Skill Score
+> Success Rate (%) Skill Score
+
+Figure 1: Efficiency of self-evolution and skill extraction evaluation in SkillsBench (Li et al., 2026a). the policy improves (as illustrated in Fig. 1), easily trapping the agent in a plateau where further self-improvement becomes increasingly difficult. The underlying reason primarily lies in insufficient skill extraction . On the one hand, self-generated skills are often low-informative because current general models are mainly trained goal-oriented rather than skill-oriented (Li et al., 2026a). As a result, the generated skills may only capture superficial patterns that help the current trajectory, but fail to encode general principles that can serve as reliable contexts for evolution. On the other hand, the agent’s skill extraction capability may gradually degrade during policy improvement. This is because policy updates cause the reasoning patterns to gradually become specialized toward executing the desired behavior without extra context, weakening the ability to identify skills that signal further opportunities for improvement (see dashed lines in Fig. 1). This paper aims to answer: “how to enhance an agent’s skill extraction capability for self-evolution?” 
+
+A straightforward solution for skill extraction training is to maximize the performance gain induced by the skills. It, however, suffers from skill-policy misalignment , where the skill-extraction gradient conflicts with the policy-optimization gradient, potentially driving the policy away from improvement (see details in Section 4). This is because the model may improve the skill-induced performance gain by degrading the performance of current policy, rendering the training process unstable for policy improvement. Instead, a more reasonable approach is to train skill extraction from a perspective of evolution, such that the agent can learn to continuously extract skills that support sustained policy improvement. Although promising, it is highly challenging to obtain an evolved policy that faithfully reflects the effect of the extracted skill and evaluate it without external guidance . To tackle this challenge, we introduce Skill–Policy Co-Evolution via Flow-Based Assessment for Long-Term Self-Evolution ( SCALE ), which continuously extracts reusable skills and internalizes them to sustain long-term improvement, capable of maintaining skill extraction capability throughout policy optimization and effectively leveraging environmental interaction for test-time adaptation. First, we introduce a skill-induced velocity field, which characterizes the distributional effect of extracted skills, thereby enabling us to simulate policy evolution without repeated rollouts. To accurately evaluate the utility of skills, we design an evolution-aware reward that measures how well the skill can produce meaningful long-term policy evolution, effectively reducing skill-policy misalignment. Furthermore, we develop a skill–policy co-evolution method, which iteratively trains skill extraction and skill internalization, leading to continual and steady policy improvement. We systematically evaluate the proposed method across 9 challenging environments, including scientific reasoning, coding, and GUI control. The results demonstrate that SCALE significantly improves self-evolution performance across all environments, consistently outperforming existing methods by 30% to 50% in terms of relative improvement. Moreover, to the best of our knowledge, 
+
+SCALE is the first self-evolution framework demonstrated to scale to models with up to 397 Bparameters, highlighting its scalability to large-scale agentic models. Further, SCALE preserves its skill extraction capability throughout policy optimization, continuously producing informative and reusable skills that provide a reliable foundation for sustained evolution. In addition, we observe that SCALE more effectively leverages environmental interaction at test time to actively learn from accumulated feedback, summarize new experience, and progressively refine its subsequent decisions. 
+
+2 RELATED WORK 
+
+Agent Self-evolution. Agent self-evolution has recently attracted significant attention, as it enables agents to improve their problem-solving capability by learning from their own interactions, feedback, and generated trajectories (Wu et al., 2025; Ye et al., 2026; Fan et al., 2026). One line of work focuses 2Published as a conference paper at ICLR 2027 on reward-driven policy optimization, where agents use internal or external rewards to reinforce successful behaviors and suppress failed ones (Sun et al., 2026; Chen et al., 2026; Hua et al., 2026b). However, such methods usually require task-specific reward engineering and primarily optimize policy behavior under scalar feedback. Beyond direct policy optimization, some recent methods propose to extract reusable skills from trajectories or feedback (Yang et al., 2026c; Xia et al., 2026; Zhang et al., 2026a; Lu et al., 2026b; Yang et al., 2026a). He et al. (2026) propose to create new skills from interaction, so that gathered skills can be aligned with the evolving policy. Zheng et al. (2026) utilize an extra LLM judge to score the extracted skills for self-reflection training. Wu et al. (2026) utilize SFT to equip the agent with the capability to analyze completed trajectories. Albeit with promising results, these methods primarily focus on improving the quality of extracted skills at the current policy stage, without explicitly considering how the skill extraction capability itself should co-evolve with the continuously improving policy. Consequently, the agent may improve its current policy while failing to enhance or preserve its ability to extract informative skills, thereby limiting the efficiency of long-term self-evolution. 
+
+Model Distillation. Model distillation refers to training the student to mimic the teacher’s behavior, and has recently attracted significant attention as it provide dense training signal for stable policy optimization (Agarwal et al., 2024; Xu et al., 2024; Gu et al., 2024; Xiao et al., 2026). However, these approaches largely rely on powerful teacher model to transfer valuable knowledge, which inherently imposes an upper bound on the performance achievable during training. More recently, researches have attempt to overcome this limitation by utilizing LLMs’ powerful mechanism for using feedback (Snell et al., 2022), where a model conditioned on additional information acts as a teacher for a version of itself without that information (Yang et al., 2024; Zhao et al., 2026). Shenfeld et al. (2026) rephrase the answer into an extra context to construct the teacher model for knowledge transfer without modifying the model parameters. Qi et al. (2025) utilize on-policy sample from student and internalize these context-induced knowledge via soft distillation, offering a more robust alternative to traditional fine-tuning. Hübotter et al. (2026) incorporate environmental feedback (i.e. code execution results) as additional input to the teacher, which enables the teacher to extract and transfer the reasoning induced by reflection. Li et al. (2026b) aim to extract more value from environmental textual feedback via variational inference, ensuring the teacher’s assessment capabilities scale alongside the student’s reasoning. Albeit with promising results, these methods cannot be directly applied to agentic tasks, as such tasks typically lack a definitive ground-truth answer or clear environmental feedback, and their multi-step nature makes it difficult to obtain reliable, immediate correctness signals from intermediate states. 
+
+3 PRELIMINARIES 
+
+Agentic Self-Evolution In agentic self-evolution, agent interacts with the environment, summarizes reusable skills and internalizes these capabilities to enrich agent’s understanding of the dynamic. At each discrete time step t = 1 , 2, . . . , T , the agent observes the current state st ∈ S and produces a textual action at ∈ V n, where V denotes the token vocabulary and n is the maximum generation length. The environment then returns a scalar reward rt ∈ [0 , R max ] along with the next state st+1 .An episode is thus represented as a trajectory: 
+
+τ = {(s1, a 1, r 1), . . . , (sT , a T , r T )}. (1) The agent’s behavior is generated from a policy πθ (at|st), parameterized by θ, which defines a distribution over textual actions conditioned on the current state st. We utilize trajectory-level reward 
+
+R(τ ) ∈ { 0, 1}, as rewards are sparse and terminal in practical agentic environments. Therefore, the learning objective is to maximize the expected trajectory reward: 
+
+max  
+
+> θ
+
+J(πθ ) .
+
+= Eτ ∼πθ [R(τ )] . (2) Under this formulation, the agent interacts with the environment and samples a group of trajectories, denoted as {τi}Gi=1 . Then, we prompt the agent with instruction pext (see details in Section B.5) to summarize reusable skill c from the sampled trajectories: 
+
+c ∼ πθ (·| pext , {τi}Gi=1 ). (3) With the extracted skill, we then internalize it into model’s parameters via on-policy distillation, which provides token-level guidance for efficient training (Tang & Munos, 2025). To be specific, 3Published as a conference paper at ICLR 2027 current studies (Xiao et al., 2026) approximate the gradient as: 
+
+∇θ L(θ) = Ea∼πθ (·| s)[︂ 
+
+> L
+
+∑︂ 
+
+> l=1
+
+(log πθ (al|s, a <l ) − log πθ (al|s, c, a <l )) ∇θ log πθ (al|s, a <l )]︂ . (4) Through repeated interaction, skill extraction, and internalization, the agent progressively transforms reusable internal feedback and skills into persistent parametric knowledge, enabling continual policy improvement in dynamic environments. 
+
+Flow Matching Flow matching provides a simulation-free framework for learning continuous transformations between probability distributions (Lipman et al., 2023). Let p0(x) denote a source distribution and p1(x) denote a target distribution over a continuous space X ⊆ Rd. The goal is to learn a time-dependent velocity field vϕ(x, t ) : X × [0 , 1] → Rd that transports samples from p0 to 
+
+p1 through the ordinary differential equation 
+
+dx t
+
+dt = vϕ(xt, t ), x0 ∼ p0, x1 ∼ p1. (5) The distribution of xt at time t is denoted by pt, where pt defines a probability path satisfying 
+
+pt=0 = p0 and pt=1 = p1. Therefore, learning the velocity field vϕ amounts to learning how probability mass should move from the source distribution to the target distribution. Flow matching trains vθ by matching it to a prescribed target velocity field ut(x) associated with a predefined probability path {pt}t∈[0 ,1] . The ideal flow matching objective is: 
+
+LFM (ϕ) = Et∼U (0 ,1) , x t∼pt[︂ ∥vϕ(xt, t ) − ut(xt)∥22]︂ . (6) 
+
+4 CHALLENGE 
+
+In this section, we emphasize the difficulty of evaluating the extracted skill during self-evolution. First, we introduce a naive objective, which maximizes the performance gain caused by the skill c:
+
+max  
+
+> θ
+
+Eτi∼πθ ,c ∼πθ (·| pext ,{τi}Gi=1 )[J(πθ (·|· , c )) − J(πθ )] . (7) Although Eq. (7) directly optimizes the improvement brought by the extracted skill, it is extremely difficult to optimize in practice. As illustrated in Fig. 2, we empirically measure the cosine similarity between the gradients of skill extraction and policy distillation throughout training, and observe that the two gradients become increasingly conflicting as the policy improves. 1.0 0.5 0.0 0.5 1.0 Cosine Simliarity 0.00 0.02 0.04 0.06 0.08 0.10 Frequency (%)             
+
+> Step 25
+> 1.0 0.5 0.0 0.5 1.0 Cosine Simliarity 0.00 0.02 0.04 0.06 0.08 0.10 Frequency (%)
+> Step 50
+> 1.0 0.5 0.0 0.5 1.0 Cosine Simliarity 0.00 0.02 0.04 0.06 0.08 0.10 Frequency (%)
+> Step 75
+> 1.0 0.5 0.0 0.5 1.0 Cosine Simliarity 0.00 0.02 0.04 0.06 0.08 0.10 Frequency (%)
+> Step 100
+
+Figure 2: Distribution of cosine similarity between skill gradient and policy gradient at different training step. We experiment on EdgeBench (Zhu et al., 2026a) with Qwen3.5-397B. The reason for this conflict is that the objective only evaluates the performance difference after conditioning on the extracted skill, providing limited guidance for identifying and optimizing reusable behavioral changes from the interaction experience. The limited guidance makes it difficult to reliably optimize skill extraction and leaves room for an easier optimization shortcut: increasing the skill improvement by degrading the original (skill-free) policy. Consequently, skill extraction can favor updates that are detrimental to the policy being optimized, leading to conflicting gradient directions between skill extraction and skill internalization. To this end, rather than evaluating a skill by its performance improvement over the current policy, we assess whether the policy evolved by the skill πc approaches a desirable target policy πtar :
+
+max  
+
+> θ
+
+Eτi∼πθ ,c ∼πθ (·| pext ,{τi}Gi=1 )[−D (︁ πtar , π c)︁ ]. (8) 4Published as a conference paper at ICLR 2027 This formulation directly evaluates the quality of the skill-induced policy against a desirable target, such that degrading the current policy cannot increase the skill objective. However, realizing this objective faces two key challenges. First, accurately obtaining the evolved policy πc is non-trivial, as it should characterize the policy resulting from sufficiently evolving under the extracted skill rather than merely its immediate effect on the current policy. Second, an explicit target policy πtar is generally unavailable in self-evolution, since there is no external teacher provided. 
+
+5 SKILL EXTRACTION AND POLICY OPTIMIZATION CO-E VOLUTION 
+
+In this section, we introduce a skill extraction and policy co-evolution method that can consistently improve agent’s task-solving capability through interaction with the environment, while preserving its skill extraction capability. Fig. 3 illustrates the full pipeline, which consists of three stages: skill-induced velocity field, skill extraction evaluation, and policy optimization. (c) Skill-policy self-evolution 
+
+(a) Skill-induced trajectory velocity field 
+
+𝜞 𝟐   
+
+> Success
+> Format the word document
+> Format the word document
+> 𝑹 = 𝟎
+> 𝑹 = 𝟏
+> Skill
+> Extraction
+> Extracted skill 𝒄
+> 1. Parse the title, date, and time.
+> 2. Set each field before saving.
+> 3. Reopen the target day and verify.
+> Calendar event creation
+> Skill Extraction
+> Training
+> (OPD) Skill
+> Internalization
+> Fixed encoder 𝑬 𝜑
+
+(b) Simulated evolution and evaluate skills          
+
+> 𝑻 𝟎 ~𝝅 𝜽 𝑻 𝟏 ~𝝅 𝜽 ( · | 𝒄 )
+> 𝒗 𝝋 ( 𝒛 𝒕 , 𝒄 , 𝒕 ) transports the trajectory distribution
+
+𝜞 𝟏          
+
+> Failure
+> 𝒕 = 𝟎 𝒑 𝟎 (𝒛) 𝒕 = 𝟎. 𝟓 𝒑 𝒕 (𝒛|𝒄) 𝒕 = 𝟏 𝒑 𝟏 (𝒛|𝒄) Initial distribution
+> After one step Evolved distribution
+> convergence
+> Wasserstein comparison
+> 𝑹 𝒔𝒌𝒊𝒍𝒍 (𝒄) = −(𝒑 𝒕𝒂𝒓 , 𝒒 𝒆𝒗𝒐 )
+> Low reward High reward Field simulated
+> After K steps
+> Screenshot 1
+> Screenshot 1
+> Screenshot 1
+> Screenshot 1
+> Screenshot 1
+> Screenshot 1
+> Target distribution
+
+Figure 3: Overview of SCALE .5.1 SKILL -I NDUCED TRAJECTORY VELOCITY FIELD 
+
+As the policies involved in Eq. (8) are not directly accessible, we reformulate it from a distributional perspective, where a generated skill should induce a meaningful transformation of the trajectory distribution produced by the current policy. To characterize this transformation, we aim to model how each trajectory should be evolved when conditioned on c. Inspired by the generalization capability of neural fields (Gao & Li, 2026), which can extend skill-induced transformations from finitely sampled trajectory pairs to nearby regions of the trajectory space (see empirical validation in Section C.8), we model the distributional change before and after conditioning on the extracted skill as a velocity field. Specifically, given a group of trajectories {τi}Gi=1 ∼ pθ (τ ), the agent generates a skill c ∼
+
+πθ (·| pext , {τi}Gi=1 ). Then, we denote the initial distribution p0 = pθ (τ ) and the final distribu-tion p1 = pθ (τ |c). Since trajectories are discrete, we perform flow matching in the trajectory representation space, where we encode the trajectory τ into z = Eψ (τ ) with a fixed representation model (parameterized by ψ). The interpolation path is defined as: 
+
+zt = (1 − t)z0 + tz 1, t ∼ U (0 , 1) . (9) The target velocity is ut = z1 − z0. Therefore, the skill-conditioned flow matching loss is: 
+
+Lskill FM (ϕ) = Ec∼πθ (·| pext ,{τi}Gi=1 ),τ 0∼p0,τ 1∼p1,t ∼U (0 ,1) [︂ ∥vϕ(zt, c, t ) − (z1 − z0)∥2]︂ . (10) 
+
+Remark 5.1. The learned velocity field specifies how each trajectory representation should be transported toward its skill-conditioned counterpart (see Fig. 19). More importantly, by learning a continuous transformation from a finite set of sampled trajectories, the velocity field generalizes the skill-induced behavioral change to the broader trajectory-representation space. As a result, the evolved trajectory representations produced after one transformation step can still be fed into the same velocity field for further evolution, even though they may lie outside the originally sampled trajectories. This allows us to trace how a trajectory would be progressively transformed by the skill and thereby estimate its eventual behavioral outcome. 5Published as a conference paper at ICLR 2027 5.2 EVALUATION OF EXTRACTED SKILLS 
+
+Once we obtain the learned skill-induced velocity field, we can derive the trajectory representation distribution evolved from p(z) via an operator Fc : P(Z) → P (Z), where P(Z) is the space of probability distributions over trajectory representation, defined as: 
+
+Fc(p)( z′) = ∫︂ Z
+
+δ(z′ − Φc(z)) p(z) dz, Φc(z0) = z0 +∫︂ 
+
+> 10
+
+vϕ(zt, c, t ) dt, (11) where δ(·) denotes the Dirac delta function centered at a trajectory representation. To represent the eventual behavioral outcome induced by the skill, where further conditioning on the skill no longer changes the trajectory distribution, we consider the stationary trajectory distribution, denoted by p∗(z), which satisfies: 
+
+p∗(z) = Fc(p∗(z)) . (12) To obtain this stationary distribution, we iteratively apply Fc via the velocity field to simulate the evolution process. Specifically, given a set of trajectories sampled from the current policy {τi}Gi=1 ,we first encode them into the same representation space used in training velocity field and construct the initial distribution pinit :
+
+z0 
+
+> i
+
+= Eψ (τi), pinit = 1
+
+G∑︂  
+
+> Gi=1
+
+δ(z = z0 
+
+> i
+
+). (13) Starting from each initial representation z0 
+
+> i
+
+, we evolve it through the learned skill-induced velocity field. Specifically, at the j-th evolution step, the representation of trajectory τi is updated by: 
+
+zji (c) = zj−1 
+
+> i
+
+(c) + ∫︂ 
+
+> 10
+
+vϕ(zj−1 
+
+> i,t
+
+, c, t ) dt, (14) where zj−1 
+
+> i,t
+
+denotes the intermediate ODE state initialized from zj−1 
+
+> i
+
+(c). We repeat this process until the difference between two consecutive evolution steps becomes sufficiently small: ⃦⃦⃦ 
+
+zji (c) − zj−1 
+
+> i
+
+(c)⃦⃦⃦ 2
+
+≤ ϵ0, (15) where ϵ0 is a predefined convergence threshold. The converged representation is regarded as the final evolved trajectory representation, denoted as zevo  
+
+> i
+
+(c). Therefore, the evolved trajectory-representation distribution is constructed by the the evolved trajectories, denoted as: 
+
+qevo (z) = 1
+
+G∑︂  
+
+> Gi=1
+
+δ(z = zevo  
+
+> i
+
+(c)) . (16) We next construct the target distribution to evaluate this evolved distribution. Our key insight is that agentic self-evolution is fundamentally the process of training the agentic model to correct its trajectory , where low-reward behaviors should be progressively transformed toward desirable high-reward behaviors. Therefore, we construct the target distribution via reweighting agent’s sampled rollouts, where trajectories with higher reward will be assigned higher weights. To be specific, the reweighting parameter is defined as: 
+
+ωtar  
+
+> i
+
+= exp( β ˆAi)∑︁  
+
+> Gj=1
+
+exp( β ˆAj ) , (17) where ˆAi is the group-normalized advantage of each trajectory, defined as: 
+
+ˆAi = Ri − mean( {R(τi)}Gi=1 )std( {R(τi)}Gi=1 ) + ϵ1
+
+. (18) 
+
+Proposition 5.2. The reweighting parameter in Eq. (17) is the solution to the following KL-regularized problem: 
+
+ptar (z) = 
+
+> G
+
+∑︂ 
+
+> i=1
+
+wtar  
+
+> i
+
+δ(z = z0 
+
+> i
+
+), ωtar = arg max 
+
+> ω
+
+{︄ 
+
+> G
+
+∑︂ 
+
+> i=1
+
+ωi ˆAi − 1
+
+β DKL (ptar ∥pinit )}︄ . (19) 6Published as a conference paper at ICLR 2027 
+
+Remark 5.3. We present the detailed derivation in Theorem A.1. By balancing the maximization of expected group-normalized advantage and the constraint on distributional deviation from the initial data, this objective yields a soft target distribution that enables a gradual correction process and stable policy improvement (see impact of β in Section C.6). Finally, we introduce the evolution-aware skill reward, which quantifies the distance from the target distribution to the skill-evolved distribution: 
+
+Rskill (c) = −D W(ptar (z), q evo (z)) . (20) Here, we use Wasserstein distance DW, which measures the optimal transport cost required to trans-form one trajectory distribution into another, which can be interpreted as the remaining effort needed to align the evolved trajectory distribution with the desired target distribution. In our formulation, a skill is considered effective if it can drive the current trajectory distribution closer to the target through skill-induced evolution. Consequently, a more effective skill leaves a smaller distributional discrepancy, resulting in a lower Wasserstein distance and a higher skill reward. 
+
+Remark 5.4. This reward evaluates a skill from the perspective of policy evolution. Specifically, it measures how well the evolved trajectory distribution induced by the skill approaches the self-improved target distribution: a skill receives a high reward only when its induced behavioral change can be integrated toward a desirable trajectory distribution. Importantly, the reward is evaluated directly on the quality of the evolved distribution qevo (z) rather than on the performance improvement relative to the current policy. Since qevo (z) is obtained through long-term evolution under the skill-induced transformation, artificially degrading the current policy cannot directly create a larger performance gap and thereby increase the skill reward. Therefore, the skill instead induces an evolved trajectory distribution that is genuinely closer to the desirable target distribution. With this skill reward, the gradient conflict can be reduced (as shown in Fig. 28). 5.3 SKILL -P OLICY CO-E VOLUTION 
+
+Based on the introduced evaluation of skills, we propose a skill-policy co-evolution algorithm that alternates between skill extraction optimization and policy optimization. In skill extraction optimization, the objective is to maximize the skill extraction reward in Eq. (20): 
+
+max  
+
+> θ
+
+Jskill (θ) = Ec∼πθ (·| pext ,{τi}Gi=1 ) [Rskill (c)] . (21) In practice, we optimize this skill extraction objective with GRPO, where we sample M skills and define the training objective as: 
+
+Lskill (θ) = − 1
+
+M
+
+> M
+
+∑︂ 
+
+> m=1
+
+1
+
+|cm|
+
+> |cm|
+
+∑︂ 
+
+> l=1
+
+min (︂ ρm,l (θ) ˆAskill  
+
+> m,l
+
+, clip ( ρm,l (θ), 1 − ϵclip , 1 + ϵclip ) ˆAskill 
+
+> m,l
+
+)︂ ,
+
+(22) where the advantage and importance weight are defined as: 
+
+ˆAskill  
+
+> m,l
+
+= Rskill (cm) − mean( {Rskill (cj )}Mj=1 )std( {Rskill (cj )}Mj=1 ) + ϵ , ρm,l (θ) = πθ (cm,l |pext , {τi}Gi=1 , c m,<l )
+
+πθold (cm,l |pext , {τi}Gi=1 , c m,<l ) .
+
+(23) After the training of skill extraction, we use the extracted skills to improve the policy through distillation. Specifically, we apply the policy distillation objective in Eq. (4) to internalize the behavior induced by the external skill into the base policy. Repeating skill extraction training and policy distillation forms a co-evolution loop, where the skill extractor becomes better at generating useful skills and the policy becomes better at solving tasks. Overall, we name our proposed algorithm 
+
+SCALE , with its pseudocode detailed in Algorithm 1. 
+
+6 EXPERIMENT 
+
+In this section, we conduct experiments to evaluate the performance of SCALE by answering the following questions: 7Published as a conference paper at ICLR 2027 Table 1: Comparison of frontier agents on EdgeBench across six real-world environment-learning domains. The best and second-best results are highlighted. Model EdgeBench Category Scores (51 tasks) Scientific Systems Optimization Knowledge Math Games Opus 4.8 (Anthropic, 2026) 23.3 53.4 28.9 27.8 22.7 31.1 GPT-5.5 (OpenAI, 2026b) 26.4 47.5 27.5 31.0 22.7 24.8 GPT-5.4 (OpenAI, 2026a) 22.7 40.0 25.8 27.1 5.1 21.0 GLM-5.1 (Z.ai, 2026) 19.9 32.6 21.2 21.3 5.9 20.1 DS-V4 (DeepSeek-AI, 2026) 20.6 28.0 16.5 24.8 4.4 9.6 Qwen3.5-397B 8.4 16.8 5.7 12.1 7.6 6.9 
+
+SCALE (397B) @2h 19.6 40.5 20.8 26.4 15.6 23.1 
+
+SCALE (397B) @12h 38.3 +11 .9 65.5 +12 .1 42.4 +13 .5 48.0 +17 .0 37.0 +14 .3 43.0 +11 .92B 4B 9B                
+
+> Model Size
+> 020 40 60 80 100
+> Success Rate ALFWorld
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 GAIA
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 AndroidWorld
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 OSWorld
+> (ours) GRPO ReSkill Skill-SD SDAR OPID SEED
+
+Figure 4: Performance with varying model size. SCALE exhibits higher performance, demonstrating the effectiveness of skill-policy co-evolution compared to existing methods. • How does SCALE perform compare to existing self-evolving baselines and models across various benchmarks? • How effective is the model in summarizing reusable reasoning skills from sampled trajectories? • What are the effects of key parameters and components? • How does the model actively learn from environment interaction? 6.1 EXPERIMENT SETUP 
+
+Environments. We run experiments with 5 domains including 9 benchmarks: 1) Science Rea-soning , including GPQA (Rein et al., 2023) and AIME26 (Mathematical Association of America, 2026). 2) Code Reasoning , including SWE-Bench (Jimenez et al., 2024) and LiveCodeBench (Jain et al., 2025). 3) Agentic Reasoning , including ALFWorld (Shridhar et al., 2021) and GAIA (Mialon et al., 2024). 4) GUI Reasoning , including AndroidWorld (Rawles et al., 2025) and OSWorld (Xie et al., 2024). 5) Real-world Reasoning , EdgeBench (Zhu et al., 2026a). Detailed description on environments can be found in Section B.1. 
+
+Baselines. We evaluate our method against six strong baseline methods: 1) GRPO (Shao et al., 2024) optimizes LLM policies by computing relative advantages within trajectory groups without training a critic. 2) ReSkill (He et al., 2026) generates new skills from interaction to adapt the skill repertoire to the evolving policy. 3) Skill-SD (Wang et al., 2026) summarizes completed trajectories into natural-language skills for internalization. 4) SDAR (Lu et al., 2026a) a verifier-guided agent optimization method that combines GRPO with gated self-distillation. 5) OPID (Yang et al., 2026b) extracts episode- and step-level skills from on-policy trajectories and converts their guidance into self-distillation signals. 6) SEED (Wu et al., 2026) converts on-policy trajectories into hindsight skills and jointly optimizes their skill-conditioned distillation signals. 
+
+Reproducibility. All details of our experiments are provided in Section B.3 in terms of the tasks, network architectures, hyperparameters, etc. We conduct experiments on different model size suitable for real-world deployment, which are Qwen3.5 (Qwen Team, 2026) with 5 model sizes (2B, 4B, 9B, 35B-A3B, and 397B-A17B). Model training employs VeRL (Sheng et al., 2025) and the sampling temperature is set to 1, with a maximum generation length of 81920 tokens. All the experiments are run on Ubuntu 22.04.4 LTS with NVIDIA H800 GPUs. 8Published as a conference paper at ICLR 2027 6.2 EXPERIMENT RESULTS 
+
+Comparative Results To answer the first question, we compare SCALE with all baselines across 
+
+9 benchmarks and 5 model scales. Selected results are presented in Fig. 4 and Table 1, with the full comparison reported in Tables 3 and 4 and Figs. 11 to 16. We find that SCALE consistently outperforms the baselines across all 9 benchmarks, often by substantial margins, while sustaining continuous improvement throughout training rather than plateauing after initial gains. Notably, 
+
+SCALE exhibits consistent evolution gains across models of different scales, which is the first self-evolution method to scale up to 397B to the best of our knowledge, demonstrating that our approach can effectively scale with the underlying model capacity. Skill-SD utilizes a prompting strategy to extract skills for distillation, but the extracted skills are not informative for evolution due to the model’s limited skill extraction capability. In contrast, SEED first collects training data to equip the model with the ability to extract reusable skills, and then distills the behavioral effects of these skills into the policy. However, it separates skill training and policy optimization, where the skills become less informative as the policy improves, slowing down the evolution process. Compared with both, SCALE simultaneously evolves skill extraction and policy evolution by evaluating candidate skills according to their effects on future policy improvement, thereby continuously providing evolution-aware learning signals and maintaining skill–policy alignment throughout training. 
+
+Skill Extraction Capability To answer the second question, we track the skill extraction metric throughout training in Figs. 25 and 26. The quality of skills extracted by baseline methods rapidly decreases toward zero or negative values as their policies improve, indicating that agents’ skill extraction efficiency becomes gradually redundant and misaligned with evolving policy. In contrast, 
+
+SCALE maintains a consistently positive skill metric across model scales and benchmarks, showing that it continues to extract skills capable of inducing beneficial behavioral changes. In addition, the gradient distributions in Figs. 27 and 28 further show that naive skill extraction training method shifts toward negative cosine similarity, whereas SCALE preserves a substantial positively aligned skill-policy update. These observations demonstrate that evolution-aware skill evaluation effectively alleviates skill-policy misalignment. 
+
+Visualization of Velocity Field To better understand how an extracted skill affects subsequent policy evolution, we visualize the learned velocity field in the trajectory-representation space. As illustrated in Fig. 19, the results show that the learned velocity field captures both the direction and magnitude of the skill-induced distributional shift, effectively reflecting how different skills transform agent trajectories with limited training data. This visualization provides an intuitive explanation for why the proposed skill reward can anticipate multi-round evolution without repeatedly sampling complete trajectories from the environment. Therefore, it provides a reliable representation of each skill’s behavioral effect and can be subsequently used to evaluate skill quality. 
+
+Ablation Studies To answer the third question, we assess the effect of key components by ablating them on all benchmarks under the same setting. 1) skill extraction training (w/o skill reward). 2) evolution-aware skill reward (w/o velocity). As illustrated in Figs. 23 and 24, removing skill extraction training causes the agent’s skill extraction capability to gradually degrade during policy optimization. Consequently, the quality of the extracted skills progressively decreases, providing increasingly weak and uninformative guidance for policy optimization and thereby diminishing subsequent policy improvement. Without evolution-aware skill reward , the agent is trained using the intuitive reward based on immediate skill-conditioned gains. This objective induces increasingly conflicting gradients between skill extraction and policy optimization: skill extraction favors skills that produce large immediate policy changes, whereas policy internalization reduces the policy’s dependence on these skills. This gradient misalignment prevents the two objectives from improving jointly and leads to unstable long-term self-evolution. In contrast, SCALE maintains the quality of extracted skills and aligns skill extraction with policy optimization, enabling sustained performance improvement throughout training. 
+
+Environment Learning Capability To answer the fourth question, we evaluate the environment learning capability of the trained agent on EdgeBench. During inference, the agent continuously interacts with the environment, and its performance is measured under different interaction time. This setting examines whether the agent can learn from accumulated interaction trajectories, rather than 9Published as a conference paper at ICLR 2027 relying solely on the knowledge acquired during training. As shown in Tables 5 and 6 and Fig. 18, the performance of SCALE consistently improves with longer interaction time, demonstrating that it can summarize newly acquired experience into reusable skills and use them to improve subsequent decisions. In contrast, baseline methods exhibit weaker improvement or plateau earlier. These results show that SCALE retains an effective environment learning capability during inference, enabling continuous adaptation through interaction. 
+
+7 CONCLUSION AND LIMITATION 
+
+In this paper, we propose a novel agentic self-evolution method that extracts and internalizes reusable skills from agent’s interaction with the environment, aiming to consistently enhance agent’s decision-making capability. By modeling skill-induced trajectory distribution velocity field and characterizing the utility of extracted skill in policy evolution, SCALE enables agents to sustain continual self-evolution without prematurely plateauing. Extensive experiments corroborate the effectiveness of 
+
+SCALE in maintaining skill extraction quality and achieving sustained performance gains across diverse environments. A limitation of SCALE lies in the need to learn a velocity field with strong generalization beyond the sampled trajectories, which is crucial for reliably simulating long-term skill-induced evolution but can be challenging in complex and highly diverse trajectory spaces. 10 Published as a conference paper at ICLR 2027 
+
+AI USE STATEMENT 
+
+We use large language models (LLMs) as an assistive tool for polishing the writing, monitoring the process of experiments, and providing feedback on experiments. All content generated by LLMs was carefully reviewed, verified, and, where necessary, revised by the authors. The authors take full responsibility for the correctness and integrity of the final manuscript. 
+
+REPRODUCIBILITY STATEMENT 
+
+The full algorithmic details of SCALE are presented in the main paper, with additional implementation details and hyperparameter settings included in Section 6. For theoretical results, we include complete proofs in Section A. 
+
+REFERENCES 
+
+Hervé Abdi and Lynne J Williams. Principal component analysis. Wiley interdisciplinary reviews: computational statistics , 2(4):433–459, 2010. Rishabh Agarwal, Nino Vieillard, Yongchao Zhou, Piotr Stanczyk, Sabela Ramos Garea, Matthieu Geist, and Olivier Bachem. On-policy distillation of language models: Learning from self-generated mistakes. In The twelfth international conference on learning representations , 2024. Anthropic. Claude Opus 4.8 System Card. https://www-cdn.anthropic.com/ 0b4915911bb0d19eca5b5ee635c80fef830a37ea.pdf , May 2026. System card. Re-leased May 28, 2026; updated June 3, 2026. Mingyang Chen, Tianpeng Li, Haoze Sun, Yijie Zhou, Chenzheng Zhu, Haofen Wang, Jeff Z. Pan, Wen Zhang, Huajun Chen, Fan Yang, Zenan Zhou, and Weipeng Chen. Research: Learning to reason with search for llms via reinforcement learning. Advances in Neural Information Processing Systems , 36, 2025. Zizhe Chen, Jiqian Dong, Yizhou Tian, Garry Yang, Yongqiang Chen, Zhitang Chen, and James Cheng. Hista and numca: Estimate state value effectively for large language model reinforcement learning. In Forty-third International Conference on Machine Learning , 2026. Zihao Cheng, Zeming Liu, Yingyu Shan, Xinyi Wang, Xiangrong Zhu, Yunpu Ma, Hongru Wang, Yuhang Guo, Wei Lin, and Yunhong Wang. Mem2evolve: Towards self-evolving agents via co-evolutionary capability expansion and experience distillation. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 20784–20831, 2026. DeepSeek-AI. DeepSeek-V4: Towards highly efficient million-token context intel-ligence. https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/blob/ main/DeepSeek_V4.pdf , April 2026. Technical report. Xiang Deng, Yu Gu, Boyuan Zheng, Shijie Chen, Sam Stevens, Boshi Wang, Huan Sun, and Yu Su. Mind2web: Towards a generalist agent for the web. Advances in Neural Information Processing Systems , 36:28091–28114, 2023. Shangheng Du, Xiangchao Yan, Jinxin Shi, Zongsheng Cao, Shiyang Feng, Zichen Liang, Boyuan Sun, Tianshuo Peng, Yifan Zhou, Xin Li, et al. Mlevolve: A self-evolving framework for automated machine learning algorithm discovery. arXiv preprint arXiv:2606.06473 , 2026. Zhiyuan Fan, Wenwei Jin, Feng Zhang, Bin Li, Yihong Dong, Yao Hu, and Jiawei Li. Evolving-rl: End-to-end optimization of experience-driven self-evolving capability within agents. arXiv preprint arXiv:2605.10663 , 2026. Weiguo Gao and Ming Li. How do flow matching models memorize and generalize in sample data subspaces. npj Artificial Intelligence , 2026. 11 Published as a conference paper at ICLR 2027 Xinyu Geng, Xuanhua He, Sixiang Chen, Yanjing Xiao, Fan Zhang, Shijue Huang, Haitao Mi, Zhenwen Liang, Tianqing Fang, and Yi R. Fung. Deepsearch-world: Self-distillation for deep search agents in a verifiable environment. arXiv preprint arXiv:2607.07820 , 2026. Yuxian Gu, Li Dong, Furu Wei, and Minlie Huang. Minillm: Knowledge distillation of large language models. In The Twelfth International Conference on Learning Representations , 2024. Zelin He, Haotian Lin, Boran Han, Wei Zhu, Haoyang Fang, Bernie Wang, Xuan Zhu, Runze Li, and Matthew Reimherr. Reskill: Reconciling skill creation with policy optimization in agentic rl. 
+
+arXiv preprint arXiv:2606.01619 , 2026. Xingyuan Hua, Sheng Yue, Xinyi Li, Yizhe Zhao, Jinrui Zhang, and Ju Ren. Context learning for multi-agent discussion. arXiv preprint arXiv:2602.02350 , 2026a. Xingyuan Hua, Sheng Yue, and Ju Ren. Learning to explore: Scaling agentic reasoning via exploration-aware policy optimization. arXiv preprint arXiv:2605.08978 , 2026b. Jonas Hübotter, Frederike Lübeck, Lejs Behric, Anton Baumann, Marco Bagatella, Daniel Marta, Ido Hakimi, Idan Shenfeld, Thomas Kleine Buening, Carlos Guestrin, et al. Reinforcement learning via self-distillation. arXiv preprint arXiv:2601.20802 , 2026. Naman Jain, Alex Gu, Wen-Ding Li, Fanjia Yan, Tianjun Zhang, Sida Wang, Armando Solar-Lezama, Koushik Sen, and Ion Stoica. LiveCodeBench: Holistic and contamination free evaluation of large language models for code. In International Conference on Learning Representations , volume 2025, pp. 58791–58831, 2025. Carlos E Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik Narasimhan. SWE-bench: Can language models resolve real-world github issues? In International Conference on Learning Representations , volume 2024, pp. 54107–54157, 2024. Bowen Jin, Hansi Zeng, Zhenrui Yue, Jinsung Yoon, Sercan Arik, Dong Wang, Hamed Zamani, and Jiawei Han. Search-r1: Training llms to reason and leverage search engines with reinforcement learning. arXiv preprint arXiv:2503.09516 , 2025. Ruofei Ju, Xinrui Wang, Xin Ding, Yifan Yang, Hao Wu, Shiqi Jiang, Qianxi Zhang, Hao Wen, Xiangyu Li, Weijun Wang, et al. Embodiskill: Skill-aware reflection for self-evolving embodied agents. arXiv preprint arXiv:2605.10332 , 2026. Quyu Kong, Xu Zhang, Zhenyu Yang, Nolan Gao, Chen Liu, Panrong Tong, Chenglin Cai, Hanzhang Zhou, Jianan Zhang, Liangyu Chen, et al. MobileWorld: Benchmarking autonomous mobile agents in agent-user interactive, and mcp-augmented environments. arXiv preprint arXiv:2512.19432 ,2025. Quyu Kong, Xu Zhang, Zhenyu Yang, Nolan Gao, Chen Liu, Panrong Tong, Chenglin Cai, Hanzhang Zhou, Jianan Zhang, Liangyu Chen, et al. Mobileworld: Benchmarking autonomous mobile agents in agent-user interactive and mcp-augmented environments. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 6142–6167, 2026. Xiangyi Li, Wenbo Chen, Yimin Liu, Shenghan Zheng, Xiaokun Chen, Yifeng He, Yubo Li, Bingran You, Haotian Shen, Jiankai Sun, et al. Skillsbench: Benchmarking how well agent skills work across diverse tasks. arXiv preprint arXiv:2602.12670 , 2026a. Yang Li, Erik Nijkamp, Semih Yavuz, and Shafiq Rayhan Joty. Learning from language feedback via variational policy distillation. arXiv preprint arXiv:2605.15113 , 2026b. Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow matching for generative modeling. In The Eleventh International Conference on Learning Representations ,2023. Chengzhi Liu, Yuzhe Yang, Sophia Xiao Pu, Yepeng Liu, Lin Long, Yichen Guo, Nuo Chen, Zhaotian Weng, Elena Kochkina, Simerjot Kaur, et al. Worldmemarena: Evaluating multimodal agent memory through action-world interaction. arXiv preprint arXiv:2605.29341 , 2026. 12 Published as a conference paper at ICLR 2027 Zhengxi Lu, Zhiyuan Yao, Zhuowen Han, Zi-Han Wang, Jinyang Wu, Qi Gu, Xunliang Cai, Weiming Lu, Jun Xiao, Yueting Zhuang, et al. Self-distilled agentic reinforcement learning. arXiv preprint arXiv:2605.15155 , 2026a. Zhengxi Lu, Zhiyuan Yao, Jinyang Wu, Chengcheng Han, Qi Gu, Xunliang Cai, Weiming Lu, Jun Xiao, Yueting Zhuang, and Yongliang Shen. Skill0: In-context agentic reinforcement learning for skill internalization. arXiv preprint arXiv:2604.02268 , 2026b. Mathematical Association of America. American Invitational Mathematics Examination (AIME). 
+
+https://maa.org/maa-invitational-competitions/ , 2026. Accessed: 2026-05-07. Grégoire Mialon, Clémentine Fourrier, Thomas Wolf, Yann LeCun, and Thomas Scialom. GAIA: a benchmark for general ai assistants. In International Conference on Learning Representations ,volume 2024, pp. 9025–9049, 2024. OpenAI. GPT-5.4 Thinking System Card. https://deploymentsafety.openai.com/ gpt-5-4-thinking/gpt-5-4-thinking.pdf , March 2026a. System card. Published March 5, 2026. OpenAI. GPT-5.5 System Card. https://deploymentsafety.openai.com/gpt-5-5/ gpt-5-5.pdf , April 2026b. System card. Published April 23, 2026. Siyuan Qi, Bangcheng Yang, Kailin Jiang, Xiaobo Wang, Jiaqi Li, Yifan Zhong, Yaodong Yang, and Zilong Zheng. In-context editing: Learning knowledge from self-induced distributions. In The Thirteenth International Conference on Learning Representations , 2025. Qwen Team. Qwen3.5: Towards native multimodal agents, February 2026. URL https://qwen. ai/blog?id=qwen3.5 .Christopher Rawles, Sarah Clinckemaillie, Yifan Chang, Jonathan Waltz, Gabrielle Lau, Marybeth Fair, Alice Li, William E Bishop, Wei Li, Folawiyo Campbell-Ajala, et al. AndroidWorld: A dynamic benchmarking environment for autonomous agents. In International Conference on Learning Representations , 2025. David Rein, Betty Li Hou, Asa Cooper Stickland, Jackson Petty, Richard Yuanzhe Pang, Julien Dirani, Julian Michael, and Samuel R Bowman. GPQA: A graduate-level google-proof q&a benchmark. In First Conference on Language Modeling , 2023. Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li, Yang Wu, et al. Deepseekmath: Pushing the limits of mathemat-ical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. Idan Shenfeld, Mehul Damani, Jonas Hübotter, and Pulkit Agrawal. Self-distillation enables continual learning. arXiv preprint arXiv:2601.19897 , 2026. Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng, Haibin Lin, and Chuan Wu. HybridFlow: A flexible and efficient rlhf framework. arXiv preprint arXiv: 2409.19256 , 2024. Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng, Haibin Lin, and Chuan Wu. Hybridflow: A flexible and efficient RLHF framework. In Proceedings of the Twentieth European Conference on Computer Systems , pp. 1279–1297, 2025. Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Cote, Yonatan Bisk, Adam Trischler, and Matthew Hausknecht. ALFWorld: Aligning text and embodied environments for interactive learning. In 
+
+International Conference on Learning Representations , 2021. Charlie Snell, Dan Klein, and Ruiqi Zhong. Learning by distilling context. arXiv preprint arXiv:2209.15189 , 2022. Wei Sun, Wen Yang, Pu Jian, Qianlong Du, Fuwei Cui, Shuo Ren, and Jiajun Zhang. Ktae: A model-free algorithm to key-tokens advantage estimation in mathematical reasoning. Advances in Neural Information Processing Systems , 38:161880–161908, 2026. 13 Published as a conference paper at ICLR 2027 Yunhao Tang and Rémi Munos. On a few pitfalls in kl divergence gradient estimation for rl. arXiv preprint arXiv:2506.09477 , 2025. Chenyu Wang, Weixin Luo, Sixun Dong, Xiaohua Xuan, Zhengxin Li, Lin Ma, and Shenghua Gao. Mllm-tool: A multimodal large language model for tool agent learning. In 2025 IEEE/CVF Winter Conference on Applications of Computer Vision (WACV) , pp. 6678–6687. IEEE, 2025. Hao Wang, Guozhi Wang, Han Xiao, Yufeng Zhou, Yue Pan, Jichao Wang, Ke Xu, Yafei Wen, Xiaohu Ruan, Xiaoxin Chen, et al. Skill-SD: Skill-conditioned self-distillation for multi-turn llm agents. 
+
+arXiv preprint arXiv:2604.10674 , 2026. Yu Wang, Jingfei Wu, Xingyuan Hua, Chi Harold Liu, Guozheng Li, Jianxin Zhao, Ye Yuan, and Guoren Wang. Air-ground spatial crowdsourcing with uav carriers by geometric graph convolu-tional multi-agent deep reinforcement learning. In 2023 IEEE 39th International Conference on Data Engineering (ICDE) , pp. 1790–1802. IEEE, 2023. Jinyang Wu, Shuo Yang, Zhengxi Lu, Fan Zhang, Yuhao Shen, Lang Feng, Haoran Luo, Zheng Lian, Shuai Zhang, Zhengqi Wen, and Jianhua Tao. Seed: Self-evolving on-policy distillation for agentic reinforcement learning. arXiv preprint arXiv:2607.14777 , 2026. Rong Wu, Xiaoman Wang, Jianbiao Mei, Pinlong Cai, Daocheng Fu, Cheng Yang, Licheng Wen, Xuemeng Yang, Yufan Shen, Yuxin Wang, et al. Evolver: Self-evolving llm agents through an experience-driven lifecycle. arXiv preprint arXiv:2510.16079 , 2025. Chunqiu Steven Xia, Zhe Wang, Yan Yang, Yuxiang Wei, and Lingming Zhang. Live-swe-agent: Can software engineering agents self-evolve on the fly? arXiv preprint arXiv:2511.13646 , 2025. Peng Xia, Jianwen Chen, Hanyang Wang, Jiaqi Liu, Kaide Zeng, Yu Wang, Siwei Han, Yiyang Zhou, Xujiang Zhao, Haifeng Chen, et al. Skillrl: Evolving agents via recursive skill-augmented reinforcement learning. arXiv preprint arXiv:2602.08234 , 2026. Bangjun Xiao, Bingquan Xia, Bo Yang, Bofei Gao, Bowen Shen, Chen Zhang, Chenhong He, Chiheng Lou, Fuli Luo, Gang Wang, et al. Mimo-v2-flash technical report. arXiv preprint arXiv:2601.02780 , 2026. Tianbao Xie, Danyang Zhang, Jixuan Chen, Xiaochuan Li, Siheng Zhao, Ruisheng Cao, Toh J Hua, Zhoujun Cheng, Dongchan Shin, Fangyu Lei, et al. OSworld: Benchmarking multimodal agents for open-ended tasks in real computer environments. Advances in Neural Information Processing Systems , 37:52040–52094, 2024. Wenda Xu, Rujun Han, Zifeng Wang, Long Le, Dhruv Madeka, Lei Li, William Yang Wang, Rishabh Agarwal, Chen-Yu Lee, and Tomas Pfister. Speculative knowledge distillation: Bridging the teacher-student gap through interleaved sampling. In The Thirteenth International Conference on Learning Representations , 2024. Chenxu Yang, Chuanyu Qin, Qingyi Si, Minghui Chen, Naibin Gu, Dingyu Yao, Zheng Lin, Weiping Wang, Jiaqi Wang, and Nan Duan. Self-distilled RLVR. arXiv preprint arXiv:2604.03128 , 2026a. Shuo Yang, Jinyang Wu, Zhengxi Lu, Yuhao Shen, Fan Zhang, Lang Feng, Shuai Zhang, Haoran Luo, Zheng Lian, Zhengqi Wen, et al. OPID: On-policy skill distillation for agentic reinforcement learning. arXiv preprint arXiv:2606.26790 , 2026b. Yifan Yang, Ziyang Gong, Weiquan Huang, Qihao Yang, Ziwei Zhou, Zisu Huang, Yan Li, Xuemei Gao, Qi Dai, Bei Liu, et al. Skillopt: Executive strategy for self-evolving agent skills. arXiv preprint arXiv:2605.23904 , 2026c. Zhaorui Yang, Tianyu Pang, Haozhe Feng, Han Wang, Wei Chen, Minfeng Zhu, and Qian Liu. Self-distillation bridges distribution gap in language model fine-tuning. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 1028–1043, 2024. Tianzhu Ye, Li Dong, Qingxiu Dong, Xun Wu, Shaohan Huang, and Furu Wei. Online experiential learning for language models. arXiv preprint arXiv:2603.16856 , 2026. 14 Published as a conference paper at ICLR 2027 Wenhao Yu, Zhenwen Liang, Chengsong Huang, Kishan Panaganti, Tianqing Fang, Haitao Mi, and Dong Yu. Guided self-evolving llms with minimal human supervision. arXiv preprint arXiv:2512.02472 , 2025. Sheng Yue, Xingyuan Hua, Lili Chen, and Ju Ren. Momentum-based federated reinforcement learning with interaction and communication efficiency. In IEEE INFOCOM 2024-IEEE Conference on Computer Communications , pp. 1131–1140. IEEE, 2024a. Sheng Yue, Xingyuan Hua, Yongheng Deng, Lili Chen, Ju Ren, and Yaoxue Zhang. Momentum-based contextual federated reinforcement learning. IEEE Transactions on Networking , 33(2):865–880, 2024b. Sheng Yue, Xingyuan Hua, Ju Ren, Sen Lin, Junshan Zhang, and Yaoxue Zhang. Ollie: Imitation learning from offline pretraining to online finetuning. arXiv preprint arXiv:2405.17477 , 2024c. Sheng Yue, Jiani Liu, Xingyuan Hua, Ju Ren, Sen Lin, Junshan Zhang, and Yaoxue Zhang. How to leverage diverse demonstrations in offline imitation learning. arXiv preprint arXiv:2405.17476 ,2024d. Sheng Yue, Zerui Qin, Xingyuan Hua, Yongheng Deng, and Ju Ren. Federated offline policy optimization with dual regularization. In IEEE INFOCOM 2024-IEEE Conference on Computer Communications , pp. 811–820. IEEE, 2024e. Zhenrui Yue, Kartikeya Upasani, Xianjun Yang, Suyu Ge, Shaoliang Nie, Yuning Mao, Zhe Liu, and Dong Wang. Dr. zero: Self-evolving search agents without training data. arXiv preprint arXiv:2601.07055 , 2026. Z.ai. GLM-5.1: Towards long-horizon tasks. https://z.ai/blog/glm-5.1 , 2026. Model release blog and model card. Ding-Chu Zhang, Yida Zhao, Jialong Wu, Liwen Zhang, Baixuan Li, Wenbiao Yin, Yong Jiang, Yu-Feng Li, Kewei Tu, Pengjun Xie, et al. Evolvesearch: An iterative self-evolving search agent. In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing ,pp. 13134–13147, 2025a. Genrui Zhang, Erle Zhu, Jinfeng Zhou, Caiyan Jia, and Hongning Wang. Skillevolver: Skill learning as a meta-skill. arXiv preprint arXiv:2605.10500 , 2026a. Qi Zhang, Zhaopeng Feng, Xiaonan Shi, Xiaomeng Hu, Chu Liu, Pengjun Xie, Xiaobin Wang, Jieping Ye, Bryan Hooi, Haobo Wang, et al. Skillcomposer: Learning to evolve agent skills for specification and generalization. arXiv preprint arXiv:2606.06079 , 2026b. Yizheng Zhang, Zhenjun Yu, Jiaxin Lai, Cewu Lu, and Lei Han. Agentworld: An interactive simulation platform for scene construction and mobile robotic manipulation. arXiv preprint arXiv:2508.07770 , 2025b. Siyan Zhao, Zhihui Xie, Mengchen Liu, Jing Huang, Guan Pang, Feiyu Chen, and Aditya Grover. Self-distilled reasoner: On-policy self-distillation for large language models. arXiv preprint arXiv:2601.18734 , 2026. Binbin Zheng, Zijun Xie, Guanqun Zhao, Enlei Gong, Xing Ma, Xiaoliang Fu, and Zeyu Chen. Group-reflective self-distillation for agentic reinforcement learning. arXiv preprint arXiv:2607.28076 ,2026. Deyao Zhu, Xin Zhou, Shengling Qin, Xuekai Zhu, Hangliang Ding, Shu Zhong, Zixin Wen, Zhonglin Xie, Chenhui Gou, Linxuan Ren, et al. EdgeBench: Unveiling scaling laws of learning from real-world environments. arXiv preprint arXiv:2607.05155 , 2026a. Xinyu Zhu, Yuzhu Cai, Zexi Liu, Bingyang Zheng, Cheng Wang, Rui Ye, Jiaao Chen, Hanrui Wang, Wei-Chen Wang, Yuzhi Zhang, et al. Toward ultra-long-horizon agentic science: Cognitive accumulation for machine learning engineering. arXiv preprint arXiv:2601.10402 , 2026b. 15 Published as a conference paper at ICLR 2027 
+
+A CONSTRUCTION OF TARGET DISTRIBUTION 
+
+Proposition A.1 (KL-Regularized Target Distribution) . Let pinit (τi) = 1 /G denote the initial distribution over the sampled trajectory group, and pω (τi) = ωi denote the reweighted distribution. Then ω is the unique solution to: 
+
+ωtar = arg max 
+
+> ω
+
+{︄ 
+
+> G
+
+∑︂ 
+
+> i=1
+
+ωi ˆAi − 1
+
+β DKL (pω ∥pinit )}︄ . (24) 
+
+Proof. The Lagrangian is 
+
+L(ω, λ ) = 
+
+> G
+
+∑︂ 
+
+> i=1
+
+ωi ˆAi − 1
+
+β
+
+> G
+
+∑︂ 
+
+> i=1
+
+ωi log ωi
+
+1/G + λ(︄ 
+
+> G
+
+∑︂ 
+
+> i=1
+
+ωi − 1)︄ . (25) Taking derivative with respect to ωi gives 
+
+ˆAi − 1
+
+β (log ωi + 1 + log G) + λ = 0 . (26) Therefore, we have 
+
+ωtar  
+
+> i
+
+∝ exp( β ˆAi). (27) After normalization, the optimal solution is 
+
+ωtar  
+
+> i
+
+= exp( β ˆAi)∑︁  
+
+> Gj=1
+
+exp( β ˆAj ) . (28) Hence, we complete the proof. 16 Published as a conference paper at ICLR 2027 
+
+B EXPERIMENT SETUP 
+
+B.1 ENVIRONMENTS 
+
+We evaluate our method on five areas with 9 benchmarks, which are widely used in prior studies. We elaborate on what follows. • GPQA Rein et al. (2023), a benchmark of graduate-level multiple-choice science questions that assesses deep domain knowledge and reasoning under uncertainty. • AIME26 Mathematical Association of America (2026), a benchmark of challenging mathematical problems from the 2026 American Invitational Mathematics Examination (AIME), designed to evaluate advanced mathematical reasoning and problem-solving ability. • SWE-Bench Jimenez et al. (2024), a benchmark of real-world GitHub issues from open-source repositories, where agents are required to understand codebases and generate patches that resolve the specified issues. • LiveCodeBench Jain et al. (2025), a contamination-free benchmark of recently released competitive programming problems that evaluates code generation, execution, and reasoning across diverse programming tasks. • ALFWorld Shridhar et al. (2021), a text-based embodied environment featuring household tasks, where agents navigate and interact with objects via natural language commands. • GAIA Mialon et al. (2024), a benchmark of real-world question answering tasks that integrate knowledge retrieval, reasoning, and multi-step tool use. • AndroidWorld Rawles et al. (2025), an environment with 116 dynamic tasks across 20 real-world Android apps, designed to evaluate mobile agents’ capabilities in app navigation and system-level control. • OSWorld Xie et al. (2024), a large-scale web benchmark with 369 tasks that span real-world web and desktop applications, requiring long-horizon planning and multi-window tool coordination. • EdgeBench Zhu et al. (2026a), a multi-domain benchmark designed to evaluate agents’ environment-learning and adaptive decision-making capabilities across diverse real-world edge scenarios. B.2 BASELINES 
+
+We test our method against six baselines. We implement them based on their publicly available implementations. • Group Relative Policy Optimization (GRPO) Shao et al. (2024), a group-based, critic-free re-inforcement learning method that estimates advantages over trajectory groups, providing stable optimization for reasoning-oriented LLM training. • Reconciling Skill Creation (ReSkill) He et al. (2026), a self-evolving framework that continually generates new skills from interaction trajectories and updates the skill repertoire to adapt to the evolving policy. • Skill Self-Distillation (Skill-SD) Wang et al. (2026), a method that adapts self-distillation to multi-turn agent tasks, where completed trajectories are summarized into compact natural-language skills and the student internalizes the teacher-side guidance rather than relying on the skill at test time. • Self-Distillation Agent Reinforcement (SDAR) Lu et al. (2026a), a method that keeps verifier-driven GRPO as the primary optimization backbone and adds a separately gated self-distillation objective for multi-turn agents. • Offline Policy Improvement with Distillation (OPID) Yang et al. (2026b), a framework that extracts episode- and step-level skill supervision directly from completed on-policy trajectories. • Self-Evolving On-Policy Distillation (SEED) Wu et al. (2026), a method that extracts hindsight skills from completed on-policy trajectories and converts their effects on action probabilities into dense token-level supervision jointly optimized with outcome-based reinforcement learning. 17 Published as a conference paper at ICLR 2027 B.3 IMPLEMENTATION DETAILS 
+
+We provide detailed hyperparameter settings in Table 2. Table 2: Hyperparameter settings of SCALE . Unless otherwise stated, these settings are shared across benchmarks. Component Hyperparameter Value 
+
+Policy training and skill extraction 
+
+Total self-evolution iterations 150 Skill and policy updates per evolution iteration 50 Trajectory group size G 16 Number of candidate skills M 8Sampling temperature 1.0 Maximum generation length 81,920 tokens Policy optimizer AdamW Policy learning rate 1 × 10 −6
+
+GRPO clipping coefficient ϵclip 0.2 KL coefficient λ 0.01 Gradient clipping norm 1.0 
+
+Trajectory representations 
+
+Trajectory encoder Eψ T5 Trajectory representation dimension dz 1024 Representation normalization ℓ2 normalization 
+
+Skill-induced velocity field vϕ
+
+Backbone FLUX-style MMDiT Number of parameters 1.3B Optimizer AdamW Learning rate 2 × 10 −5
+
+AdamW β1, β 2 (0 .9, 0.95) 
+
+Weight decay 0.05 Gradient clipping norm 1.0 Flow-matching batch size 16 trajectory pairs Velocity updates per evolution iteration 50 
+
+Evolution-aware skill evaluation 
+
+Reweighting parameter β 5.0 Distribution distance Sinkhorn Wasserstein distance ODE solver Fourth-order Runge–Kutta ODE integration steps 20 Convergence threshold ϵ0 1 × 10 −2
+
+We implement our code using Pytorch 2.8.0, built upon the open-source framework of verl Sheng et al. (2024), provided at https://github.com/volcengine/verl . All the experiments are run on Ubuntu 22.04.4 LTS with NVIDIA H800 GPUs. 18 Published as a conference paper at ICLR 2027 B.4 PSEUDOCODE 
+
+We present the Pseudocode of SCALE in Algorithm 1. 
+
+Algorithm 1: Skill-Policy Co-Evolution  
+
+> 1:
+
+Initialize policy πθ , trajectory encoder Eψ , and velocity field vϕ. 
+
+> 2:
+
+for each iteration do  
+
+> 3:
+
+# Phase 1: Velocity Field Training  
+
+> 4:
+
+for each training iteration do  
+
+> 5:
+
+Rollout trajectories {τi}Gi=1 ∼ πθ . 
+
+> 6:
+
+Sample skill c via Eq. (3) and construct the skill-conditioned policy.  
+
+> 7:
+
+Sample trajectory pair (τ0, τ 1) and optimize the velocity field vϕ via Eq. (10).  
+
+> 8:
+
+end for  
+
+> 9:
+
+# Phase 2: Skill Extraction Training  
+
+> 10:
+
+for each training iteration do  
+
+> 11:
+
+Rollout trajectories {τi}Gi=1 ∼ πθ and compute rewards {Ri}Gi=1 . 
+
+> 12:
+
+Sample M skills {c}Mi=1 via Eq. (3) and compute the skill reward Rskill via Eq. (20).  
+
+> 13:
+
+Update the skill extraction process πθ by minimizing Lskill (θ) in Eq. (22).  
+
+> 14:
+
+end for  
+
+> 15:
+
+# Phase 3: Policy Optimization  
+
+> 16:
+
+for each training iteration do  
+
+> 17:
+
+Rollout trajectories {τi}Gi=1 ∼ πθ . 
+
+> 18:
+
+Generate skill via Eq. (3) and construct teacher policies πθ (·| s, c ). 
+
+> 19:
+
+Update the policy by distilling the skill-conditioned teacher behavior using Eq. (4).  
+
+> 20:
+
+end for  
+
+> 21:
+
+end for 
+
+19 Published as a conference paper at ICLR 2027 B.5 INSTRUCTION TEMPLATE 
+
+The instruction template for skill extraction consists of two components: system prompt in Fig. 5 and basic prompt in Fig. 6. The system prompt contains all fixed instructions for skill extraction, specifying how the agent should analyze trajectories, identify key success or failure patterns, filter noisy feedback, abstract reusable decision rules, and format the final skill. The basic prompt only provides task-specific input fields, including the task goal, visited states, executed actions, observations, and environmental feedback. It contains no additional instructions, so that the skill extraction behavior is consistently governed by the fixed system prompt across different tasks. 
+
+System Prompt for Skill Extraction 
+
+You are a skill extraction module. Given the task goal, the agent’s trajectory, the executed actions, the observations, and the environment feedback, your goal is to extract a reusable skill that can help the agent avoid similar mistakes and improve future decision making. The extracted skill should not simply repeat the final answer or copy the environment feedback. Instead, it should summarize the underlying principle, decision rule, or correction strategy that explains why the previous behavior succeeded or failed. The skill should be general enough to transfer to similar tasks, but specific enough to guide the agent’s next action. When extracting the skill, follow these requirements: • Identify the key mistake, bottleneck, or useful pattern in the trajectory. • Ignore noisy, redundant, or task-irrelevant information in the feedback. • Explain what the agent should pay attention to in similar future states. • Provide an actionable correction strategy rather than a task-specific answer. • Keep the skill concise, reusable, and suitable to be used as additional context. The reasoning process and the extracted skill must be enclosed within <think> </think> and 
+
+<skill> </skill> tags respectively. 
+
+Output Format: 
+
+<think> Analyze the trajectory and feedback. Identify the core reason for success or failure, remove irrelevant information, and derive areusable decision rule. </think> <skill> A concise reusable skill that can guide future decisions. </skill> 
+
+Figure 5: System prompt template for extracting reusable skills from agent trajectories. 
+
+Basic Prompt for Skill Extraction 
+
+You are a skill extraction agent. Your role is to analyze the agent’s interaction experience and extract a reusable skill that can help improve future decision making. 
+
+Task Goal: 
+
+{TASK_GOAL} 
+
+Interaction Trajectory: 
+
+{TRAJECTORY} 
+
+Skill Example: 
+
+{Skill.md} 
+
+Figure 6: Basic prompt template defining the role and input fields of the skill extraction agent. 20 Published as a conference paper at ICLR 2027 The instruction templates consist of three components: system prompt in Fig. 7, basic prompt in Fig. 8, and action guidance in Fig. 9. The system prompt specifies the high-level cognitive process that the agent should follow, including how it reasons about the environment, conducts exploration, and maintains intermediate memory. This prompt will be input in system prompt of instruction-tuned models and remains fixed across different tasks. The basic prompt defines the agent’s role and capabilities, describing what it means to act as an agent in the given environment. It also includes the set of valid operations for agents. The action guidance contains the task goal, detailed semantics of each action, and illustrative usage examples. We take the prompts of AndroidWorld as an example. 
+
+System Prompt for Instruction-Tuned Model 
+
+Now output an action from the action list in the correct JSON format, following the reason why you do that. During thinking, you can explore the current page by executing possible actions and memorize the pages you have explored. The reasoning process and the action are enclosed within <think> </think> and <action> </action> tags respectively. 
+
+Example: 
+
+<think> This is the reasoning process. </think> <action> The final action is \boxed{action here} </action> 
+
+In the last part of the action, the final exact action must be enclosed within \boxed{} with the action format. 
+
+Figure 7: System prompt template specifying the reasoning and action generation protocol. 
+
+Basic Prompt for Instruction-Tuned Model 
+
+You are an agent who can operate an Android phone on behalf of a user. Based on the user’s goal or request, you may: • Answer back if the request is a question or a chat message (e.g., “What is my schedule for today?”). • Complete tasks described in the request by performing actions step by step on the phone. When given a user request, you will attempt to complete it step by step. At each step, you are provided with the current screenshot (including the original screenshot and the annotated version with bounding boxes and numeric indexes) and a textual history of previously executed actions. Based on this information and the goal, you must output exactly one action in the correct JSON format. 
+
+Termination Conditions: 
+
+• If the task is completed, output: {{action_type: status, goal_status: complete}} 
+
+• If the task is infeasible, output: {{action_type: status, goal_status: infeasible}} 
+
+• If the request is a question, output: {{action_type: answer, text: <answer_text>}} 
+
+Action Space: {{action_type: click, index: <target_index>}} {{action_type: long_press, index: <target_index>}} {{action_type: input_text, text: <text_input>, index: <target_index>}} {{action_type: keyboard_enter}} {{action_type: navigate_home}} {{action_type: navigate_back}} {{action_type: scroll, direction: <up, down, left, right>, index: <optional_target_index>}} {{action_type: open_app, app_name: <name>}} {{action_type: wait}} 
+
+Figure 8: Basic prompt defining the agent role, task completion protocol, and available action space. 21 Published as a conference paper at ICLR 2027 
+
+Action Guidance for Agentic Decision Making 
+
+This section provides detailed guidance on task completion and action execution. The action guidance specifies the task objective, the semantics of each available action, and concrete usage examples to ensure consistent and executable outputs from the agentic model. 
+
+Task Objective: 
+
+Given a user request and the current environment observation, the agent must select exactly one action at each step to make progress toward completing the task. The agent should reason about the goal, current UI state, and historical actions before choosing the next action. 
+
+General Action Constraints: 
+
+• At each step, output exactly one action in valid JSON format. • The selected action must be executable under the current UI state. • Do not hallucinate UI elements or indexes that are not present. • If the task has been completed, terminate using a status action. 
+
+Action Definitions and Examples: 
+
+• click : Tap a UI element specified by its index. 
+
+{{action_type: click, index: 5}} 
+
+• long_press : Perform a long press on a UI element. 
+
+{{action_type: long_press, index: 3}} 
+
+• input_text : Input text into a text field. 
+
+{{action_type: input_text, text: meeting notes, index: 2}} 
+
+• keyboard_enter : Press the enter key on the virtual keyboard. 
+
+{{action_type: keyboard_enter}} 
+
+• scroll : Scroll the screen in a specified direction. 
+
+{{action_type: scroll, direction: down}} 
+
+• navigate_back : Navigate to the previous screen. 
+
+{{action_type: navigate_back}} 
+
+• navigate_home : Return to the home screen. 
+
+{{action_type: navigate_home}} 
+
+• open_app : Open an application by name. 
+
+{{action_type: open_app, app_name: Calendar}} 
+
+• wait : Take no action and wait for the UI to update. 
+
+{{action_type: wait}} 
+
+• status : Indicate task completion or infeasibility. 
+
+{{action_type: status, goal_status: complete}} 
+
+Prompt Composition: 
+
+The system prompt is provided to the model as a system-level instruction. The basic prompt and the action guidance are concatenated and supplied as the user prompt, together with task-specific observations, to guide step-by-step decision making. 
+
+Figure 9: Action guidance specifying task objectives, action semantics, and usage examples for agentic models. 22 Published as a conference paper at ICLR 2027 B.6 EXAMPLE OF EXTRACTED SKILL 
+
+In this section, we provide an example of the extracted skill. The extracted skill describes a reusable code-review behavior distilled from successful review trajectories. Rather than memorizing a task-specific solution, it abstracts the review process into a structured policy that specifies its intended usage, step-by-step execution procedure, exclusion criteria, and output format. This allows the agent to consistently perform defect-oriented reviews on new code changes while avoiding common failure modes such as speculative comments, style-only suggestions, or incomplete diff inspection. 
+
+Example of an Extracted Skill: Code Review 
+
+Extracted Skill: 
+
+<skill> Name: Review Agent Purpose: Perform a read-only, defect-first review of a specified code change and report every actionable issue that the author would likely fix. When to use: Review uncommitted changes, a base-branch diff, a commit, or a target specified by custom review instructions. Procedure: 1. Read all applicable AGENTS.md instructions. 2. Determine the actual change to be merged. For a base-branch review, resolve the upstream comparison reference when available, compute ‘git merge-base HEAD <comparison-ref>‘, and inspect the diff from that merge base. 3. Inspect every changed hunk together with sufficient surrounding code, call sites, and relevant tests. 4. Continue reviewing the complete diff after finding an issue. 5. Report an issue only if it is newly introduced, demonstrable from aconcrete execution path, materially affects correctness, security, performance, or maintainability, and is actionable. Do not report speculative concerns, style nits, intentional changes, or pre-existing issues. Do not modify files, create commits, push branches, post comments, or delegate the review. Output: Present findings first in severity order as [P0--P3] Imperative finding title --- path/to/file:line. For each finding, cite the smallest changed line range and explain the affected scenario. If no qualifying issue exists, output "No findings." Then summarize the overall assessment and any material test gaps or residual risks. </skill> 
+
+Figure 10: An example of a reusable skill for code reviews. 23 Published as a conference paper at ICLR 2027 
+
+C ADDITIONAL RESULTS 
+
+C.1 COMPARISON RESULTS 
+
+We evaluate SCALE ’s performance with varying model’s parameter. The comparative results are shown in Tables 3 and 4 and Figs. 11 to 16 
+
+Summary of key findings. The results show that SCALE significantly improves self-evolution performance, delivering performance gains over the base model that are 30% -50% more than the performance gains achieved by baseline methods across diverse benchmarks and model scales, particularly on long-horizon reasoning tasks. This highlights its ability to extract informative skills that continuously support policy improvement in complex interactive environments. SCALE also exhibits favorable scaling behavior, maintaining consistent advantages as model capacity increases while enabling smaller models to remain competitive with larger base models. Moreover, its performance continues to improve throughout training rather than plateauing prematurely, demonstrating more effective and sustained self-evolution. Table 3: Performance comparison on representative reasoning and long-horizon benchmarks. The best and second-best results are highlighted. Improvement denotes the relative increase in the evolution gain achieved by SCALE over the strongest baseline. 
+
+Model Method Science Code Agent GUI 
+
+GPQA AIME26 SweBench LiveCode ALFWorld GAIA Android OSWorld Qwen3.5-2B Base 51.6 34.8 16.9 28.6 31.8 22.7 27.9 14.5 GRPO 54.1 37.0 18.7 30.8 72.4 43.5 47.6 33.1 ReSkill 53.8 36.1 19.3 30.0 66.7 48.2 49.1 32.0 Skill-SD 54.3 38.0 19.0 30.7 78.2 57.4 53.6 35.2 SDAR 54.7 36.8 21.1 32.3 72.6 60.1 57.2 39.5 OPID 56.2 39.1 20.5 32.8 76.5 55.0 54.4 37.6 SEED 55.6 38.5 20.8 32.1 80.3 58.8 59.1 40.0 
+
+SCALE 63.7 +7 .5 46.1 +7 .0 28.0 +6 .9 40.2 +7 .4 89.0 +8 .7 70.1 +10 .0 68.2 +9 .1 49.3 +9 .3
+
+Improve 163.0% 162.8% 164.3% 176.2% 17.9% 26.7% 29.2% 36.5% Qwen3.5-4B Base 76.2 55.4 34.6 55.8 58.3 43.7 58.6 35.6 GRPO 78.6 57.7 36.2 58.9 73.1 55.8 60.2 39.6 ReSkill 78.1 56.9 36.8 57.8 68.3 56.4 61.1 40.4 Skill-SD 78.4 59.1 37.0 58.7 78.1 62.8 64.0 42.0 SDAR 79.2 58.0 39.2 60.0 73.6 64.9 68.3 45.1 OPID 80.5 60.0 38.5 61.1 76.8 61.5 65.7 43.8 SEED 79.8 59.4 39.0 60.7 79.2 66.0 67.1 44.6 
+
+SCALE 86.1 +5 .6 67.2 +7 .2 46.0 +6 .8 68.3 +7 .2 95.3 +16 .1 74.1 +8 .1 76.5 +8 .2 53.5 +8 .4
+
+Improve 130.2% 156.5% 147.8% 135.8% 77.0% 36.3% 84.5% 88.4% Qwen3.5-9B Base 81.7 69.6 49.7 65.6 66.2 55.1 57.8 41.8 GRPO 83.8 71.6 51.0 68.3 76.8 63.4 61.5 47.2 ReSkill 83.4 71.2 51.7 67.5 72.8 63.1 62.0 47.9 Skill-SD 83.9 73.3 52.3 68.6 82.4 70.6 66.1 50.0 SDAR 84.2 72.0 54.5 70.4 79.0 72.3 70.1 53.8 OPID 86.0 74.1 53.7 70.8 81.1 69.0 67.8 51.2 SEED 85.2 73.5 54.0 70.0 84.0 71.5 69.4 52.9 
+
+SCALE 91.2 +5 .2 81.0 +6 .9 62.1 +7 .6 78.6 +7 .8 97.4 +13 .4 81.7 +9 .4 79.5 +9 .4 61.4 +7 .6
+
+Improve 120.9% 153.3% 158.3% 150.0% 75.3% 54.7% 76.4% 63.3% Qwen3.5-35B Base 84.2 91.0 54.6 74.6 72.4 63.2 71.1 54.5 GRPO 86.3 92.7 56.1 77.1 83.6 71.4 74.9 65.0 ReSkill 85.9 92.2 57.0 76.2 79.7 72.0 76.3 65.7 Skill-SD 86.1 93.8 57.2 77.0 89.0 79.4 76.0 68.2 SDAR 86.6 92.8 60.0 79.0 86.5 81.6 80.2 72.1 OPID 88.5 94.5 59.1 79.6 88.1 78.1 78.0 69.4 SEED 87.7 93.9 59.7 78.8 90.2 80.5 79.4 71.0 
+
+SCALE 94.0 +5 .5 97.2 +2 .7 78.6 +18 .6 87.4 +7 .8 98.1 +7 .9 90.3 +8 .7 88.6 +8 .4 80.2 +8 .1
+
+Improve 127.9% 77.1% 344.4% 156.0% 44.4% 47.3% 92.3% 46.0% Qwen3.5-397B Base 88.4 91.3 76.4 83.6 79.8 72.5 66.8 62.2 GRPO 90.0 92.8 77.7 85.8 91.4 80.9 71.5 66.3 ReSkill 89.8 92.4 78.4 85.0 88.5 81.3 71.9 67.2 Skill-SD 90.1 94.1 78.7 85.7 96.0 87.3 75.4 69.5 SDAR 90.4 93.0 81.2 87.6 93.4 89.2 80.1 73.8 OPID 92.0 94.8 80.5 88.0 95.1 86.4 77.6 71.0 SEED 91.3 94.0 81.0 87.2 96.7 88.5 79.0 72.6 
+
+SCALE 96.1 +4 .1 98.0 +3 .2 88.4 +7 .2 93.6 +5 .6 99.0 +2 .3 95.2 +6 .0 89.3 +9 .2 82.1 +8 .3
+
+Improve 113.9% 91.4% 150.0% 127.3% 13.6% 35.9% 69.2% 71.6% 24 Published as a conference paper at ICLR 2027 Table 4: Comparison on EdgeBench across six real-world environment-learning domains. Method EdgeBench Domains Scientific Systems Optimization Knowledge Math Games Pretrained Opus 4.8 23.3 53.4 28.9 27.8 22.7 31.1 GPT-5.5 26.4 47.5 27.5 31.0 22.7 24.8 GPT-5.4 22.7 40.0 25.8 27.1 5.1 21.0 GLM-5.1 19.9 32.6 21.2 21.3 5.9 20.1 DS-V4 20.6 28.0 16.5 24.8 4.4 9.6 Baseline (397B) Base 8.4 16.8 5.7 12.1 7.6 6.9 GRPO 11.6 20.3 5.8 14.7 9.4 7.2 ReSkill 13.9 18.8 7.1 13.9 8.0 6.8 Skill-SD 15.7 19.6 13.4 17.3 9.8 15.1 SDAR 17.8 32.2 18.7 21.5 14.9 18.8 OPID 19.4 34.1 17.5 23.2 13.7 20.5 SEED 18.7 33.5 18.1 22.7 14.2 19.9 
+
+SCALE 19.6 40.5 20.8 26.4 15.6 23.1 2B 4B 9B                
+
+> Model Size
+> 020 40 60 80 100
+> Success Rate GPQA
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 AIME'26
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 SweBench
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 LiveCode
+> (ours) GRPO ReSkill Skill-SD SDAR OPID SEED
+
+Figure 11: Performance with varying model size. SCALE exhibits higher performance, demonstrating the effectiveness of skill-policy co-evolution compared to existing methods. 35B 397B             
+
+> Model Size
+> 020 40 60 80 100
+> Success Rate GPQA
+> 35B 397B
+> Model Size
+> 020 40 60 80 100 AIME'26
+> 35B 397B
+> Model Size
+> 020 40 60 80 100 SweBench
+> 35B 397B
+> Model Size
+> 020 40 60 80 100 LiveCode
+> (ours) GRPO ReSkill Skill-SD SDAR OPID SEED
+
+Figure 12: Performance with varying model size. SCALE exhibits higher performance, demonstrating the effectiveness of skill-policy co-evolution compared to existing methods. 2B 4B 9B                
+
+> Model Size
+> 020 40 60 80 100
+> Success Rate ALFWorld
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 GAIA
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 AndroidWorld
+> 2B 4B 9B
+> Model Size
+> 020 40 60 80 100 OSWorld
+> (ours) GRPO ReSkill Skill-SD SDAR OPID SEED
+
+Figure 13: Performance with varying model size. SCALE exhibits higher performance, demonstrating the effectiveness of skill-policy co-evolution compared to existing methods. 25 Published as a conference paper at ICLR 2027 35B 397B 
+
+Model Size 
+
+020 40 60 80 100 
+
+> Success Rate
+
+ALFWorld 
+
+35B 397B 
+
+Model Size 
+
+020 40 60 80 100 GAIA 
+
+35B 397B 
+
+Model Size 
+
+020 40 60 80 100 AndroidWorld 
+
+35B 397B 
+
+Model Size 
+
+020 40 60 80 100 OSWorld       
+
+> (ours) GRPO ReSkill Skill-SD SDAR OPID SEED
+
+Figure 14: Performance with varying model size. SCALE exhibits higher performance, demonstrating the effectiveness of skill-policy co-evolution compared to existing methods. 0 50 100 150 50 53 56 59 62 65 
+
+> Success Rate (2B)
+
+GPQA 
+
+0 50 100 150 34 37 40 43 46 49 AIME'26 
+
+0 50 100 150 15 18 21 24 27 30 SweBench 
+
+0 50 100 150 25 28 31 34 37 40 LiveCode 
+
+0 50 100 150 75 78 81 84 87 90 
+
+> Success Rate (4B)
+
+0 50 100 150 53 56 59 62 65 68 0 50 100 150 32 35 38 41 44 47 0 50 100 150 53 56 59 62 65 68 0 50 100 150 80 83 86 89 92 95 
+
+> Success Rate (9B)
+
+0 50 100 150 68 71 74 77 80 83 0 50 100 150 48 51 54 57 60 63 0 50 100 150 65 68 71 74 77 80 0 50 100 150 83 86 89 92 95 98 
+
+> Success Rate (35B)
+
+0 50 100 150 90 92 94 96 98 100 0 50 100 150 40 50 60 70 80 0 50 100 150 72 75 78 81 84 87 0 50 100 150 
+
+Steps 
+
+85 88 91 94 97 100 
+
+> Success Rate (397B)
+
+0 50 100 150 
+
+Steps 
+
+90 92 94 96 98 100 0 50 100 150 
+
+Steps 
+
+75 78 81 84 87 90 0 50 100 150 
+
+Steps 
+
+80 85 90 95 100 GRPO ReSkill Skill-SD SDAR OPID SEED (ours) 
+
+Figure 15: Training convergence with varying model size. Uncertainty intervals depict standard deviation over three seeds. SCALE consistently and significantly surpasses existing methods in terms of evolution efficiency. 26 Published as a conference paper at ICLR 2027 0 50 100 150 30 40 50 60 70 80 90 
+
+> Success Rate (2B)
+
+ALFWorld 
+
+0 50 100 150 20 30 40 50 60 70 GAIA 
+
+0 50 100 150 20 30 40 50 60 70 AndroidWorld 
+
+0 50 100 150 10 20 30 40 50 OSWorld 
+
+0 50 100 150 60 70 80 90 
+
+> Success Rate (4B)
+
+0 50 100 150 40 50 60 70 80 0 50 100 150 55 60 65 70 75 0 50 100 150 35 40 45 50 55 0 50 100 150 60 70 80 90 100 
+
+> Success Rate (9B)
+
+0 50 100 150 50 60 70 80 90 0 50 100 150 55 60 65 70 75 80 0 50 100 150 40 45 50 55 60 0 50 100 150 70 75 80 85 90 95 100 
+
+> Success Rate (35B)
+
+0 50 100 150 60 65 70 75 80 85 90 0 50 100 150 70 75 80 85 90 0 50 100 150 50 55 60 65 70 75 80 0 50 100 150 
+
+Steps 
+
+80 85 90 95 100 
+
+> Success Rate (397B)
+
+0 50 100 150 
+
+Steps 
+
+70 75 80 85 90 95 100 0 50 100 150 
+
+Steps 
+
+65 70 75 80 85 90 95 0 50 100 150 
+
+Steps 
+
+60 65 70 75 80 85 90 GRPO ReSkill Skill-SD SDAR OPID SEED (ours) 
+
+Figure 16: Training convergence with varying model size. Uncertainty intervals depict standard deviation over three seeds. SCALE consistently and significantly surpasses existing methods in terms of evolution efficiency. 27 Published as a conference paper at ICLR 2027 0 500 1000 1500 2000 35.0 37.5 40.0 42.5 45.0 47.5 
+
+> Success Rate (2B)
+
+AIME'26 
+
+0 2000 4000 17.5 20.0 22.5 25.0 27.5 
+
+SweBench 
+
+0 2000 4000 6000 40 60 80 
+
+ALFWorld 
+
+0 2000 4000 6000 8000 30 40 50 60 70 
+
+AndroidWorld 
+
+0 500 1000 1500 2000 55.0 57.5 60.0 62.5 65.0 67.5 
+
+> Success Rate (4B)
+
+0 2000 4000 35.0 37.5 40.0 42.5 45.0 0 2000 4000 6000 60 70 80 90 100 0 2000 4000 6000 8000 60 65 70 75 0 500 1000 1500 2000 70.0 72.5 75.0 77.5 80.0 
+
+> Success Rate (9B)
+
+0 2000 4000 50 55 60 0 2000 4000 6000 70 80 90 100 0 2000 4000 6000 8000 60 65 70 75 80 0 500 1000 1500 2000 92 94 96 
+
+> Success Rate (35B)
+
+0 2000 4000 50 60 70 80 0 2000 4000 6000 80 90 100 0 2000 4000 6000 8000 70 75 80 85 90 0 500 1000 1500 2000 
+
+Wall Clock Time (min) 
+
+92 94 96 98 
+
+> Success Rate (397B)
+
+0 2000 4000 
+
+Wall Clock Time (min) 
+
+77.5 80.0 82.5 85.0 87.5 0 2000 4000 6000 
+
+Wall Clock Time (min) 
+
+80 85 90 95 100 0 2000 4000 6000 8000 
+
+Wall Clock Time (min) 
+
+70 75 80 85 90 GRPO ReSkill Skill-SD SDAR OPID SEED (ours) 
+
+Figure 17: Training convergence with varying model size. Uncertainty intervals depict standard deviation over three seeds. SCALE consistently and significantly surpasses existing methods in terms of runtime efficiency. 28 Published as a conference paper at ICLR 2027 C.2 ENVIRONMENT LEARNING CAPABILITY 
+
+We provide a detailed evaluation of environment learning capability on EdgeBench. After training, each agent continuously interacts with the environment during inference, and its performance is recorded under different interaction time. Longer runtimes allow the agent to accumulate more trajectories and feedback, enabling us to measure whether it can learn from its interaction history and progressively improve subsequent behavior. As shown in Tables 5 and 6 and Fig. 18, SCALE starts with a moderate performance at 2h, comparable to GPT-5.4, but improves substantially as the interaction time increases. The improvement does not merely result from executing more actions; it indicates that the agent can summarize accumulated experience, extract reusable skills, and apply them to later decisions. In comparison, baseline models improve more slowly or plateau earlier, suggesting that they make less effective use of additional interaction experience. These results demonstrate that the skill extraction capability learned during training remains effective at inference time. Consequently, SCALE can continuously acquire knowledge from the environment and refine its behavior through interaction, exhibiting stronger environment learning capability across different interaction time. Table 5: Model performance across different interaction time. Model @2h @4h @6h @8h @10h @12h Claude Opus 4.8 33.2 38.5 40.8 42.1 43.3 44.2 GPT-5.5 31.2 36.0 38.2 40.3 42.1 43.1 GPT-5.4 25.0 28.2 30.3 32.1 33.3 34.2 GLM-5.1 21.4 24.2 26.8 28.2 29.1 30.4 DS-V4-Pro 17.1 21.1 22.9 23.8 25.1 25.7 
+
+SCALE 25.3 28.7 33.2 38.4 43.0 47.2 Table 6: Performance of SCALE across increasing interaction time on EdgeBench. Domain @2h @4h @6h @8h @10h @12h Scientific 19.6 22.5 26.2 31.2 34.5 38.3 Systems 40.5 45.2 48.2 52.7 58.5 65.5 Optimization 20.8 23.9 29.2 34.4 39.0 42.4 Knowledge 26.4 29.6 34.2 40.3 45.0 48.0 Formal 15.6 18.4 23.4 29.0 33.5 37.0 Games 23.1 25.9 31.0 36.5 40.0 43.0 2 4 6 8 10 12 15 25 35 45                                   
+
+> Performance
+> Scientific & ML
+> 246810 12 20 30 40 50 60 70 Systems & SE
+> 246810 12 10 20 30 40 45 Optimization
+> 246810 12
+> Elapsed Time
+> 15 20 30 40 50
+> Performance
+> Knowledge
+> 246810 12
+> Elapsed Time
+> 010 20 30 40 50 55 Formal
+> 246810 12
+> Elapsed Time
+> 010 20 30 40 45 Games
+> Opus 4.8 GPT-5.5 GPT-5.4 GLM-5.1 DS-V4-Pro ours
+
+Figure 18: Performance of SCALE across increasing interaction time on EdgeBench. 29 Published as a conference paper at ICLR 2027 C.3 VISUALIZATION OF VELOCITY FIELD 
+
+We visualize the learned velocity field in the trajectory-representation space to examine whether it faithfully captures the behavioral effect of an extracted skill. Starting from the same initial trajectory distribution, we repeatedly apply a fixed skill to obtain the ground-truth sequence of policies and their corresponding rollout distributions. In addition, we recursively evolve the initial distribution using the learned skill-induced velocity field. We utilize PCA (Abdi & Williams, 2010) to project the high-dimensional trajectory representations into a two-dimensional space for visualization. As illustrated in Fig. 19, we first observe that the learned velocity field contains attracting fixed points in the trajectory-representation space. Around these regions, the integrated velocity becomes negligible, so recursively evolved representations are gradually drawn into the corresponding basins of attraction. This indicates that the velocity field does not induce unbounded distributional drift, but instead drives trajectory representations toward stable, absorbing-like states. Second, the predicted final distribution closely follows the direction and magnitude of the ground-truth distributional shift. This demonstrates that the velocity field captures the cumulative behavioral effect of repeatedly applying a skill and provides an effective representation of long-term policy evolution without repeatedly collecting full rollouts. ALFWorld (2B) GAIA (2B) Android (2B) OSWorld (2B) ALFWorld (4B) GAIA (4B) Android (4B) OSWorld (4B) ALFWorld (9B) GAIA (9B) Android (9B) OSWorld (9B) ALFWorld (35B) GAIA (35B) Android (35B) OSWorld (35B) ALFWorld (397B) GAIA (397B) Android (397B) OSWorld (397B) Initial Evolved Desired 
+
+Figure 19: Long-term evolution fidelity of the learned skill-induced velocity field. We compare trajectory distributions obtained by repeatedly internalizing the same skill into the policy with distributions predicted through multi-step velocity-field rollout. The close agreement demonstrates that the learned field faithfully captures the accumulated long-term effect of skills on policy evolution. 30 Published as a conference paper at ICLR 2027 C.4 DISTRIBUTION OF SUCCESSFUL AND FAILED TRAJECTORIES 
+
+As illustrated in Fig. 20, we visualize successful and failed trajectories encoded by the fixed T5 encoder. Successful trajectories form a relatively compact cluster, whereas failed trajectories are more dispersed and generally lie farther from the region occupied by successful ones. Although this visualization does not establish that embedding distance is a direct measure of correctness or that reducing this distance necessarily improves task performance, this pattern suggests that the representation space captures distinctions associated with task outcomes, providing qualitative evidence of task-relevant semantic structure. It therefore supports using proximity to the successful-trajectory distribution as a surrogate signal for evaluating skill-induced behavioral changes. −0.3 0 0.3 −0.3 00.3                                       
+
+> ALFWorld (2B)
+> −0.3 00.3 −0.3 00.3
+> GAIA (2B)
+> −0.3 00.3 −0.3 00.3
+> Android (2B)
+> −0.3 00.3 −0.3 00.3
+> OSWorld (2B)
+> −0.3 00.3 −0.3 00.3
+> ALFWorld (4B)
+> −0.3 00.3 −0.3 00.3
+> GAIA (4B)
+> −0.3 00.3 −0.3 00.3
+> Android (4B)
+> −0.3 00.3 −0.3 00.3
+> OSWorld (4B)
+> −0.3 00.3 −0.3 00.3
+> ALFWorld (9B)
+> −0.3 00.3 −0.3 00.3
+> GAIA (9B)
+> −0.3 00.3 −0.3 00.3
+> Android (9B)
+> −0.3 00.3 −0.3 00.3
+> OSWorld (9B)
+> −0.3 00.3 −0.3 00.3
+> ALFWorld (35B)
+> −0.3 00.3 −0.3 00.3
+> GAIA (35B)
+> −0.3 00.3 −0.3 00.3
+> Android (35B)
+> −0.3 00.3 −0.3 00.3
+> OSWorld (35B)
+> −0.3 00.3 −0.3 00.3
+> ALFWorld (397B)
+> −0.3 00.3 −0.3 00.3
+> GAIA (397B)
+> −0.3 00.3 −0.3 00.3
+> Android (397B)
+> −0.3 00.3 −0.3 00.3
+> OSWorld (397B)
+
+Successful Failed 
+
+Figure 20: Schematic visualization of successful and failed trajectories in the trajectory represen-tation space. Successful trajectories form relatively compact clusters, with small distances among trajectories within each cluster. Failed trajectories generally occupy distinct regions farther from the successful clusters, although some overlap remains. 31 Published as a conference paper at ICLR 2027 C.5 CORRELATION ANALYSIS BETWEEN SKILL EXTRACTION AND POLICY IMPROVEMENT 
+
+We conduct a correlation analysis to investigate the relationship between skill extraction capability and subsequent policy improvement during joint training. Specifically, at different training stages, we record the skill extraction scores and measure the corresponding policy performance gains over the subsequent fixed training intervals. As illustrated in Fig. 21, performance gain is positively correlated with skill quality. This positive relationship remains strong as policy training progresses, showing no apparent weakening at later stages. High-quality skills therefore continue to provide substantial performance gains, even for policies that have already undergone extensive training. 0.0 0.2 0.4 0.6 0.8 1.0                  
+
+> Skill quality
+> −3 −2 −1 012345
+> Performance improvement
+> ALFWorld
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Skill quality
+> GAIA
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Skill quality
+> AndroidWorld
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Skill quality
+> OSWorld
+> Round 0 Round 50 Round 100
+
+Figure 21: Correlation Analysis between skill extraction and policy improvement. We verify the policy trained on 0, 50 , and 100 steps. Performance gain is positively correlated with skill quality across all stages. 32 Published as a conference paper at ICLR 2027 C.6 IMPACT OF REWEIGHTING PARAMETER β
+
+We investigate the impact of the reweighting parameter β, which controls the extent to which high-reward trajectories are emphasized when constructing the target distribution. As shown in Fig. 22, performance is maximized at a moderate value of β. A small β produces insufficient separation between high- and low-quality trajectories, resulting in a weak evolution signal. In contrast, an excessively large β over-concentrates the target distribution on a small set of trajectories, reducing diversity and leading to less stable optimization. These results validate the use of a moderate reweighting strength to balance exploitation of promising behaviors and coverage of diverse trajectories. 0 2 4 6 8 10 40 45 50 55 60 65 70 
+
+> Performance (2B)
+
+GPQA 
+
+0 2 4 6 8 10 20 25 30 35 40 45 50 AIME26 
+
+0 2 4 6 8 10 10 15 20 25 30 SweBench 
+
+0 2 4 6 8 10 20 25 30 35 40 45 50 LiveCode 
+
+0 2 4 6 8 10 50 60 70 80 90 ALFWorld 
+
+0 2 4 6 8 10 40 50 60 70 80 GAIA 
+
+0 2 4 6 8 10 40 45 50 55 60 65 70 Android 
+
+0 2 4 6 8 10 20 25 30 35 40 45 50 OSWorld 
+
+0 2 4 6 8 10 70 75 80 85 90 
+
+> Performance (4B)
+
+GPQA 
+
+0 2 4 6 8 10 50 55 60 65 70 AIME26 
+
+0 2 4 6 8 10 20 25 30 35 40 45 50 SweBench 
+
+0 2 4 6 8 10 40 45 50 55 60 65 70 LiveCode 
+
+0 2 4 6 8 10 70 75 80 85 90 95 100 ALFWorld 
+
+0 2 4 6 8 10 50 55 60 65 70 75 80 GAIA 
+
+0 2 4 6 8 10 50 55 60 65 70 75 80 Android 
+
+0 2 4 6 8 10 30 35 40 45 50 55 60 OSWorld 
+
+0 2 4 6 8 10 70 75 80 85 90 95 100 
+
+> Performance (9B)
+
+GPQA 
+
+0 2 4 6 8 10 60 65 70 75 80 85 90 AIME26 
+
+0 2 4 6 8 10 30 40 50 60 70 SweBench 
+
+0 2 4 6 8 10 60 65 70 75 80 LiveCode 
+
+0 2 4 6 8 10 70 75 80 85 90 95 100 ALFWorld 
+
+0 2 4 6 8 10 60 65 70 75 80 85 90 GAIA 
+
+0 2 4 6 8 10 50 55 60 65 70 75 80 Android 
+
+0 2 4 6 8 10 40 45 50 55 60 65 70 OSWorld 
+
+0 2 4 6 8 10 60 70 80 90 100 
+
+> Performance (35B)
+
+GPQA 
+
+0 2 4 6 8 10 60 70 80 90 100 AIME26 
+
+0 2 4 6 8 10 50 55 60 65 70 75 80 SweBench 
+
+0 2 4 6 8 10 70 75 80 85 90 LiveCode 
+
+0 2 4 6 8 10 70 75 80 85 90 95 100 ALFWorld 
+
+0 2 4 6 8 10 60 70 80 90 100 GAIA 
+
+0 2 4 6 8 10 60 65 70 75 80 85 90 Android 
+
+0 2 4 6 8 10 50 60 70 80 90 OSWorld 
+
+0 2 4 6 8 10 
+
+70 75 80 85 90 95 100 
+
+> Performance (397B)
+
+GPQA 
+
+0 2 4 6 8 10 
+
+90 92 94 96 98 100 AIME26 
+
+0 2 4 6 8 10 
+
+60 65 70 75 80 85 90 SweBench 
+
+0 2 4 6 8 10 
+
+70 75 80 85 90 95 100 LiveCode 
+
+0 2 4 6 8 10 
+
+70 75 80 85 90 95 100 ALFWorld 
+
+0 2 4 6 8 10 
+
+70 75 80 85 90 95 100 GAIA 
+
+0 2 4 6 8 10 
+
+70 75 80 85 90 Android 
+
+0 2 4 6 8 10 
+
+60 65 70 75 80 85 90 OSWorld 
+
+Figure 22: Performance with varying reweighting parameter β.33 Published as a conference paper at ICLR 2027 C.7 ABLATION STUDIES 
+
+In this section, we assess the effect of key components by ablating them under the same setting. Without skill extraction training, the agent’s skill extraction capability gradually deteriorates as its policy improves. Although the policy initially benefits from internalizing previously extracted skills, these skills progressively become redundant, while the agent fails to continuously extract new skills that match its evolving improvement demands. Consequently, the quality of the extracted skills decreases, providing increasingly weak supervision for policy optimization and causing performance improvement to plateau or regress. Figs. 23 and 24 underscore the importance of jointly training skill extraction and policy optimization for sustained self-evolution. Without the evolution-aware skill reward, the agent evaluates skills using their immediate skill-conditioned performance gains. As analyzed previously in Section 4, this intuitive objective induces gradient misalignment between skill extraction and policy optimization: skill extraction favors skills that produce large immediate policy changes, whereas policy internalization aims to reduce the policy’s dependence on these skills. This conflict prevents the two objectives from improving jointly and leads to unstable long-term evolution. Figs. 23 and 24 highlight the necessity of evaluating skills from the perspective of long-term trajectory evolution to maintain skill-policy alignment. 0 50 100 150 50 53 56 59 62 65                                                               
+
+> Success Rate (2B)  GPQA
+> 050 100 150 34 37 40 43 46 49 AIME'26
+> 050 100 150 15 18 21 24 27 30 SweBench
+> 050 100 150 25 28 31 34 37 40 LiveCode
+> 050 100 150 75 78 81 84 87 90
+> Success Rate (4B)
+> 050 100 150 53 56 59 62 65 68 050 100 150 32 35 38 41 44 47 050 100 150 53 56 59 62 65 68 050 100 150 80 83 86 89 92 95
+> Success Rate (9B)
+> 050 100 150 68 71 74 77 80 83 050 100 150 48 51 54 57 60 63 050 100 150 65 68 71 74 77 80 050 100 150 83 86 89 92 95 98
+> Success Rate (35B)
+> 050 100 150 90 92 94 96 98 100 050 100 150 40 50 60 70 80 050 100 150 72 75 78 81 84 87 050 100 150
+> Steps
+> 85 88 91 94 97 100
+> Success Rate (397B)
+> 050 100 150
+> Steps
+> 90 92 94 96 98 100 050 100 150
+> Steps
+> 75 78 81 84 87 90 050 100 150
+> Steps
+> 80 85 90 95 100 w/o skill reward w/o velocity ours
+
+Figure 23: Performance comparison between SCALE and ablating key components, including skill reward and skill training. 34 Published as a conference paper at ICLR 2027 0 50 100 150 30 40 50 60 70 80 90 
+
+> Success Rate (2B)
+
+ALFWorld 
+
+0 50 100 150 20 30 40 50 60 70 GAIA 
+
+0 50 100 150 20 30 40 50 60 70 AndroidWorld 
+
+0 50 100 150 10 20 30 40 50 OSWorld 
+
+0 50 100 150 60 70 80 90 
+
+> Success Rate (4B)
+
+0 50 100 150 40 50 60 70 80 0 50 100 150 55 60 65 70 75 0 50 100 150 35 40 45 50 55 0 50 100 150 60 70 80 90 100 
+
+> Success Rate (9B)
+
+0 50 100 150 50 60 70 80 90 0 50 100 150 55 60 65 70 75 80 0 50 100 150 40 45 50 55 60 0 50 100 150 70 75 80 85 90 95 100 
+
+> Success Rate (35B)
+
+0 50 100 150 60 65 70 75 80 85 90 0 50 100 150 70 75 80 85 90 0 50 100 150 50 55 60 65 70 75 80 0 50 100 150 
+
+Steps 
+
+80 85 90 95 100 
+
+> Success Rate (397B)
+
+0 50 100 150 
+
+Steps 
+
+70 75 80 85 90 95 100 0 50 100 150 
+
+Steps 
+
+65 70 75 80 85 90 95 0 50 100 150 
+
+Steps 
+
+60 65 70 75 80 85 90 w/o skill reward w/o velocity ours 
+
+Figure 24: Performance comparison between SCALE and ablating key components, including skill reward and skill training. 35 Published as a conference paper at ICLR 2027 C.8 IMPACT OF TRAJECTORY EVOLUTION STEP 
+
+We investigate the impact of trajectory evolution steps by replacing our convergence-based evolution with a fixed number of steps. As shown in Table 7, the result remains stable across different step choices, indicating that the learned velocity field generalize well in a larger region of the trajectory space to simulate evolution. In addition, increasing the fixed step number generally improves performance, since additional evolution better captures the long-term behavioral effect of a skill. However, the gains gradually diminish, and all fixed-step variants remain inferior to SCALE across benchmarks and model scales. This indicates that different trajectories and skills evolve at different rates, making a single fixed step number unsuitable for all cases. Importantly, SCALE does not determine the final evolved trajectory representation using a prede-fined number of evolution steps. Instead, it repeatedly applies the learned velocity field until two consecutive representations satisfy the convergence criterion |zij (c) − zi−1 
+
+> j
+
+(c)|2 ≤ ϵ. This adaptive strategy provides sufficient evolution for trajectories undergoing substantial changes while avoiding unnecessary updates for trajectories that have already stabilized. It therefore produces a more faithful evolved distribution and enables more reliable evaluation of the evolution-aware skill reward. Table 7: Performance comparison with different numbers of fixed evolution steps. The best and second-best results are highlighted.                                                                                                                                                                                                                                                                                                                                            
+
+> Model Step Science Code Agent GUI
+> GPQA AIME26 SweBench LiveCode ALFWorld GAIA Android OSWorld Qwen3.5-2B Base 51.6 34.8 16.9 28.6 31.8 22.7 27.9 14.5
+> 157.4 40.2 21.3 33.2 53.5 40.7 41.2 26.0
+> 259.5 42.1 23.3 35.3 64.4 49.7 48.9 32.6
+> 361.0 44.3 25.1 37.9 73.8 57.6 56.1 38.8
+> 462.4 45.7 26.5 39.5 81.6 64.2 62.1 44.0
+> 563.2 45.4 27.4 39.2 86.7 68.5 66.0 47.4
+> 662.9 45.0 27.1 38.8 85.6 67.6 65.2 46.7
+> SCALE 63.7 46.1 28.0 40.2 89.0 70.1 68.2 49.3
+> Qwen3.5-4B Base 76.2 55.4 34.6 55.8 58.3 43.7 58.6 35.6
+> 181.0 61.1 39.2 60.8 72.4 55.3 64.5 41.5
+> 282.6 63.1 41.2 63.0 79.4 61.0 67.9 44.9
+> 384.4 64.6 43.7 65.0 85.4 68.2 70.3 47.9
+> 485.6 65.9 45.3 66.6 90.4 72.8 72.5 50.5
+> 585.3 66.7 45.0 67.7 93.6 72.2 74.2 52.1
+> 684.9 66.4 44.6 67.4 92.9 71.5 75.4 51.7
+> SCALE 86.1 67.2 46.0 68.3 95.3 74.1 76.5 53.5
+> Qwen3.5-9B Base 81.7 69.6 49.7 65.6 66.2 55.1 57.8 41.8
+> 186.3 75.1 54.7 70.8 78.1 65.2 65.0 48.3
+> 287.9 77.0 56.9 73.1 84.0 70.3 69.1 52.0
+> 389.1 79.1 58.8 76.0 87.9 74.6 74.6 55.5
+> 490.1 80.5 60.5 77.9 91.3 78.2 78.1 58.3
+> 590.7 80.2 61.5 77.6 94.2 80.5 77.7 60.2
+> 690.4 79.8 61.2 77.2 96.0 80.0 77.2 59.8
+> SCALE 91.2 81.0 62.1 78.6 97.4 81.7 79.5 61.4
+> Qwen3.5-35B Base 84.2 91.0 54.6 74.6 72.4 63.2 71.1 54.5
+> 188.9 94.0 64.2 79.7 82.2 73.5 76.9 63.0
+> 290.6 95.0 68.5 82.0 87.0 78.6 80.2 67.9
+> 392.4 96.9 72.3 84.9 91.2 82.0 83.2 74.6
+> 493.5 96.6 75.5 86.7 94.7 85.1 85.8 78.9
+> 593.2 96.2 77.6 86.4 96.9 87.6 87.4 78.4
+> 692.8 95.9 77.1 86.0 96.4 89.2 87.0 77.8
+> SCALE 94.0 97.2 78.6 87.4 98.1 90.3 88.6 80.2
+> Qwen3.5-397B Base 88.4 91.3 76.4 83.6 79.8 72.5 66.8 62.2
+> 192.1 94.5 81.2 87.6 87.1 81.1 74.2 68.8
+> 293.4 95.7 83.4 89.4 90.7 85.4 78.5 72.5
+> 395.7 96.9 86.1 91.0 95.3 89.1 81.7 77.7
+> 495.4 97.7 87.8 92.3 98.2 92.2 84.5 81.0
+> 595.0 97.4 87.5 93.1 97.8 94.2 86.8 80.6
+> 694.7 97.0 87.1 92.8 97.4 93.7 88.3 80.1
+> SCALE 96.1 98.0 88.4 93.6 99.0 95.2 89.3 82.1
+
+36 Published as a conference paper at ICLR 2027 C.9 SKILL EXTRACTION CAPABILITY 
+
+We further examine the skill extraction capability throughout self-evolution using the skill metric introduced in SkillsBench (Li et al., 2026a). This metric evaluates whether an extracted skill provides effective and transferable guidance for solving downstream tasks. As shown in Figs. 25 and 26, all methods initially achieve positive skill metrics because useful knowledge can be readily extracted from the trajectories generated by the base policy. As training proceeds, however, the skill metrics of baseline methods decrease rapidly and frequently approach zero or become negative. This degradation consistently occurs across model scales and is particularly pronounced on long-horizon agentic and GUI tasks. Although SEED and SDAR occasionally retain moderately positive values, their skill quality remains unstable and substantially lower than that of 
+
+SCALE .This degradation occurs because the reasoning patterns of the evolving policy gradually special-ize towards problem-solving, while baseline methods fail to adapt their skill extraction capability accordingly. Their later skills therefore become less informative for the policy’s current needs, weakening subsequent policy improvement. In contrast, SCALE maintains a consistently positive skill metric, demonstrating its ability to continuously extract informative skills that support sustained self-evolution. 0 50 100 150 0246                                                               
+
+> Skill Metric (2B)  GPQA
+> 050 100 150 4
+> 2
+> 02
+> AIME'26
+> 050 100 150 2
+> 024
+> SweBench
+> 050 100 150 0246
+> LiveCode
+> 050 100 150 2
+> 024
+> Skill Metric (4B)
+> 050 100 150 0246
+> 050 100 150 0246
+> 050 100 150 2
+> 024
+> 050 100 150 4
+> 2
+> 02
+> Skill Metric (9B)
+> 050 100 150 2
+> 024
+> 050 100 150 2
+> 024
+> 050 100 150 2
+> 024
+> 050 100 150 4
+> 2
+> 02
+> Skill Metric (35B)
+> 050 100 150 0246
+> 050 100 150 4
+> 2
+> 024
+> 050 100 150 2
+> 024
+> 050 100 150
+> Steps
+> 4
+> 2
+> 024
+> Skill Metric (397B)
+> 050 100 150
+> Steps
+> 2
+> 024
+> 050 100 150
+> Steps
+> 4
+> 2
+> 024
+> 050 100 150
+> Steps
+> 0246
+> GRPO ReSkill Skill-SD SDAR OPID SEED ours
+
+Figure 25: The value of skill metric of diverse methods during training in SkillsBench. 37 Published as a conference paper at ICLR 2027 0 50 100 150 4
+
+2
+
+024
+
+> Skill Metric (2B)
+
+ALFWorld 
+
+0 50 100 150 4
+
+2
+
+024
+
+GAIA 
+
+0 50 100 150 0246
+
+AndroidWorld 
+
+0 50 100 150 0246
+
+OSWorld 
+
+0 50 100 150 2
+
+024
+
+> Skill Metric (4B)
+
+0 50 100 150 4
+
+2
+
+02
+
+0 50 100 150 2
+
+0246
+
+0 50 100 150 0246
+
+0 50 100 150 2
+
+0246
+
+> Skill Metric (9B)
+
+0 50 100 150 2
+
+0246
+
+0 50 100 150 2
+
+0246
+
+0 50 100 150 0246
+
+0 50 100 150 4
+
+2
+
+024
+
+> Skill Metric (35B)
+
+0 50 100 150 2
+
+024
+
+0 50 100 150 02468
+
+0 50 100 150 0246
+
+0 50 100 150 
+
+Steps 
+
+2
+
+024
+
+> Skill Metric (397B)
+
+0 50 100 150 
+
+Steps 
+
+0246
+
+0 50 100 150 
+
+Steps 
+
+4
+
+2
+
+024
+
+0 50 100 150 
+
+Steps 
+
+4
+
+2
+
+024
+
+GRPO ReSkill Skill-SD SDAR OPID SEED ours 
+
+Figure 26: The value of skill metric of diverse methods during training in SkillsBench. 38 Published as a conference paper at ICLR 2027 C.10 SKILL -POLICY GRADIENT SIMILARITY DISTRIBUTION 
+
+We validate the skill-policy misalignment by tracking the cosine similarity between the gradients of skill extraction and policy optimization. To clarify, we do not treat the performance gain in Eq. (7) as a detached reward for training skill extraction. In fact, skill extraction and policy optimization share the same parameters , and we differentiate the entire objective, including ( J(πθ )). As shown in Fig. 27, the distribution of gradient similarity between skill extraction and policy improvement progressively shift toward negative values during training, indicating that skill extraction increasingly conflicts with policy improvement, as this objective may bring undesirable optimization behavior by degrading the policy performance for higher skill measurement. 1.0 0.5 0.0 0.5 1.0 02468
+
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 02468
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0
+
+Cosine Similarity 
+
+> 02468
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0
+
+Cosine Similarity 
+
+> 02468
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0
+
+Cosine Similarity 
+
+> 02468
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0
+
+Cosine Similarity 
+
+> 02468
+
+Step 100 
+
+Figure 27: Illustration of the cosine similarity distributions of the naive skill extraction objective at different training steps across diverse environments. As training progresses, the cosine similarity increasingly shifts toward −1, indicating that skill extraction and policy optimization become pro-gressively more conflicting and interfere with each other’s optimization. 39 Published as a conference paper at ICLR 2027 In contrast, as illustrated in Fig. 28, the distribution of SCALE gradually concentrates around 0 and 1.This indicates that skill extraction updates are either approximately orthogonal to policy optimization, thereby avoiding interference, or positively aligned with it, thereby jointly improving the policy. These results empirically validate the identified skill-policy misalignment and demonstrate that our evolution-aware skill training objective effectively alleviates gradient conflicts during self-evolution. 1.0 0.5 0.0 0.5 1.0 01234
+
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0 01234
+
+Step 100     
+
+> 1.0 0.5 0.0 0.5 1.0
+
+Cosine Similarity 
+
+> 01234
+> Frequency
+
+Step 25     
+
+> 1.0 0.5 0.0 0.5 1.0
+
+Cosine Similarity 
+
+> 01234
+
+Step 50     
+
+> 1.0 0.5 0.0 0.5 1.0
+
+Cosine Similarity 
+
+> 01234
+
+Step 75     
+
+> 1.0 0.5 0.0 0.5 1.0
+
+Cosine Similarity 
+
+> 01234
+
+Step 100 
+
+Figure 28: Illustration of the cosine similarity distributions of SCALE at different training steps across diverse environments. The distributions remain concentrated around 0 and 1, indicating that skill extraction is either largely non-interfering with or positively aligned with policy optimization. 40 Published as a conference paper at ICLR 2027 C.11 CONVERGENCE 
+
+C.11.1 OPD L OSS 
+
+As shown in Figs. 29 and 30, the OPD loss decreases rapidly during the early training stage and subsequently stabilizes at a low value across benchmarks and model scales. This indicates that the policy can effectively internalize the behavioral guidance provided by the extracted skills. The mild fluctuations at later stages are expected because both the on-policy trajectories and skill-conditioned targets continuously change as the policy evolves. 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (2B)
+
+GPQA     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+AIME'26     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+SweBench     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+LiveCode                                        
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (4B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (9B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (35B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (397B)
+> 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps 
+
+> 0.00 0.01 0.02 0.03 0.04 0.05
+
+Figure 29: The value of the OPD loss. Its stable convergence demonstrates reliable optimization of the skill-induced evolution, which is crucial for ensuring consistent policy improvement throughout self-evolution. 41 Published as a conference paper at ICLR 2027 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (2B)
+
+ALFWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 GAIA 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 AndroidWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 OSWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (4B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (9B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (35B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (397B)
+
+0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 
+
+Figure 30: The value of the OPD loss. 42 Published as a conference paper at ICLR 2027 C.11.2 SKILL LOSS 
+
+As illustrated in Figs. 31 and 32, the skill extraction loss exhibits consistent convergence across all settings. This demonstrates that the evolution-aware skill reward provides a stable learning signal for improving the agent’s skill extraction capability, even though the policy and the distribution of useful skills continuously evolve during training. 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (2B)
+
+GPQA     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+AIME'26     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+SweBench     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+LiveCode                                        
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (4B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (9B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (35B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (397B)
+> 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps 
+
+> 0.00 0.01 0.02 0.03 0.04 0.05
+
+Figure 31: The value of the skill extraction loss. Its stable convergence suggests that the velocity field learned by SCALE generalizes well to simulate policy evolution, enabling the proposed evolution-aware reward to provide a reliable learning signal for stable skill extraction training. 43 Published as a conference paper at ICLR 2027 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (2B)
+
+ALFWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 GAIA 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 AndroidWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 OSWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (4B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (9B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (35B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (397B)
+
+0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 
+
+Figure 32: The value of the skill extraction loss. 44 Published as a conference paper at ICLR 2027 C.11.3 VELOCITY LOSS 
+
+As shown in Figs. 33 and 34, the flow-matching loss decreases steadily and remains stable at a low level across tasks and model scales. The convergence of this objective is particularly important because the learned velocity field is subsequently used to estimate the skill-induced trajectory distribution and compute the evolution-aware skill reward. An inaccurate or unstable velocity field would introduce noise into skill evaluation. Therefore, the stable convergence observed here provides a reliable foundation for evaluating skill quality and jointly optimizing skill extraction and policy evolution. 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (2B)
+
+GPQA     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+AIME'26     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+SweBench     
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+
+LiveCode                                        
+
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (4B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (9B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (35B)
+> 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05
+> Loss (397B)
+> 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps    
+
+> 0.00 0.01 0.02 0.03 0.04 0.05 050 100 150
+
+Steps 
+
+> 0.00 0.01 0.02 0.03 0.04 0.05
+
+Figure 33: The value of the velocity field loss. Its stable convergence ensures that the learned velocity field can generalize the skill-induced transformation from limited trajectory samples to a broader trajectory space, thereby enabling reliable simulation of long-term policy evolution. 45 Published as a conference paper at ICLR 2027 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (2B)
+
+ALFWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 GAIA 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 AndroidWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 OSWorld 
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (4B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (9B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (35B)
+
+0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 
+
+> Loss (397B)
+
+0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 0 50 100 150 
+
+Steps 
+
+0.00 0.01 0.02 0.03 0.04 0.05 
+
+Figure 34: The value of the velocity field loss. 46 Published as a conference paper at ICLR 2027 C.12 RUN TIME 
+
+We compare the training time of SCALE with all baselines on four representative benchmarks spanning mathematical reasoning (AIME), software engineering (SWE-bench), embodied decision making (ALFWorld), and GUI control (AndroidWorld). The runtime increases with task horizon and interaction complexity for all methods, with AndroidWorld requiring the largest cost due to its long-horizon visual interaction. Compared with GRPO, SCALE incurs a moderate average overhead of 1.48 ×, mainly due to skill-conditioned trajectory modeling and velocity-field optimization. Importantly, its cost remains close to that of existing skill-based self-evolution methods, being only 12 .2% slower than SEED on average. Since velocity-field evolution is performed in the trajectory-representation space, it avoids repeatedly performing expensive policy internalization and environment rollouts for long-term skill evaluation. Thus, SCALE maintains a practical per-iteration runtime while enabling evolution-aware skill evaluation across diverse agentic environments. Table 8: Training time (minutes per self-evolution iteration) across four representative benchmarks. All methods use the same model (397B) and hardware configuration. Method AIME SWE-bench ALFWorld AndroidWorld GRPO 13.5 37.6 50.0 64.4 ReSkill 15.7 43.8 58.4 75.2 Skill-SD 14.5 40.2 53.7 69.1 SDAR 17.5 48.8 65.2 84.0 OPID 18.8 52.5 70.2 90.5 SEED 17.7 49.3 65.9 85.1 
+
+SCALE 19.8 55.3 74.1 95.7 47

@@ -1,0 +1,987 @@
+Title: CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents
+
+URL Source: https://arxiv.org/pdf/2612.35114v1
+
+Published Time: Tue, 22 Dec 2026 07:36:20 GMT
+
+Number of Pages: 22
+
+Markdown Content:
+CLS-RSI 
+
+# CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Ziyang Zhou 1,* , Fangzhou Xie 2,* , Ziqi Liu 3, Kun Wang 1,† , Yang Liu 1
+
+> 1
+
+Nanyang Technological University, 2Huazhong University of Science and Technology, 
+
+> 3
+
+Carnegie Mellon University 
+
+> *
+
+Equal contribution †Corresponding author 
+
+Recursive self-improving (RSI) agents learn from their own experience by updating either their model weights or, with the model frozen, the prompts, skills and code of their harness. Most harness-level methods keep an edit whenever it raises the benchmark mean, yet an edit learned from a few failures acts on every later input, so it can break answers the agent already got right and fail to transfer to unseen tasks. We introduce CLS-RSI, which follows complementary learning systems (CLS) theory and separates two update speeds: a fast wake stage admits scoped skills and code only if they fix more than they break on paired probes of recent failures and solved tasks, and a slow sleep stage moves a skill into the always-on core only if held-out tasks lose no more than re-evaluation noise. Judged by the criteria of model editing, the fast stage checks efficacy and locality, measured by negative flips from correct to incorrect, while only the slow stage can test generality. Across nine QA, coding and deep-search benchmarks, CLS-RSI outperforms twelve self-improvement methods, including GEPA, ACE, ADAS and MetaHarness, with the best score on six and an average of 77.11 against 68.35 for the strongest. It passes 83.33% of Terminal-Bench 2.0 tasks against 76.67%, leads on DeepSearchQA by 16 points, and is the only method above its initial harness on every transfer benchmark. 
+
+Date: December 22, 2026 
+
+Code: https://github.com/Azhou0/CLS-RSI 
+
+## 1. Introduction 
+
+Recursive self-improvement (RSI) lets an agent improve itself from its own experience, either by training its model weights on self-generated data (Zelikman et al., 2022; Yuan et al., 2024; Su et al., 2026) or, with the model frozen, by using task feedback to rewrite the instructions, skills and code it runs with, which we call its harness (Jin et al., 2026; Lee et al., 2026a;b). We study the second setting. Tasks keep arriving, and even one benchmark mixes failures that call for different, sometimes conflicting fixes. Therefore, an agent that keeps improving itself faces two demands that a single round of optimization does not. It must learn from each new batch of failures while keeping the answers it already gets right and extending its gains to related, unseen tasks. Improving a benchmark mean is not the same as improving the agent. A mean records only how many more tasks an edit fixes than it breaks. As a result, it can rise while correct answers turn wrong (Figure 1, top). As a task stream shifts, the edits of current RSI methods interfere with unseen tasks and erode acquired capabilities (Chen et al., 2026; Yu et al., 2026; Zhao et al., 2026), and their gains often fail to reach held-out tasks (Ding et al., 2026). Of twelve optimizers (Jin et al., 2026), 10 fall below their initial harness on DeepSearchQA and 7 on SWE-bench Verified. 
+
+1arXiv:2612.35114v1 [cs.AI] 21 Dec 2026 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Consider an edit that asks the agent to copy a name verbatim from supporting text. It removes ambiguity when a question calls for a formal name, but turns a correct answer into an exact-match error when the reference expects a common name. Such localized regressions appear in released harnesses. We compare twelve released harnesses per source with their own starting harnesses on matched questions (Appendix B, Table 8). SearchQA evolution increases exact match (EM) by 2.6 points on a HotpotQA development slice, while its yes/no subset decreases by 3.1. On a shifted split, the overall score barely changes ( −0.4), while yes/no questions lose 9.1 points. When later edits break answers that earlier edits made correct, the result is forgetting. batches 1–4 learned batch 5 learning now batch 6 …    
+
+> Existing RSI
+> one shared harness, edited globally
+> Worker reads
+> current failures
+> One edit, applied to every task
+> “Copy the answer verbatim from the evidence.”
+> current
+> mean rises: 3 fixed, 2 broken
+> earlier 3 broken: forgetting
+> CLS-RSI (ours)
+> two learning speeds
+> Wake
+> scoped edit from the latest batch
+> Paired admission
+> fixes − breaks on failed + solved tasks
+> Sleep
+> into the core only if held-out tasks hold
+> consolidated core reject: keep H
+> current
+> 3 fixed, 0 broken
+> earlier 0 broken: retained
+> correct incorrect fixed broken
+
+Figure 1 | Negative flips in continual RSI. Top: an existing method applies a worker edit to all tasks; the mean on the current batch rises while correct answers on the current and earlier batches turn wrong. Bottom: CLS-RSI writes scoped wake-stage edits, admits each by paired flips on failed and solved tasks, and the sleep stage promotes an edit to the always-on core only when held-out tasks lose no more than noise. 
+
+We therefore treat each self-modification as an edit and judge it by the criteria of model edit-ing (Meng et al., 2022; 2023; Yao et al., 2023): 
+
+efficacy on the failures that motivated it, locality 
+
+on tasks it should not affect, measured by neg-ative flips from correct to incorrect (Yan et al., 2021; Srivastava et al., 2020), and generality to unseen tasks. The motivating batch can check efficacy and locality but not generality. A rule written into the always-on core acts on inputs its motivating failures never covered (Eq. (7)). Moreover, a fast test on the latest batch is bi-ased upward: because its probes are selected by the incumbent’s outcomes, re-evaluation noise alone makes an edit with no effect look helpful (Eq. (5)). Generality instead requires a slower test on tasks chosen without regard to those outcomes. Therefore, the criteria call for two update speeds. Complementary learning systems (CLS) theory holds that the hippocampus learns quickly from single episodes, while the neocortex integrates them slowly through replay during sleep (Mc-Clelland et al., 1995; Kumaran et al., 2016). CLS-RSI transfers this division to RSI (Figure 1, bottom). Fast wake-stage updates write scoped skills and code from the latest failures and are admitted by a paired comparison on current failures and successes. Slow sleep-stage updates replay recent experience, drop skills that do not replicate and narrow skills implicated in regressions. As in generalization-optimized consolidation (Sun et al., 2023), a skill enters the always-on core only when held-out tasks show no loss beyond noise, and otherwise remains scoped. We make three contributions. First, we show that a rising mean can hide localized regressions of up to 9.1 points, and formulate RSI as a sequence of edits judged by efficacy, locality and generality through paired flips (Section 3). Second, we introduce CLS-RSI (Figure 2) and give its gates a statistical reading. Paired probes reduce the variance of admission, but probes chosen by the incumbent’s outcomes favor edits with no effect. As a result, each admitted edit is re-tested on held-out tasks with a margin set by re-evaluation noise. Third, across nine QA, coding and deep-search benchmarks, CLS-RSI outperforms twelve published self-improvement methods, including GEPA, ACE, ADAS and MetaHarness. It achieves the best score on six, passes 83.33% of Terminal-Bench 2.0 tasks against 
+
+2CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+76.67%, increases the nine-benchmark average to 77.11 against 68.35 and is the only method above the initial harness on each near-domain and out-of-domain benchmark. 
+
+## 2. Related Work 
+
+Recursive Self-Improvement. Automated agent improvement has moved from optimizing prompts and pipelines (Yang et al., 2024; Guo et al., 2024; Khattab et al., 2024; Yuksekgonul et al., 2024; Agrawal et al., 2025) and searching over workflows and whole agents (Hu et al., 2025; Zhang et al., 2025c;b) to RSI, in which an agent with a frozen model rewrites its own harness (Lee et al., 2026b;a; Jin et al., 2026; Zhang et al., 2026d; Du et al., 2026). Recent methods constrain the edit space (Wu et al., 2026), regularize proposal and selection (Xia et al., 2026), restrict edits to task-agnostic components (Zhang et al., 2026e), accept a skill edit only if a held-out score improves (Yang et al., 2026) or keep variants that improve without regressions (Zhang et al., 2026f). Others compile task runs into skill files (Wei et al., 2026), learn from trajectory evidence (Lin et al., 2026), write a harness per task (Zhang et al., 2026b) or adapt model checkpoints as the harness evolves (Su et al., 2026). Audits find that much of the gain comes from overfitting and additional test-time compute (Ding et al., 2026), that frequent updates may not help held-out performance (Zheng et al., 2026), and that capabilities erode under continued self-evolution (Chen et al., 2026; Yu et al., 2026; Zhao et al., 2026). Harness continual learning (Kang et al., 2026) commits a candidate only if it also keeps an anchor set solved. Most of these methods select candidates by aggregate score. By Eq. (2), such a score can hide the tasks an edit breaks, whereas CLS-RSI admits each edit by its paired fixes and breaks on individual tasks. 
+
+Continual Learning. Sequential training can overwrite earlier knowledge (McCloskey & Cohen, 1989), trading stability against plasticity (Mermillod et al., 2013). Regularization (Kirkpatrick et al., 2017), gradient constraints (Lopez-Paz & Ranzato, 2017) and replay (Rolnick et al., 2019; Scialom et al., 2022) reduce forgetting in weights, and model editing (Meng et al., 2022; 2023; Yao et al., 2023) and regression-free updates (Yan et al., 2021; Srivastava et al., 2020) ask that a change leave unrelated inputs intact. However, a harness edit has no gradient to regularize. Agent memories accumulate experience without weight updates, as verbal lessons (Shinn et al., 2023), distilled insights (Zhao et al., 2024), playbooks (Zhang et al., 2025d), skill libraries (Wang et al., 2023), graph, latent or reasoning memories (Zhang et al., 2025a; 2026a; Ouyang et al., 2026), cross-domain experience bases (Tang et al., 2025), or routed memory systems (Philip et al., 2026), yet simple in-context learning can match them (Asawa et al., 2026; Guan et al., 2026). These memories judge a lesson by the task that produced it, not by the tasks it may break; CLS-RSI tests each edit on tasks the harness already solves. 
+
+Complementary Learning Systems. In CLS theory, the hippocampus stores episodes quickly and the neocortex extracts their shared structure slowly through replay (McClelland et al., 1995; Kumaran et al., 2016), and a prior schema speeds consolidation (Tse et al., 2007). Sun et al. (2023) show that unregulated consolidation can overfit noise and propose consolidating a memory only when it aids generalization. CLS-inspired learners realize both speeds in network weights (Kemker & Kanan, 2018; Pham et al., 2021; Arani et al., 2022). Recent agent methods realize the slow loop in the policy (Zhang et al., 2026c; Muhtar et al., 2026). CLS-RSI realizes both in a harness: scoped skills form the fast store, the always-on core the slow one, and its sleep gate (Eq. (6)) turns regulated consolidation into a noise-tolerant test on held-out tasks. 
+
+> 3
+
+CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents A Formulation B One evolution run on a source benchmark  
+
+> C
+
+Wake: propose, probe, admit D Sleep: replay, audit, narrow, consolidate     
+
+> Source benchmark
+> D
+> batches of train tasks; dev only gates edits, never shown to the Worker
+> train dev test
+> Agents
+> Target
+> frozen weights
+> Worker
+> edits H
+> Harness H
+> prompt
+> core rules
+> skills
+> on demand
+> code
+> tools · hooks
+> Paired flips
+> fixed broken
+> g = fixed − broken
+> frozen evolving Wake Sleep
+
+H0
+
+D source benchmark, one run train dev test 
+
+> ···
+> Wake
+> each batch
+> Sleep
+> every k batches
+> Sleep
+> end of run
+
+HS
+
+> Frozen tests
+> source test split
+> near-domain and OOD after every training batch
+> 1
+
+Attempt 2
+
+Propose 3
+
+Probe & admit                
+
+> training batch
+> Target runs H
+> in task containers verifier grades
+> failed
+> solved
+> Worker reads both
+> one edit Δ
+> prompt
+> skill code
+> code: if needed
+> candidate H′
+> paired probe HH′ failed solved
+> g = fixed − broken
+> g ≥ gmin
+> code: ≥ 8 pp gain
+> a break on a solved task counts against the edit
+> accept: H←
+> H′ reject: keep H
+> try again next batch audit every k batches; narrow and consolidate at the end
+> sleep set replay H
+> train episodes
+> held-out dev
+> Worker
+> edits the stores after Wake 1audit 2narrow 3consolidate
+> core s1
+> s2
+> s3
+> core s1
+> s2
+> s3
+> s4
+> core s2
+> s3
+> s4
+> core s2
+> s3
+> s4
+> added dropped narrowed into core gated gate: held-out tasks drop no more than noise, and the result is better or cheaper
+> end of run: final snapshot HS
+> tested frozen
+
+Figure 2 | Overview of CLS-RSI. (A) A frozen target model runs a harness 𝐻 (prompt, on-demand skills and code) that a worker edits; development tasks only gate edits, by paired flips. (B) On a source benchmark, the wake stage runs after every training batch and the sleep stage every 𝑘 batches and at the end; the final snapshot is tested frozen. (C) The wake stage admits an edit only if its fixes minus breaks on failed and solved tasks reach 𝑔 min . (D) The sleep stage replays training episodes and held-out tasks, drops skills that are not missed, narrows skills that break tasks and moves supported skills into the core, keeping a step only if held-out tasks lose no more than noise. 
+
+## 3. Methodology 
+
+CLS-RSI treats RSI as a stream of harness edits and checks each edit for the stability that continual learning requires. Section 3.1 defines the setting and the flip-based criteria, Section 3.2 the fast wake stage, and Section 3.3 the slow sleep stage and its consolidation gate (Figure 2). 
+
+3.1. Problem Setting 
+
+A source benchmark provides training, development and test splits 𝐷 tr , 𝐷 dev and 𝐷 te . A harness snapshot 𝐻 holds the instructions, on-demand skills and code of a frozen target model, whose score 
+
+𝑠 (𝐻, 𝑥 ) ∈ { 0, 1} on task 𝑥 is random because the target samples. RSI processes 𝐷 tr as a stream of batches 𝐵 1, . . . , 𝐵 𝑆 . After each batch, a worker model reads scored training attempts and proposes an edit, which yields a candidate 𝐻 ′. The worker never sees development tasks, which only gate edits. The final snapshot 𝐻 𝑆 is evaluated frozen on 𝐷 te and on near-domain and out-of-domain benchmarks that take no part in evolution (Figure 2). Because each score is binary, comparing two snapshots on the same tasks reduces to counting the tasks that one snapshot solves and the other fails. 
+
+Flips. For a candidate 𝐻 ′, an incumbent 𝐻 and a task set 𝑆 , the positive and negative flips are 
+
+𝐹 +
+
+𝑆 (𝐻 ′, 𝐻 ) = {𝑥 ∈ 𝑆 : 𝑠 (𝐻, 𝑥 ) = 0, 𝑠 (𝐻 ′, 𝑥 ) = 1},𝐹 −
+
+𝑆 (𝐻 ′, 𝐻 ) = {𝑥 ∈ 𝑆 : 𝑠 (𝐻, 𝑥 ) = 1, 𝑠 (𝐻 ′, 𝑥 ) = 0}, (1) 
+
+4CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+and the accuracy change depends only on their difference, Acc 𝑆 (𝐻 ′) − Acc 𝑆 (𝐻 ) = |𝐹 + 
+
+> 𝑆
+
+| − | 𝐹 − 
+
+> 𝑆
+
+||𝑆 | , (2) so a rising mean can hide many negative flips. As in regression-free model updates (Yan et al., 2021; Srivastava et al., 2020), we report the negative flip rate NFR 𝑆 (𝐻 ′, 𝐻 ) = |𝐹 − 
+
+> 𝑆
+
+(𝐻 ′, 𝐻 )|/| 𝑆 | and call positive and negative flips fixes and regressions. 
+
+Efficacy, Locality and Generality. Following model editing (Meng et al., 2022; 2023; Yao et al., 2023), an edit motivated by failures 𝐵 has efficacy |𝐹 + 
+
+> 𝐵
+
+|/| 𝐵 |, locality 1 − NFR 𝑆 out on tasks it should not change (tasks the incumbent already solves), and generality Acc 𝑆 new (𝐻 ′) − Acc 𝑆 new (𝐻 ) on tasks used neither to propose nor to admit it: held-out tasks of the source benchmark and, once evolution ends, other benchmarks. The wake stage measures the first two on its probes, the sleep stage the third on held-out tasks. 
+
+Objective. RSI seeks a final snapshot that is accurate on unseen tasks, max 
+
+> 𝐻 𝑆
+
+Acc 𝐷 te (𝐻 𝑆 ), (3) while each step keeps what already works: an admitted edit must fix more of the tasks it is judged on than it breaks, and its losses on held-out tasks must stay within those of re-running an unchanged harness. The objective rewards plasticity and the step condition enforces stability (McCloskey & Cohen, 1989; Mermillod et al., 2013). Following complementary learning systems (McClelland et al., 1995; Kumaran et al., 2016), a fast wake stage learns from the latest batch and a slow sleep stage reorganizes what the wake stage learned (Algorithm 1 in Appendix A). 
+
+3.2. Wake Stage: Fast Edits with Paired Admission 
+
+The target attempts a training batch with the incumbent, and the worker reads failed and solved examples and proposes skills, prompt rules or, for mechanical failures such as turn exhaustion, bounded edits to tools and middleware hooks. A skill carries an applicability condition and is loaded only when the target judges it to hold. The candidate runs on a probe set 𝑃 = 𝐵 − ∪ 𝐵 + of current failures and sampled current successes, and is compared with the incumbent’s stored scores on them. A text edit is credited only with flips on tasks where an edited skill was loaded; for code, each probe counts. With ˜ 𝐹 ± the credited flips, the candidate is admitted if 
+
+> 𝑔
+
+(𝐻 ′, 𝐻 ) = | ˜𝐹 + 
+
+> 𝑃
+
+| − | ˜𝐹 − 
+
+> 𝑃
+
+| ≥ 𝑔 min , (4) with 𝑔 min = 1. Because 𝐵 + contains tasks the incumbent solves, each regression an edit causes on them counts against it. Code must also raise the probe success rate by at least 8 percentage points over the text-only candidate, or the incumbent for code-only edits, because a code edit acts on all tasks rather than only where a skill loads. 
+
+Noise in Paired Comparisons. Two standard facts set how far a net gain can be trusted. First, pairing removes task difficulty, as in McNemar’s test (McNemar, 1947). Let 𝐻 ′ behave like 𝐻 , and let two evaluations of task 𝑥 disagree with probability 𝜌 𝑥 , in either direction with equal chance. On 𝑛 
+
+tasks chosen without regard to the incumbent’s scores, the paired net gain 𝑔 𝑆 =∑︁ 𝑥 ∈𝑆 [𝑠 (𝐻 ′, 𝑥 )− 𝑠 (𝐻, 𝑥 )] 
+
+then has mean 0 and variance ∑︁ 𝑥 𝜌 𝑥 = 𝜌𝑛 , where 𝜌 is the mean disagreement rate; tasks need not be alike. Comparing independent samples of size 𝑛 adds task difficulty and has variance 2 𝑛𝑝 (1 − 𝑝 ) for a mean pass rate 𝑝 . With 𝜌 = 0.09, measured by re-running an unchanged harness in a calibration run, and 𝑝 = 0.8, the paired standard deviation is √︁ 0.09 /0.32 ≈ 0.53 times the unpaired one. 
+
+> 5CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents
+
+Second, wake probes are selected by the incumbent’s outcomes and compared with its stored scores, so they regress to the mean (Barnett et al., 2005). With a common disagreement rate, a stored failure becomes a success on re-evaluation with probability (𝜌 /2)/( 1 − 𝑝 ) and a stored success becomes a failure with probability (𝜌 /2)/ 𝑝 , so an edit with no effect has 
+
+𝔼 [𝑔 𝑃 ] = 𝜌 
+
+2(︂ 
+
+|𝐵 − |
+
+1 − 𝑝 − |𝐵 + |
+
+> 𝑝
+
+)︂ , (5) about 0 .94 𝜌 |𝑃 | with 𝑝 = 0.8 and as many failures as successes. Crediting only probes on which an edited skill was loaded reduces this term but does not remove it. The wake stage is therefore a permissive filter, and the sleep stage re-tests each admitted edit on tasks chosen without regard to the incumbent’s outcomes, where 𝑔 𝑆 has variance 𝜌𝑛 .
+
+3.3. Sleep Stage: Replication and Gated Consolidation 
+
+Replication. Under the periodic schedule, a short sleep stage runs every 𝑘 = 3 wake batches, and a full sleep stage runs at the end of the run. For up to four skills 𝑝 admitted in the window, the sleep stage re-runs without 𝑝 up to eight recent attempts 𝑅 𝑝 that loaded 𝑝 . It drops 𝑝 unless removal costs at least one task net, |𝐹 − 
+
+> 𝑅 𝑝
+
+(𝐻 \ 𝑝, 𝐻 )| − | 𝐹 + 
+
+> 𝑅 𝑝
+
+(𝐻 \ 𝑝, 𝐻 )| ≥ 1, or the worker keeps or merges it. 
+
+Noise-Tolerant Gate. The worker then sees the whole window, merges and prunes skills, distills procedural skills from contrasting failures and successes, and may add one piece of code at the dominant failure location. The proposal is scored on development and window tasks. With 𝑔 𝑐 its net gain on the 𝑛 𝑐 scored tasks from source benchmark 𝑐 , 𝑔 =∑︁ 𝑐 𝑔 𝑐 and 𝜅 the tokens per task, it is kept if  
+
+> 𝑔 𝑐
+
+≥ − 𝑚 (𝑛 𝑐 ) ∀ 𝑐, 𝑚 (𝑛 ) =⌈︁ 𝑧 √𝜌 𝑛 ⌉︁ ,𝑔 ≥ 𝑔 𝑠 or (︁ 𝑔 ≥ 0 and 𝜅 (𝐻 ′) ≤ 𝜅 (𝐻 ))︁ , (6) where 𝑧 = 1 and 𝑔 𝑠 = 1 if it adds a skill or code (0 otherwise); code must add at least one task net beyond the text edits. Because √𝜌𝑛 𝑐 is the standard deviation of 𝑔 𝑐 for an unchanged harness, the margin 𝑚 (𝑛 𝑐 ) tolerates only re-run disagreement. The first line keeps a gain on one benchmark from hiding a loss beyond noise on another; with a single source it is implied by the second line. 
+
+Repeated Gates. Each periodic sleep stage requires a nonnegative net gain across development and window tasks. Since the evaluation window changes across stages, the noise margin applies to each comparison individually. A multiplicity correction would raise 𝑧 and widen the margin, so 𝑧 = 1 is the stricter setting. End to end, the final harnesses break 0.3–5.0% of QA answers relative to the initial harness, and below 3% on four of five benchmarks (Figure 3b). 
+
+Gated Consolidation. At the end of the run, the sleep stage replays development tasks and training episodes. An audit drops skills that are not missed, narrowing tightens skills implicated in regressions, and consolidation may rewrite as always-on core rules the skills that helped at least as often as they harmed and were loaded on at least three solved tasks. The new core must pass the first line of Eq. (6) and, in place of the second, have 𝑔 ≥ 0 or no higher token cost. The sleep stage then emits 
+
+> 𝐻 𝑆
+
+.The gate is needed because consolidation enlarges an edit’s domain. With Ω𝑝 the inputs that load skill 𝑝 , 𝜋 = Pr (𝑥 ∈ Ω𝑝 ) and Δ(𝑥 ) the change in expected score when 𝑝 becomes a core rule, 
+
+𝔼 𝑥 Δ(𝑥 ) = 𝜋 𝔼 [Δ | 𝑥 ∈ Ω𝑝 ] + ( 1 − 𝜋 ) 𝔼 [Δ | 𝑥 ∉ Ω𝑝 ]. (7) Because the wake stage credits flips only inside Ω𝑝 , only held-out tasks from the source benchmark can estimate the second term. In the terms of Sun et al. (2023), scoped skills play the fast hippocampal 
+
+> 6
+
+CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Table 1 | Main results on nine benchmarks (0–100; exact match for QA, pass rate for coding, official score otherwise). The initial harness and twelve optimizers use the published final scores (Jin et al., 2026), and CLS-RSI uses the same target and worker models. Transfer columns evaluate a frozen source harness without further evolution, and the gray Avg. columns average each tier and all nine benchmarks. Dark and light cells mark the best and second-best score in each column, including ties and excluding the initial harness; the shaded row is CLS-RSI.                                                                                                                                                                                                       
+
+> Source task Near-domain transfer Out-of-domain transfer All Method SearchQA HotpotQA Terminal Avg. NQ TriviaQA MuSiQue SWE Avg. OfficeQA DSQA Avg. Avg. Initial harness 76.43 59.00 66.67 67.37 59.33 74.33 65.83 80.00 69.87 27.91 52.00 39.96 62.39 SkillOpt 82.93 65.33 66.67 71.64 62.00 84.33 74.17 86.67 76.79 37.21 46.00 41.61 67.26 OPRO 80.71 65.33 66.67 70.90 64.67 81.33 78.33 80.00 76.08 41.86 44.00 42.93 66.99 AHE 78.57 64.33 60.00 67.63 66.33 79.00 73.33 83.33 75.50 34.88 46.00 40.44 65.09 ACE 84.71 66.33 70.00 73.68 62.67 85.33 75.83 70.00 73.46 30.23 54.00 42.12 66.57 EvoPrompt 76.71 58.67 76.67 70.68 58.67 74.00 67.50 86.67 71.71 34.88 40.00 37.44 63.75 GEPA 84.64 66.67 70.00 73.77 61.67 86.33 75.83 70.00 73.46 51.16 34.00 42.58 66.70 ADAS 84.86 67.67 66.67 73.07 62.33 84.33 74.17 73.33 73.54 32.56 34.00 33.28 64.44 DarwinX 79.29 66.00 66.67 70.65 64.67 83.00 75.83 83.33 76.71 41.86 34.00 37.93 66.07 MetaHarness 79.14 63.33 73.33 71.93 65.67 81.00 72.50 76.67 73.96 41.86 38.00 39.93 65.72 ModularRSI 78.64 63.33 70.00 70.66 67.00 81.00 65.83 73.33 71.79 53.49 40.00 46.75 65.85 RRSI 81.64 65.67 73.33 73.55 68.67 83.00 76.67 76.67 76.25 53.49 36.00 44.75 68.35 Evo-Harness 80.64 63.33 66.67 70.21 65.33 80.00 75.00 76.67 74.25 48.84 58.00 53.42 68.28 CLS-RSI 84.21 67.67 83.33 78.40 72.33 84.33 80.83 85.00 80.62 62.26 74.00 68.13 77.11
+
+notebook and the core the slow neocortical student, and a skill that fails the gate remains scoped, like a hippocampus-dependent memory. 
+
+## 4. Experiments 
+
+4.1. Experimental Setup 
+
+Harness and Models. We follow the protocol of Jin et al. (2026) and evolve its reference harness, a compact tool-calling loop with three editable parts, a core system prompt, skills loaded on demand, and tool and middleware code. Production coding agents such as Claude Code have the same parts at a larger scale; the reference harness keeps them small enough to inspect each accepted edit. As in that protocol, a frozen DeepSeek V4.1 Flash target answers tasks and a DeepSeek V4 Pro worker proposes edits. 
+
+Benchmarks. We use nine QA, coding and deep-search benchmarks, organized in three tiers (Table 1).  
+
+> ■
+
+Source tasks , on which the harness evolves: SearchQA (Dunn et al., 2017), HotpotQA (Yang et al., 2018) and Terminal-Bench 2.0 (Merrill et al., 2026). ■ Near-domain transfer : Natural Questions (Kwiatkowski et al., 2019) from a harness evolved on SearchQA, TriviaQA (Joshi et al., 2017) from SearchQA, MuSiQue (Trivedi et al., 2022) from HotpotQA, and SWE-bench Verified (Jimenez et al., 2024) from Terminal-Bench. ■ Out-of-domain transfer : OfficeQA Pro (Opsahl-Ong et al., 2026) from SearchQA and DeepSearchQA from HotpotQA. Transfer benchmarks are used only for testing, with the source harness frozen. 
+
+Baselines. We compare with the initial harness and twelve self-improvement methods: the prompt optimizers OPRO (Yang et al., 2024), EvoPrompt (Guo et al., 2024) and GEPA (Agrawal et al., 2025), the agent design search ADAS (Hu et al., 2025), the context engineering method ACE (Zhang et al., 2025d), SkillOpt (Yang et al., 2026) and Evo-Harness (Wei et al., 2026) for skills, and the harness optimizers AHE (Lin et al., 2026), DarwinX (Zhang et al., 2026f), MetaHarness (Lee et al., 2026b), 
+
+7CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents (a) Change from the initial harness                                     
+
+> -20 -10 0+10 +20 +30 points vs. initial
+> Source tasks Near-domain transfer Out-of-domain
+> Search QA Hotpot QA
+> 1/12
+> TB 2.0
+> 1/12
+> NQ
+> 1/12
+> Trivia QA
+> 1/12
+> MuSiQue SWE
+> 7/12
+> Office QA DSQA
+> 10/12
+> 12 published below initial CLS-RSI (b) Paired flips vs. the initial harness
+> SearchQA 9.6 / 1.8
+> HotpotQA 13.7 / 5.0
+> NQ 14.3 / 1.3
+> TriviaQA 10.3 / 0.3
+> MuSiQue 17.5 / 2.5
+> -5 010 20 % of pairs: broken ←→fixed; gray band: re-run noise
+> (c) Single-component ablation
+> Skills Core prompt Code
+> SearchQA 80.83 81.17 79.00
+> HotpotQA 64.33 62.00 61.00
+> TB 2.0 73.33 80.00 66.67
+> SWE 70.16 82.20 83.77
+
+Figure 3 | Gains without breaking. (a) Score of each harness minus the initial harness on the nine benchmarks. Red dots fall below the initial harness, and red counts give how many of the twelve published optimizers do so. (b) Paired flips of the CLS-RSI harnesses against the initial harness on the same questions, as a share of evaluated answers, for the source and near-domain QA benchmarks; the gray band is the flip rate between two evaluations of one unchanged harness. (c) Single-component ablations in which only skills, only the core prompt or only harness code may change during evolution; bold values mark the best setting for each benchmark. 
+
+ModularRSI (Wu et al., 2026) and RRSI (Xia et al., 2026), using their published final scores and frozen source harnesses (Jin et al., 2026). 
+
+Implementation Details. CLS-RSI uses one configuration everywhere, 𝑔 min = 1 and 𝑘 = 3; Ap-pendix A gives the full procedure (Algorithm 1), the other hyperparameters (Table 6) and the batch sizes and metrics (Table 7). 
+
+4.2. Main Results 
+
+Overall Performance. CLS-RSI outperforms all twelve methods on average and achieves the best score on six of nine benchmarks (Table 1). Averaged over the nine benchmarks, it scores 77.11, against 68.35 for the strongest baseline (RRSI), 66.70 for GEPA, 66.57 for ACE and 62.39 for the initial harness. On source tasks, CLS-RSI matches the best method (ADAS) on HotpotQA and leads EvoPrompt on Terminal-Bench by 6.66 points. On near-domain transfer it leads on Natural Questions (+3.66) and MuSiQue (+2.50), and the largest margins appear out of domain: +8.77 on OfficeQA Pro and +16.00 on DeepSearchQA. On the remaining three benchmarks it trails the best optimizer by 0.65 points on SearchQA, 2.00 on TriviaQA and 1.67 on SWE-bench Verified. No published method is consistently strong: eight different methods hold the best baseline score on at least one benchmark, whereas CLS-RSI is first or second on seven of nine. By tier, CLS-RSI averages 78.40 on source tasks, 80.62 on near-domain transfer and 68.13 out of domain, ahead of the best baselines, GEPA (73.77), SkillOpt (76.79) and Evo-Harness (53.42), by 4.63, 3.83 and 14.71. 
+
+Transfer to Unseen Benchmarks. The gains transfer to unseen benchmarks without hurting them. Edits chosen on a source task can hurt the tasks they are transferred to. Among the published optimizers, strength on source tasks does not predict transfer: GEPA has the highest source average of the twelve but ranks fifth out of domain, whereas Evo-Harness, first out of domain, ranks eleventh on source tasks. Figure 3a compares each method with its own starting point. On DeepSearchQA, 10 of the 12 published optimizers fall below the initial harness, by up to 18 points; on SWE-bench Verified, 7 of 12 do. CLS-RSI is the only method above the initial harness on all nine benchmarks. 
+
+8CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Out of domain, it scores 62.26 on OfficeQA Pro against 53.49 for RRSI and 74.00 on DeepSearchQA against 58.00 for Evo-Harness. 
+
+Paired Flips. The gains come from fixes, not from trading broken answers for new ones. Because a mean can rise while correct answers break, Figure 3b pairs each question with the initial harness. On the two source and three near-domain QA benchmarks, the CLS-RSI harnesses fix 9.6–17.5% of questions and break 0.3–5.0%. Because two evaluations of one unchanged harness already disagree on about 3% of questions in each direction, the broken share remains near this re-evaluation floor everywhere except HotpotQA (5.0%), while fixes exceed it several times over. On TriviaQA, for example, the SearchQA harness fixes 31 questions and breaks 1, and on SearchQA itself it fixes 134 of 1,400 and breaks 25. 
+
+4.3. Ablation Study 
+
+Table 2 | Ablation on the fast wake stage and the slow sleep stage. Wake only edits after each batch without any sleep stage, and sleep only runs the sleep stage without wake-stage edits. Wake + end-of-run sleep adds one sleep stage after the last batch, and wake + periodic sleep, the full CLS-RSI, also runs it every  
+
+> 𝑘
+
+= 3 batches. SWE evaluates the frozen Terminal-Bench harness. Dark and light shading mark the best and second-best setting.                      
+
+> QA EM (%) Coding pass (%) Setting SearchQA HotpotQA TB 2.0 SWE Wake only 80.43 58.67 73.33 84.00 Sleep only 83.71 55.33 63.33 81.50 Wake + end-of-run sleep 84.93 60.33 76.67 83.00 Wake + periodic sleep 84.21 67.67 83.33 85.00
+
+Ablation on Wake and Sleep Stages. To iso-late the contribution of each stage, we run the wake stage alone, the sleep stage alone, and the wake stage with a sleep stage either once at the end of the run or periodically (Table 2). Combining the wake stage with a periodic sleep stage yields the best coding results: 83.33% on Terminal-Bench against 73.33% for the wake stage alone, and 85.00% on frozen SWE-bench against 84.00%. As the sleep stage alone is the weakest coding schedule (63.33% and 81.50%), neither speed suffices by itself. Relative to a single sleep stage at the end of the run, peri-odic sleep increases frozen SWE-bench from 83.00% to 85.00%. On HotpotQA, periodic sleep reaches 67.67 EM, against 58.67 for the wake stage alone and 60.33 with one sleep stage at the end. SearchQA is the exception, where a single consolidation at the end of the run yields the highest score (84.93 against 84.21). 
+
+Ablation on Editable Components. We let the wake stage edit one component and hold the other two fixed (Figure 3c). On QA, text edits outperform code edits: skills and the core prompt reach 80.83 and 81.17 EM on SearchQA against 79.00 for code, and 64.33 and 62.00 on HotpotQA against 61.00. On coding, the core prompt and code matter more: core-prompt-only evolution passes 80.00% of Terminal-Bench tasks, and code-only evolution solves 83.77% of frozen SWE-bench tasks against 
+
+Table 3 | Worker-model comparison with the same DeepSeek V4.1 Flash target model. Terminal-Bench pass pools two runs per worker. Tokens average all phases of a run, including testing, and time is an upper bound on the wall-clock time of each run. Terminal-Bench Tokens (M) Time Worker pass (%) In Out (h) DeepSeek V4 Pro 83.33 527.39 11.32 ≤15.2 GLM 5.3 76.67 289.52 6.61 ≤12.4 Kimi K3.1 Pro 73.33 389.13 8.36 ≤14.9 GPT 5.6 Sol 83.33 390.55 8.14 ≤14.4 9CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+70.16% for skills alone. As no component wins everywhere, CLS-RSI lets the wake stage edit all three. 
+
+4.4. Sensitivity Analysis Source  Near transfer  Initial harness                                     
+
+> Evolution tokens (M) Default batch
+> (a) SearchQA Ntr = 400, Nte = 1,400 ; transfer: NQ + TriviaQA
+> 72
+> 76
+> 80
+> 84
+> 88
+> 81.43 83.21 84.21 83.79 81.93
+> Initial 76.43
+> 1
+> 400
+> 2
+> 200
+> 4
+> 100
+> 8
+> 50
+> 20
+> 20
+> 0
+> 0.7
+> 1.4
+> 2.1
+> 2.8
+> 2.39 1.93 1.66 1.50 1.38
+> 1
+> 400
+> 2
+> 200
+> 4
+> 100
+> 8
+> 50
+> 20
+> 20
+> Score (%) Evolution tokens (M)
+> (b) HotpotQA Ntr = 150, Nte = 300 ; transfer: MuSiQue
+> 55
+> 62
+> 69
+> 76
+> 83
+> 58.67 60.00
+> 67.67
+> 65.33 66.33
+> Initial 59.00
+> 1
+> 150
+> 2
+> 75
+> 4
+> 38
+> 8
+> 19
+> 15
+> 10
+> 0
+> 0.9
+> 1.8
+> 2.7
+> 3.6
+> 2.94 2.37 2.03 1.83 1.72
+> 1
+> 150
+> 2
+> 75
+> 4
+> 38
+> 8
+> 19
+> 15
+> 10
+> (c) Terminal-Bench 2.0 Ntr = 44, Nte = 30 ; transfer: frozen SWE-bench
+> 58
+> 66
+> 74
+> 82
+> 90
+> 73.33
+> 83.33
+> 80.00
+> 70.00 63.33
+> Initial 66.67
+> 1
+> 44
+> 2
+> 22
+> 4
+> 11
+> 8
+> 6
+> 11
+> 4
+> 0
+> 190
+> 380
+> 570
+> 760
+> 641 589 559 527 468
+> 1
+> 44
+> 2
+> 22
+> 4
+> 11
+> 8
+> 6
+> 11
+> 4
+> Batch size B (top) · Wake steps S (bottom)
+
+Figure 4 | Effect of the wake-stage batch size 𝐵 across three training scales under the standard splits: (a) SearchQA ( 𝑁 tr =
+
+400, 𝑁 te = 1,400), (b) HotpotQA ( 𝑁 tr = 150, 𝑁 te = 300), and (c) Terminal-Bench 2.0 ( 𝑁 tr = 44, 𝑁 te = 30). Left: source score, frozen near-domain transfer, and the fixed initial-harness base-line; each point is a single run. Right: evolution token cost per run. Shaded bands mark the default batch size ( 𝐵 = 4 for QA, 𝐵 = 8 for Terminal-Bench); the second x-axis row shows the resulting number of wake steps per run, 𝑆 = ⌈𝑁 tr /𝐵 ⌉.
+
+Sensitivity to Batch Size. Because the wake stage proposes one edit per batch, the batch size 𝐵 sets how many wake steps a run takes. Because training pools range from 44 tasks on Terminal-Bench to 400 on SearchQA, we sweep matched relative batch sizes (Figure 4). Accuracy peaks at intermediate batches while evolution cost falls monotonically toward a fixed floor. With 𝐵 = 1 the worker sees isolated failures and writes instance-specific edits, which lowers HotpotQA to 58.67, below the initial harness. The coarsest batches leave only 4–20 wake steps and lower both source and transfer accuracy, drop-ping Terminal-Bench to 63.33%, below the initial harness. The defaults ( 𝐵 = 4for QA and 𝐵 = 8 for Terminal-Bench) yield the best source accuracy and near-domain transfer on all three benchmarks. 
+
+Sensitivity to the Worker Model. We replace the DeepSeek V4 Pro worker with the target fixed (Table 3). All four workers keep Terminal-Bench above the initial harness (66.67%): GPT 5.6 Sol matches DeepSeek V4 Pro at 83.33%, GLM 5.3 reaches 76.67%, and Kimi K3.1 Pro reaches 73.33%. The gains thus hold across workers, and a stronger worker yields larger gains. 
+
+Sensitivity to the Harness. We also evolve Claude Code with the same mod-els (Table 4). In our configuration, the wake stage can add only skills and the sleep stage can change only the always-on rules file. On SearchQA, CLS-RSI gains 13.65 points, more than any published optimizer gains over its own initial harness, and transfers to Natural Questions (+11.61), TriviaQA (+17.00) and OfficeQA Pro (+13.21), with at least eight fixes per break on the three QA benchmarks. On Terminal-Bench it gains 6.67 points, and its frozen harness gains 6.67 on SWE-bench Verified without breaking a solved task. 
+
+10 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Table 4 | Claude Code as the evolved harness, with the same target and worker models and columns grouped as in Table 1. Each cell shows the score and, beside it, the change from its block’s initial harness. Published rows are the Claude Code results of Jin et al. (2026), and best of twelve takes each column’s maximum. Because local rows are rerun on our evaluation sets, only changes compare across blocks. Dark and light cells mark the largest and second-largest change, including ties; the last row lists the paired fixes and breaks (%) of CLS-RSI against the local initial harness. Source task Near-domain Far OOD Method SearchQA Terminal-Bench 2.0 Natural Questions TriviaQA SWE-bench Verified OfficeQA Pro 
+
+Published 
+
+Initial harness 73.93 63.33 56.67 68.67 76.67 44.19 SkillOpt 83.14 +9.21 70.00 +6.67 69.00 +12.33 82.00 +13.33 80.00 +3.33 46.51 +2.33 
+
+ACE 83.93 +10.00 66.67 +3.33 64.00 +7.33 85.67 +17.00 73.33 −3.33 41.86 −2.33 
+
+GEPA 82.43 +8.50 66.67 +3.33 65.33 +8.67 83.67 +15.00 76.67 0.00 41.86 −2.33 
+
+MetaHarness 85.07 +11.14 70.00 +6.67 64.00 +7.33 86.33 +17.67 80.00 +3.33 53.49 +9.30 
+
+RRSI 82.79 +8.86 76.67 +13.33 64.00 +7.33 83.67 +15.00 80.00 +3.33 53.49 +9.30 
+
+Best of twelve 85.07 +11.14 76.67 +13.33 69.67 +13.00 86.33 +17.67 83.33 +6.67 53.49 +9.30 
+
+Local runs 
+
+Initial harness 68.40 70.00 43.83 61.33 73.33 45.28 CLS-RSI 82.05 +13.65 76.67 +6.67 55.44 +11.61 78.33 +17.00 80.00 +6.67 58.49 +13.21 
+
+Fix / break 15.1/1.6 10.0/3.3 12.6/1.4 17.8/1.1 6.7/0.0 15.1/1.9 
+
+4.5. Framework Analysis (a) Learning: tokens per evolution run                
+
+> Target survey Wake batches candidate probes
+> Sleep replay Worker calls
+> input output
+> 0246
+> million input tokens per run
+> 00.4 0.8
+> million output tokens
+> SearchQA only 1.31M 0.35M
+> HotpotQA only 1.73M 0.31M
+> Terminal-Bench 527M 11.32M
+
+(b) Answering: tokens per task, frozen harness                        
+
+> input uncached input output cached share
+> cached
+> 100 1k 10k 100k 1M
+> tokens per task (log scale)
+> SearchQA 3.8k 66%
+> HotpotQA 4.5k 67%
+> NQ 2.9k 86%
+> TriviaQA 3.9k 68%
+> MuSiQue 6.2k 53%
+> SWE-bench 767k 97%
+> OfficeQA Pro 1.85M 95%
+> DeepSearchQA 1.37M 95%
+
+(a) Learning: tokens per evolution run                
+
+> Target survey Wake batches candidate probes
+> Sleep replay Worker calls
+> input output
+> 0246
+> million input tokens per run
+> 00.4 0.8
+> million output tokens
+> SearchQA only 1.31M 0.35M
+> HotpotQA only 1.73M 0.31M
+> Terminal-Bench 527M 11.32M
+
+(b) Answering: tokens per task, frozen harness                        
+
+> input uncached input output cached share
+> cached
+> 100 1k 10k 100k 1M
+> tokens per task (log scale)
+> SearchQA 3.8k 66%
+> HotpotQA 4.5k 67%
+> NQ 2.9k 86%
+> TriviaQA 3.9k 68%
+> MuSiQue 6.2k 53%
+> SWE-bench 767k 97%
+> OfficeQA Pro 1.85M 95%
+> DeepSearchQA 1.37M 95%
+
+(a) Learning: tokens per evolution run                
+
+> Target survey Wake batches candidate probes
+> Sleep replay Worker calls
+> input output
+> 0246
+> million input tokens per run
+> 00.4 0.8
+> million output tokens
+> SearchQA only 1.31M 0.35M
+> HotpotQA only 1.73M 0.31M
+> Terminal-Bench 527M 11.32M
+
+(b) Answering: tokens per task, frozen harness                        
+
+> input uncached input output cached share
+> cached
+> 100 1k 10k 100k 1M
+> tokens per task (log scale)
+> SearchQA 3.8k 66%
+> HotpotQA 4.5k 67%
+> NQ 2.9k 86%
+> TriviaQA 3.9k 68%
+> MuSiQue 6.2k 53%
+> SWE-bench 767k 97%
+> OfficeQA Pro 1.85M 95%
+> DeepSearchQA 1.37M 95%
+
+(a) Learning: tokens per evolution run                
+
+> Target survey Wake batches candidate probes
+> Sleep replay Worker calls
+> input output
+> 0246
+> million input tokens per run
+> 00.4 0.8
+> million output tokens
+> SearchQA only 1.31M 0.35M
+> HotpotQA only 1.73M 0.31M
+> Terminal-Bench 527M 11.32M
+
+(b) Answering: tokens per task, frozen harness                        
+
+> input uncached input output cached share
+> cached
+> 100 1k 10k 100k 1M
+> tokens per task (log scale)
+> SearchQA 3.8k 66%
+> HotpotQA 4.5k 67%
+> NQ 2.9k 86%
+> TriviaQA 3.9k 68%
+> MuSiQue 6.2k 53%
+> SWE-bench 767k 97%
+> OfficeQA Pro 1.85M 95%
+> DeepSearchQA 1.37M 95%
+
+Figure 5 | Token use during evolution and frozen evalu-ation. (a) Tokens per evolution run by phase, with input and output on separate scales. The Terminal-Bench run logs only its total, which includes source testing; its bars are therefore cut at the axis and labeled. (b) Mean tokens per evaluated task on a log scale. Uncached input is part of total input, and the right margin gives the cached share. 
+
+Cost Analysis. On SearchQA, evolution costs 1.31M input and 0.35M output tokens per run, about a quarter of the input of one pass over the test set. Long-horizon tasks cost far more (767k input tokens per frozen SWE-bench instance), but caching covers 95–97% of frozen input on SWE-bench, OfficeQA Pro and DeepSearchQA and 53–86% on QA (Figure 5, Tables 5 and 9; Appendix C). 
+
+Evolution Analysis. Without the sleep stage, the wake stage writes mainly to the core prompt: 70% of changed files on SearchQA, 81% on Hot-potQA and all six on Terminal-Bench (Figure 6). With any sleep schedule, scoped skills hold 71– 89%. The wake stage makes 107 of the 143 changes to answer output, and the sleep stage 92 of the 106 memory changes and 91 of the 95 file removals. Appendix D.1 traces one Terminal-Bench run (Figure 7) where the sleep stage re-duces three wake skills to one scoped core rule. 
+
+11 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Table 5 | Token budgets of single-source QA runs, in millions of tokens per run, counting input and output tokens of the target and worker. Candidate probes include all evalu-ated variants, including rejected ones, and boundary replay reruns tasks with the target.                       
+
+> Phase SearchQA HotpotQA
+> Evolution
+> Target survey 0.33 0.36 Target training batches 0.29 0.51 Target candidate probes 0.38 0.50 Target boundary replay 0.32 0.33 Worker proposals and reflection 0.33 0.34 Target subtotal 1.32 1.70
+> Total evolution 1.66 2.03
+> Frozen evaluation
+> Final source test 2.39 0.93 Final transfer test 2.11 2.14 Wake only Sleep only Wake +
+> end-of-run sleep
+> Wake +
+> periodic sleep
+> SearchQA
+> 71
+> core prompt 70%
+> 161
+> skills 89%
+> 132
+> skills 80%
+> 193
+> skills 83%
+> HotpotQA
+> 21
+> core prompt 81%
+> 42
+> skills 71%
+> 62
+> skills 82%
+> 89
+> skills 88%
+> Terminal-Bench
+> 6
+> core prompt 100%
+> 4
+> skills 75%†
+> 18
+> skills 72%
+> 33
+> skills 85%
+> Inner ring
+> skills
+> core prompt
+> harness code
+> Outer ring
+> output
+> reasoning
+> memory
+> verification
+> workflow
+> tooling
+
+Figure 6 | Adopted file changes under the four wake and sleep settings of Table 2. Inner ring: changed component; outer ring: primary purpose; center: number of changed files, counting repeat edits to a file and excluding initialization. The label under each ring gives the largest component’s share. 
+
+> †
+
+For Terminal-Bench with the sleep stage only, the edit log covers one run. 
+
+## 5. Discussion and Limitations 
+
+Evaluating Beyond Endpoint Means. A single change can turn correct responses into incorrect ones while the benchmark mean still rises, because its positive flips outnumber its negative flips (Eq. (2); Figure 3b). Reporting negative flip rates and frozen transfer alongside final accuracy separates edits that fix tasks from edits that trade one set of correct answers for another. Forgetting is also part of learning: a memory that only accumulates lengthens its prompt and increases its cost and the chance that two skills claim the same input, which the removals of the sleep stage counter (Section 4.5). Because CLS-RSI changes only the harness, it runs on closed-weight models; a third, slower loop could compile core rules that stay stable into weights (Zhang et al., 2026c; Su et al., 2026). 
+
+Limitations. CLS-RSI requires verifiable outcomes, such as exact match or unit tests, to count paired flips; graded judges would raise the re-evaluation disagreement 𝜌 and widen the sleep-stage margin. Its gains depend on the worker: in the worker study, Terminal-Bench gains range from 6.67 to 16.67 points. On small benchmarks, the few held-out tasks make the sleep gate conservative and keep skills scoped. We study one target model; other targets may need their own noise calibration. The published baselines are compared through their reported scores, and we do not decompose gains into overfitting and extra test-time compute as Ding et al. (2026) do for published optimizers. 
+
+## 6. Conclusion 
+
+Edits learned from a few failures can break answers that were already correct while the mean still rises. CLS-RSI separates two update speeds: a fast wake stage admits scoped edits only if they fix more than they break on paired probes, and a slow sleep stage consolidates a skill into the always-on core only when held-out tasks lose no more than re-evaluation noise. 
+
+12 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Within its source domain, each harness evolves on a single benchmark and improves it without trading correct answers for new ones. On QA it fixes 9.6–17.5% of questions while breaking 0.3–5.0%, within re-evaluation noise everywhere except HotpotQA; on Terminal-Bench 2.0 it raises the pass rate from 66.67% to 83.33%, and its source-task average leads the strongest baseline by 4.63 points. Across domains, the frozen harnesses generalize rather than overfit: they lead near-domain transfer by 3.83 points and out-of-domain transfer by 14.71, and CLS-RSI is the only method above its initial harness on all nine benchmarks, including DeepSearchQA, where 10 of the 12 published optimizers fall below their initial harness. Judging and gating each edit by what it breaks and where it applies, rather than by the mean alone, is what lets self-improvement grow without breaking. 
+
+## References 
+
+Agrawal, L. A., Tan, S., Soylu, D., Ziems, N., Khare, R., Opsahl-Ong, K., Singhvi, A., Shandilya, H., Ryan, M. J., Jiang, M., Potts, C., Sen, K., Dimakis, A. G., Stoica, I., Klein, D., Zaharia, M., and Khattab, O. GEPA: Reflective prompt evolution can outperform reinforcement learning, 2025. URL 
+
+https://arxiv.org/abs/2507.19457 .Arani, E., Sarfraz, F., and Zonooz, B. Learning fast, learning slow: A general continual learning method based on complementary learning system. In International Conference on Learning Representations ,2022. Asawa, P., Glaze, C. M., Orlanski, G., Ramakrishnan, R., Xu, B., Biswal, A., Chen, V. S., Sala, F., Zaharia, M., and Gonzalez, J. E. Continual learning bench: Evaluating frontier AI systems in real-world stateful environments. In Advances in Neural Information Processing Systems , 2026. URL 
+
+https://arxiv.org/abs/2606.05661 .Barnett, A. G., van der Pols, J. C., and Dobson, A. J. Regression to the mean: What it is and how to deal with it. International Journal of Epidemiology , 34(1):215–220, 2005. doi: 10.1093/ije/dyh299. Chen, X., Huang, Y., Xu, Y., Zhao, Z., McQuinn, E., Liu, J., and Yao, H. Are self-evolving agents continual learners?, 2026. URL https://arxiv.org/abs/2610.25858 .Ding, W., Lu, Q., Yu, C., Li, S., Jin, S., Liu, X., Shi, Z., and Durrett, G. Harness-delta attribution: Dissecting gains from harness evolution, 2026. URL https://arxiv.org/abs/2610.22466 .Du, Y., Wang, Y., Xu, H., Xu, J., Tan, S., Zhao, B., Yang, B., Xu, Z., Kong, M., Wei, H., Liu, J., and Zhu, Q. Living-Harness is an interactive-agent evolver, 2026. URL https://arxiv.org/abs/2607.26598 .Dunn, M., Sagun, L., Higgins, M., Guney, V. U., Cirik, V., and Cho, K. SearchQA: A new q&a dataset augmented with context from a search engine, 2017. URL https://arxiv.org/abs/1704.05179 .Guan, T., Wang, Y., Yang, H., Cao, S., Liu, S., Hu, Y., Li, J., and Zhang, M. ContinualSkillBench: Can LLM agents truly evolve their capabilities?, 2026. URL https://arxiv.org/abs/2608.03874 .Guo, Q., Wang, R., Guo, J., Li, B., Song, K., Tan, X., Liu, G., Bian, J., and Yang, Y. Connecting large language models with evolutionary algorithms yields powerful prompt optimizers. In International Conference on Learning Representations , 2024. URL https://arxiv.org/abs/2309.08532 .Hu, S., Lu, C., and Clune, J. Automated design of agentic systems. In International Conference on Learning Representations , 2025. URL https://arxiv.org/abs/2408.08435 .
+
+> 13 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents
+
+Jimenez, C. E., Yang, J., Wettig, A., Yao, S., Pei, K., Press, O., and Narasimhan, K. SWE-bench: Can language models resolve real-world github issues? In International Conference on Learning Representations , 2024. URL https://arxiv.org/abs/2310.06770 .Jin, J., Li, Y., Hu, Y., Dong, G., Li, X., Yang, X., Tan, J., Dou, Z., and Zhu, Y. FlashRSI: A unified framework for agent self-improvement, 2026. URL https://github.com/RUC-NLPIR/FlashRSI .Joshi, M., Choi, E., Weld, D. S., and Zettlemoyer, L. TriviaQA: A large scale distantly su-pervised challenge dataset for reading comprehension. In Proceedings of ACL , 2017. URL 
+
+https://aclanthology.org/P17-1147/ .Kang, B., Gu, J., Lv, J., Li, W., Wang, L., and Gao, Y. Harness continual learning: Continual adaptation beyond model parameters, 2026. URL https://arxiv.org/abs/2608.19013 .Kemker, R. and Kanan, C. FearNet: Brain-inspired model for incremental learning. In International Conference on Learning Representations , 2018. Khattab, O., Singhvi, A., Maheshwari, P., Zhang, Z., Santhanam, K., Vardhamanan, S., Haq, S., Sharma, A., Joshi, T. T., Moazam, H., Miller, H., Zaharia, M., and Potts, C. DSPy: Compiling declarative language model calls into self-improving pipelines. In International Conference on Learning Representations , 2024. URL https://arxiv.org/abs/2310.03714 .Kirkpatrick, J., Pascanu, R., Rabinowitz, N., Veness, J., Desjardins, G., Rusu, A. A., Milan, K., Quan, J., Ramalho, T., Grabska-Barwinska, A., Hassabis, D., Clopath, C., Kumaran, D., and Hadsell, R. Overcoming catastrophic forgetting in neural networks. Proceedings of the National Academy of Sciences , 114(13):3521–3526, 2017. doi: 10.1073/pnas.1611835114. Kumaran, D., Hassabis, D., and McClelland, J. L. What learning systems do intelligent agents need? Complementary learning systems theory updated. Trends in Cognitive Sciences , 20(7):512–534, 2016. doi: 10.1016/j.tics.2016.05.004. Kwiatkowski, T., Palomaki, J., Redfield, O., Collins, M., Parikh, A., Alberti, C., Epstein, D., Polosukhin, I., Devlin, J., Lee, K., Toutanova, K., Jones, L., Kelcey, M., Chang, M.-W., Dai, A. M., Uszkoreit, J., Le, Q., and Petrov, S. Natural questions: A benchmark for question answering research. Transactions of the Association for Computational Linguistics , 2019. URL https://aclanthology.org/Q19-1026/ .Lee, H., Xu, J., Seely, J., Lee, D., Zaharia, M., and Tang, Y. Recursive harness self-improvement, 2026a. URL https://arxiv.org/abs/2607.15524 .Lee, Y., Nair, R., Zhang, Q., Lee, K., Khattab, O., and Finn, C. Meta-Harness: End-to-end optimization of model harnesses, 2026b. URL https://arxiv.org/abs/2603.28052 .Lin, J., Liu, S., Pan, C., Lin, L., Dou, S., Xi, Z., Huang, X., Yan, H., Han, Z., Gui, T., and Jiang, Y.-G. Agentic harness engineering: Observability-driven automatic evolution of coding-agent harnesses, 2026. URL https://arxiv.org/abs/2604.25850 .Lopez-Paz, D. and Ranzato, M. Gradient episodic memory for continual learning. In Advances in Neural Information Processing Systems , 2017. URL https://arxiv.org/abs/1706.08840 .McClelland, J. L., McNaughton, B. L., and O’Reilly, R. C. Why there are complementary learning systems in the hippocampus and neocortex. Psychological Review , 102(3):419–457, 1995. doi: 10.1037/0033-295X.102.3.419. 
+
+> 14 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents
+
+McCloskey, M. and Cohen, N. J. Catastrophic interference in connectionist networks: The sequential learning problem. In Psychology of Learning and Motivation , volume 24, pp. 109–165. Academic Press, 1989. doi: 10.1016/S0079-7421(08)60536-8. McNemar, Q. Note on the sampling error of the difference between correlated proportions or percentages. Psychometrika , 12(2):153–157, 1947. doi: 10.1007/BF02295996. Meng, K., Bau, D., Andonian, A., and Belinkov, Y. Locating and editing factual associations in GPT. In Advances in Neural Information Processing Systems , 2022. URL https://arxiv.org/abs/2202. 05262 .Meng, K., Sharma, A. S., Andonian, A., Belinkov, Y., and Bau, D. Mass-editing memory in a transformer. In International Conference on Learning Representations , 2023. URL https://arxiv.org/abs/2210. 07229 .Mermillod, M., Bugaiska, A., and Bonin, P. The stability-plasticity dilemma: Investigating the continuum from catastrophic forgetting to age-limited learning effects. Frontiers in Psychology , 4: 504, 2013. doi: 10.3389/fpsyg.2013.00504. Merrill, M. A., Shaw, A. G., Carlini, N., Li, B., Raj, H., Bercovich, I., Shi, L., Shin, J. Y., Walshe, T., et al. Terminal-Bench: Benchmarking agents on hard, realistic tasks in command line interfaces, 2026. URL https://arxiv.org/abs/2601.11868 .Muhtar, D., Liu, J., Gao, W., Wang, W., Xiong, S., Huang, J., Yang, S., Su, W., Wang, J., Pan, L., and Zheng, B. Complementary RL: Towards efficient experience-driven agent learning, 2026. URL 
+
+https://arxiv.org/abs/2603.17621 .Opsahl-Ong, K., Singhvi, A., Collins, J., Zhou, I., Wang, C., Baheti, A., Oertell, O., Portes, J., Havens, S., Elsen, E., Bendersky, M., Zaharia, M., and Chen, X. OfficeQA Pro: An enterprise benchmark for end-to-end grounded reasoning, 2026. URL https://arxiv.org/abs/2603.08655 .Ouyang, S., Yan, J., Hsu, I.-H., Chen, Y., Jiang, K., Wang, Z., Han, R., Le, L. T., Daruki, S., Tang, X., Tirumalashetty, V., Lee, G., Rofouei, M., Lin, H., Han, J., Lee, C.-Y., and Pfister, T. ReasoningBank: Scaling agent self-evolving with reasoning memory. In International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2509.25140 .Pham, Q., Liu, C., and Hoi, S. C. H. DualNet: Continual learning, fast and slow. In Advances in Neural Information Processing Systems , volume 34, 2021. Philip, M., Balakrishnan, M., Geraghty, D., Mao, D., Venkat, V., and Mironov, I. Routed continual learning, 2026. URL https://arxiv.org/abs/2610.38796 .Rolnick, D., Ahuja, A., Schwarz, J., Lillicrap, T., and Wayne, G. Experience replay for continual learning. In Advances in Neural Information Processing Systems , 2019. URL https://arxiv.org/ abs/1811.11682 .Scialom, T., Chakrabarty, T., and Muresan, S. Fine-tuned language models are continual learners. In 
+
+Proceedings of the Conference on Empirical Methods in Natural Language Processing , pp. 6107–6122, 2022. URL https://aclanthology.org/2022.emnlp-main.410 .Shinn, N., Cassano, F., Gopinath, A., Narasimhan, K., and Yao, S. Reflexion: Language agents with verbal reinforcement learning. In Advances in Neural Information Processing Systems , 2023. URL 
+
+https://arxiv.org/abs/2303.11366 .
+
+> 15 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents
+
+Srivastava, M., Nushi, B., Kamar, E., Shah, S., and Horvitz, E. An empirical analysis of backward compatibility in machine learning systems. In Proceedings of KDD , pp. 3272–3280, 2020. URL 
+
+https://arxiv.org/abs/2008.04572 .Su, J., Zhang, G., Shao, J.-J., Pang, C., Yao, T., Tsang, I., Yin, H., and Yan, S. CoEvo-RSI: When harnesses evolve, which models should follow?, 2026. URL https://arxiv.org/abs/2610.25078 .Sun, W., Advani, M., Spruston, N., Saxe, A., and Fitzgerald, J. E. Organizing memories for gener-alization in complementary learning systems. Nature Neuroscience , 26:1438–1448, 2023. doi: 10.1038/s41593-023-01382-9. Tang, X., Qin, T., Peng, T., Zhou, Z., Shao, D., Du, T., Wei, X., Xia, P., Wu, F., Zhu, H., Zhang, G., Liu, J., Wang, X., Hong, S., Wu, C., Cheng, H., Wang, C., and Zhou, W. Agent KB: Leveraging cross-domain experience for agentic problem solving, 2025. URL https://arxiv.org/abs/2507.06229 .Trivedi, H., Balasubramanian, N., Khot, T., and Sabharwal, A. MuSiQue: Multihop questions via single-hop question composition. Transactions of the Association for Computational Linguistics ,2022. URL https://aclanthology.org/2022.tacl-1.31/ .Tse, D., Langston, R. F., Kakeyama, M., Bethus, I., Spooner, P. A., Wood, E. R., Witter, M. P., and Morris, R. G. M. Schemas and memory consolidation. Science , 316(5821):76–82, 2007. doi: 10.1126/science.1135935. Wang, G., Xie, Y., Jiang, Y., Mandlekar, A., Xiao, C., Zhu, Y., Fan, L., and Anandkumar, A. Voyager: An open-ended embodied agent with large language models, 2023. URL https://arxiv.org/ abs/2305.16291 .Wei, T., Shi, Z., Lin, M., He, B., Liu, Z., Sang, Y., Bei, Y., Ning, X., Zou, J., Li, T.-W., Lin, X., Zhao, Y., Wang, C., Dumoulin, B., Wang, D., He, J., and Lu, H. Evo-Harness: Context-to-harness skill compilation for self-evolving agents, 2026. URL https://arxiv.org/abs/2608.15071 . EMNLP 2026 (Main). Wu, S., Ren, J., Li, Y., Li, H.-S., Yang, C., Zhang, Y., Gu, W., Yang, J., Batista-Navarro, R., Zhang, C., Liu, X., Zhou, M., Dai, B., and Lin, C. ModularRSI: Modular and generalizable recursive harness self-improvement, 2026. URL https://arxiv.org/abs/2609.14857 .Xia, P., Han, R., Wang, Z., Chen, Y., Zhang, Y., Lee, Y., Huang, C., Yu, H., CuiZhu, Z., Ming, Y., Yao, H., Gokturk, B., Pfister, T., and Lee, C.-Y. RRSI: Regularized recursive self-improvement of agent harnesses, 2026. URL https://arxiv.org/abs/2609.24972 .Yan, S., Xiong, Y., Kundu, K., Yang, S., Deng, S., Wang, M., Xia, W., and Soatto, S. Positive-congruent training: Towards regression-free model updates. In Proceedings of CVPR , pp. 14299–14308, 2021. URL https://arxiv.org/abs/2011.09161 .Yang, C., Wang, X., Lu, Y., Liu, H., Le, Q. V., Zhou, D., and Chen, X. Large language models as optimizers. In International Conference on Learning Representations , 2024. URL https://arxiv. org/abs/2309.03409 .Yang, Y., Gong, Z., Huang, W., Yang, Q., Zhou, Z., Huang, Z., Li, Y., Gao, X., Dai, Q., Liu, B., Qiu, K., Yang, Y., Chen, D., Yang, X., and Luo, C. SkillOpt: Executive strategy for self-evolving agent skills, 2026. URL https://arxiv.org/abs/2605.23904 .
+
+> 16 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents
+
+Yang, Z., Qi, P., Zhang, S., Bengio, Y., Cohen, W. W., Salakhutdinov, R., and Manning, C. D. HotpotQA: A dataset for diverse, explainable multi-hop question answering. In Proceedings of EMNLP , 2018. URL https://aclanthology.org/D18-1259/ .Yao, Y., Wang, P., Tian, B., Cheng, S., Li, Z., Deng, S., Chen, H., and Zhang, N. Editing large language models: Problems, methods, and opportunities. In Proceedings of EMNLP , 2023. URL 
+
+https://arxiv.org/abs/2305.13172 .Yu, Y., Yuan, X., Jin, H., Liu, H., Yu, Y., and Wang, H. Do self-evolving agents forget? capability degradation and preservation in lifelong LLM agent adaptation, 2026. URL https://arxiv.org/ abs/2605.09315 .Yuan, W., Pang, R. Y., Cho, K., Li, X., Sukhbaatar, S., Xu, J., and Weston, J. Self-rewarding language models. In Proceedings of the 41st International Conference on Machine Learning , 2024. URL 
+
+https://arxiv.org/abs/2401.10020 .Yuksekgonul, M., Bianchi, F., Boen, J., Liu, S., Huang, Z., Guestrin, C., and Zou, J. TextGrad: Automatic “differentiation” via text, 2024. URL https://arxiv.org/abs/2406.07496 .Zelikman, E., Wu, Y., Mu, J., and Goodman, N. D. STaR: Bootstrapping reasoning with reasoning. In Advances in Neural Information Processing Systems , 2022. URL https://arxiv.org/abs/2203. 14465 .Zhang, G., Fu, M., Wang, K., Wan, F., Yu, M., and Yan, S. G-Memory: Tracing hierarchical memory for multi-agent systems. In Advances in Neural Information Processing Systems , volume 38, 2025a. URL https://arxiv.org/abs/2506.07398 .Zhang, G., Fu, M., and Yan, S. MemGen: Weaving generative latent memory for self-evolving agents. In International Conference on Learning Representations , 2026a. URL https://arxiv.org/abs/ 2509.24704 .Zhang, G., Lu, L., Xie, F., Zhu, K., Wang, J., Xie, Z., Yu, Z., Liu, Z., Sun, Z., Li, Q., Liao, Y., Chang, H., Hu, X., Ren, Q., Zhou, W., Hu, C., Deng, Y., and Yan, S. JIT-Agent: Scaling harness intelligence via just-in-time harness evolution, 2026b. URL https://arxiv.org/abs/2608.25593 .Zhang, G., Xu, X., Yue, Y., Su, Z., Zhou, W., Hu, X., and Yan, S. OPD-Evolver: Cultivating holistic agent evolver via on-policy distillation, 2026c. URL https://arxiv.org/abs/2606.17628 .Zhang, H., Zhang, S., Li, K., Zhang, C., Chen, Y., Zhang, Y., Bai, L., and Hu, S. Self-Harness: Harnesses that improve themselves, 2026d. URL https://arxiv.org/abs/2606.09498 .Zhang, J., Hu, S., Lu, C., Lange, R., and Clune, J. Darwin Gödel machine: Open-ended evolution of self-improving agents, 2025b. URL https://arxiv.org/abs/2505.22954 .Zhang, J., Xiang, J., Yu, Z., Teng, F., Chen, X., Chen, J., Zhuge, M., Cheng, X., Hong, S., Wang, J., Zheng, B., Liu, B., Luo, Y., and Wu, C. AFlow: Automating agentic workflow generation. In 
+
+International Conference on Learning Representations , 2025c. URL https://arxiv.org/abs/2410. 10762 .Zhang, L., Zhou, R., Song, D., Chen, Z., Tian, Y., Yang, J., Ma, H., Li, C., Feng, G., Li, X., Jin, Y., and Xu, Y. HarnessCompass: Guiding automatic harness evolution toward generalizable and effective agent harnesses, 2026e. URL https://arxiv.org/abs/2608.01918 .
+
+> 17 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents
+
+Zhang, Q., Hu, C., Upasani, S., Ma, B., Hong, F., Kamanuru, V., Rainton, J., Wu, C., Ji, M., Li, H., Thakker, U., Zou, J., and Olukotun, K. Agentic context engineering: Evolving contexts for self-improving language models, 2025d. URL https://arxiv.org/abs/2510.04618 .Zhang, Y., Dai, Y., Tan, J., Yang, L., Mullur, R., Hoang, T., Hu, Z., Zhu, J., Mui, P., Savarese, S., Xu, R., and Chen, Z. DarwinX: Evolving agent harnesses through natural selection, 2026f. URL 
+
+https://arxiv.org/abs/2608.07545 .Zhao, A., Huang, D., Xu, Q., Lin, M., Liu, Y.-J., and Huang, G. ExpeL: LLM agents are experiential learners. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 38, pp. 19632– 19642, 2024. URL https://arxiv.org/abs/2308.10144 .Zhao, S., Zhang, Y., and Li, J. Can coding agents sustain continual evolution without forgetting?, 2026. URL https://arxiv.org/abs/2611.03219 .Zheng, C., Xue, C., Liang, B., Yang, J., and Zhang, C. SEAGym: An evaluation environment for self-evolving LLM agents, 2026. URL https://arxiv.org/abs/2606.17546 .
+
+> 18
+
+CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+## A. Implementation Details and Metrics 
+
+Algorithm 1 summarizes both stages of CLS-RSI, Table 6 lists its hyperparameters, and Table 7 lists the benchmark-specific batch sizes and metrics. 
+
+Algorithm 1 CLS-RSI on one source benchmark. 
+
+Require: harness 𝐻 , batches 𝐵 1, . . . , 𝐵 𝑆 , development tasks 𝐷 dev , period 𝑘  
+
+> 1:
+
+for 𝑡 = 1, . . . , 𝑆 do  
+
+> 2:
+
+Run 𝐻 on 𝐵 𝑡 ; keep its failures 𝐵 − 
+
+> 𝑡
+
+and sample successes 𝐵 + 
+
+> 𝑡
+> 3:
+
+Wake: the worker proposes skills, rules or code, giving 𝐻 ′ 
+
+> 4:
+
+Score 𝐻 ′ on probes 𝑃 = 𝐵 − 
+
+> 𝑡
+
+∪ 𝐵 + 
+
+> 𝑡
+
+; credited net gain 𝑔  
+
+> 5:
+
+if 𝑔 ≥ 𝑔 min and any code edit gains at least 8 points (Section 3.2) then  
+
+> 6:
+
+𝐻 ← 𝐻 ′ 
+
+> 7:
+
+end if  
+
+> 8:
+
+if 𝑡 is a multiple of 𝑘 or 𝑡 = 𝑆 then  
+
+> 9:
+
+Sleep: for up to four new skills 𝑝 , replay 𝑅 𝑝 without 𝑝 ; drop 𝑝 unless removal loses at least one task net or the worker keeps or merges 𝑝  
+
+> 10:
+
+The worker merges, prunes and distills the window, giving 𝐻 ′ 
+
+> 11:
+
+Score 𝐻 ′ on 𝐷 dev and window tasks  
+
+> 12:
+
+if Eq. (6) holds then  
+
+> 13:
+
+𝐻 ← 𝐻 ′ 
+
+> 14:
+
+end if  
+
+> 15:
+
+end if  
+
+> 16:
+
+end for  
+
+> 17:
+
+Audit, narrow and consolidate skills into the core; keep the new core if it passes the consolidation gate (Section 3.3)  
+
+> 18:
+
+return 𝐻 𝑆 ← 𝐻 
+
+Table 6 | Hyperparameters of CLS-RSI, shared by all benchmarks. Probe gains are in percentage points (pp) of probe success; other gains count tasks net. A code edit is compared with the text-only candidate, or with the incumbent when it changes only code.                                      
+
+> Step Hyperparameter Value
+> Wake stage (Section 3.2)
+> Admission Credited net gain 𝑔 min 1Code edits Probe gain over comparison 8 pp
+> Sleep stage (Section 3.3)
+> Schedule Period 𝑘 (wake batches) 3Replication Skills re-tested per window ≤4Attempts replayed per skill, |𝑅 𝑝 |≤8Net loss on removal to keep 𝑝 ≥1Gate Noise multiplier 𝑧 1Disagreement rate 𝜌 0.09
+> 𝑔 𝑠 when adding a skill or code 1Code gain beyond text edits ≥1Code additions per sleep stage ≤1Consolidation Solved tasks that loaded the skill ≥3Times helped minus times harmed ≥0
+
+Hyperparameters. Apart from the batch size in Table 7, every hyperparameter in Table 6 takes the same value on every benchmark (Section 4.1). The disagreement rate 𝜌 = 0.09 is measured by re-running an unchanged har-ness in a calibration run. The SearchQA target output limit is 16,384 tokens, as in FlashRSI’s configurations. 
+
+Metrics. Scores use a 0–100 scale and each benchmark’s native metric: exact match on QA, the native verifier’s pass rate on Terminal-Bench and SWE-bench Verified, and the offi-cial score on OfficeQA Pro and DeepSearchQA. Positive and negative flips (Eq. (1)) com-pare two harnesses on identical task IDs, and the negative flip rate (NFR) divides negative flips by the number of compared tasks (Sec-tion 4.2). Token counts include cached input and reasoning output. 
+
+19 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Table 7 | Benchmark-specific settings. 𝐵 is the wake-stage batch size. Transfer benchmarks reuse the frozen source harness and are never evolved themselves.             
+
+> Benchmark 𝐵 Metric
+> Source tasks
+> SearchQA, HotpotQA 4Exact match Terminal-Bench 2.0 8Pass rate
+> Near-domain transfer
+> NQ, TriviaQA, MuSiQue –Exact match SWE-bench Verified –Pass rate
+> Out-of-domain transfer
+> OfficeQA Pro –Official score
+
+Terminal-Bench Split. We use the FlashRSI split of Terminal-Bench 2.0, with 44 training, 15 development and 30 test tasks. At the default batch size of 𝐵 = 8, one full pass over the training split comprises 6 wake batches. 
+
+## B. Localized Regressions of Released Harnesses 
+
+Table 8 compares the twelve released harnesses per source with their own starting harnesses on matched HotpotQA questions, split by answer type and evidence. 
+
+Table 8 | Localized regressions of released harnesses on matched HotpotQA slices, in percentage points against each harness’s own starting harness. Evidence presence uses normalized matching; yes/no examples are excluded there. HotpotQA slice Pairs Δ EM 
+
+SearchQA-evolved harnesses 
+
+Dev, all 1,800 +2.6Dev, yes/no 96 −3.1Shifted, all 1,800 −0.4Shifted, yes/no 132 −9.1
+
+HotpotQA-evolved harnesses 
+
+Shifted, evidence contains answer 996 +0.2Shifted, evidence lacks answer 672 −4.3
+
+## C. Token Breakdown 
+
+Figure 5 breaks down token use during evolution and frozen evaluation. The Terminal-Bench run, which includes source testing, uses 527M input tokens. Table 5 counts all calls during evolution. Candidate probes include rejected updates and text-only probes for joint prompt and code proposals. The final source and transfer tests use the frozen final snapshot. In Table 9, the single-source row routes each benchmark to its source harness. Covering all five columns, its evolution budget includes both single-source runs. 
+
+20 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+Table 9 | Frozen QA inference in thousands of tokens per task, including all recorded target-model calls per task. Uncached and cached are the two parts of input. Reason. is the reasoning subset of output. Total sums input and output. The macro average weights the five benchmarks equally. The baseline mean covers all twelve methods. 
+
+Per-benchmark totals Five-benchmark macro average Harness SearchQA HotpotQA NQ TriviaQA MuSiQue Uncached Cached Output Reason. Total Built-in initial 2.10 2.36 1.19 2.01 4.43 1.24 0.99 0.20 0.19 2.42 Released initial snapshot 2.01 2.29 1.16 2.00 4.39 1.22 0.95 0.19 0.18 2.37 ACE 9.47 9.47 8.60 9.95 12.04 1.27 8.37 0.27 0.26 9.91 SkillOpt 5.93 4.84 5.06 6.03 7.29 1.26 4.25 0.32 0.32 5.83 DarwinX 2.39 2.59 1.55 2.39 4.64 1.26 1.24 0.21 0.20 2.71 Mean of 12 released baselines 3.64 4.02 2.76 3.65 6.25 1.51 2.28 0.28 0.27 4.07 CLS-RSI, single-source 3.98 4.66 3.03 4.01 7.12 1.46 2.81 0.29 0.28 4.56 Wake: one edit admitted in six batches 
+
+batch 1 
+
+> accept
+
+batch 2 
+
+> no failures
+
+batch 3 
+
+> reject
+
+sleep 
+
+> reject
+
+batch 4 
+
+> reject
+
+batches 5–6 
+
+> no failures
+
+sleep, end 
+
+> accept
+> batch 1 adds three narrow skills ( file-producing-code-timebox, image-pseudocode-output, primer-tm-ground-truth) and conditional skill loading
+
+Sleep at the end: audit, repair, consolidate    
+
+> wake audit repair core
+> file-producing-code-timebox image-pseudocode-output primer-tm-ground-truth answer-evidence-final-check artifact-production-smoke-test
+> core rule r1
+
+(prompt)    
+
+> added revised retired folded into the core
+
+Final harness H1 =H0 + r1 
+
+no skills kept   
+
+> apply to one source-code file implementing a specified algorithm or interpreter: run every supplied test command against it and debug until outputs match
+> do not apply to multi-toolchain builds, non-text media, scrubbing secrets from a repository, or written-answer tasks
+
+Frozen tests 
+
+Terminal-Bench 2.0 test set 
+
+H0 20/30 H1 25/30 
+
++5 tasks · 83.33% vs. 66.67% 
+
+SWE-bench Verified, frozen 170/200 
+
+Figure 7 | Evolution of one Terminal-Bench harness under CLS-RSI. The wake stage admits a single edit, three narrow skills, over six batches. The sleep stage at the end of the run retires them, revises the skills its own audit added, and folds one into a core rule r1 that states where it applies and where it does not. The final harness solves 25 of the 30 Terminal-Bench test tasks, against 20 for the initial harness. 21 CLS-RSI: Complementary Learning Systems for Recursive Self-Improving Agents 
+
+## D. Additional Analyses 
+
+D.1. Terminal-Bench Case Study 
+
+Figure 7 follows one Terminal-Bench run from the initial harness 𝐻 0 to the final harness 𝐻 1. The run uses the default configuration: batch size 𝐵 = 8 over the 44 training tasks, that is, six wake batches, a periodic sleep stage every 𝑘 = 3 batches, and the target and worker models of Section 4.1. The wake stage admits an edit only once, after the first batch: three narrow skills, such as a time box for code that must produce a file, together with conditional skill loading in the prompt. The second, fifth and sixth batches produce no failures, and the edits proposed after the third and fourth batches, as well as the periodic sleep stage after the third, fail their gates. The sleep stage at the end of the run then audits the harness. The audit retires all three wake skills and adds two verification skills; repair drops one of them and revises the other, and consolidation folds the remaining skill into a single core rule. The rule is scoped: it applies when one source file must implement a specified algorithm or interpreter and pass supplied tests, and it excludes multi-toolchain builds, non-text media, secret scrubbing and written answers. 𝐻 1 keeps no skills, solves 25 of the 30 Terminal-Bench test tasks against 20 for 𝐻 0, and passes 170 of 200 SWE-bench Verified tasks when frozen (Table 1). Wake-stage edits thus reach the always-on core only after the sleep stage has reduced them to one rule with an explicit scope. 
+
+D.2. Paired Coding Cases 
+
+We pair the initial harness with the three final Terminal-Bench harnesses, one per seed, on identical test tasks, which, like SWE-bench Verified, take no part in evolution. We list only tasks whose outcome changes in the same direction under all three harnesses, so run-to-run variation cannot explain them. 
+
+No Edit Names a Test Task. The three harnesses share no edit. One keeps the core rule r1 of Figure 7, one a core rule for removing secrets from a repository and two skills, for building from a vendored source archive and for locating an event in a video, and one a single skill that checks a produced file against the task’s own run command. Each skill records the training tasks it came from, such as sqlite-with-gcov and video-processing . No harness changes code or mentions a test task, its files or its expected output; the edits state procedures, such as running the task’s own check before answering. 
+
+Terminal-Bench. Three test tasks fail under the initial harness and pass under all three final harnesses. make-mips-interpreter asks for a MIPS interpreter, vm.js , that boots a supplied Doom binary and saves the first rendered frame. db-wal-recovery asks to repair a corrupted SQLite write-ahead log and export all 11 records to JSON. bn-fit-modify asks to recover the graph of a Bayesian network from 10k samples, intervene on one variable and sample from the intervened network. One task breaks under all three: extract-moves-from-video asks to transcribe every move typed in a recorded Zork session into a text file. The initial harness finishes it in 41 minutes, while the final harnesses exhaust the 100-turn limit or the one-hour timeout. 
+
+SWE-bench Verified. On the 48 SWE-bench Verified tasks that were also run with the initial harness, the frozen Terminal-Bench harnesses solve 36–39 against 34. Two tasks are fixed by all three harnesses, and no task is broken by all three. In django-16454 , subparsers of a Django management command lose the parser’s error formatting, so a missing argument raises a traceback instead of a usage message. In matplotlib-24870 , contour should detect a Boolean array and draw a single level at 0.5. Since SWE-bench Verified never enters evolution, these fixes reflect transfer, not fitting.
