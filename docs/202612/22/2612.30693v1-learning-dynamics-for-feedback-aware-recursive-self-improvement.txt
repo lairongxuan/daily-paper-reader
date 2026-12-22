@@ -1,0 +1,1261 @@
+Title: Learning Dynamics for Feedback-Aware Recursive Self-Improvement
+
+URL Source: https://arxiv.org/pdf/2612.30693v1
+
+Published Time: Mon, 21 Dec 2026 03:15:07 GMT
+
+Number of Pages: 17
+
+Markdown Content:
+# Learning Dynamics for Feedback-Aware Recursive Self-Improvement 
+
+Xinrui Chen 1 Feihu Che 1 Ou Wu 1 Yi Du 1
+
+## Abstract 
+
+Language models can improve by repeatedly gen-erating and learning from verified solutions. In this parameter-level recursive self-improvement (RSI) loop, each updated learner generates the next round’s supervision. Budgeted update selec-tion must account for feedback between learners and their material: immediate or shared material evaluation can miss it, while exhaustive evalua-tion duplicates training. We introduce P RELUDE ,which uses learning dynamics to propagate learner and material effects along one shared reference continuation, predict future performance, and con-tinue at most one alternative. We prove first-order ranking reversals with entirely correct solutions and derive error bounds certifying optimal selec-tion in an explicit softmax self-training family. A cost criterion characterizes savings over exhaus-tive evaluation. At matched total compute budgets across seven mathematical reasoning benchmarks on Qwen3-4B-Base and OLMo-3-7B-Base, P RE -
+
+> LUDE
+
+-RFT improves cumulative accuracy gain (∑︁ ∆) over Iterative RFT by 28 .37 and 21 .98 per-centage points, while P RELUDE -GRPO improves ∑︁ 
+
+∆ over GRPO by 34 .99 and 31 .28 percentage points. 
+
+## 1. Introduction 
+
+Large language models can improve by training on their own generated responses, using correctness verification or model feedback to construct supervision (Zelikman et al., 2022; Singh et al., 2024; Yuan et al., 2024). In parameter-level recursive self-improvement (RSI), each updated model gen-erates verified material for its own subsequent training (Liu et al., 2026a). The model thus serves three roles: a solver of current tasks, a generator of future supervision, and a learner that must benefit from it. This raises a fundamental question: 
+
+What makes an update valuable for future learning when it also shapes the supervision the model learns from? 
+
+Work in progress. 1Hangzhou Institute for Advanced Study, University of Chinese Academy of Sciences, Hangzhou, China. 
+
+Preprint. December 21, 2026. (A) Current rank can reverse  
+
+> Same checkpoint
+> Current performance
+> Ahead now
+> Verified material Training Task reward  Higher future value
+> Future learning
+> (B) PRELUDE: Select for future learning
+> One shared reference Learner + material response
+
++ 
+
+> Estimate future value Choose B
+
+Figure 1. PRELUDE: Selecting updates for future learning. 
+
+Consider two updates from the same checkpoint (Fig. 1). One achieves higher immediate accuracy, yet the other over-takes it after each trains on its own verified material under the same budget. Even for identical prompts, candidates can generate different distributions over correct solutions with distinct training effects (Joshi et al., 2026). The benefit of a given solution also depends on the learner’s state. In RSI, each update shapes both the learner and its future su-pervision. Comparing candidates on a shared verified pool isolates learner differences while omitting the feedback from the material each would generate. 
+
+Prior work uses learning feedback to optimize self-edits (Zweiger et al., 2025; Cheong et al., 2026) and syn-thetic curricula (Sundaram et al., 2026; Li et al., 2026a). Evaluations of verified self-updates reveal discrepancies be-tween immediate and post-continuation performance across model backbones (Dutta et al., 2026). Evaluating each can-didate on its own material, however, requires a separate continuation. Costs grow with candidate count and train-ing horizon. The challenge is to estimate the joint effect of learner state and self-generated supervision on future performance within a limited evaluation budget. 
+
+We introduce PRELUDE, a selector that predicts each candidate’s future learning value under its own gener-ated material along a single shared reference continua-tion. Brief interventions on a common checkpoint produce distinct learners, each generating its own verified pool un-der common default settings. Along the default continua-tion, P RELUDE propagates initial learner-state shifts and material-induced update shifts through optimizer-state trans-port and sparse material probes, scoring all candidates with 1arXiv:2612.30693v1 [cs.LG] 18 Dec 2026 PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+one shared terminal reward gradient. At most one alterna-tive undergoes full continuation and an independent reward check before the committed model supplies both the learner and the material generator for the next RSI window. We characterize when material feedback changes update selection. We prove entirely correct material can reverse first-order rankings between arbitrarily close candidates under shared- versus own-material continuation. Error bounds cover approximate transport, material sampling, and terminal reward estimation. Relating these bounds to can-didate gains and ranking gaps yields conditions for reliable selection and certifies the optimal candidate in an explicit softmax self-training family. A cost criterion identifies when screening saves computation over exhaustive evaluation. We examine material feedback via matched-parent diag-nostics and evaluate mathematical reasoning across seven benchmarks in both verified self-training and online RLVR under matched total compute budgets. On Qwen3-4B-Base and OLMo-3-7B-Base, P RELUDE -RFT improves cumu-lative accuracy gain ( ∑︁ ∆ above pretraining) over Itera-tive RFT by 28 .37 and 21 .98 percentage points (surpassing SEAL by 10 .95 and 10 .77 points), while P RELUDE -GRPO improves ∑︁ ∆ over GRPO by 34 .99 and 31 .28 percentage points (surpassing NFT by 18 .81 and 16 .10 points). These GPU-hour budgets account for generation, verification, can-didate construction, probing, scoring, confirmation, and training across all executed branches. Our contributions are: • We formalize finite-horizon update selection in RSI by jointly accounting for learner state and self-generated supervision, and characterize the selection loss from ig-noring material feedback. • We introduce P RELUDE , estimating learner and material responses through sparse probes, optimizer-state transport, and shared reward scoring along one reference continua-tion, with at most one alternative continuation. • We prove first-order ranking reversals with entirely correct material and establish conditions for reliable selection, in-cluding optimal selection in an explicit self-training fam-ily and computational savings over exhaustive evaluation. 
+
+## 2. Related Work 
+
+Self-generated supervision and autonomous improve-ment. Verified self-training builds supervision from model-generated responses through correctness checks or feedback (Zelikman et al., 2022; Singh et al., 2024; Liu et al., 2026a). Its effectiveness depends on model competence and the learning effects of accepted solutions, which may differ even among correct ones (Joshi et al., 2026). Feedback-driven and self-play methods improve supervision via pseudo-label refinement, uncertainty- or learnability-guided task co-evolution, and bandit-based adaptive curricula (Pham et al., 2021; Zhao et al., 2025; Chen et al., 2026b; Sundaram et al., 2026; Li et al., 2026a; Kaya & Rui, 2026); self-editing methods use downstream learning feedback to optimize training data and update strategies (Zweiger et al., 2025; Cheong et al., 2026). System-level frameworks orchestrate workflows, skills, and schedules across data, scaffolds, and weights (Du et al., 2026; Zhang et al., 2026a; Tan et al., 2026), while MASS realizes parameter-level RSI from self-generated multi-agent trajectories (Lee et al., 2026). Rather than advancing one path or scoring candidates on shared data by immediate utility, P RELUDE selects updates by fu-ture learning value under their own verified material. 
+
+Future learning and model-dependent data. Research evaluates optimization decisions through learning effects, using lookahead objectives, short trials, and feedback-based assessment (Wu et al., 2018; Dalibard & Jaderberg, 2021; Flennerhag et al., 2022; Wang, 2026; Huang et al., 2026). Across verified self-updates, multi-stage SFT, and SFT-to-RL, immediate performance frequently misaligns with learn-ing potential, inducing rank reversals after continuation (Dutta et al., 2026; Yang et al., 2026; Li et al., 2026b). Methods design supervision for predicted learner responses and outcomes (Du et al., 2022; Zhang et al., 2026b; Qin et al., 2026). Beyond fixed-data lookahead, performative prediction, learner-dependent sampling, and self-consuming loops examine update-induced distribution and optimization shifts (Stadie et al., 2018; Perdomo et al., 2020; Izzo et al., 2021; 2022; Gerstgrasser et al., 2024; Liu et al., 2026b), linking future learning value to learner–data feedback. 
+
+Learning dynamics and efficient response estimation. 
+
+Differentiation through iterative optimization links training decisions to downstream objectives; forward sensitivities and approximate unrolling support efficient long-horizon es-timates (Maclaurin et al., 2015; Franceschi et al., 2017; Mi-caelli & Storkey, 2021). Trajectory-based attribution tracks gradients and optimizer states to characterize data influence across training stages (Pruthi et al., 2020; Xia et al., 2024; Bae et al., 2024; Xu et al., 2026). Other compute-limited methods predict fine-tuning and adaptation outcomes using capability probes, scaling-law or learning-curve extrapo-lation, and proxies from dataset descriptors and short-run training signals (Zhu et al., 2022; Lin et al., 2024; Zeng et al., 2025; Wang et al., 2025; Luo et al., 2026). Unlike these fixed-data estimators, P RELUDE jointly propagates learner-state, optimizer, and material responses along one reference continuation. 
+
+## 3. When Verified Material Changes Decisions 
+
+Two models can solve the same problems equally often yet generate different solutions. When does this difference change which update we should choose? 2PRELUDE: Feedback-Aware Recursive Self-Improvement 3 5 7 9                                  
+
+> New coverage (%)
+> −1 −0.5 00.5 1
+> Teaching gain  Hu (pp)
+> ρs= 0.16
+> Early Middle Late
+> Def. Cue Med LR
+> Pool generator v
+> Def. Cue Med LR
+> Learner  u
+> Vu,v−Vu, 0 (pp), late stage
+> 0.0 +0.2 +0.6 −0.4 0.0 +1.8 +0.4 −0.8 0.0 −0.4 +0.2 +0.8 0.0 +0.6 −0.2 −0.4
+> Early Middle Late
+> Training stage
+> 025 50 75 100
+> Disagreement (%)  Shared vs. own material
+> 33.3%
+> 1/3
+> 66.7%
+> 2/3
+> 100%
+> 3/3
+> Early Middle Late
+> Training stage
+> −1 −0.5 00.5 11.5
+> Pre-gate gain (pp)  +1.23 −0.77 +1.33
+> IGsh H*Gint * Δ
+
+(a) Coverage vs. teaching gain (b) Learner–pool exchange (c) Top-1 disagreement (d) Gain decomposition 
+
+> Simulated data appear in (a), (b) and the starred terms in (d).
+
+Figure 2. Verified-material feedback in update selection. (a) New prompt coverage vs. teaching gain for the default learner. (b) Learner– pool exchanges. (c) Top-1 disagreement under shared and own material. (d) Nominee gain decomposition. 
+
+3.1. Learning Setup and Selection Objective 
+
+Let z = ( θ, m, v ) denote the learner and optimizer state and 
+
+U = {u0, . . . , u M −1} a fixed rule family with default u0.From a common checkpoint, source pool D, and history 
+
+H, each rule u yields zu 
+
+> 0
+
+= Tb(z, D, H ; u) in b steps. Each candidate generates a verified pool Du on common prompts and trains on this fixed pool for K default steps. 
+
+zuk+1 = Φ k(zuk ; Du), ∆u = V (zuK ) − V (z0 
+
+> K
+
+). (1) 
+
+K is independent of b. Here V is expected held-out verifier reward under a common evaluation policy (Sec. 4.4). In 
+
+∆u = Iu + Lu, the two terms measure immediate gain and excess learning relative to the default. 
+
+Iu = V (zu 
+
+> 0
+
+) − V (z00 ),Lu = [ V (zuK ) − V (zu 
+
+> 0
+
+)] − [V (z0 
+
+> K
+
+) − V (z00 )] . (2) In the matched-parent diagnostics (Fig. 2(a,b)), new cov-erage correlates weakly with teaching gain for the default learner ( ρs = 0 .16 ). Switching to the same pool raises one learner’s reward by 1.8 pp but lowers another’s by 0.4 pp. The value of a pool depends on who learns from it. 
+
+3.2. Correct Material Can Reverse Rankings 
+
+Let Pϕ denote the verified-pool distribution and UK (z, D )
+
+the expected utility after K steps on D. For learner z0(u),compare pools from ϕ(u) and the default ϕ0 = ϕ(u0):
+
+F rec (u) = ED∼P ϕ(u) [UK (z0(u), D )] ,F sh (u) = ED∼P ϕ0 [UK (z0(u), D )] . (3) Let u∗ 
+
+> rec
+
+and u∗ 
+
+> sh
+
+maximize the respective objectives over 
+
+U with fixed tie-breaking. Ignoring feedback incurs regret 
+
+Rfb = F rec (u∗
+
+> rec
+
+) − F rec (u∗
+
+> sh
+
+). A challenger overtakes 
+
+u∗ 
+
+> sh
+
+when its advantage in B = F rec − F sh exceeds its shared-pool deficit (Appendix B.2). 
+
+Proposition 3.1 (Finite-horizon fixed-pool feedback) . For a differentiable path u ↦ → (z0(u), ϕ (u)) , set Jϕ = Duϕ(u0)
+
+and Sϕ0 (D) = ∇ϕ log Pϕ(D)|ϕ0 . Assume common sup-port, square-integrable scores, and valid differentiation un-der the expectations. For D ∼ P ϕ0 ,
+
+∇B(u0) = J⊤ 
+
+> ϕ
+
+Cov (︁ Sϕ0 (D), U K (z00 , D ))︁ . (4) 
+
+If the Hessian of B is locally bounded, the error in lineariz-ing B at u0 is O(∥u − u0∥2).
+
+At u0, the learner derivatives cancel, leaving only the shift in the pool distribution (Perdomo et al., 2020). This shift can affect rankings at first order even when its expected interaction with the learner is second order (Appendix B.2). 
+
+Proposition 3.2 (First-order ranking reversal) . There exists a smooth softmax path θ(t) along which two learners have equal success probabilities on the same prompt, 
+
+Q(θ(t)) = Q(θ(−t)) = 35 , (5) 
+
+yet one population SFT step on correct data alone gives 
+
+F sh (t) − F sh (−t) = csh t + O(t2),F rec (t) − F rec (−t) = −crec t + O(t2), (6) 
+
+where csh , c rec > 0. The rankings therefore reverse for all sufficiently small t > 0.
+
+The construction varies the relative frequencies of two cor-rect answers at fixed accuracy (Appendix B.1). The two rules disagree in 6/9 matched windows, including 
+
+1/3 early and 3/3 late (Fig. 2(c,d)). Switching to their own pools lifts late-stage nominees by 1.73 pp, turning a 0.40 pp deficit into a 1.33 pp gain over default. P RELUDE estimates learner and material effects along one shared reference con-tinuation. 
+
+## 4. PRELUDE: Streaming Joint Response 
+
+PRELUDE estimates how each intervention changes the learner and its training material along one shared reference trajectory. Given a training protocol and frozen candidate set, it exposes two controls. The probe budget m limits feedback measurements per alternative. The confirmation threshold τg sets the gain required to replace the default. 3PRELUDE: Feedback-Aware Recursive Self-Improvement (A) Construct candidates (B) Shared response estimation (C) Score, continue & commit      
+
+> Offline self-diagnosis (once per backbone) Dev trace Self-diagnostic
+> 0 external models Freeze
+> Shared checkpoint
+> b-step construction
+> Boundary Self-cue Length cap LR / KL scale
+> Generate & verify own pools
+> 0
+> 1
+> u
+> Rules end after b steps
+> Shared unmodified prompts
+> Fixed verifier
+> Lazy probe-slice generation for u ≠ u
+> ₀
+
+1. One full default continuation K default updates on fixed D⁰ m  
+
+> ≪K probe steps Shared reward gradient
+> LOO4 on
+> skip 0-var
+
+2. Streaming joint response         
+
+> Initial state shifts Joint responses
+> Sparse material probes
+> Detached O(d) Adam transport: (no Hessian or verifier backprop)
+> Predict future gain
+> Nominate top nonnegative
+> Continue ≤1 nominee
+> skip M−2 Verified SFT
+> K updates on
+> Online RLVR
+> Persist across next block
+> Abstain & keep default if all scores < 0
+> Check & commit
+> Fresh paired reward check Otherwise retain default
+> ↻Inherit learner, pool & history Training / execution State transport Material probe Sampled probe steps
+
+Figure 3. Overview of PRELUDE. (A) Construct candidate learners and their verified pools. (B) Jointly estimate learner and material effects along a single reference continuation. (C) Score candidates, continue at most one alternative, and independently verify its gain. 
+
+4.1. Candidate Interventions and Material Generation 
+
+From a common checkpoint z, each alternative u ∈ U \{ u0}
+
+(default u0 denoted by superscript 0) applies one bounded student-trace intervention for b = 4 construction updates: history-weighted sampling, a verification cue, length control, or learning-rate and anchor-KL scaling (Appendix C.2). In verified self-training, interventions then end; each learner 
+
+zu
+
+0 generates pool Du under shared prompts, decoding, and verification before K = T − b default continuation steps of a T -step block. In online RLVR, construction and reference continuation each use one rollout batch ( K = Brollout /B opt 
+
+updates), and a confirmed regime persists until the next decision or training ends. The fixed-pool derivation below concerns verified self-training. 
+
+4.2. One Reference, Two Response Channels 
+
+Let zuk contain the parameters and optimizer state after k
+
+continuation steps. The displacement euk = zuk − z0
+
+k decom-poses exactly as 
+
+euk+1 = Φ k(zuk ; Du) − Φk(z0
+
+k; Du)
+
+⏞ ⏟⏟ ⏞
+
+learner-state response 
+
++ Φ k(z0
+
+k; Du) − Φk(z0
+
+k; D0)
+
+⏞ ⏟⏟ ⏞
+
+material response buk
+
+. (7) With Ak = ∂z Φk(z0
+
+k; D0), local expansion gives 
+
+euk+1 = Akeuk + buk + ρuk , (8) where ρuk collects nonlinear and state–material interaction terms. Paired probes measure buk by switching pools at the same reference state, avoiding differentiation through decoding or verification (Appendix A.1). 
+
+4.3. Streaming Joint Response Estimation 
+
+Fixing g0
+
+k = gk(θ0
+
+k; D0) in Φk(z; D) = Ψ k(z, g k(θ; D)) 
+
+yields ˜︁ Ak = ∂z Ψk(z0
+
+k, g 0
+
+k), propagating Adam state shifts without curvature in O(d) time and space per candidate-step (d trainable parameters; Appendix C.1). The dense response obeys ˜︁ 
+
+e uk+1 =˜︁ Ak˜︁ e uk + buk ,˜︁ e u
+
+0 = eu
+
+0 . (9) We share a schedule of m probes across alternatives. Let nk
+
+count probes assigned to step k, with ∑︁ K−1
+
+k=0 nk = m. We evaluate buk only when nk > 0 and stream 
+
+ruk+1 =˜︁ Akruk + Kn k
+
+m buk , ru
+
+0 = eu
+
+0 . (10) Deployment fixes probe positions across alternatives (steps 
+
+1, 4, 7 for K = 8 , m = 3 , indexed from zero). For analy-sis, we draw m step indices independently and uniformly with replacement. Conditional on fixed pools and reference dynamics, E[Kn k/m ] = 1 gives E[ruK ] = ˜︁ e uK for this ran-domized schedule (Appendix B.5). The fixed schedule has no such guarantee. 
+
+4.4. Scoring and Commitment 
+
+We use both held-out splits in full, with N = |C| scor-ing prompts and Ng = |C g | disjoint confirmation prompts. The default endpoint produces J draws per scoring prompt as specified by the evaluation protocol. Let Rij =
+
+4PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+Algorithm 1: PRELUDE Update Selection 
+
+Input: Checkpoint z, rules U, splits C, Cg .
+
+Controls: Probe budget m, confirmation threshold τg . 
+
+> 1
+
+(zu 
+
+> 0
+
+, D u) ← Build( z, u ) for all u ∈ U  
+
+> 2
+
+n ← ProbeCounts( K, m ), ru ← zu 
+
+> 0
+
+− z00 
+
+> 3
+
+for k = 0 , . . . , K − 1 do  
+
+> 4
+
+(z0
+
+> k+1
+
+,˜︁ Ak ) ← ReferenceStep( z0 
+
+> k
+
+, D 0) 
+
+> 5
+
+foreach u̸ = u0 do  
+
+> 6
+
+ru ←˜︁ Ak ru 
+
+> 7
+
+if nk > 0 then ru ← ru + Kn k 
+
+> m
+
+buk
+
+> 8
+
+ˆ︁ q ← RewardGradient( z 0 
+
+> K
+
+, C)
+
+> 9
+
+ˆ︁ u ← arg max u̸=u0ˆ︁ q ⊤ru 
+
+> 10
+
+if ˆ︁ q ⊤rˆ︁  
+
+> u
+
+≤ 0 then return z0
+
+> K
+> 11
+
+ˆ︁ z ← Continue( zˆ︁ u0 , D ˆ︁  
+
+> u
+
+; K) 
+
+> 12
+
+if PairedGain( ˆ︁ z, z 0 
+
+> K
+
+, Cg ) > τ g then return ˆ︁ z 
+
+> 13
+
+return z0
+
+> K
+
+R(xi, y ij ) ∈ [0 , 1] and let bij average the other rewards for xi (zero for J = 1 ). Define 
+
+V (θ) = Ex∼C , y ∼pev  
+
+> θ
+
+R(x, y ), (11) ˆ︁ 
+
+q = 1
+
+N J 
+
+> N
+
+∑︂ 
+
+> i=1
+> J
+
+∑︂ 
+
+> j=1
+
+(Rij − bij )˜ sev 
+
+> θ0
+> K
+
+(xi, y ij ), (12) where ˜sev  
+
+> θ
+
+(x, y ) = ∇θ log pev  
+
+> θ
+
+(y | x)/ max {1, |y|} . We extend ˆ︁ q by zeros on optimizer coordinates and score ev-ery alternative from the same batch as ∆u =ˆ︁ q ⊤ruK . Ap-pendix A.2 derives the unbiased estimator without length normalization. In Algorithm 1, Build constructs each candidate and gener-ates its verified material. We nominate the highest-scoring alternative only if its score is positive, breaking ties de-terministically. Otherwise, we retain the default without additional training or confirmation. The nominee continues on its own material and replaces the default only if its mean paired reward gain on Cg exceeds τg (Appendix C.1). 
+
+## 5. Reliable Selection with Material Feedback 
+
+We analyze randomized probes and unnormalized termi-nal scores. Let q = ∇V (z0 
+
+> K
+
+),˜︁ ∆u = q⊤˜︁ e uK and ∆u =
+
+V (zuK ) − V (z0 
+
+> K
+
+), with V (z) = V (θ). For certification, a positive lower bound ∆u − εu > 0 replaces the positive-score screen in Algorithm 1. The radii εu are analytical error bounds. The deployed screen does not use them. 
+
+5.1. Reliable and Efficient Selection 
+
+Consider three nearby candidates at displacement scale r
+
+in a two-correct/one-incorrect softmax learner with initial success probability of order λ (Appendix B.4). Correct-answer score covariance remains Θ(1) while training curva-ture scales as O(λ), yielding candidate margins Θ( λr ) and deterministic score error 
+
+|∆u −˜︁ ∆u| = O(λ2r + λr 2). (13) The O(λ + r) error-to-margin ratio allows finite sampling to resolve the preferred update. 
+
+Theorem 5.1 (Reliable feedback selection) . In this family, assume unnormalized scores and exact arithmetic. There exist λ0, r 0, c L, c m, c N > 0 such that for 0 < λ < λ 0,
+
+0 < r < r 0, even K ≥ 2, and 0 < δ < 1/2, the following holds. Set ℓ = log(12 /δ ). If pool size L ≥ cLr−2ℓ, probe count m ≥ cmℓ, and terminal sample size N ≥ cN λ−1ℓ,then with probability at least 1 − δ over pools, probes, and terminal samples, the lower-bound screen certifies and nomi-nates the own-material optimum despite its lower immediate accuracy than the default. Shared-material continuation selects a suboptimal candidate. 
+
+With matched construction and generation costs, skipping 
+
+M − 1 − a continuations saves compute if screening costs less than (M − 1 − a)Kc T , where a ∈ { 0, 1} counts contin-ued alternatives and cT is the cost per step (Appendix C.3). 
+
+5.2. General Decision Certificates 
+
+For general continuations, let RK and EK bound terminal displacement and response error under Appendix B.3. 
+
+Theorem 5.2 (Joint response with approximate transport) .
+
+Under those conditions, ∥eK −˜︁ e K ∥ ≤ EK . If V has LV -Lipschitz gradient on the terminal tube, then 
+
+|∆u −˜︁ ∆u| ≤ ∥ q∥EK + 12 LV R2 
+
+> K
+
+. (14) Adding probe, terminal-sampling, and numerical errors yields simultaneous radii εu (Appendix B.5). Length nor-malization additionally requires a bias bound. 
+
+Proposition 5.3 (Decision resolution) . On |∆u − ∆u| ≤ 
+
+εu simultaneously, a positive lower endpoint certifies gain. A lower endpoint above every competing upper endpoint certifies optimality. Any returned candidate a has regret at most 
+
+max  
+
+> v
+
+(∆ v + εv ) − (∆ a − εa), (15) 
+
+with zero default gain and radius. For a common alternative radius ε, the highest-scoring nominee with a positive lower endpoint (or the default if none qualifies) incurs at most 2ε
+
+regret. 
+
+After confirmation, Eq. (15) applies to the returned action. The 2ε bound concerns the certified choice before confirma-tion. 
+
+## 6. Experiments 
+
+We evaluate whether feedback-aware update selection im-proves mathematical reasoning across model families and training paradigms under matched compute budgets. 5PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+Table 1. Mathematical reasoning accuracy (%). Within each backbone, horizontal rules separate Pretrained/Warm-start (gray, excluded from ranking), verified self-training, and online RLVR, with best and second-best highlighted per group. ∑︁ ∆ is computed from unrounded scores over the seven benchmarks using zero-shot MATH and GSM8K. Model Method Mathematical Reasoning (%) ↑∑︁ 
+
+∆ (pp) ↑
+
+MATH GSM8K AMC23 AIME24 AIME25 Olympiad Minerva 0-shot 4-shot 0-shot 8-shot Qwen3-4B-Base Pretrained 44.58 55.90 15.47 86.35 20.08 1.77 0.73 18.37 18.75 0.00 Warm-start 47.60 50.12 76.95 84.23 16.41 1.04 0.31 9.78 10.29 +42.64 Iterative RFT 50.46 54.06 79.68 86.58 25.23 1.88 0.83 14.07 14.34 +66.75 STaR NeurIPS 2022 48.14 48.90 78.47 83.93 24.45 1.25 0.94 13.78 16.54 +63.83 SEAL NeurIPS 2025 52.80 54.56 82.49 86.50 28.52 2.19 0.73 18.81 18.38 +84.17 
+
+CPM¨ obius ICML 2026 52.76 53.28 84.08 86.81 26.95 1.46 0.83 18.37 15.44 +80.15 SOAR-PS ICML 2026 52.92 53.04 82.87 85.60 26.48 1.67 1.04 17.93 15.07 +78.23 
+
+PRELUDE-RFT (Ours) 55.20 54.04 84.00 86.96 32.03 2.92 1.46 18.67 20.59 +95.12 
+
+GRPO arXiv 2024 69.78 63.08 88.02 89.69 45.70 8.44 5.73 33.63 18.75 +150.31 NFT ICLR 2026 71.20 64.10 88.48 89.84 43.05 8.75 7.50 37.48 29.78 +166.49 
+
+CROPI ACL 2026 64.16 60.68 90.98 89.23 43.36 7.60 6.25 32.74 26.10 +151.45 
+
+PRELUDE-GRPO (Ours) 74.16 66.52 90.67 89.76 49.30 11.35 10.00 40.15 29.41 +185.30 
+
+> OLMo-3-7B-Base
+
+Pretrained 21.76 41.00 10.92 75.66 6.41 0.42 0.00 5.63 5.88 0.00 Warm-start 37.18 39.54 68.23 78.09 12.50 0.42 0.21 4.89 8.46 +80.87 Iterative RFT 41.96 42.54 74.45 83.55 18.52 0.21 0.10 10.96 8.82 +104.02 STaR NeurIPS 2022 38.38 43.28 75.59 82.11 14.77 0.21 0.42 10.07 12.87 +101.29 SEAL NeurIPS 2025 42.52 43.82 75.51 81.43 20.39 1.04 0.21 14.07 12.50 +115.23 
+
+CPM¨ obius ICML 2026 42.62 43.18 70.58 82.79 22.11 0.52 0.62 14.52 14.34 +114.30 SOAR-PS ICML 2026 42.40 43.52 71.95 83.09 20.47 1.04 0.31 14.22 13.97 +113.35 
+
+PRELUDE-RFT (Ours) 45.34 42.88 79.38 83.02 22.66 1.98 0.94 14.22 12.50 +126.00 
+
+GRPO arXiv 2024 51.12 61.74 84.38 87.87 45.86 10.62 10.21 35.70 19.85 +206.74 NFT ICLR 2026 62.38 60.66 84.46 86.28 44.14 12.50 10.21 35.70 23.53 +221.92 
+
+CROPI ACL 2026 60.40 57.06 88.93 86.20 40.16 7.60 8.85 31.26 27.21 +213.39 
+
+PRELUDE-GRPO (Ours) 68.66 62.24 84.76 87.49 46.33 13.33 11.77 37.33 26.84 +238.02 
+
+6.1. Experimental Setup Models and baselines. We evaluate Qwen3-4B-Base (Yang et al., 2025) and OLMo-3-7B-Base (Olmo et al., 2026). Methods share a rank-16 LoRA warm start within each backbone. Verified self-training baselines include Iterative RFT, STaR (Zelikman et al., 2022), SEAL-Math (Zweiger et al., 2025), CPM¨ obius (Li et al., 2026a), and SOAR-PS (Sundaram et al., 2026). Online RLVR baselines include GRPO (Shao et al., 2024), NFT (Chen et al., 2026a), and CROPI (Zhu et al., 2026). 
+
+Data and metrics. We split MATH (Hendrycks et al., 2021) training problems into disjoint warm-start, generation, scor-ing ( N = 256 ), confirmation ( Ng = 122 ), and development sets. We evaluate on MATH, GSM8K (Cobbe et al., 2021), AMC23, AIME24, AIME25, OlympiadBench (He et al., 2024), and Minerva Math (Lewkowycz et al., 2022) with a 4,096-token limit and no majority voting. MATH (0/4-shot) and GSM8K (0/8-shot) use greedy decoding; the remain-ing five benchmarks use zero-shot sampling at temperature 
+
+0.7 with 32 draws per question on AMC23, AIME24, and AIME25, and one draw on OlympiadBench and Minerva Math. We report unweighted mean accuracy (Avg.) and the sum of signed accuracy gains over pretraining ( ∑︁ ∆, in percentage points), both computed from unrounded scores using zero-shot MATH and GSM8K. 
+
+Training and selection. PRELUDE -RFT performs five self-training rounds, each using 1,536 prompts, b = 4 construc-tion steps, K = 8 continuation steps, and m = 3 probes. The four rules are the default, a verification cue, medium-difficulty upweighting, and a higher learning rate. At RLVR steps 64 and 144 , two paired probes ( m = 2 ) of 256 re-sponses each compare the default, a boundary-difficulty curriculum, and a shorter rollout cap; the confirmed regime persists between decisions. 
+
+Evaluation protocol and compute budgets. We compare all methods under matched training compute budgets within each backbone and paradigm (e.g., 4.20 GPU-h for RFT and 15 .40 GPU-h for online RLVR on Qwen3-4B-Base). Each method receives the same GPU-hour ceiling covering generation, verification, optimization, and selection over-head. Baselines may execute additional updates within this ceiling, while P RELUDE accounts for candidate construc-tion, probing, scoring, and confirmation within the same al-lowance (Appendix C.3). P RELUDE uses length-normalized LOO4 scoring ( J = 4 draws per prompt) and sends only the highest-scoring alternative with ∆u ≥ 0 to indepen-dent paired confirmation ( τg = 1 .0 pp for RFT; 0.5 pp for RLVR). 
+
+6.2. Main Results  
+
+> 1
+
+PRELUDE -RFT leads verified self-training on Qwen. 
+
+On Qwen3-4B-Base, PRELUDE -RFT reaches 55 .20% 
+
+6PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+MATH 0-shot accuracy and +95 .12 pp in ∑︁ ∆, ranking first among verified self-training methods (Table 1). It out-performs Iterative RFT by 28 .37 pp in ∑︁ ∆ and SEAL, the strongest competing baseline, by 10 .95 pp. Gains over SEAL hold on six of the seven benchmarks, including 
+
++3 .51 pp on AMC23 and +2 .40 pp on MATH 0-shot. Under matched compute budgets, allocating compute to feedback-aware update selection yields larger gains than spending the same allowance on additional default self-training.  
+
+> 2
+
+PRELUDE -GRPO improves reasoning across bench-marks. Extending paired-probe selection and confirma-tion to persistent online RLVR blocks, P RELUDE -GRPO on Qwen3-4B-Base reaches 74 .16% MATH 0-shot accuracy and +185 .30 pp in ∑︁ ∆, exceeding GRPO by 34 .99 pp and NFT by 18 .81 pp. Relative to GRPO, P RELUDE -GRPO improves on all seven benchmarks, including +6 .52 pp on OlympiadBench and +10 .66 pp on Minerva Math, while completing slightly fewer optimizer updates ( 256 vs. 260 ).  
+
+> 3
+
+The benefits of P RELUDE transfer across model families. On OLMo-3-7B-Base, P RELUDE -RFT reaches 
+
++126 .00 pp in ∑︁ ∆, outperforming Iterative RFT by 
+
+21 .98 pp and SEAL by 10 .77 pp. In online RLVR, P RE -
+
+> LUDE
+
+-GRPO achieves +238 .02 pp in ∑︁ ∆, surpassing GRPO by 31 .28 pp and NFT by 16 .10 pp. These results indicate that feedback-aware update selection generalizes across both model families and training paradigms. 
+
+## 7. Conclusion 
+
+Recursive self-improvement couples each model update to the supervision it creates for subsequent learning. Our anal-ysis identifies its response mechanism and proves that even entirely correct material can reverse a first-order candidate preference. P RELUDE estimates learner and material effects along one reference continuation and values them through a shared task-reward gradient. Explicit error margins and compute accounting determine when this estimate supports reliable selection with fewer full continuations. The re-sulting decision principle is to select updates for the next learning cycle they create. 
+
+## References 
+
+Bae, J., Lin, W., Lorraine, J., and Grosse, R. Training data attribution via approximate unrolling. In Globerson, A., Mackey, L., Belgrave, D., Fan, A., Paquet, U., Tomczak, J., and Zhang, C. (eds.), Advances in Neural Information Processing Systems , volume 37, pp. 66647–66686. Cur-ran Associates, Inc., 2024. doi: 10.52202/079017-2129. URL https://proceedings.neurips.cc/p aper_files/paper/2024/file/7af60ccb9 9c7a434a0d9d9c1fb00ca94-Paper-Confere nce.pdf .Chen, H., Zheng, K., Zhang, Q., Cui, G., Cui, Y., Ye, H., Lin, T.-Y., Liu, M.-Y., Zhu, J., and Wang, H. Nft: Bridging supervised learning and reinforcement learning in math reasoning. In Vondrick, C., Hariharan, B., Raffel, C., Pinto, L., Yang, D., and Faust, A. (eds.), International Conference on Learning Representations , volume 2026, pp. 124025–124042, 2026a. URL https://procee dings.iclr.cc/paper_files/paper/2026 /file/c9867d5a22653ce98b02595061e40f 12-Paper-Conference.pdf .Chen, X., Lu, J., Kim, M., Zhang, D., Tang, J., Pich´ e, A., Gontier, N., Bengio, Y., and Kamalloo, E. Self-evolving curriculum for LLM reasoning. In Third Conference on Language Modeling , 2026b. URL https://openre view.net/forum?id=WBSf3T7vTt .Cheong, A., Cong, H., Yang, T., and Miao, D. Search over Self-Edit Strategies for LLM Adaptation. arXiv preprint arXiv:2601.14532, 2026. URL https://arxiv.or g/abs/2601.14532 .Cobbe, K., Kosaraju, V., Bavarian, M., Chen, M., Jun, H., Kaiser, L., Plappert, M., Tworek, J., Hilton, J., Nakano, R., Hesse, C., and Schulman, J. Training verifiers to solve math word problems, 2021. URL https://arxiv. org/abs/2110.14168 .Dalibard, V. and Jaderberg, M. Faster Improvement Rate Population Based Training. arXiv preprint arXiv:2109.13800, 2021. URL https://arxiv.or g/abs/2109.13800 .Du, Y., Shen, Y., Wang, H., Fei, J., Li, W., Wu, L., Zhao, R., Fu, Z., and Liu, Q. Learning from Future: A Novel Self-Training Framework for Semantic Segmentation. In Koyejo, S., Mohamed, S., Agarwal, A., Belgrave, D., Cho, K., and Oh, A. (eds.), Advances in Neural Informa-tion Processing Systems , volume 35, pp. 4749–4761. Cur-ran Associates, Inc., 2022. doi: 10.52202/068431-0343. URL https://proceedings.neurips.cc/p aper_files/paper/2022/file/1e97fb8a7 c9737e9e9f4e0389b25efe8-Paper-Confere nce.pdf .Du, Y., Yang, X., Zhou, Z., Ge, Y., Wang, C., Wang, J., Chen, S., Liu, Z., Zhang, Y., Gu, W., Zhang, J., Lei, Z., and Chen, S. Rsi-master: Structuring experiments to guide autonomous model improvement, 2026. URL 
+
+https://arxiv.org/abs/2609.35561 .Dutta, S., Sneha, P. I., Mahitha, K., Vanga, S., and Choud-hary, N. Third eye: Beyond immediate gains in recursive self-improvement, 2026. URL https://arxiv.or g/abs/2611.12988 .7PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+Flennerhag, S., Schroecker, Y., Zahavy, T., van Hasselt, H., Silver, D., and Singh, S. Bootstrapped Meta-Learning. In 
+
+International Conference on Learning Representations ,2022. URL https://openreview.net/forum ?id=b-ny3x071E5 .Franceschi, L., Donini, M., Frasconi, P., and Pontil, M. Forward and Reverse Gradient-Based Hyperparameter Optimization. In Precup, D. and Teh, Y. W. (eds.), Pro-ceedings of the 34th International Conference on Ma-chine Learning , volume 70 of Proceedings of Machine Learning Research , pp. 1165–1173. PMLR, 06–11 Aug 2017. URL https://proceedings.mlr.pres s/v70/franceschi17a.html .Gerstgrasser, M., Schaeffer, R., Dey, A., Rafailov, R., Kor-bak, T., Sleight, H., Agrawal, R., Hughes, J., Pai, D. B., Gromov, A., Roberts, D., Yang, D., Donoho, D. L., and Koyejo, S. Is model collapse inevitable? breaking the curse of recursion by accumulating real and synthetic data. In First Conference on Language Modeling , 2024. URL https://openreview.net/forum?id= 5B2K4LRgmz .He, C., Luo, R., Bai, Y., Hu, S., Thai, Z., Shen, J., Hu, J., Han, X., Huang, Y., Zhang, Y., Liu, J., Qi, L., Liu, Z., and Sun, M. OlympiadBench: A challenging benchmark for promoting AGI with olympiad-level bilingual multimodal scientific problems. In Ku, L.-W., Martins, A., and Sriku-mar, V. (eds.), Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 3828–3850, Bangkok, Thailand, August 2024. Association for Computational Linguistics. doi: 10.18653/v1/2024.acl-long.211. URL https: //aclanthology.org/2024.acl-long.211/ .Hendrycks, D., Burns, C., Kadavath, S., Arora, A., Basart, S., Tang, E., Song, D., and Steinhardt, J. Measuring Mathematical Problem Solving With the MATH Dataset. In Vanschoren, J. and Yeung, S. (eds.), Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks , volume 1, 2021. URL 
+
+https://datasets-benchmarks-proceedin gs.neurips.cc/paper_files/paper/2021 /file/be83ab3ecd0db773eb2dc1b0a17836 a1-Paper-round2.pdf .Huang, X., Feng, J., and Wu, J. Try before you evolve: Ranking-scored trials for recursive self-improvement of recommender systems, 2026. URL https://arxiv. org/abs/2610.39352 .Izzo, Z., Ying, L., and Zou, J. How to Learn when Data Reacts to Your Model: Performative Gradient Descent. In Meila, M. and Zhang, T. (eds.), Proceedings of the 38th International Conference on Machine Learning , volume 139 of Proceedings of Machine Learning Research , pp. 4641–4650. PMLR, 18–24 Jul 2021. URL https://pr oceedings.mlr.press/v139/izzo21a.html .Izzo, Z., Zou, J., and Ying, L. How to Learn when Data Gradually Reacts to Your Model. In Camps-Valls, G., Ruiz, F. J. R., and Valera, I. (eds.), Proceedings of The 25th International Conference on Artificial Intelligence and Statistics , volume 151 of Proceedings of Machine Learning Research , pp. 3998–4035. PMLR, 28–30 Mar 2022. URL https://proceedings.mlr.pres s/v151/izzo22a.html .Joshi, N., Li, G., Bhandari, S., Kasiviswanathan, S., Ma, C., and Srebro, N. Learning to answer from correct demonstrations. In Vondrick, C., Hariharan, B., Raffel, C., Pinto, L., Yang, D., and Faust, A. (eds.), International Conference on Learning Representations , volume 2026, pp. 44352–44384, 2026. URL https://proceedi ngs.iclr.cc/paper_files/paper/2026/f ile/4975dfc24b3fd21d069842c90dd07c91 -Paper-Conference.pdf .Kaya, Z. N. and Rui, N. Test-Time Meta-Adaptation with Self-Synthesis. In ICLR 2026 Workshop on AI with Recursive Self-Improvement , 2026. URL https: //openreview.net/forum?id=G0GE1xbR0w .Lee, H., Xu, J., Seely, J., Lee, D., Sojoudi, S., Zaharia, M., and Tang, Y. Recursive self-improvement through multi-agent self-supervision, 2026. URL https://arxiv. org/abs/2610.12176 .Lewkowycz, A., Andreassen, A., Dohan, D., Dyer, E., Michalewski, H., Ramasesh, V., Slone, A., Anil, C., Schlag, I., Gutman-Solo, T., Wu, Y., Neyshabur, B., Gur-Ari, G., and Misra, V. Solving quantitative reasoning problems with language models. In Koyejo, S., Mo-hamed, S., Agarwal, A., Belgrave, D., Cho, K., and Oh, A. (eds.), Advances in Neural Information Processing Systems , volume 35, pp. 3843–3857. Curran Associates, Inc., 2022. doi: 10.52202/068431-0278. URL https: //proceedings.neurips.cc/paper_files /paper/2022/file/18abbeef8cfe9203fdf 9053c9c4fe191-Paper-Conference.pdf .Li, R., Liu, Z., Chen, Y., He, B., Yuan, J., Fu, Z., Chen, W., Hu, J., Qian, C., Liu, Z., and Sun, M. CPM¨ obius: Iterative Coach–Player Reasoning for Data-Free Reinforcement Learning. In Zhang, T., Dudik, M., Jaggi, M., Agarwal, A., Li, S., Schuurmans, D., Zhu, J., Berkenkamp, F., Dong, H., and Bietti, A. (eds.), Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pp. 68372–68391. PMLR, 06–11 Jul 2026a. URL https: //proceedings.mlr.press/v306/li26da. html .8PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+Li, X., Huzhang, G., Shen, S., Chen, Q.-G., Xu, Z., Luo, W., Zhang, K., and Zhang, J. Getting your llms ready for reinforcement learning with lightweight sft. In Von-drick, C., Hariharan, B., Raffel, C., Pinto, L., Yang, D., and Faust, A. (eds.), International Conference on Learn-ing Representations , volume 2026, pp. 117504–117522, 2026b. URL https://proceedings.iclr.cc/ paper_files/paper/2026/file/bebed4d2 aaa8a0ebfcc9fd55ce811e83-Paper-Confe rence.pdf .Lin, H., Huang, B., Ye, H., Chen, Q., Wang, Z., Li, S., Ma, J., Wan, X., Zou, J., and Liang, Y. Selecting large language model to fine-tune via rectified scaling law. In Salakhut-dinov, R., Kolter, Z., Heller, K., Weller, A., Oliver, N., Scarlett, J., and Berkenkamp, F. (eds.), Proceedings of the 41st International Conference on Machine Learning ,volume 235 of Proceedings of Machine Learning Re-search , pp. 30080–30107. PMLR, 21–27 Jul 2024. URL 
+
+https://proceedings.mlr.press/v235/l in24j.html .Liu, C., Dong, Y., Shen, Y., and Lei, Q. A Task-centric Theory for Iterative Self-Improvement with Easy-to-Hard Curricula. In Zhang, T., Dudik, M., Jaggi, M., Agarwal, A., Li, S., Schuurmans, D., Zhu, J., Berkenkamp, F., Dong, H., and Bietti, A. (eds.), Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pp. 76001–76057. PMLR, 06–11 Jul 2026a. URL https: //proceedings.mlr.press/v306/liu26ab .html .Liu, S., Tang, C., Hu, Y., Wu, F., Zhao, H., and Ma, J. W. Rl-if: Tracking non-local training data influence for online reinforcement learning, 2026b. URL https://arxi v.org/abs/2610.28883 .Liu, W., Dai, B., Humayun, A., Tay, C., Yu, C., Smith, L. B., Rehg, J. M., and Song, L. Iterative machine teach-ing. In Precup, D. and Teh, Y. W. (eds.), Proceedings of the 34th International Conference on Machine Learn-ing , volume 70 of Proceedings of Machine Learning Re-search , pp. 2149–2158. PMLR, 06–11 Aug 2017. URL 
+
+https://proceedings.mlr.press/v70/li u17b.html .Louis, T. A. Finding the observed information matrix when using the EM algorithm. Journal of the Royal Statistical Society: Series B (Methodological) , 44(2):226–233, 1982. doi: 10.1111/j.2517-6161.1982.tb01203.x. URL https: //doi.org/10.1111/j.2517-6161.1982.t b01203.x .Luo, Y., Long, H., Wang, C., Duan, Q., Lin, X., Xu, Y., Luo, Y., Yang, W., and Tang, N. TuneAhead: Predicting fine-tuning performance before full training begins. In Zhang, T., Dudik, M., Jaggi, M., Agarwal, A., Li, S., Schuurmans, D., Zhu, J., Berkenkamp, F., Dong, H., and Bietti, A. (eds.), Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pp. 82603–82636. PMLR, 06–11 Jul 2026. URL https://proceedings.ml r.press/v306/luo26r.html .Maclaurin, D., Duvenaud, D., and Adams, R. Gradient-based Hyperparameter Optimization through Reversible Learning. In Bach, F. and Blei, D. (eds.), Proceedings of the 32nd International Conference on Machine Learning ,volume 37 of Proceedings of Machine Learning Research ,pp. 2113–2122, Lille, France, 07–09 Jul 2015. PMLR. URL https://proceedings.mlr.press/v37/ maclaurin15.html .Micaelli, P. and Storkey, A. Gradient-based Hyperparam-eter Optimization Over Long Horizons. In Ranzato, M., Beygelzimer, A., Dauphin, Y., Liang, P., and Vaughan, J. W. (eds.), Advances in Neural Information Process-ing Systems , volume 34, pp. 10798–10809. Curran As-sociates, Inc., 2021. URL https://proceedings. neurips.cc/paper_files/paper/2021/fi le/596dedf4498e258e4bdc9fd70df9a859-P aper.pdf .Mohamed, S., Rosca, M., Figurnov, M., and Mnih, A. Monte carlo gradient estimation in machine learning. 
+
+Journal of Machine Learning Research , 21(132):1–62, 2020. URL http://jmlr.org/papers/v21/19 -346.html .Olmo, T., Ettinger, A., Bertsch, A., Kuehl, B., Graham, D., Heineman, D., Groeneveld, D., Brahman, F., Timbers, F., Ivison, H., Morrison, J., Poznanski, J., Lo, K., Soldaini, L., Jordan, M., Chen, M., Noukhovitch, M., Lambert, N., Walsh, P., Dasigi, P., Berry, R., Malik, S., Shah, S., Geng, S., Arora, S., Gupta, S., Anderson, T., Xiao, T., Murray, T., Romero, T., Graf, V., Asai, A., Bhagia, A., Wettig, A., Liu, A., Rangapur, A., Anastasiades, C., Huang, C., Schwenk, D., Trivedi, H., Magnusson, I., Lochner, J., Liu, J., Miranda, L. J. V., Sap, M., Morgan, M., Schmitz, M., Guerquin, M., Wilson, M., Huff, R., Bras, R. L., Xin, R., Shao, R., Skjonsberg, S., Shen, S. Z., Li, S. S., Wilde, T., Pyatkin, V., Merrill, W., Chang, Y., Gu, Y., Zeng, Z., Sabharwal, A., Zettlemoyer, L., Koh, P. W., Farhadi, A., Smith, N. A., and Hajishirzi, H. Olmo 3, 2026. URL 
+
+https://arxiv.org/abs/2512.13961 .Perdomo, J., Zrnic, T., Mendler-D¨ unner, C., and Hardt, M. Performative prediction. In III, H. D. and Singh, A. (eds.), Proceedings of the 37th International Conference on Machine Learning , volume 119 of Proceedings of Machine Learning Research , pp. 7599–7609. PMLR, 13– 9PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+18 Jul 2020. URL https://proceedings.mlr. press/v119/perdomo20a.html .Pham, H., Dai, Z., Xie, Q., and Le, Q. V. Meta Pseudo Labels. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pp. 11557–11568, June 2021. Pruthi, G., Liu, F., Kale, S., and Sundararajan, M. Esti-mating training data influence by tracing gradient de-scent. In Larochelle, H., Ranzato, M., Hadsell, R., Balcan, M., and Lin, H. (eds.), Advances in Neural In-formation Processing Systems , volume 33, pp. 19920– 19930. Curran Associates, Inc., 2020. URL https: //proceedings.neurips.cc/paper_files /paper/2020/file/e6385d39ec9394f2f3a 354d9d2b88eec-Paper.pdf .Qin, C., Yang, C., Si, Q., Gu, N., Yao, D., Lin, Z., Fu, P., Duan, N., and Wang, J. Learning from the Near Fu-ture: Temporal Self-Distillation for RLVR. arXiv preprint arXiv:2604.20733, 2026. URL https://arxiv.or g/abs/2604.20733 .Russell, S. and Wefald, E. Principles of metareasoning. 
+
+Artificial Intelligence , 49(1–3):361–395, 1991. doi: 10.1 016/0004-3702(91)90015-C. URL https://doi.or g/10.1016/0004-3702(91)90015-C .Shao, Z., Wang, P., Zhu, Q., Xu, R., Song, J., Bi, X., Zhang, H., Zhang, M., Li, Y. K., Wu, Y., and Guo, D. Deepseekmath: Pushing the limits of mathemat-ical reasoning in open language models, 2024. URL 
+
+https://arxiv.org/abs/2402.03300 .Singh, A., Co-Reyes, J. D., Agarwal, R., Anand, A., Patil, P., Garcia, X., Liu, P. J., Harrison, J., Lee, J., Xu, K., Parisi, A., Kumar, A., Alemi, A., Rizkowsky, A., Nova, A., Adlam, B., Bohnet, B., Elsayed, G., Sedghi, H., Mor-datch, I., Simpson, I., Gur, I., Snoek, J., Pennington, J., Hron, J., Kenealy, K., Swersky, K., Mahajan, K., Culp, L., Xiao, L., Bileschi, M. L., Constant, N., Novak, R., Liu, R., Warkentin, T., Qian, Y., Bansal, Y., Dyer, E., Neyshabur, B., Sohl-Dickstein, J., and Fiedel, N. Beyond Human Data: Scaling Self-Training for Problem-Solving with Language Models. Transactions on Machine Learn-ing Research , 2024. ISSN 2835-8856. URL https: //openreview.net/forum?id=lNAyUngGFK .Expert Certification. Stadie, B., Yang, G., Houthooft, R., Chen, P., Duan, Y., Wu, Y., Abbeel, P., and Sutskever, I. The Importance of Sam-pling in Meta-Reinforcement Learning. In Bengio, S., Wallach, H., Larochelle, H., Grauman, K., Cesa-Bianchi, N., and Garnett, R. (eds.), Advances in Neural Informa-tion Processing Systems , volume 31. Curran Associates, Inc., 2018. URL https://proceedings.neurip s.cc/paper_files/paper/2018/file/d0f 5722f11a0cc839fa2ca6ea49d8585-Paper.p df .Sundaram, S., Quan, J., Kwiatkowski, A., Ahuja, K., Ol-livier, Y., and Kempe, J. Teaching Models to Teach Them-selves: Reasoning at the Edge of Learnability. In Zhang, T., Dudik, M., Jaggi, M., Agarwal, A., Li, S., Schuur-mans, D., Zhu, J., Berkenkamp, F., Dong, H., and Bietti, A. (eds.), Proceedings of the 43rd International Confer-ence on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pp. 117557–117592. PMLR, 06–11 Jul 2026. URL https://proceedings.ml r.press/v306/sundaram26a.html .Tan, Z., Sun, L., Shi, Z., Liu, Y., Wu, J., Brooks, N., Qian, J., Shang, X., Huang, S., Ding, Y., Liao, Y., Li, M., Sun, Q., Liu, S., Rong, X., Yu, X., Chen, Z., Geng, H., Li, C., Wang, A., Tu, Z., Tang, R., Zhan, Y., Jiang, E., Wu, Y., Zhang, J., Liang, X., Wu, F., Zhang, H., Marlow, A., and Wan, G. Metarsi / rsi2: A meta-recursive self-improving system for recursive self-improving systems themselves, 2026. URL https://arxiv.org/abs/2609.0 6396 .Wang, J., Albarghouthi, A., and Sala, F. Cosmos: Pre-dictable and cost-effective adaptation of llms, 2025. URL 
+
+https://arxiv.org/abs/2505.01449 .Wang, Q. Revelation Control. arXiv preprint arXiv:2608.23860, 2026. URL https://arxiv.or g/abs/2608.23860 .Wu, Y., Ren, M., Liao, R., and Grosse, R. B. Understanding Short-Horizon Bias in Stochastic Meta-Optimization. In 
+
+International Conference on Learning Representations ,2018. URL https://openreview.net/forum ?id=H1MczcgR-.Xia, M., Malladi, S., Gururangan, S., Arora, S., and Chen, D. LESS: Selecting influential data for targeted instruc-tion tuning. In Salakhutdinov, R., Kolter, Z., Heller, K., Weller, A., Oliver, N., Scarlett, J., and Berkenkamp, F. (eds.), Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pp. 54104–54132. PMLR, 21–27 Jul 2024. URL https://proceedings.ml r.press/v235/xia24c.html .Xu, J., Wu, Z., Pan, W., Ming, Y., and Jia, X. When does training data matter? dynamic data attribution via window-level influence estimation. In Lee, H.-Y., Dev, S., Li, J. J., and Elliott, D. (eds.), Proceed-ings of the 2026 Conference on Empirical Methods in Natural Language Processing , pp. 51298–51316, Bu-dapest, Hungary, October 2026. Association for Com-putational Linguistics. ISBN 979-8-89176-459-0. doi: 10 PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+10.18653/2026.emnlp-main.2256. URL https://ac lanthology.org/2026.emnlp-main.2256/ .Yang, A., Li, A., Yang, B., Zhang, B., Hui, B., Zheng, B., Yu, B., Gao, C., Huang, C., Lv, C., Zheng, C., Liu, D., Zhou, F., Huang, F., Hu, F., Ge, H., Wei, H., Lin, H., Tang, J., Yang, J., Tu, J., Zhang, J., Yang, J., Yang, J., Zhou, J., Zhou, J., Lin, J., Dang, K., Bao, K., Yang, K., Yu, L., Deng, L., Li, M., Xue, M., Li, M., Zhang, P., Wang, P., Zhu, Q., Men, R., Gao, R., Liu, S., Luo, S., Li, T., Tang, T., Yin, W., Ren, X., Wang, X., Zhang, X., Ren, X., Fan, Y., Su, Y., Zhang, Y., Zhang, Y., Wan, Y., Liu, Y., Wang, Z., Cui, Z., Zhang, Z., Zhou, Z., and Qiu, Z. Qwen3 technical report, 2025. URL https: //arxiv.org/abs/2505.09388 .Yang, Y., Zeng, A., and Yang, X. The long-term effects of data selection in llm fine-tuning, 2026. URL https: //arxiv.org/abs/2605.30537 .Yuan, W., Pang, R. Y., Cho, K., Li, X., Sukhbaatar, S., Xu, J., and Weston, J. E. Self-rewarding language models. In Salakhutdinov, R., Kolter, Z., Heller, K., Weller, A., Oliver, N., Scarlett, J., and Berkenkamp, F. (eds.), Pro-ceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learn-ing Research , pp. 57905–57923. PMLR, 21–27 Jul 2024. URL https://proceedings.mlr.press/v2 35/yuan24d.html .Zelikman, E., Wu, Y., Mu, J., and Goodman, N. STaR: Boot-strapping Reasoning With Reasoning. In Koyejo, S., Mo-hamed, S., Agarwal, A., Belgrave, D., Cho, K., and Oh, A. (eds.), Advances in Neural Information Processing Sys-tems , volume 35, pp. 15476–15488. Curran Associates, Inc., 2022. doi: 10.52202/068431-1126. URL https: //proceedings.neurips.cc/paper_files /paper/2022/file/639a9a172c044fbb641 75b5fad42e9a5-Paper-Conference.pdf .Zeng, X., Wang, H., Lin, J., Wu, J., Cody, T., and Zhou, D. LensLLM: Unveiling fine-tuning dynamics for LLM selection. In Singh, A., Fazel, M., Hsu, D., Lacoste-Julien, S., Berkenkamp, F., Maharaj, T., Wagstaff, K., and Zhu, J. (eds.), Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pp. 74175–74196. PMLR, 13–19 Jul 2025. URL https://proceedings.ml r.press/v267/zeng25g.html .Zhang, H., Chen, M., Zhou, D., Lv, C., Cui, S., Wu, F., and Zhou, S. Rsiflow: Adaptive self-improvement workflows with an evolving meta-agent, 2026a. URL https:// arxiv.org/abs/2610.21791 .Zhang, Z., Tan, X., Li, L., Zhang, X., Li, Y., and Ren, K. Train Ahead, Distill Back: Bootstrapping On-Policy Self-Distillation for Large Language Models. arXiv preprint arXiv:2609.37132, 2026b. URL https://arxiv.or g/abs/2609.37132 .Zhao, A., Wu, Y., Wu, T., Xu, Q., Yue, Y., Lin, M., Wang, S., Wu, Q., Zheng, Z., and Huang, G. Absolute zero: Reinforced self-play reasoning with zero data. In Bel-grave, D., Zhang, C., Lin, H., Pascanu, R., Koniusz, P., Ghassemi, M., and Chen, N. (eds.), Advances in Neu-ral Information Processing Systems , volume 38, Main Conference, pp. 105816–105879. Curran Associates, Inc., 2025. doi: 10.52202/085713-3534. URL https: //proceedings.neurips.cc/paper_files /paper/2025/file/9837dc00ff67d176373 268ed48042d49-Paper-Conference.pdf .Zhu, E., Jiang, D., Wang, Y., Li, X., Cheng, J., Gu, Y., Niu, Y., Zeng, A., Tang, J., Huang, M., and Wang, H. Data efficient RLVR via off-policy influence guidance. In Liakata, M., Moreira, V. P., Zhang, J., and Jurgens, D. (eds.), Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 46167–46192, San Diego, California, United States, July 2026. Association for Computational Linguistics. ISBN 979-8-89176-390-6. doi: 10.18653/v 1/2026.acl-long.2141. URL https://aclantholo gy.org/2026.acl-long.2141/ .Zhu, Z., Shahtalebi, S., and Rudzicz, F. Predicting fine-tuning performance with probing. In Goldberg, Y., Kozareva, Z., and Zhang, Y. (eds.), Proceedings of the 2022 Conference on Empirical Methods in Natural Lan-guage Processing , pp. 11534–11547, Abu Dhabi, United Arab Emirates, December 2022. Association for Compu-tational Linguistics. doi: 10.18653/v1/2022.emnlp-main. 793. URL https://aclanthology.org/2022. emnlp-main.793/ .Zweiger, A., Pari, J., Guo, H., Kim, Y., and Agrawal, P. Self-Adapting Language Models. In Belgrave, D., Zhang, C., Lin, H., Pascanu, R., Koniusz, P., Ghassemi, M., and Chen, N. (eds.), Advances in Neural Information Processing Systems , volume 38, Main Conference, pp. 74084–74115. Curran Associates, Inc., 2025. doi: 10.5 2202/085713-2483. URL https://proceedings. neurips.cc/paper_files/paper/2025/fi le/6b41e04c41726e2a60e456d0a2b961ab-P aper-Conference.pdf .11 PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+## A. Formulation and Evaluation Utilities 
+
+A.1. Training Objective and Dynamics 
+
+Each rule u ∈ U specifies a sampling distribution Qu(D, H ), an optional input transformation τu applied with probability γu,and optimizer offsets (au, c u) (unused fields take default values). During the b construction steps, ηuj = η0 
+
+> j
+
+eau , βu = β0ecu ,and 
+
+Lbuild (θ; D, H, u ) = E(x,y )∼Qu ℓSFT (θ; τu(x; ξu(x)) , y ) + βuEx∼ADKL (pref (·| x)∥pθ (·| x)) , (16) where ξu(x) ∼ Bernoulli( γu) is drawn once per prompt before construction ( τu(x; 0) = x, and τu also defaults to x if adding the cue would exceed the sequence cap). Every target y is an unchanged student-generated, verifier-accepted solution from D; the anchor set A and reference policy pref are shared. Optimizer-only rules vary (au, c u) alone, whereas sampling and input-conditioning rules set au = cu = 0 .After construction, all candidates share the default schedule, matched token budgets, and continuation objective 
+
+L0(θ; Du) = LSFT (θ; Du) + β0Ex∼ADKL (pref (·| x)∥pθ (·| x)) , (17) yielding the reference trajectory z0 
+
+> k+1
+
+= Φ k(z0
+
+> k
+
+; D0) (0 ≤ k < K ): 
+
+z0 
+
+> k+1
+
+= Φ k(z0
+
+> k
+
+; D0), 0 ≤ k < K. (18) Conditioned on realized pools and continuation randomness, define 
+
+eu 
+
+> 0
+
+= zu 
+
+> 0
+
+− z00 , Ak = ∂z Φk(z0
+
+> k
+
+; D0), buk = Φ k(z0
+
+> k
+
+; Du) − Φk(z0
+
+> k
+
+; D0). (19) The ideal local response is ˆ︁ e uk+1 = Akˆ︁ e uk + buk (ˆ︁ e u 
+
+> 0
+
+= eu 
+
+> 0
+
+), with terminal score q⊤ˆ︁ e uK . Factoring the optimizer step as 
+
+Φk(z; D) = Ψ k(z, g k(θ; D)) , gk(θ; D) = ∇θ L0,k (θ; D), (20) the implemented transport ˜︁ Ak = ∂z Ψk(z0
+
+> k
+
+, g 0
+
+> k
+
+) detaches the reference gradient (Adam form in Appendix C.1). 
+
+A.2. Reward Evaluation and Commitment 
+
+Control prompts are drawn uniformly from a fixed held-out set. Equation (11) uses binary verifier reward (zero for truncated or invalid outputs) at temperature 0.7 with full-support sampling, a common response cap, and disabled dropout; locked test benchmarks separately evaluate greedy accuracy and validity. In Eq. (12), the N prompt groups are independent of the pools and probe indices, with J conditionally independent draws per prompt ( J = 4 for LOO4). Let sij = ∇θ log pev  
+
+> θ
+
+(yij | xi) at θ0 
+
+> K
+
+. Since bij excludes yij , E[bij sij | xi] = 0 . Thus the unnormalized estimator (N J )−1∑︁ i,j (Rij − bij )sij is unbiased for q on the parameter coordinates. Deployment uses 
+
+sij /|yij | to limit the influence of long responses. This can introduce bias because length depends on the sampled response. Microbatch accumulation skips groups with J > 1 and identical rewards, for which all advantages vanish. After real continuation, the nominee and saved default are evaluated on a shared fresh batch of Ng prompts and committed iff ˆ︁ 
+
+Vu −ˆ︁ V0 > τ g (with τg calibrated on development parents and frozen; analytically, τg =√︁ 2 log(2 /δ g )/N g gives confidence 
+
+1 − δg via Hoeffding’s inequality). The reference-solution control replaces only the terminal gradient at matched cost via 
+
+Vref (θ) = 1
+
+> nc
+
+∑︁ i exp[ 1
+
+> ℓi
+
+∑︁ ℓi 
+
+> j=1
+
+log pθ (yij | xi, y i,<j )] .
+
+## B. Proofs and Estimator Details 
+
+B.1. Verified-Material Response and Ranking Reversal 
+
+Fix a prompt and parameter-independent accepted set Y+. Assume smooth positive probabilities, Q(θ) = ∑︁ y∈Y + pθ (y) > 0,valid derivative-expectation interchange, and a shared policy for generation and population SFT. 
+
+Proposition B.1 (Verified-material response) . For Φ( θ; P ) = θ + ηEP sθ, the Jacobians at θ0 of Φ( θ; P + 
+
+> θ
+
+) and Φ( θ; P + 
+
+> θ0
+
+)
+
+are 
+
+Jown = A + ηC, Jshared = A, (21) 
+
+where A = I + ηEP +
+
+> θ0
+
+∇sθ0 and C = Cov P +
+
+> θ0
+
+(sθ0 ).
+
+12 PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+Here A propagates learner shifts under fixed material, while ηC —with C the conditional Fisher information (Louis, 1982)—captures shifting correct-answer frequencies. For displacement h and terminal utility gradient q, the extra material response is ηq ⊤Ch + O(∥h∥2), which vanishes at first order iff q⊤Ch = 0 and satisfies |q⊤Ch | ≤ √︁ Var( q⊤s) Var( h⊤s).
+
+Proof of Proposition B.1. With sθ = ∇ log pθ, direct differentiation gives g(θ) := EP +
+
+> θ
+
+sθ = ∇ log Q(θ) and 
+
+∇ log P + 
+
+> θ
+
+(y) = sθ (y) − g(θ), whence Dg (θ) = EP +
+
+> θ
+
+∇sθ + Cov P +
+
+> θ
+
+(sθ ). Thus Town (θ) = θ + ηg (θ) and Tsh (θ) = 
+
+θ + ηEP +
+
+> θ0
+
+sθ coincide at θ0 with Jacobians A + ηC and A. Composing with a smooth utility and Taylor expanding yields the value response. 
+
+Proof of Proposition 3.1. Write U (D) = UK (z00 , D ) and S(D) = Sϕ0 (D). Differentiating F rec (u) =
+
+ED∼P ϕ(u) [UK (z0(u), D )] and F sh (u) = ED∼P ϕ0 [UK (z0(u), D )] at u0 yields ∇u(F rec −F sh )|u0 = J⊤ 
+
+> ϕ
+
+EPϕ0 [U (D)S(D)] .Since EPϕ0 [S(D)] = 0 , this equals J⊤ 
+
+> ϕ
+
+Cov Pϕ0 (S(D), U (D)) , proving Eq. (4). When Pϕ0 factorizes across prompts, 
+
+S(D) = ∑︁ i siϕ0 (di) with E[siϕ0 (di)] = 0 , giving the prompt-wise decomposition 
+
+Cov Pϕ0 (Sϕ0 (D), U K ) = 
+
+> n
+
+∑︂ 
+
+> i=1
+
+Cov di∼P iϕ0
+
+(siϕ0 (di), τ i(di)) . (22) Since F rec (u0) = F sh (u0), locally bounded Hessians yield the O(∥h∥2) remainder. 
+
+Proof of Proposition 3.2. Consider one prompt with responses a, b, c , where a, b are correct, logits (w + v, w − v, 0) 
+
+for θ = ( w, v ), success probability Q = pa + pb, and features fa = (1 , 1) , fb = (1 , −1) , fc = (0 , 0) . At θ0 =(− log(2) /2, log(2) /2) , (pa, p b, p c) = (2 /5, 1/5, 2/5) and P +0 = (2 /3, 1/3) . One population SFT step with η = 1 /2 is 
+
+Φ( θ; P ) = θ + 12 (EP f − Epθ f ), giving at θ0:
+
+A =(︃ 22 /25 −1/25 
+
+−1/25 18 /25 )︃ , C =(︃ 0 00 8/9)︃ ,
+
+with common endpoint θ1 = θ0 + (1 /5, 1/15) . For q = ∇Q(θ1), qw > 0 and γ := qv /q w = (2 e2/15 − 1) /(2 e2/15 + 1) ∈
+
+(1 /3, 17 /43) since 1 < e 2/15 < 15 /13 .To keep success fixed, write v0 = (log 2) /2, w0 = −v0, and take 
+
+v(t) = v0 − t, w(t) = w0 + log cosh v0
+
+cosh( v0 − t) .
+
+Then 2ew(t) cosh v(t) = 3 /2, so Q(θ(t)) = 3 /5 for every t, while the odds pa/p b = e2v(t) change. The tangent is 
+
+h = θ′(0) = (1 /3, −1) ⊤. By Proposition B.1, the terminal success derivatives are 
+
+dsh = q⊤Ah = qw(︃ 13 − 11 15 γ)︃ > 0, down = q⊤(A + 12 C)h = qw(︃ 13 − 53 45 γ)︃ < 0.
+
+The stated bounds on γ give both signs. Hence θ(t) and θ(−t) have opposite rankings for all sufficiently small t > 0.
+
+B.2. Local Feedback Response and Selection Loss 
+
+For continuous post-intervention coordinates u with state z(u), material distribution pu(D), and expected terminal utility 
+
+ψ(z, D ), define F rec (u) = Epu ψ(z(u), D ), F sh (u) = Epu0 ψ(z(u), D ), and B(u) = F rec (u) − F sh (u).
+
+Proposition B.2 (Local feedback response) . Under common support, differentiability, and valid interchange of expectation and differentiation, 
+
+∇F rec (u0) = ∇F sh (u0) + gfb , gfb = Epu0 [ψ(z(u0), D )∇u log pu(D)|u0 ]. (23) 
+
+With locally bounded Hessians, B(u0 + h) = g⊤
+
+> fb
+
+h + O(∥h∥2).
+
+13 PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+Proof of Proposition B.2. Differentiating F rec (u) =∫︁ ψ(z(u), D )pu(D) dD gives ∇uF rec (u) =
+
+Jz (u)⊤Epu ∇z ψ(z(u), D ) + Epu [ψ(z(u), D )∇u log pu(D)] . Evaluating at u0 (where B(u0) = 0) and Taylor ex-panding proves the claim. For discrete rules and top-p decoding, our online estimator conditions on realized pools via finite-difference probes buk without differentiating through generation or verification. For maximizers u∗
+
+> rec
+
+, u ∗ 
+
+> sh
+
+under a fixed tie rule, the selection loss from holding material fixed is 
+
+Rfb = F rec (u∗
+
+> rec
+
+) − F rec (u∗
+
+> sh
+
+). (24) With ω = max u B(u) − min u B(u), shared-material optimality gives Rfb ≤ ω (or ω + 2 e under uniform score error e). Since F rec (u) − F rec (u∗
+
+> sh
+
+) = B(u) − B(u∗
+
+> sh
+
+) − [F sh (u∗
+
+> sh
+
+) − F sh (u)] , feedback reverses preference whenever its material advantage exceeds the shared-material deficit. 
+
+Why first-order feedback can coexist with a small interaction. Let W (z, ϕ ) = ED∼P ϕ UK (z, D ), δz = zu 
+
+> 0
+
+− z00 , and 
+
+δϕ = ϕ(u) − ϕ0. Conditional on the constructed candidates, the expected interaction is the mixed difference of W between the two learners and generators. If W is twice continuously differentiable on a neighborhood of the intervening rectangle and ∥∂z ∂ϕW ∥ ≤ C, integrating along both segments gives 
+
+EGint  
+
+> u
+
+=∫︂ 
+
+> 10
+
+∫︂ 
+
+> 10
+
+δz ⊤∂z ∂ϕW (z00 + sδz, ϕ 0 + tδϕ )δϕ dt ds, |EGint  
+
+> u
+
+| ≤ C∥δz ∥ ∥ δϕ ∥.
+
+For two O(r) shifts this expectation is O(r2), even when B(u) has a nonzero first-order term. This bound concerns the population interaction. Appendix B.3 treats realized pools and transport error separately. 
+
+B.3. Propagated Response Error 
+
+Fix candidate u, realized pools, and continuation randomness under Euclidean norms (dual norm ∥ · ∥ ∗). On convex tubes containing the compared paths, assume Φk(·; Du) has Lk-Lipschitz derivative and 
+
+∥∂z Φk(z0
+
+> k
+
+; Du) − Ak∥ ≤ κk. (25) With ak = ∥Ak∥, Ru 
+
+> 0
+
+= ∥eu 
+
+> 0
+
+∥, and directional transport bound ξuk = ∥(Ak −˜︁ Ak)˜︁ e uk ∥ ≤ ¯ξuk , define 
+
+Ruk+1 = ( ak + κk)Ruk + ∥buk ∥ + 12 Lk(Ruk )2, (26) 
+
+ξuk = ∥(Ak −˜︁ Ak)˜︁ e uk ∥ ≤ ¯ξuk , (27) 
+
+Euk+1 = akEuk + ¯ξuk + κkRuk + 12 Lk(Ruk )2, (28) with Eu 
+
+> 0
+
+= 0 (keeping associated balls inside the tubes). Unrolling yields the bound in Theorem 5.2: 
+
+EuK =∑︂ K−1 
+
+> k=0
+
+Pk+1 ,K (︁ ¯ξuk + κkRuk + 12 Lk(Ruk )2)︁ , Pk+1 ,K =
+
+> K−1
+
+∏︂ 
+
+> j=k+1
+
+aj . (29) 
+
+Proof of Theorem 5.2. Let euk = zuk − z0 
+
+> k
+
+and duk = euk −˜︁ e uk . Taylor expansion gives euk+1 = Akeuk + buk + ρuk with 
+
+∥ρuk ∥ ≤ κk∥euk ∥ + 12 Lk∥euk ∥2, so ∥euk ∥ ≤ Ruk by induction. Subtracting the approximate recurrence gives duk+1 =
+
+Akduk + ( Ak −˜︁ Ak)˜︁ e uk + ρuk , whence ∥duk+1 ∥ ≤ ak∥duk ∥ + ¯ξuk + κkRuk + 12 Lk(Ruk )2; unrolling proves Eq. (29). Taylor expanding V gives V (zuK ) − V (z0 
+
+> K
+
+) = q⊤euK + ζ (|ζ| ≤ 12 LV (RuK )2), and Cauchy–Schwarz yields Eq. (14). By the chain rule, the omitted directional term is 
+
+(Ak −˜︁ Ak)˜︁ e uk = ∂g Ψk(z0
+
+> k
+
+, g 0
+
+> k
+
+)[︁ ∇2 
+
+> θ
+
+L0,k (θ0
+
+> k
+
+; D0)˜︁ e uθ,k ]︁ . (30) For fixed K and local perturbations ∥eu 
+
+> 0
+
+∥, ∥buk ∥, κ k = O(r), nonlinear and state–material remainders are O(r2); whenever 
+
+¯ξuk = o(r) (e.g., O(λr ) in Theorem 5.1), deterministic score error is asymptotically negligible relative to Θ( r) margins. 14 PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+B.4. Resolvable Verified Feedback 
+
+We prove Theorem 5.1 and its cost condition Eq. (35) under exact arithmetic and fixed post-generation pools. 
+
+Construction and population rankings. Let θ = ( w, v ) have logits (w + v, w − v, 0) for answers a, b, c (a, b correct) with features fa = (1 , 1) ⊤, fb = (1 , −1) ⊤, fc = 0 , so Q(θ) = 2ew cosh v   
+
+> 1+2 ewcosh v
+
+, d(v) = tanh v, and μ(θ) = Q(θ)(1 , d (v)) ⊤. A verified pool with empirical mean (1 ,ˆ︁ d)⊤ gives full-batch SGD Φk(θ;ˆ︁ d) = θ + ηk[(1 ,ˆ︁ d)⊤ − μ(θ)] . Fix v∗ > 0, T > 0,
+
+ν ∈ (0 , 1) , and for even K ≥ 2 set ηk = T [1 + ν(−1) k]/K . Define d∗ = tanh v∗, c∗ = 1 − d2
+
+> ∗
+
+, ¯v = v∗ + T d ∗, ¯d = tanh ¯ v,
+
+h = ( ¯d(1 + T c ∗/2) , −1) ⊤, default θ0 = (log λ, v ∗), and candidates θs 
+
+> 0
+
+= θ0 + sh (s ∈ {− r, 0, r }). In coordinates 
+
+(w − log λ, v ), derivatives of μ are O(λ) and ∑︁ k ηk = T , so terminal success probabilities divided by λ converge uniformly in K to Fsh (s) = 2 eT +sh w cosh( v∗ − s + T d ∗) and Fown (s) = 2 eT +sh w cosh( v∗ − s + T tanh( v∗ − s)) . Thus, with 
+
+κ = eT cosh(¯ v) ¯dT c ∗ > 0,
+
+∆sh (s) = κλs + O(λs 2 + λ2|s|), ∆own (s) = −κλs + O(λs 2 + λ2|s|), (31) while immediate gain has positive slope 2 cosh( v∗)[ hw − d∗]. Hence shared continuation and immediate accuracy favor +r,whereas own continuation favors −r for small λ, r .
+
+Finite pools, transport, and sampling. Drawing L IID accepted answers per candidate with empirical sign mean ˆ︁ ds,Hoeffding’s inequality and a union bound give Pr(max s |ˆ︁ ds − ds| > ξr ) ≤ 6 exp( −Lξ 2r2/2) . Choosing ξ, λ, r small and budgets 
+
+L ≥ cLr−2ℓ, m ≥ cmℓ, N ≥ cN λ−1ℓ, ℓ = log(12 /δ ), (32) with δp = δm = δN = δ/ 3, ensures own-material gains of −r and +r are ≥ κλr/ 2 and ≤ − κλr/ 2 (and shared-material gains have opposite signs) with probability ≥ 1 − δp.Since H = Dμ = Cov pθ (f ) obeys ∥H∥ ≤ 2Q, frozen-gradient SGD has ˜︁ Ak = I, bsk = ηk(0 , δd s)⊤ (δd s =ˆ︁ ds −ˆ︁ d0), and ˜︁ e sK = sh + T (0 , δd s)⊤. Along all paths, Q ≤ Qmax := min {1, 2λe r|hw |+T cosh( v∗ + r + 2 T )}. For small λ, r ,
+
+2ηmax Qmax ≤ 1 makes integrated Jacobians nonexpansive, so with Rs = ∥sh ∥ + T |δd s|, ∥esk∥ ≤ Rs and ∥esK −˜︁ e sK ∥ ≤ 
+
+2T Q max Rs. Using ∥∇ Q∥ ≤ √2Qmax and ∥D2Q∥ ≤ 2Qmax , Taylor expansion yields 
+
+|∆s −˜︁ ∆s| ≤ Ds := 2 √2T Q 2max Rs + Qmax R2 
+
+> s
+
+, (33) which is O(λ2r + λr 2), proving Eq. (13). For shared IID probe indices, ˆ︁ T = ( K/m )∑︁ mj=1 ηIj satisfies |ˆ︁ T − T | ≤ tm := T ν √︁ 2 log(2 /δ m)/m with probability 
+
+≥ 1 − δm, contributing at most Qmax |δd s|tm to score error. At the reference endpoint, reward-gradient samples X =
+
+R(y)[ fy − μ(θ0 
+
+> K
+
+)] have coordinate variance ≤ 4Qmax and bound 4, so Bernstein’s inequality gives ∥ˆ︁ q − q∥ ≤ √2BN with 
+
+BN =√︁ 8Qmax ℓN /N + 8 ℓN /(3 N ) (ℓN = log(4 /δ N )) with probability ≥ 1 − δN . With R′ 
+
+> s
+
+= ∥sh ∥ + T (1 + ν)|δd s|,simultaneous radii 
+
+εs = Ds + Qmax |δd s|tm + √2R′
+
+> s
+
+BN (34) obey εs/(λr ) ≤ C[λ + r +√︁ ℓ/m +√︁ ℓ/ (N λ ) + ℓ/ (N λ )] . Choosing small λ0, r 0 and large constants in Eq. (32) gives 
+
+εs < κλr/ 4, certifying −r as optimal and proving Theorem 5.1. 
+
+Cost and commitment. Let Ccommon cover matched construction and pool generation. With at most one alternative continued, CPRELUDE ≤ Ccommon + 2 Kc T + 2 Kc v + Cfixed while Cexhaustive ≥ Ccommon + 3 Kc T , where Cfixed (probes, scoring, confirmation, transfers) is independent of K. Thus PRELUDE beats exhaustive three-candidate continuation whenever 
+
+K(cT − 2cv ) > C fixed . (35) Final commitment resolves a proportional-margin threshold with Ng = O(( λr 2)−1 log(1 /δ g )) fresh samples by Bernstein’s inequality. Raw generation takes Θ( L/λ ) attempts in expectation; generation cancels only against the matched exhaustive comparator and remains charged against default RSI. 
+
+B.5. Streaming Estimation, Sampling, and Decision Guarantees 
+
+Setting wK = q and wk =˜︁ A⊤ 
+
+> k
+
+wk+1 gives the adjoint identity (connecting to iterative machine teaching (Liu et al., 2017) and differentiable optimization (Franceschi et al., 2017)) and its streamed projection: ˜︁ 
+
+∆u = w⊤ 
+
+> 0
+
+eu 
+
+> 0
+
++∑︂ K−1 
+
+> k=0
+
+w⊤
+
+> k+1
+
+buk , q⊤ruK = w⊤ 
+
+> 0
+
+eu 
+
+> 0
+
++ Km∑︂  
+
+> mℓ=1
+
+w⊤
+
+> Iℓ+1
+
+buIℓ . (36) 15 PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+Proposition B.3 (Streaming estimation) . For fixed reference dynamics and pools, E[ruK ] = ˜︁ e uK ; with an independent unbiased estimate ˆ︁ q of q, E[ ∆ u] = ˜︁ ∆u.Proof of Proposition B.3. Unrolling Eq. (10) with ˜︁ Pa,b =˜︁ Ab−1 · · · ˜︁ Aa gives ruK =˜︁ P0,K eu 
+
+> 0
+
++ Km∑︁ K−1 
+
+> k=0
+
+nk˜︁ Pk+1 ,K buk .Uniform indices yield E[ruK ] = ˜︁ e uK , and independent terminal sampling gives E[ˆ︁ q ⊤ruK | ruK ] = q⊤ruK .
+
+Sampling and numerical bounds. For the terminal bound use N independent prompt groups, unnormalized scores, and group averages as in Appendix A.2. Each group’s projection on ruK is bounded in absolute value by G∥ruK ∥ when 
+
+∥∇ log pev (y | x)∥ ≤ G. Let huk = w⊤
+
+> k+1
+
+buk with |Kh uk | ≤ B. Hoeffding’s inequality and a union bound over M − 1
+
+alternatives yield the following bounds with failure probabilities at most α and β, respectively (shared randomness reduces pairwise variance under positive covariance (Mohamed et al., 2020)): 
+
+|q⊤ruK −˜︁ ∆u| ≤ B√︁ 2 log(2( M − 1) /α )/m, |(ˆ︁ q − q) ⊤ruK | ≤ G∥ruK ∥√︁ 2 log(2( M − 1) /β )/N . (37) If per-step arithmetic adds error ∥νk∥ ≤ ϵnum  
+
+> k
+
+and ∥˜︁ Ak∥ ≤ ak, terminal numerical drift is bounded by Enum  
+
+> K
+
+=∑︁  
+
+> K−1
+> k=0
+
+(∏︁ K−1 
+
+> j=k+1
+
+aj )ϵnum  
+
+> k
+
+, adding at most ∥ˆ︁ q∥ ∗Enum  
+
+> K
+
++ γfp ∥rfp  
+
+> K
+
+∥ for floating-point gradient error γfp . Summing Eqs. (14) and (37) with the numerical bound yields εu at failure probability ≤ α + β.
+
+Proof of Proposition 5.3. On |∆u − ∆u| ≤ εu, positive lower endpoints certify gain, dominance over all competing upper endpoints certifies optimality, and bounding best/returned gains gives Eq. (15). Under uniform radius ε, let u∗ maximize true gain and S = {u : ∆ u > ε }. If u∗ ∈ S , the nominee a = arg max u∈S ∆u satisfies ∆u∗ − ∆a ≤ ∆u∗ − ∆a + 2 ε ≤ 2ε; if 
+
+u∗ /∈ S , then ∆u∗ ≤ 2ε while any eligible nominee or default has nonnegative true gain. Across adaptive events, valid history-conditional failure budgets sum (including δg per analytic gate). For any auxiliary metric Q (e.g., greedy accuracy) with |Q(z) − V (z)| ≤ γ, regret transfers with an additive 2γ term. 
+
+## C. Implementation and Resource Protocol 
+
+C.1. Online Selection, Transport, and Complexity 
+
+In Algorithm 1 (Sec. 4.4), the frozen family U comes from Algorithm 2; Tb applies rule u only during construction, G0 uses common unmodified prompts and decoding, Probe k skips steps with nk = 0 and otherwise computes Φk(z0
+
+> k
+
+; Du) − z+
+
+on a temporary clone, and Nominate returns ∅ if no candidate qualifies. In deployment, bucket-aligned lazy probe-pool generation synthesizes only the probe-step slice (e.g., 3/8 of prompts) for u̸ = u0 in Line 2 and expands the full pool only for ˆ︁ u ; shared-pack caching and mixed-only backward skipping eliminate redundant reference activations and zero-advantage groups. Under online RLVR, a committed nominee persists across the subsequent training block to amortize screening overhead. 
+
+Detached-gradient Adam transport. For Adam with zero weight decay and bias-correction scalars c1, c 2, m+ =
+
+β1m + (1 − β1)g, v+ = β2v + (1 − β2)g2, s = √c2v+ + ϵ, and θ+ = θ − ηc 1m+/s . Detaching g gives the O(d)
+
+elementwise transport (inactive zero-moment coordinates contribute zero): 
+
+δm + = β1δm, δv + = β2δv, δθ + = δθ − ηc 1β1
+
+s δm + ηc 1m+c2β2
+
+2√c2v+ s2 δv. 
+
+Pools are packed deterministically into matched token-budget blocks (repeating accepted samples or using the anchor-only fallback if empty); repeated probe indices reuse forcing with multiplicity nk.
+
+Complexity. Per event, screening uses at most (M − 1) m probes and one shared reward-gradient pass, costing O(( M −
+
+1) mc G + M Kd + cR(N )) with O(M d + m) auxiliary storage for d trainable LoRA coordinates (base weights shared). Continuation costs (1 + a)Kc T (a ∈ { 0, 1}); all overhead is charged explicitly (Russell & Wefald, 1991). 
+
+C.2. Self-Diagnostic Rule Family and Branching 
+
+The candidate family U is constructed once per backbone from a default-training development trace Ldev with zero external models (Algorithm 2). The diagnostic report ddev summarizes the latest 16 default updates and grouped generations (verifier 16 PRELUDE: Feedback-Aware Recursive Self-Improvement 
+
+Algorithm 2: Self-diagnostic construction of the candidate family 
+
+Input: Development trace Ldev , warm-start student θwarm , schema S, size M , default u0.
+
+Output: Frozen ordered family U = ( u0, . . . , u M −1). 
+
+> 1
+
+ddev ← Report( Ldev ); cself ← SelfReflectCue( θwarm , d dev ; S) 
+
+> 2
+
+(˜︁ u 1, . . . , ˜︁ u M −1) ← RankPrimitives( ddev , c self ; S, M ) 
+
+> 3
+
+(u1, . . . , u M −1) ← ValidateAndFill( ˜︁ u 1, . . . , ˜︁ u M −1; S) 
+
+> 4
+
+return U ← Freeze( u0, u 1, . . . , u M −1)
+
+success, bin counts across unobserved/failed/mixed/solved prompts, lengths, truncation, anchor KL, update norms) plus up to 8 accepted and 8 rejected student solutions, excluding all scoring, commitment, and test data. Each alternative activates one bounded operation: • Sampling: Mix Q0 with history-weighted wu(x; H) ∈ { 0.5, 1, 2} via Qu(x, y ) = (1 − αu)Q0(x, y ) + αu wu(x;H)Q0(x,y ) 
+
+> EQ0wu(x;H)
+
+(αu ∈ { 0.25 , 0.5}), prioritizing mixed boundary ( 0 < ˆp(x) < 1) or unsolved prompts. • Input conditioning: Prepend a student-synthesized verification cue ( ≤ 24 tokens from θwarm contrasting accepted/rejected attempts, with deterministic arithmetic/sign fallbacks) to a fraction γu ∈ { 0.25 , 0.5} of construction prompts while keeping student targets unchanged. • Optimizer scaling: Scale either the learning rate or anchor-KL coefficient by {2/3, 0.8, 1.25 , 1.5} during construction. Deterministic diagnostic triggers rank primitives, schema validation enforces bounds and deduplication, and the ordered family is frozen before confirmation ( M = 4 default SFT, M = 5 lazy-pool scaling, M = 3 RLVR). All interventions end after b steps ( b = 4 in 5-round SFT; b = ⌈0.1B⌉ generally); post-construction generation G0 uses unmodified prompts. 
+
+Branching motivation. For a zero-floor cosine schedule η(t) = ηmax  
+
+> 2
+
+[1 + cos( πt/B )] , the final fraction f = b/B carries only f − sin( πf )/π of integrated learning-rate mass ( ≈ 0.00164 at f = 0 .1), motivating branching before cooldown. Under simplified SGD with g = ∇LSFT + β∇Lanchor , δθ + = −δη g − η δβ ∇Lanchor + O(|δη δβ |), linking optimizer scaling to displacement magnitude and anchor balance. 
+
+C.3. Cost Accounting and Decision Margins 
+
+For a B-update block with branch fraction f = b/B , construction cost is 
+
+Cconstruct = Cprefix + CD +∑︂ 
+
+> u∈U
+
+Cub , (38) which equals [1 + ( M − 1) f ]Bc T under matched per-update cost cT (excluding diagnostic/instantiation cost CD). Let 
+
+C0 = Cwarm +∑︁ Rr=1 (Tr + Gr ) be the default RSI cost over R rounds, J the admitted events, and Jb ≤ J the executed alternative continuations (including rejected branches). Extra selection cost satisfies 
+
+Cextra ≤ J(M − 1) {bc B + mc G + cgen } + J(cD + cV + cO ) + JbKc T + Cio , (39) covering construction ( cB ), probes ( cG), post-construction generation ( cgen ), diagnostics ( cD), terminal scoring and commitment batches ( cV ), O(M Kd ) transport ( cO), realized continuations ( cT ), and transfers ( Cio ). Against exhaustive selection over the same family (canceling common construction, generation, and reference continuation), screening saves compute whenever 
+
+Cscore + ∆ Cio < [J(M − 1) − Jb]K¯cT . (40) Even when Jb = J, PRELUDE skips J(M − 2) full continuations for any M ≥ 3. Offline development cost Cdev (zero external-model calls) is logged separately from online cost Cours = C0 + Cextra + Cext (Cext = 0 in fixed-round runs). 
+
+Decision margins. Analytic certificates combine tube, curvature, forcing, and sampling bounds (Appendix B). In finite-sample LLM deployment, conservative pre-gates (e.g., 1-SE) suppress valid nominations under first-order score variance; pairing symmetric non-negative nomination ( εu = 0 , ∆u ≥ 0) with an independent fresh-batch commitment gate preserves upside while maintaining zero harmful commits. 17

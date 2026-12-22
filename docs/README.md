@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-20</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-22</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 6 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 12 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>4</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>7</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-20 22:49:11 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-22 01:52:47 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日成功筛选出6篇智能体方向论文，其中精读2篇，聚焦“数据高效深度研究”与“终端智能体训练环境合成”。最值得关注的是《daVinci-Searcher》（9.0/10）用更少数据激发深度研究能力，以及《TraceGym》（8.0/10）从失败轨迹反推训练环境；另有《HintTrees》《ExperienceCompiler》《GigaBrain-R0》三篇7分速读，分别涉及自我引导强化学习的信用分配、经验验证与机器人操作在线强化学习。普通读者可先读daVinci-Searcher了解数据效率思路，再视自身场景挑选一篇7分速读。</p>
+<p>2026-12-22 日报精选 12 篇论文，精读 5 篇、速读 7 篇，聚焦智能体评测与自我改进。最值得看的是《GEvol》用图引导构建终端智能体基准（9.0/10），以及《Learning Dynamics for Feedback-Aware Recursive Self-Improvement》研究反馈驱动的递归自我改进机制（9.0/10）。普通读者可先读这两篇精读，再结合速读中《DuoGate》对智能体动作与上下文控制的思路，思考如何更可靠地评测并约束智能体。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">5 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="daVinci-Searcher: Eliciting Deep Research Capabilities Data Efficiently">daVinci-Searcher: Eliciting Deep Research Capabilities Data Efficiently</span></li><li><span class="dpr-home-dashboard-paper-title" title="TraceGym: Failure-Driven Environment Synthesis for Training Terminal Agents">TraceGym: Failure-Driven Environment Synthesis for Training Terminal Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="GEvol: Graph-Guided Benchmark Evolution for Terminal Agents">GEvol: Graph-Guided Benchmark Evolution for Terminal Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning Dynamics for Feedback-Aware Recursive Self-Improvement">Learning Dynamics for Feedback-Aware Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Benchmarking and Developing Optimized Agentic AI Workflows for Enterprise Customer Service in Dual-Control Environments">Benchmarking and Developing Optimized Agentic AI Workflows for Enterprise Customer Service in Dual-Control Environments</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">4 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="HintTrees: Counterfactual Credit Assignment for Self-Guided Agent Reinforcement Learning">HintTrees: Counterfactual Credit Assignment for Self-Guided Agent Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="ExperienceCompiler: Grounding Agent Experience in Verified Instances">ExperienceCompiler: Grounding Agent Experience in Verified Instances</span></li><li><span class="dpr-home-dashboard-paper-title" title="GigaBrain-R0: Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation">GigaBrain-R0: Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DuoGate: Action and Context Control for Reliable Language Agents">DuoGate: Action and Context Control for Reliable Language Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="PG-SB: Benchmarking Schema Discovery for Property Graphs">PG-SB: Benchmarking Schema Discovery for Property Graphs</span></li><li><span class="dpr-home-dashboard-paper-title" title="GO-KGC: A Family of Compact Open LLMs for Knowledge Graph Extraction from Text">GO-KGC: A Family of Compact Open LLMs for Knowledge Graph Extraction from Text</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span></div>
 </section>
 </div>
 
