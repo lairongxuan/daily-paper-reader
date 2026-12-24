@@ -1,0 +1,576 @@
+Title: S1bylSense: Recursive Verifier Improvement with System 1 as Compute Investor
+
+URL Source: https://arxiv.org/pdf/2612.39510v1
+
+Published Time: Thu, 24 Dec 2026 04:06:20 GMT
+
+Number of Pages: 19
+
+Markdown Content:
+December 2026 
+
+# S1bylSense: Recursive Verifier Improvement with System 1 as Compute Investor 
+
+Yifei Xu, Rakshanda Agarwal, Leonardo de Oliveira Nunes, Emre Kıcıman, Ranveer Chandra, Tusher Chakraborty 
+
+Microsoft Frontier Tuning Correspondence: yifexu@microsoft.com 
+
+## Abstract 
+
+Verifiers are essential for scaling autonomous agents through reinforcement learning, test-time scaling, data synthesis, and evaluation, yet manually authoring them across open-ended environments does not scale. Generating verifiers without ground truth poses two coupled challenges: grounding proposed verifiers for soundness and expanding coverage to catch hidden failure modes. We formulate verifier grounding as a compute-investment problem and show theoretically that probability calibration and resolution, rather than standalone decision accuracy, govern expected investment return. This motivates deploying a single-pass System 1 (S1) decision model not as a substitute for a System 2 (S2) reasoning model, but as a calibrated compute investor governing S2 grounding. We instantiate this paradigm in 
+
+S1bylSense , where S1 invests S2 sandbox exploration and verifier revision in uncertain proposals while withholding compute on already sound verifiers. Coupled with iterative adversarial probing to expose new failure modes, S1bylSense performs recursive verifier improvement to build reusable grounded verifier suites without oracle trajectories. Across all six enterprise domains of AutomationBench, S1bylSense outperforms ground-truth-free baselines in discriminativeness and guidance quality and delivers top-tier judgment accuracy on a favorable quality-cost Pareto frontier, with ablations demonstrating the distinct contributions of S1 compute investment and adversarial probing. 
+
+Keywords: Recursive verifier improvement, verifier generation, System 1 decision models, compute allocation, adversarial probing 
+
+## 1 Introduction 
+
+Autonomous agents increasingly tackle complex, multi-step tasks across web, coding, operating-system, and enterprise environments (Zhou et al., 2024; Xie et al., 2024; Yao et al., 2024; Shepard & Salimans, 2026). Scaling these agents through agentic reinforcement learning, test-time scaling, data synthesis, and automated evaluation (Cobbe et al., 2021; Zheng et al., 2023; Snell et al., 2024; DeepSeek-AI et al., 2026) relies on executable verifier suites: collections of atomic executable verifiers, each checking a distinct task criterion. Yet manually engineering task-specific verifier suites across open-ended workflows does not scale, motivating automated verifier generation directly from task specifications, sandbox environments, and unlabeled task attempts (Xu et al., 2026a; Zhang et al., 2026b; Yin et al., 2026). Generating a verifier suite without ground truth poses two coupled challenges: soundness , ensuring every verifier enforces a genuinely required task criterion, and coverage , capturing all required aspects of task completion. Existing approaches either rely on ground-truth references, which are rarely available in open-ended domains, or propose verifiers from task specifications and unlabeled task attempts, often contrasting trajectories to surface behavioral differences (Chen et al., 2022; Shen et al., 2026; Zhang et al., 2026c; Xu et al., 2026a). While this readily produces an initial pool of proposed verifiers, grounding each verifier for soundness is immediately critical: verifiers drafted from unlabeled attempts inevitably conflate required task criteria with incidental artifacts of particular trajectories, so including ungrounded verifiers corrupts evaluation and misleads optimization (Yin et al., 2026). On the other hand, even when individual verifiers are grounded, 1arXiv:2612.39510v1 [cs.AI] 23 Dec 2026 Task Context       
+
+> Goal · Policies · Tools
+> Sandbox Environment
+> Real app data and tools: Email, Spreadsheets, CRM, Chat, Calendars, …
+> Adversarial Probing
+> Discovers what the suite misses
+> Rollouts Verifier Suite All pass
+> PTO Policy is migrated Data Steward is emailed
+> True Criteria (hidden) Violated
+> Code of Conduct is migrated
+> Guided Task Agent
+> Attempts to pass every grounded verifier
+> Verify Retry Verify
+> Verifier Proposal
+> Reads task & rollouts, Explores the sandbox Code of Conduct is migrated. Bob Chen receives a Slack DM. Do not email SmallFry.
+> Grounded Verifier Suite
+> Trusted, reusable executable checks
+> Iterative Grounding
+> Each verifier is grounded or rejected
+> Evidence Pool
+> Task Current verifier Sandbox observations
+> System 2
+> Grounder
+> Explore Revise Decide
+> System 1
+> Compute Investor
+
+0.64        
+
+> Prob.
+> “Is this verifier valid and needed?”
+> Investment Gate
+> Concludes only when System 1 agrees with System 2
+> System 1 Score
+> High Low θ⁺θ⁻
+> Accept
+> Above θ⁺and S2 accepts
+> ?Investigate
+> Otherwise
+> Reject
+> Below θ⁻and S2 rejects Act · Test · Reset Evidence, Revision Invest Decision
+> Next round
+
+Figure 1. Overview of S1bylSense. Without oracle trajectories or human labels, S1bylSense constructs a reusable grounded verifier suite across iterative rounds inside a sandbox environment: (1) verifier proposal (center), which explores the sandbox and, after the initial round, inspects probing rollouts to draft atomic executable verifiers; (2) Iterative Grounding 
+
+(right), where each proposed verifier enters an evidence pool containing the task, current verifier, and sandbox observations, a System 1 compute investor scores the evidence pool, and the investment gate concludes when System 1 agrees with System 2 or otherwise allocates compute to the System 2 grounder to explore, revise, and decide on the verifier; and (3) 
+
+Adversarial Probing (left), where a guided task agent attempts to pass every verifier in the grounded suite, producing rollouts that expose missed task criteria for the next round. 
+
+discovering the full set of required criteria remains a blind spot: a proposer can only guard against failure modes it anticipates or observes, leaving unseen failure modes unverified. For grounding, determining whether a proposed verifier reflects a genuinely required task criterion is straight-forward with oracle trajectories: any verifier violated by a valid reference is unsound. Without oracle trajectories, grounding must establish true task intent directly from the sandbox environment, where an obligation or policy exception may be implied only in a prior chat channel or internal document, or a literal constraint may be stricter than valid completions require. Verifying intent against a large environment therefore demands extensive agentic exploration and substantial compute. Yet exploring every proposed verifier uniformly is both wasteful and counterproductive: spending extra compute on already sound verifiers not only burns budget, but also risks overthinking that degrades valid constraints (Zhou et al., 2026), whereas suspicious, high-risk verifiers genuinely need deep investigation. Strategic compute investment is thus essential, yet relying on a System 2 (S2) reasoning model to regulate its own exploration falls short: S2 exploration is costly, and single-sample chain-of-thought stochasticity makes its self-estimated confidence unstable (Xiong et al., 2024; Damani et al., 2026). Recent System 1 (S1) decision models score structured options in a single forward pass (Antunes et al., 2026; Allahyar et al., 2026), and existing frameworks predominantly treat them as inexpensive substitutes for S2 (Li, 2026; Li et al., 2026; Lai et al., 2026). In open-ended verifier grounding, however, S1 cannot replace S2: it cannot query tools or explore sandbox state, and standalone decision models struggle to locate failures and verify complex agent trajectories (Shan et al., 2026). We challenge this paradigm by formulating verifier grounding as a compute-investment problem : deciding at each step whether to invest another S2 grounding step or withhold compute. We provide a theoretical demystification showing that probability calibration and resolution (Murphy, 21973; Kull & Flach, 2015; Perez-Lebel et al., 2023), rather than standalone decision accuracy (Schervish, 1989; Devroye et al., 1996; Hernández-Orallo et al., 2012), govern expected compute-investment return. Dedicated S1 architectures are trained or distilled under proper scoring objectives to emit calibrated probabilities over structured options (Antunes et al., 2026; Allahyar et al., 2026), whereas outcome-trained S2 reasoning models conditioned on a single chain of thought often state near-certain confidence even when wrong (Shao et al., 2024; DeepSeek-AI et al., 2026; Xiong et al., 2024; Damani et al., 2026). This motivates deploying an S1 model as a calibrated compute investor deciding whether S2 should invest or withhold grounding compute on each proposed verifier. For discovery, expanding verifier coverage requires surfacing hidden failure modes that never appear in initial task attempts. Because a proposer can only write verifiers for failure modes it anticipates or observes, criteria discovery depends on actively eliciting unseen failures across rounds. We introduce iterative adversarial probing : in each round, a guided task agent conditioned on the cumulative grounded verifier suite attempts to satisfy every existing verifier with minimal effort while skipping unverified requirements. Clearing previously captured criteria leaves undiscovered failure modes exposed for the next verifier proposal pass to formalize into new verifiers. Together, S1-invested grounding and iterative adversarial probing progressively build a suite of sound verifiers with broad coverage. We instantiate this approach in S1bylSense , a framework for recursive verifier improvement (RVI) in agentic tasks (Figure 1). Evaluated across all six enterprise domains of AutomationBench (Shepard & Salimans, 2026), S1bylSense outperforms ground-truth-free baselines (CodeT (Chen et al., 2022), Chasing the Tail (Zhang et al., 2026c), RRD (Shen et al., 2026), and Veritas (Zhang et al., 2026b)) across offline Best-of-N selection, ROC-AUC, score correlation, and online verifier-guided task completion (Madaan et al., 2025; Kim et al., 2026), delivering top-tier judgment accuracy on a favorable quality-cost Pareto frontier. Controlled ablations further demonstrate the distinct contributions of S1 compute investment over alternative compute-allocation strategies and iterative adversarial probing. Our main contributions are threefold: • System 1 for compute investment. We formulate verifier grounding as a compute-investment problem (Section 2), propose S1 as a compute investor alongside S2 as explorer, and show that probability calibration and resolution govern expected investment return (Propositions 2.1 and 2.2). • The S1bylSense framework. We instantiate the grounding and discovery pipeline in S1bylSense (Section 3), combining S1 compute investment under interpretable stopping thresholds with S2 sandbox grounding and iterative adversarial probing to build a reusable grounded verifier suite. • Empirical evaluation. Across all six AutomationBench domains (Section 4), S1bylSense outperforms ground-truth-free baselines across selection, ROC-AUC, score correlation, and guided completion, delivering top-tier judgment accuracy on a favorable quality-cost Pareto frontier, with ablations demonstrating the distinct contributions of S1 compute investment and adversarial probing. 
+
+## 2 Verifier Grounding as a Compute-Investment Problem 
+
+Grounding a proposed verifier without oracle trajectories requires active sandbox exploration, raising a central question: how should we model the return of investing additional exploration compute, and what determines whether an allocation policy succeeds? Below, we formulate verifier grounding as a compute-investment problem in model-agnostic terms before instantiating it within S1bylSense (Section 3). 
+
+2.1 Problem Setup 
+
+Iterative grounding checkpoints and transition dynamics. For a given proposed verifier, grounding seeks to determine whether it enforces a sound task criterion (accepting it, or revising a defective verifier into a sound one) or should be dropped. Because agent exploration unfolds sequentially across tool interactions, we model grounding across discrete checkpoints (t ≥ 0), where each exploration round between checkpoints gathers 3new environment observations, may revise the verifier, and updates a provisional grounding decision. At any checkpoint, let H denote the current state, consisting of the task specification, the current verifier ϕ, the accumulated environment observations, and a provisional decision v ∈ { +1, −1} (accept or drop, treating an unverified initial proposal at t = 0 as provisionally accepted). Let Z ∈ { 0, 1 } indicate whether the current provisional outcome (v, ϕ) is already optimal and needs no further grounding ( Z = 1), versus remaining suboptimal ( Z = 0) because further exploration could correct a misjudgment or repair a defective yet required verifier, with true conditional optimality probability 
+
+p = Pr (Z = 1 | H).
+
+A confidence estimator outputs an estimate ˆp(H) ∈ [0, 1 ] of p (abbreviated ˆp), while a compute-investment policy 
+
+π(H) ∈ { 0, 1 } observes H and decides whether to invest another round of exploration ( π(H) = 1) or finalize immediately ( π(H) = 0). Suppose an additional exploration round turns a suboptimal outcome into an optimal one with probability a > 0 (via verdict correction or verifier repair) and degrades an already optimal outcome with probability b ≥ 0, common across states. 1 The expected single-round improvement at state H is 
+
+g(p) = a(1 − p) − bp = a − (a + b)p. (1) As p rises from 0 to 1, g(p) decreases from a to −b, creating a two-sided trade-off around the break-even point  
+
+> aa+b
+
+. When p is low, investing another round yields positive expected gain by capturing corrections and repairs. Conversely, when p is high and b > 0, expected gain turns negative: withholding compute prevents overthinking that degrades already sound verifiers. 
+
+Net return and investment regret. At each checkpoint, under myopic metareasoning (Russell & Wefald, 1991), the agent evaluates one state H at a time against a compute price λ ≥ 0, representing the minimum expected accuracy gain required to justify spending one additional exploration round. The compute-penalized net return of a compute-investment policy π is 
+
+Jλ(π) = E[︁ π(H)(︁ g(p) − λ)︁]︁ . (2) Maximizing Jλ(π) pointwise yields the oracle compute-investment policy 
+
+π∗
+
+> λ
+
+(H) = 1[︁ g(p) > λ]︁ = 1[︃ p < a − λ
+
+a + b]︃ . (3) Because p is unobserved at runtime, a practical estimated compute-investment policy substitutes ˆp = ˆp(H):
+
+ˆπλ(H) = 1[︁ g( ˆp) > λ]︁ = 1[︃ ˆp < a − λ
+
+a + b]︃ . (4) Here ˆp governs compute allocation while the true probability p determines realized net return Jλ( ˆπλ). We measure the return lost by ˆπλ relative to the oracle policy via its investment regret , Jλ(π∗
+
+> λ
+
+) − Jλ( ˆπλ) ≥ 0.
+
+2.2 What Determines the Compute-Investment Return? 
+
+Substituting ˆp for p sacrifices return only when estimation error pushes g( ˆp) across the price threshold λ,bounding investment regret directly by the accuracy of ˆp as a probability estimate (Devroye et al., 1996) (proofs and exact threshold-averaged identities appear in Section A). 
+
+Proposition 2.1 (Investment regret bound ). For any compute price λ ≥ 0,
+
+0 ≤ Jλ(π∗
+
+> λ
+
+) − Jλ( ˆπλ) ≤ (a + b) E[︁ |p − ˆp|]︁ 
+
+≤ (a + b)√︂ E[︁ (p − ˆp)2]︁ . (5)      
+
+> 1Uniform (a,b)is a simplifying assumption; Propositions 2.1 and 2.2 continue to hold under state-dependent transition rates
+> (a(H),b(H)) (see Section A).
+
+4Because the true conditional probability p is unobserved during training, Proposition 2.2 connects E[( p − ˆp)2]
+
+directly to an observable confidence-estimation objective, illustrated via the calibration-refinement decomposi-tion of Brier loss (BRIER, 1950; Murphy, 1973; Kull & Flach, 2015; Perez-Lebel et al., 2023) on binary outcomes 
+
+Z ∈ { 0, 1 }.
+
+Proposition 2.2 (Calibration and resolution govern investment return ). Let r( ˆp) = E[Z | ˆp] denote the conditional correctness rate among states assigned confidence report ˆp. The observable Brier loss decomposes as 
+
+E[︁ ( ˆp − Z)2]︁ = E[︁ p(1 − p)]︁ ⏞ ⏟⏟ ⏞
+
+> irreducible uncertainty
+
++ E[︁ ( ˆp − r( ˆp)) 2]︁ ⏞ ⏟⏟ ⏞
+
+> calibration error
+
++ E[︁ (p − r( ˆp)) 2]︁ ⏞ ⏟⏟ ⏞
+
+> resolution gap
+
+, (6) 
+
+where the last two terms sum to E[( p − ˆp)2]. Substituting Equation (6) into Proposition 2.1 bounds investment regret uniformly across every compute price λ ≥ 0:
+
+0 ≤ Jλ(π∗
+
+> λ
+
+) − Jλ( ˆπλ)
+
+≤ (a + b)
+
+⌜⃓⃓ ⎷E[︁ ( ˆp − r( ˆp)) 2]︁ ⏞ ⏟⏟ ⏞
+
+> calibration error
+
++ E[︁ (p − r( ˆp)) 2]︁ ⏞ ⏟⏟ ⏞
+
+> resolution gap
+
+. (7) 
+
+Calibration and resolution determine investment return. Propositions 2.1 and 2.2 make the statistical properties governing compute-investment return transparent: • Calibration error (E[( ˆp − r( ˆp)) 2]) measures whether the estimator’s average score matches the true correct-ness probability at each confidence level ( ˆp ≈ r( ˆp)), enabling reliable threshold decisions without labeled post-hoc recalibration. • Resolution gap (E[( p − r( ˆp)) 2] = Var (p) − Var (r( ˆp)) , the grouping loss) measures how effectively ˆp
+
+distinguishes high-certainty decisions from genuinely uncertain ones ( r( ˆp) ≈ p); collapsing predictions onto extreme {0, 1 } endpoints blends distinct uncertainty levels together and destroys resolution. • Even a poorer decision-maker can be a strong investor. Making a binary decision only requires identifying which outcome is more likely, whereas allocating compute effectively across operating points requires calibrated, well-resolved probabilities across [0, 1 ]. Consequently, a model with lower standalone grounding accuracy can still be a stronger confidence estimator and achieve higher compute-investment return. 
+
+Takeaway: confidence estimation as the optimization target. Training a policy directly for a single compute-investment threshold a−λ 
+
+> a+b
+
+is brittle: the target decision boundary shifts whenever the compute price λ or downstream error preferences change (Section 3.2), requiring retraining for each operating point. Moreover, when averaged across operating thresholds, expected investment regret is directly proportional to E[( p − ˆp)2]
+
+(Section A), so calibration error and resolution gap capture the exact multi-threshold investment loss rather than merely a loose upper bound. Training ˆp with a confidence-estimation loss such as Brier loss or binary cross-entropy (Gneiting & Raftery, 2007) therefore replaces a brittle threshold objective with a smooth, label-only target whose unique optimum ˆp = p drives investment regret to zero across all operating points. 
+
+## 3 S1bylSense: System 1 Compute Investment and Adversarial Probing 
+
+Conventional deployments of System 1 (S1) decision models treat them as lower-cost substitutes for System 2 (S2) language models (Li, 2026; Li et al., 2026; Lai et al., 2026). Section 2 identifies a distinct role governed by confidence calibration and resolution rather than standalone decision accuracy, motivating S1bylSense, where an S1 model serves as a compute investor governing S2 sandbox grounding inside an iterative verifier discovery loop (Figure 1). 53.1 Overview 
+
+Given a Task Context (goals, policies, and available tools) and a Sandbox Environment exposing real application data, read/write tools, and a deterministic assertion executor, S1bylSense builds a reusable Grounded Verifier Suite without reference solutions or hidden graders. As illustrated in Figure 1, S1bylSense performs recursive verifier improvement by feeding each round’s grounded suite back into the next round across three coupled components: (1) Verifier Proposal , which explores the sandbox and inspects rollouts to draft candidate atomic verifiers; (2) Iterative Grounding , which investigates and revises each proposed verifier against the sandbox before accepting sound verifiers into the suite or rejecting unsound ones; and (3) Adversarial Probing , where a 
+
+Guided Task Agent conditioned on the current grounded verifier suite discovers unseen failure modes that the suite misses to produce new rollouts for the next round. The full procedure is summarized in Algorithm 1 (Section B). 
+
+Role attribution. Because compute-investment return depends on confidence calibration and resolution (Section 2.2) rather than standalone decision accuracy, S1bylSense assigns complementary roles to S1 and S2 within iterative grounding: • System 1 as compute investor. Proper-scored S1 decision models emit calibrated probabilities over struc-tured options in a single forward pass (Antunes et al., 2026; Allahyar et al., 2026). S1bylSense deploys an S1 model to score only the objective Evidence Pool , investing S2 compute where it pays while withholding compute on already sound verifiers to prevent overthinking. • System 2 as explorer and decision-maker. S2 actively explores cloned sandboxes, tests and revises candidate verifiers, and makes the accept-or-reject decision, a role S1 cannot replace because single-pass models cannot issue tool queries and struggle to verify complex trajectories (Shan et al., 2026). Although next-token log-likelihood pretraining is proper (Kadavath et al., 2022), outcome-trained S2 reasoning models conditioned on a single chain of thought often state near-certain confidence even when wrong (Shao et al., 2024; DeepSeek-AI et al., 2026; Xiong et al., 2024; Damani et al., 2026), making S2 a strong explorer but a poor compute investor. 
+
+3.2 System 1-Invested Iterative Grounding 
+
+Evidence pool. Each proposed verifier enters an objective Evidence Pool containing only the task context, the current verifier (alongside peer verifiers in the suite), and accumulated sandbox observations (Figure 1). At the initial checkpoint ( t = 0), the evidence pool starts from zero-cost deterministic pre-test observations on the initial sandbox alongside shared read observations from proposal. Candidate task rollouts, S2’s reasoning prose, and S2’s provisional decision never enter the evidence pool: keeping S1 blind to rollouts avoids conformity to solver habits, and withholding S2 prose and verdicts prevents tone sycophancy so S1 provides an independent cross-family signal. 
+
+Compute investment and stopping thresholds. At each checkpoint, the System 1 Compute Investor evaluates the evidence pool and outputs a single calibrated score ˆst ∈ [0, 1 ] estimating whether the current verifier is valid and task-required. Because verifier generation trades off soundness against coverage , we assign a soundness penalty α+ > 0 for admitting an unsound verifier and a coverage penalty α− > 0 for dropping a required verifier (Elkan, 2001). Extending Section 2 to these penalties yields two coupled stopping thresholds directly on S1’s score (proof in Section A). 
+
+Proposition 3.1 (Interpretable stopping thresholds ). Under soundness and coverage penalties (α+, α−), checkpoint-local improvement and spoilage rates (at, bt), and compute price λt ≥ 0, the optimal local compute-investment rule at checkpoint t finalizes the provisional outcome (vt, ϕt) if and only if (︁ 
+
+vt = + 1 ∧ s ≥ θ+
+
+> t
+
+)︁ ∨(︁ vt = −1 ∧ s ≤ θ−
+
+> t
+
+)︁ , (8) 
+
+where 
+
+θ+ 
+
+> t
+
+= atα+ − λt
+
+atα+ + btα−
+
+, θ− 
+
+> t
+
+= btα+ + λt
+
+atα− + btα+
+
+. (9) 6Proposition 3.1 directly instantiates the Investment Gate (Figure 1). Combining S1’s score with S2’s provisional decision, the gate concludes immediately when S1 agrees with S2 beyond the corresponding threshold; if S1 disagrees with S2 or falls inside the uncertain middle band, it invests another S2 exploration round up to a checkpoint cap (Algorithm 1, lines 15 to 22). Throughout, S1 governs compute investment while grounding decisions ultimately rely on S2. Crucially, the thresholds in Equation (9) are transparent and controllable without retraining: (at, bt) reflect expected per-round exploration dynamics; raising compute price λ narrows the middle investigation band to conserve compute, whereas lowering λ widens it; and raising the soundness penalty α+ shifts both thresholds upward to enforce higher soundness, whereas raising the coverage penalty 
+
+α− shifts them downward to preserve broader coverage. 
+
+Grounding and revising. Whenever the investment gate allocates compute, the System 2 Grounder investigates the verifier inside an isolated sandbox clone ( Act , Test , Reset ; Figure 1). Pure binary filtering over a frozen draft cannot repair a required task criterion whose predicate, field name, or matching rule is slightly misspecified. S2 therefore actively queries records, mutates cloned sandbox state, tests the verifier against counterfactual worlds, and can revise a flawed or overly rigid verifier into a sound executable verifier before outputting its accept-or-reject decision ( Explore , Revise , Decide ). Only the updated verifier and objective sandbox observations return to the evidence pool for the next checkpoint, while S2’s decision passes directly to the investment gate. 
+
+3.3 Verifier Proposal and Adversarial Probing 
+
+Verifier proposal. In round r = 0, Verifier Proposal drafts an initial pool of atomic executable verifiers directly from the task context and read-only sandbox exploration without generating task rollouts, avoiding early trajectory bias while saving rollout compute. In subsequent rounds ( r ≥ 1), the proposer inspects the probing rollouts alongside the current grounded verifier suite to draft new non-duplicate verifiers targeting newly exposed failure modes. While shared read observations from round 0 enter the evidence pool, task rollouts feed only proposal and never enter iterative grounding (Figure 1). 
+
+Adversarial probing. Initial verifiers drafted before execution only cover obligations immediately salient from static inspection, leaving hidden failure modes unguarded. In each round r ≥ 1, Adversarial Probing (Figure 1) runs a Guided Task Agent conditioned on the cumulative grounded verifier suite, instructed to satisfy every existing verifier with minimal effort while skipping unverified task requirements (stopping a probing chain once it passes the entire current suite). Whenever this shortcut-seeking agent passes the existing suite while leaving true task obligations unfulfilled, its rollouts expose concrete blind spots for the next verifier proposal pass to close. Across rounds, iterative grounding for soundness and adversarial probing for coverage reinforce one another: grounding and revision prevent unsound or overly strict verifiers from misdirecting probing, while rollout-driven probing steadily exposes unseen criteria beyond the initial proposal pass. 
+
+## 4 Experiments 
+
+4.1 Experimental Setup 
+
+Dataset. We evaluate on all six enterprise domains of AutomationBench (Shepard & Salimans, 2026): Finance, HR, Marketing, Operations, Sales, and Support. Each task initializes a populated sandbox environment of stateful SaaS tools and is graded strictly on terminal sandbox state via hidden official assertions, which remain inaccessible throughout verifier generation. 
+
+Baselines. We compare against four ground-truth-free verifier-generation baselines sharing the same frontier S2 model and sandbox evaluation protocol. CodeT (Chen et al., 2022) filters candidate verifier suites via dual execution agreement against sampled rollouts, evaluated at both small and scaled-up budgets. Chasing the Tail (CTT) (Zhang et al., 2026c) iteratively refines natural-language rubrics over off-policy trajectories across rounds; we additionally adapt an executable variant ( CTT-Exec ) that replaces natural-language rubrics with executable sandbox verifiers under the same iterative refinement loop. RRD (Shen et al., 2026) recursively decomposes and filters natural-language rubrics by contrasting stronger and weaker rollouts; we additionally 7Table 1. Main results on AutomationBench (S1bylSense vs. ground-truth-free baselines). Left: offline verifier quality across all six enterprise domains ( 100 tasks each; 600 total), reporting Best-of-N selection pass rate, ROC-AUC, conjunctive BA norm , within-task Pearson r, and full-pipeline build cost. Right: verifier-guided task completion pass rate and lift ∆ over base GPT-6.2 Sol (high) Pass@1 ( 45.33% ).  
+
+> BoN selection (%)
+
+↑ ROC-AUC BA norm Pearson Build Guided completion Method Fin HR Mkt Ops Sales Supp All (%) ↑ (%) ↑ r ↑ ($/t) ↓ Pass (%) ↑ ∆ (pp) ↑                                                    
+
+> Random selection 49.0 27.1 39.1 45.1 47.9 31.4 39.93 ——————Oracle@96 78.0 68.0 76.0 77.0 75.0 60.0 72.33 ——————GPT-6.2 Sol high (Pass@1) ———————————45.33 —No verifier (Unguided refine) ———————————46.67 +1.33 ±0.6
+> CodeT ( m
+
+=1, n=8) 58.6 51.9 47.2 51.0 54.4 34.3 49.57 ±0.4 71.5 ±0.5 +39.7 ±1.0 +0.401 ±0.007 $0.51 48.71 +3.37 ±0.3 
+
+> CodeT ( m
+
+=8, n=64 ) 57.4 55.6 46.4 50.0 53.4 34.0 49.48 ±0.4 71.4 ±0.5 +36.6 ±1.0 +0.401 ±0.006 $3.90 48.58 +3.25 ±0.4              
+
+> CTT ( R4)55.7 49.8 34.9 46.3 44.9 34.8 44.39 ±0.7 59.7 ±0.7 +2.2 ±0.6 +0.188 ±0.008 $2.55 †42.69
+
+−2.64 ±0.8                                                                                
+
+> CTT-Exec ( R2)∗56.5 49.1 46.2 51.8 54.7 30.8 48.18 ±0.7 66.4 ±0.9 +9.6 ±1.2 +0.334 ±0.010 $1.11 49.03 +3.69 ±0.8
+> CTT-Exec ( R4)56.6 46.5 41.4 48.9 52.5 31.1 46.16 ±0.7 64.8 ±0.8 +6.3 ±1.2 +0.304 ±0.009 $1.36 47.86 +2.53 ±0.7
+> RRD 55.1 54.9 41.1 55.2 55.9 36.4 49.77 ±0.6 65.3 ±0.7 +1.8 ±0.9 +0.252 ±0.008 $5.49 ‡49.17 +3.83 ±0.8
+> RRD-Exec 54.5 54.6 43.1 51.0 57.4 32.5 48.85 ±0.6 66.3 ±0.8 +15.2 ±1.4 +0.287 ±0.009 $2.32 50.24 +4.90 ±0.6
+> Veritas 56.3 42.7 49.6 53.1 57.5 31.6 48.45 ±0.5 62.6 ±0.7 +25.2 ±1.5 +0.217 ±0.010 $0.31 52.36 +7.03 ±0.6
+> S1bylSense 64.1 55.5 51.6 58.3 59.8 34.3 53.93 ±0.5 77.7 ±0.7 +37.3 ±1.6 +0.491 ±0.010 $1.70 55.49 +10.15 ±0.6
+> Bold : best; underline: second best across evaluated methods (gray rows show verifier-free references and the oracle ceiling). Gray
+
+± values report run-to-run standard deviations.                   
+
+> †CTT ( R4) build cost includes $1.30 /task for build-time LLM judging (peak R1BoN 44.76% ) and additionally incurs $0.13 /task for online test-time judging.
+> ∗Best CTT-Exec round across R0to R4;R4shows the final round, and CTT was not extended beyond R4as performance already degraded after R2.
+> ‡RRD build cost includes $3.92 /task for build-time LLM judging and additionally incurs $0.63 /task for online test-time judging.
+
+adapt an executable variant ( RRD-Exec ) that applies the same recursive decomposition and filtering pipeline to executable sandbox verifiers. Veritas (Zhang et al., 2026b) uses a coding-agent harness to synthesize an executable binary Python verifier from task specifications and sandbox state dumps with probe-and-repair. All model versions, verifier-free references, hyperparameters, and compute configurations appear in Section C. 
+
+Metrics. For offline evaluation, every generated verifier suite is scored on a shared frozen pool of unguided rollouts generated across multiple solver models and reasoning efforts (details in Section C). We report five offline metrics: • BoN selection (%) : task pass rate when selecting the highest-scoring rollout in the frozen pool (with uniform tie-averaging), per domain and overall, capturing top-1 selection utility. • ROC-AUC (%) : area under the receiver operating characteristic curve across all passing and failing rollouts in the frozen pool, measuring threshold-free pass-fail discrimination. • Normalized Balanced Accuracy (BA norm , %) : accuracy in determining true task success under strict conjunctive suite satisfaction, defined as TPR + TNR − 1 (Yin et al., 2026). • Pearson r: within-task linear correlation between suite scores and continuous official partial credit, measur-ing fine-grained alignment with partial task progress. • Build cost ($/t) : full-pipeline per-task token cost computed from published API pricing, including pub-lished single-pass S1 pricing (Section C). To evaluate downstream utility, we measure verifier-guided task completion by adapting Parallel-Distill-Refine (PDR) (Madaan et al., 2025; Kim et al., 2026), a test-time scaling framework that generates parallel rollouts and iteratively refines them. Starting from identical blind frontier rollouts, each method uses its verifier suite to select the best rollout and, whenever verifiers detect unsatisfied criteria, to guide internal refinement and select the best final rollout. We report final official Pass (%) under uniform tie-averaging alongside the improvement 
+
+∆ (pp) over base GPT-6.2 Sol (high) Pass@1. 8Table 2. Ablation study on AutomationBench. Controlled component ablations of S1bylSense removing grounding, adversarial probing, or the S1 compute investor (replaced by uniform minimum/maximum grounding effort or S2 as investor) under the identical evaluation protocol as Table 1. 
+
+BoN ROC-AUC BA norm Pearson Build Guided completion Variant (%) ↑ (%) ↑ (%) ↑ r ↑ ($/t) ↓ Pass (%) ↑ ∆ (pp) ↑
+
+S1bylSense 53.93 ±0.5 77.7 ±0.7 +37.3 ±1.6 +0.491 ±0.010 $1.70 55.49 +10.15 ±0.6 
+
+w/o grounding 52.51 ±0.7 74.7 ±0.8 +14.3 ±1.5 +0.435 ±0.010 $0.54 53.12 +7.79 ±0.9 
+
+w/o probing 51.55 ±0.5 74.5 ±0.7 +39.0 ±1.7 +0.461 ±0.008 $0.54 54.19 +8.86 ±0.5 
+
+w/o S1 investor: fixed-min 51.92 ±0.6 75.1 ±0.7 +24.3 ±1.7 +0.456 ±0.009 $1.12 54.08 +8.75 ±0.7 
+
+fixed-max 52.84 ±0.5 76.1 ±0.6 +41.3 ±1.4 +0.483 ±0.008 $2.72 52.67 +7.33 ±0.6 
+
+S2 as investor 50.36 ±0.5 72.1 ±0.7 +28.2 ±1.5 +0.411 ±0.009 $0.89 52.07 +6.74 ±0.6   
+
+> Bold : best across ablation variants on each quality metric. Gray ±values report run-to-run standard deviations.
+
+4.2 Main Results Against SOTA Baselines 
+
+S1bylSense achieves state-of-the-art overall verifier quality and guided completion. As shown in Table 1, S1bylSense delivers the strongest overall discriminativeness (BoN selection, ROC-AUC, and Pearson r) and downstream guidance quality, together with top-tier judgment accuracy (BA norm ). Across individual enterprise domains, S1bylSense consistently stays at the top tier of BoN selection, and it yields the largest lift in verifier-guided task completion over both base Pass@1 and unguided refinement. Notably, Veritas is the strongest baseline on guided task completion and enjoys a substantial observability advantage: its Python verifier, synthesized via a strong coding-agent harness, receives complete pre- and post-execution database dumps plus full dialogue transcripts when judging rollouts, seeing far more raw internal state than S1bylSense’s tool-only verifiers. Even with this extra visibility, Veritas still trails S1bylSense across judgment accuracy, discriminativeness, and guided task completion. 
+
+Compute scaling and build efficiency. Beyond headline accuracy, existing baselines struggle to convert extra compute into stronger verifiers. Scaling CodeT to larger verifier bundles and rollout pools multiplies build cost nearly eightfold without improving verifier quality or guidance; multi-round CTT-Exec degrades across refinement rounds without sandbox grounding; and Veritas is a single-pass specification-driven harness that does not scale iteratively with additional compute. In contrast, S1bylSense efficiently converts build compute into strong overall verifier quality and guidance. 
+
+Natural-language rubrics underperform executable verifiers and add heavy judging overhead. On stateful tasks supporting executable verification, natural-language rubric baselines (CTT and RRD) fall substantially behind executable verifiers across most metrics (with rubric CTT degrading guided completion below base Pass@1). This gap reflects a state-observability mismatch: natural-language judges inspect compressed conversation traces rather than directly querying terminal sandbox state, making them prone to missing state mutations or hallucinating failures. Moreover, non-executable rubrics incur steep per-rollout LLM judging costs in both synthesis and online test-time scaling, whereas executable verifiers run deterministically at zero marginal judging cost. 
+
+4.3 Ablation Study 
+
+To isolate the effects of grounding, adversarial probing, and S1 compute investment, Table 2 evaluates three families of controlled ablations against full S1bylSense (three adversarial probing rounds following the initial round): w/o grounding accepts proposed verifiers directly without sandbox grounding; w/o probing stops after the initial round without adversarial probing; and w/o S1 investor replaces S1 with three alternatives: fixed-min and fixed-max, which uniformly assign every verifier the minimum or maximum grounding effort (single-checkpoint vs. full-budget exploration) that S1 can allocate, and S2 as investor, which places S2 in S1’s role to output verbalized investment scores under the shared gate. 9Grounding is essential for judgment accuracy and reliable guidance. Comparing S1bylSense against w/o grounding in Table 2 shows that removing grounding causes judgment accuracy (BA norm ) to collapse sharply, as ungrounded proposals falsely reject valid completions. This degradation carries over into weaker dis-criminativeness and lower guidance quality, where unsound verifiers trigger unnecessary or misleading repairs. 
+
+Adversarial probing strengthens discrimination and selection. Comparing full S1bylSense against w/o probing isolates the outer discovery loop. Single-round grounding already yields well-grounded suites with strong judgment accuracy and competitive guided completion, yet it lags noticeably on BoN selection and ROC-AUC (and still trails full S1bylSense on guided completion) because static initial proposals miss hidden criteria. Adding adversarial probing substantially improves discriminativeness (BoN selection, ROC-AUC, and Pearson r) and guidance quality, reflecting broader coverage of task criteria beyond the initial round at only a modest trade-off in conjunctive BA norm .
+
+System 1 compute investment achieves the best quality-cost return, matching or even exceeding maximum grounding effort. Across the w/o S1 investor variants in Table 2, scaling uniform effort from fixed-min to fixed-max improves judgment accuracy (BA norm ) and offline discriminativeness, confirming that addi-tional grounding compute helps. Replacing S1 with S2 as investor degrades every quality metric sharply because verbalized S2 confidence concentrates near the endpoints and stops exploration prematurely. Strik-ingly, S1bylSense not only surpasses fixed-min and S2 as investor, but matches or even exceeds fixed-max in discriminativeness and guidance quality at substantially lower build cost: this suggests that, rather than enforcing maximum strictness everywhere, withholding extra exploration on already sound verifiers prevents overthinking (Section 2) and yields a stronger result on balance. 
+
+## 5 Related Work 
+
+System 1 decision models and agent harnesses. Recent System 1 (S1) decision models are trained to emit calibrated probability distributions over structured choices in a single forward pass without chain-of-thought generation (Antunes et al., 2026; Allahyar et al., 2026). Across emerging agent frameworks, S1 models are predominantly deployed as fast, low-cost substitutes or routing gates for System 2 (S2) language models: replacing routine harness decisions or gating tool actions (Li, 2026; Shoham et al., 2026), escalating uncertain inputs in one shot (Li et al., 2026), improving harnesses asynchronously around fast S1 executors (Lai et al., 2026), or triggering S2 rescue upon detected loops (Yu et al., 2026). However, systematic benchmarks across eighteen S1 models find that standalone S1 accuracy drops when locating errors or verifying complex agent trajectories (Shan et al., 2026), while perturbation audits examine framing sensitivity (Delaunay, 2026). Most closely related to our work, Wang et al. (2026) study conditional S1-S2 interaction by fitting an online utility predictor to screen valuable S2 executions before running them and bound selection regret by predictor error. Unlike one-sided escalation or pre-execution screening, our compute-investment model accounts for spoilage when extra exploration degrades sound verifiers and ties regret directly to calibration and resolution. Rather than substituting for S2 or refitting a task-specific predictor online, S1bylSense therefore deploys a zero-shot S1 model across iterative grounding checkpoints as a compute investor governing stateful S2 exploration and verifier revision while grounding decisions ultimately rely on S2. 
+
+Ground-truth-free verifier generation. Automated evaluation for autonomous agents spans four main direc-tions. First, rubric-based methods score trajectories in natural language via LLM-as-a-judge (Zheng et al., 2023), iterative tail-chasing refinement (Zhang et al., 2026c), recursive rubric decomposition (Shen et al., 2026), or adaptive rubric learning with memory tuning and adversarial probing from expert references (Xu et al., 2026b); while broadly applicable across open-ended domains, natural-language rubrics inspect trace summaries rather than terminal sandbox state and incur per-rollout judging cost. Second, agent-as-a-verifier frameworks deploy interactive agents at evaluation time to gather environmental evidence per trajectory (Zhang et al., 2026a; Sun et al., 2026; Lin et al., 2026), offering flexibility at the cost of per-rollout agentic judging compute, whereas S1bylSense amortizes sandbox exploration into a reusable executable suite. Third, executable verifier generation synthesizes programmatic verifiers directly without ground truth via dual execution agreement 10 over sampled rollouts (Chen et al., 2022), specification-driven coding-agent authoring with probe-and-repair (Zhang et al., 2026b), LLM filtering of sandbox verifiers (Liu et al., 2026), or verifier-harness co-evolution (Xu et al., 2026a); S1bylSense complements this line by coupling S1-invested iterative sandbox grounding with rollout-blind verification and adversarial probing. Finally, recent benchmarks such as VerifierBench (Yin et al., 2026) highlight that synthesized executable verifiers frequently over-reject valid completions through overly restrictive predicates, motivating our joint focus on soundness and coverage on stateful environments such as AutomationBench (Shepard & Salimans, 2026). 
+
+## 6 Discussion and Limitations 
+
+System 1 as a general compute investor. Although we instantiate S1 compute investment in verifier generation, the same role applies naturally whenever an agent must decide whether gathering additional evidence justifies further S2 exploration (such as running extra diagnostics in debugging or checking additional sources in research) while S2 remains responsible for active exploration and grounding decisions. In our setting, scoring objective environment observations independently of S2’s reasoning prose is what makes single-pass S1 allocation effective. 
+
+Limitations and future work. First, our empirical study evaluates a single benchmark (AutomationBench) and a single S2/S1 model pair; validating transfer across broader stateful domains (coding, web, and operating-system tasks) and alternative S2 backbones or open-weight S1 models (Allahyar et al., 2026) is an important next step. Second, we intentionally kept the underlying agent, proposer, and grounder harnesses simple without domain-specific harness optimization, leaving additional performance headroom unexplored. Third, S1bylSense currently deploys S1 only along grounding depth (deciding how many exploration checkpoints to invest per verifier); extending S1 compute investment to breadth , such as gating whether to run additional adversarial probing rounds or re-audit existing verifiers, offers substantially broader leverage. 
+
+## 7 Conclusion 
+
+We presented S1bylSense, a ground-truth-free framework for recursive verifier improvement in autonomous agents, addressing both verifier soundness and coverage . Formulating verifier grounding as a compute-investment problem shows theoretically that probability calibration and resolution govern expected investment return, motivating a calibrated System 1 decision model as a compute investor governing System 2 sandbox exploration under interpretable stopping thresholds, coupled with iterative adversarial probing to uncover unseen failure modes. Across all six enterprise domains of AutomationBench, S1bylSense outperforms ground-truth-free baselines in discriminativeness and guidance quality and delivers top-tier judgment accuracy on a favorable quality-cost Pareto frontier, with controlled ablations demonstrating the distinct contributions of System 1 compute investment and adversarial probing. 
+
+## References  
+
+> Allahyar, S., White, J., Atreja, D., Hurn-Maloney, G., and Zaratiana, U. Glide: A fast, calibrated decision model distilled from reasoning teachers, 2026. URL https://arxiv.org/abs/2611.26509. Antunes, C. A., Albuquerque, A., de Melo Schmith, G., Batista, N., da Silva, P. O. E., Rossi, S. B., da Silva, L. D. L., da Costa, F. C., Bertotto, T., and Fausto, L. F. Narrow decision models: A system-1 architecture for calibrated, typed decisions, 2026. URL https://arxiv.org/abs/2610.25553. BRIER, G. W. Verification of forecasts expressed in terms of probability. Monthly Weather Review , 78(1):1–3, January 1950. ISSN 1520-0493. doi: 10.1175/1520-0493(1950)078<0001:vofeit>2.0.co;2. URL http://dx.doi.org/10.1175/1520-0493(19 50)078<0001:vofeit>2.0.co;2. Chen, B., Zhang, F., Nguyen, A., Zan, D., Lin, Z., Lou, J.-G., and Chen, W. Codet: Code generation with generated tests, 2022. URL https://arxiv.org/abs/2207.10397.
+
+11 Cobbe, K., Kosaraju, V., Bavarian, M., Chen, M., Jun, H., Kaiser, L., Plappert, M., Tworek, J., Hilton, J., Nakano, R., Hesse, C., and Schulman, J. Training verifiers to solve math word problems, 2021. URL https://arxiv.org/abs/2110.14168. Damani, M., Puri, I., Slocum, S., Shenfeld, I., Choshen, L., Kim, Y., and Andreas, J. Beyond binary rewards: Training lms to reason about their uncertainty, 2026. URL https://arxiv.org/abs/2507.16806. DeepSeek-AI, Guo, D., Yang, D., Zhang, H., Song, J., Wang, P., Zhu, Q., Xu, R., Zhang, R., Ma, S., Bi, X., Zhang, X., Yu, X., Wu, Y., Wu, Z. F., Gou, Z., Shao, Z., Li, Z., Gao, Z., Liu, A., Xue, B., Wang, B., Wu, B., Feng, B., Lu, C., Zhao, C., Deng, C., Zhang, C., Ruan, C., Dai, D., Chen, D., Ji, D., Li, E., Lin, F., Dai, F., Luo, F., Hao, G., Chen, G., Li, G., Zhang, H., Bao, H., Xu, H., Wang, H., Ding, H., Xin, H., Gao, H., Qu, H., Li, H., Guo, J., Li, J., Wang, J., Chen, J., Yuan, J., Qiu, J., Li, J., Cai, J. L., Ni, J., Liang, J., Chen, J., Dong, K., Hu, K., Gao, K., Guan, K., Huang, K., Yu, K., Wang, L., Zhang, L., Zhao, L., Wang, L., Zhang, L., Xu, L., Xia, L., Zhang, M., Zhang, M., Tang, M., Li, M., Wang, M., Li, M., Tian, N., Huang, P., Zhang, P., Wang, Q., Chen, Q., Du, Q., Ge, R., Zhang, R., Pan, R., Wang, R., Chen, R. J., Jin, R. L., Chen, R., Lu, S., Zhou, S., Chen, S., Ye, S., Wang, S., Yu, S., Zhou, S., Pan, S., Li, S. S., Zhou, S., Wu, S., Ye, S., Yun, T., Pei, T., Sun, T., Wang, T., Zeng, W., Zhao, W., Liu, W., Liang, W., Gao, W., Yu, W., Zhang, W., Xiao, W. L., An, W., Liu, X., Wang, X., Chen, X., Nie, X., Cheng, X., Liu, X., Xie, X., Liu, X., Yang, X., Li, X., Su, X., Lin, X., Li, X. Q., Jin, X., Shen, X., Chen, X., Sun, X., Wang, X., Song, X., Zhou, X., Wang, X., Shan, X., Li, Y. K., Wang, Y. Q., Wei, Y. X., Zhang, Y., Xu, Y., Li, Y., Zhao, Y., Sun, Y., Wang, Y., Yu, Y., Zhang, Y., Shi, Y., Xiong, Y., He, Y., Piao, Y., Wang, Y., Tan, Y., Ma, Y., Liu, Y., Guo, Y., Ou, Y., Wang, Y., Gong, Y., Zou, Y., He, Y., Xiong, Y., Luo, Y., You, Y., Liu, Y., Zhou, Y., Zhu, Y. X., Xu, Y., Huang, Y., Li, Y., Zheng, Y., Zhu, Y., Ma, Y., Tang, Y., Zha, Y., Yan, Y., Ren, Z. Z., Ren, Z., Sha, Z., Fu, Z., Xu, Z., Xie, Z., Zhang, Z., Hao, Z., Ma, Z., Yan, Z., Wu, Z., Gu, Z., Zhu, Z., Liu, Z., Li, Z., Xie, Z., Song, Z., Pan, Z., Huang, Z., Xu, Z., Zhang, Z., and Zhang, Z. Deepseek-r1: Incentivizing reasoning capability in llms via reinforcement learning, 2026. URL https://arxiv.org/abs/2501.12948. Delaunay, J. Can the confidence and decisions of system 1 models be trusted? an explainability and perturbation audit of jev-style decision models, 2026. URL https://arxiv.org/abs/2611.12521. Devroye, L., Györfi, L., and Lugosi, G. A Probabilistic Theory of Pattern Recognition . Springer New York, 1996. ISBN 9781461207115. doi: 10.1007/978-1-4612-0711-5. URL http://dx.doi.org/10.1007/978-1-4612-0711-5. Elkan, C. The foundations of cost-sensitive learning. In Nebel, B. (ed.), Proceedings of the Seventeenth International Joint Conference on Artificial Intelligence, IJCAI-01 , pp. 973–977. International Joint Conferences on Artificial Intelligence, 2001. URL https://ijcai.org/proceedings/2001/133. Gneiting, T. and Raftery, A. E. Strictly proper scoring rules, prediction, and estimation. Journal of the American Statistical Association , 102(477):359–378, March 2007. ISSN 1537-274X. doi: 10.1198/016214506000001437. URL http://dx.doi.org/1 0.1198/016214506000001437. Hernández-Orallo, J., Flach, P., and Ferri, C. A unified view of performance metrics: Translating threshold choice into expected classification loss. Journal of Machine Learning Research , 13(91):2813–2869, 2012. URL http://jmlr.org/papers/v1 3/hernandez-orallo12a.html. Kadavath, S., Conerly, T., Askell, A., Henighan, T., Drain, D., Perez, E., Schiefer, N., Hatfield-Dodds, Z., DasSarma, N., Tran-Johnson, E., Johnston, S., El-Showk, S., Jones, A., Elhage, N., Hume, T., Chen, A., Bai, Y., Bowman, S., Fort, S., Ganguli, D., Hernandez, D., Jacobson, J., Kernion, J., Kravec, S., Lovitt, L., Ndousse, K., Olsson, C., Ringer, S., Amodei, D., Brown, T., Clark, J., Joseph, N., Mann, B., McCandlish, S., Olah, C., and Kaplan, J. Language models (mostly) know what they know, 2022. URL https://arxiv.org/abs/2207.05221. Kim, J., Yang, W., Niu, K., Zhang, H., Zhu, Y., Helenowski, E., Silva, R., Chen, Z., Iyer, S., Zaheer, M., Fried, D., Hajishirzi, H., Arora, S., Synnaeve, G., Salakhutdinov, R., and Goyal, A. Scaling test-time compute for agentic coding, 2026. URL https://arxiv.org/abs/2604.16529. Kull, M. and Flach, P. Novel Decompositions of Proper Scoring Rules for Classification: Score Adjustment as Precursor to Calibration ,pp. 68–85. Springer International Publishing, 2015. ISBN 9783319235288. doi: 10.1007/978-3-319-23528-8_5. URL http://dx.doi.org/10.1007/978-3-319-23528-8_5. Lai, S., Li, H., and Liu, H. Think once, act fast: Cost-effective recursive self-improvement for decision model harness, 2026. URL https://arxiv.org/abs/2611.22432. Li, J. Fast models, slow evidence: A paired and self-audited evaluation of system-1 decision models for llm agent harnesses, 2026. URL https://arxiv.org/abs/2610.02267. Li, R., He, L., Zhang, Z., Huang, Z., and Liu, Q. Thinking fast, anywhere: One system-1 for the decision points of any agent workflow, 2026. URL https://arxiv.org/abs/2611.23751. 
+
+12 Lin, Y., Chen, J., Hu, Y., Wang, P., Wang, H., Wen, Z., Ren, X., and Wu, W. Verify by doing: Co-evolving agent execution and evaluation without external feedback, 2026. URL https://arxiv.org/abs/2611.15276. Liu, J., Pan, Y., Jiang, Z., Li, D., Zhang, B., Ling, X., Wang, S., Ye, H., He, Y., Zhao, C., Guo, P., Yang, D., Myronenko, A., Zhou, Y., Liu, T., Xu, D., and Tang, Y. Vera: Scaling verifiable environments for agentic co-evolution, 2026. URL https://arxiv.org/abs/2610.05923. Madaan, L., Didolkar, A., Gururangan, S., Quan, J., Silva, R., Salakhutdinov, R., Zaheer, M., Arora, S., and Goyal, A. Rethinking thinking tokens: Llms as improvement operators, 2025. URL https://arxiv.org/abs/2510.01123. Microsoft. Introducing Microsoft-Decision-1.1: Build faster, more efficient AI applications with decision model, November 2026. URL https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/introducing-microsoft-decision-1-1-b uild-faster-more-efficient-ai-applications-w/4573877. Murphy, A. H. A new vector partition of the probability score. Journal of Applied Meteorology , 12(4):595–600, June 1973. ISSN 0021-8952. doi: 10.1175/1520-0450(1973)012<0595:anvpot>2.0.co;2. URL http://dx.doi.org/10.1175/1520-0450(19 73)012<0595:anvpot>2.0.co;2. OpenAI. Introducing GPT-6.2 Astra and Sol, 2026. URL https://openai.com/index/introducing-gpt-6-2-astra-sol/. Perez-Lebel, A., Morvan, M. L., and Varoquaux, G. Beyond calibration: estimating the grouping loss of modern neural networks, 2023. URL https://arxiv.org/abs/2210.16315. Russell, S. and Wefald, E. Principles of metareasoning. Artificial Intelligence , 49(1-3):361–395, May 1991. ISSN 0004-3702. doi: 10.1016/0004-3702(91)90015-c. URL http://dx.doi.org/10.1016/0004-3702(91)90015-c. Schervish, M. J. A general method for comparing probability assessors. The Annals of Statistics , 17(4):1856–1879, December 1989. ISSN 2168-8966. doi: 10.1214/aos/1176347398. URL http://dx.doi.org/10.1214/aos/1176347398. Shan, Z., Zhou, Y., Yan, H., Peng, D., Zhao, L., Fang, J., and Chen, Q. As1bench: Evaluating system-one decisions across the agent lifecycle, 2026. URL https://arxiv.org/abs/2612.22634. Shao, Z., Wang, P., Zhu, Q., Xu, R., Song, J., Bi, X., Zhang, H., Zhang, M., Li, Y. K., Wu, Y., and Guo, D. Deepseekmath: Pushing the limits of mathematical reasoning in open language models, 2024. URL https://arxiv.org/abs/2402.03300. Shen, W. F., Qiu, X., Whitehouse, C., Alazraki, L., Goel, S., Barbieri, F., Willi, T., Mathur, A., and Leontiadis, I. Rethinking rubric generation for improving llm judge and reward modeling for open-ended tasks, 2026. URL https://arxiv.org/abs/ 2602.05125. Shepard, D. and Salimans, R. Automationbench, 2026. URL https://arxiv.org/abs/2604.18934. Shoham, I., David, Y., Akrabi, O., Bilgory, E., Levy, I., Marreed, S., Zeltyn, S., and Shlomov, S. Think before you act: Decision gate for llm agents, 2026. URL https://arxiv.org/abs/2610.38620. Snell, C., Lee, J., Xu, K., and Kumar, A. Scaling llm test-time compute optimally can be more effective than scaling model parameters, 2024. URL https://arxiv.org/abs/2408.03314. Sun, Y., Hao, Chen, Natarajan, N., Karmalkar, S., Prasad, N., Sharma, A., and Fan, H. Agent-as-a-verifier: From scores to evidence for general verification, 2026. URL https://arxiv.org/abs/2611.34132. Wang, Q., Qu, Y., Cai, L., Zou, H., Chi, H., Lv, Y., Li, X., Feng, H., Ge, M., Geng, Y., Jiang, Y., Mao, Y., and Ji, X. Does scaling toward agi depend on what system-1 lets system-2 execute?, 2026. URL https://arxiv.org/abs/2610.39497. Xie, T., Zhang, D., Chen, J., Li, X., Zhao, S., Cao, R., Hua, T., Cheng, Z., Shin, D., Lei, F., Liu, Y., Xu, Y., Zhou, S., Savarese, S., Xiong, C., Zhong, V., and Yu, T. Osworld: Benchmarking multimodal agents for open-ended tasks in real computer environments. In Advances in Neural Information Processing Systems 37 , NeurIPS 2024, pp. 52040–52094. Neural Information Processing Systems Foundation, Inc. (NeurIPS), 2024. doi: 10.52202/079017-1650. URL http: //dx.doi.org/10.52202/079017-1650. Xiong, M., Hu, Z., Lu, X., Li, Y., Fu, J., He, J., and Hooi, B. Can llms express their uncertainty? an empirical evaluation of confidence elicitation in llms, 2024. URL https://arxiv.org/abs/2306.13063. Xu, T., Zhang, Y., Wu, Y., Nguyen, J., Dai, S., Moeinizade, S., Shao, Z., Wu, Q., and Wang, H. Verifier-harness co-evolution for training-free self-improvement on open-ended tasks, 2026a. URL https://arxiv.org/abs/2610.17609. Xu, Y., Potje, G., Shandilya, S., Yuan, T., de Oliveira Nunes, L., Agarwal, R., Asgari, S., Atkinson, A., Kıcıman, E., Lu, S., Chandra, R., and Chakraborty, T. Sibylsense: Adaptive rubric learning via memory tuning and adversarial probing, 2026b. URL https://arxiv.org/abs/2602.20751. 
+
+13 Yao, S., Shinn, N., Razavi, P., and Narasimhan, K. τ-bench: A benchmark for tool-agent-user interaction in real-world domains, 2024. URL https://arxiv.org/abs/2406.12045. Yin, J., Chen, Z., Wang, H., Sun, Y., Jin, Z., Song, D., and Zhang, D. Verifierbench: Benchmarking the generation of executable verifiers for llm agents, 2026. URL https://arxiv.org/abs/2610.28679. Yu, Z., Ma, H., Chen, Y., Sun, Y., Hu, P., and Qin, Y. Stop going in circles:loop-triggered routing for system 1 decision agents, 2026. URL https://arxiv.org/abs/2611.25363. Zhang, C., Han, R., Wang, Z., CuiZhu, Z., Collier, N., Pfister, T., and Lee, C.-Y. Veriharness: Scaling agentic verification for long-horizon tasks, 2026a. URL https://arxiv.org/abs/2610.00972. Zhang, D., Bai, Q., Min, D., Mu, X., Chen, Z., and Yin, J. Veritas: A verifier generation harness for agent tasks, 2026b. URL https://arxiv.org/abs/2611.13336. Zhang, J., Wang, Z., Gui, L., Sathyendra, S. M., Jeong, J., Veitch, V., Wang, W., He, Y., Liu, B., and Jin, L. Chasing the tail: Effective rubric-based reward modeling for large language model post-training, 2026c. URL https://arxiv.org/abs/2509 .21500. Zheng, L., Chiang, W.-L., Sheng, Y., Zhuang, S., Wu, Z., Zhuang, Y., Lin, Z., Li, Z., Li, D., Xing, E., Zhang, H., Gonzalez, J., and Stoica, I. Judging llm-as-a-judge with mt-bench and chatbot arena. In Oh, A., Naumann, T., Globerson, A., Saenko, K., Hardt, M., and Levine, S. (eds.), Advances in Neural Information Processing Systems , volume 36, pp. 46595–46623. Curran Associates, Inc., 2023. doi: 10.52202/075280-2020. URL https://proceedings.neurips.cc/paper_files/paper/2023/ file/91f18a1287b398d378ef22505bf41832-Paper-Datasets_and_Benchmarks.pdf. Zhou, S., Xu, F. F., Zhu, H., Zhou, X., Lo, R., Sridhar, A., Cheng, X., Ou, T., Bisk, Y., Fried, D., Alon, U., and Neubig, G. Webarena: A realistic web environment for building autonomous agents, 2024. URL https://arxiv.org/abs/2307.13854. Zhou, S., Ling, R., Chen, J., Wang, X., Fan, T., and Wang, H. When more thinking hurts: Overthinking in llm test-time compute scaling, 2026. URL https://arxiv.org/abs/2604.10739. 
+
+14 A Proofs of Propositions 
+
+A.1 Proof of Proposition 2.1 
+
+At state H and compute price λ ≥ 0, define the pointwise investment regret 
+
+ρλ(H) = (︁ π∗
+
+> λ
+
+(H) − ˆπλ(H))︁(︁ g(p) − λ)︁ .
+
+When g(p) and g( ˆp) lie on the same side of λ (both > λ or both ≤ λ), we have π∗
+
+> λ
+
+(H) = ˆπλ(H) and ρλ(H) = 0.When g(p) > λ ≥ g( ˆp), premature finalization incurs ρλ(H) = g(p) − λ > 0. When g( ˆp) > λ ≥ g(p),unnecessary continuation incurs ρλ(H) = λ − g(p) ≥ 0. In all cases, 
+
+0 ≤ ρλ(H) ≤ 1[︁ λ between g(p), g( ˆp)]︁ · | g(p) − λ| ≤ | g(p) − g( ˆp)| = ( a + b)|p − ˆp|.
+
+Taking expectations over H and applying Cauchy-Schwarz yields 
+
+0 ≤ Jλ(π∗
+
+> λ
+
+) − Jλ( ˆπλ) ≤ (a + b) E[︁ |p − ˆp|]︁ ≤ (a + b)√︂ E[︁ (p − ˆp)2]︁ .
+
+Under state-dependent transition rates (a(H), b(H)) with gH (p) = a(H) − (a(H) + b(H)) p, the pointwise bound ρλ(H) ≤ (a(H) + b(H)) |p − ˆp| yields the same inequality with factor L = sup H (a(H) + b(H)) .Finally, for the threshold-averaged identity, write the investment cutoff as cλ = a−λ 
+
+> a+b
+
+. For λ > a, we have cλ < 0,so neither policy invests and investment regret is identically zero. Over non-negative compute prices λ ∈ [0, a],the cutoff spans c ∈ [0, aa+b ], so integrated regret is bounded by (a+b)2 
+
+> 2
+
+E[( p − ˆp)2] (with equality when b = 0). Averaging across all operating cutoffs c ∈ [0, 1 ] (arising across λ ∈ [−b, a], or under varying error penalties 
+
+(α+, α−) with λ ≥ 0 in Proposition 3.1) yields the exact Schervish identity (Schervish, 1989; Hernández-Orallo et al., 2012): 
+
+(a + b)2∫︂ 10
+
+E[︂ 1[︁ c between p, ˆ p]︁ |p − c|]︂ dc = (a + b)2
+
+2 E[︁ (p − ˆp)2]︁ ,
+
+showing that threshold-averaged investment regret is directly proportional to E[( p − ˆp)2].
+
+A.2 Proof of Proposition 2.2 and Sub-Information Optimality 
+
+Write ˆp − Z = ( ˆp − p) + ( p − Z) and square both sides. Because p = E[Z | H], we have E[p − Z | H] = 0, so the conditional cross-term vanishes: 
+
+E[︁ ( ˆp − Z)2 | H]︁ = ( p − ˆp)2 + E[︁ (p − Z)2 | H]︁ = ( p − ˆp)2 + p(1 − p).
+
+Next, decompose p − ˆp =(︁ p − r( ˆp))︁ +(︁ r( ˆp) − ˆp)︁ , where r( ˆp) = E[Z | ˆp] = E[p | ˆp] by the tower property. Conditioning on ˆp gives E[p − r( ˆp) | ˆp] = 0, so the second cross-term also vanishes: 
+
+E[︁ (p − ˆp)2]︁ = E[︁ ( ˆp − r( ˆp)) 2]︁ + E[︁ (p − r( ˆp)) 2]︁ .
+
+Taking total expectations in the first identity, substituting the second, and plugging E[( p − ˆp)2] into Proposi-tion 2.1 yields Proposition 2.2. Moreover, for any investor observation I carrying a sub-information set of H and any I-measurable investment policy ˆπ, linearity of g gives 
+
+Jλ( ˆπ) = E[︁ ˆπ(︁ g( ˆp∗I ) − λ)︁]︁ , ˆp∗I = E[Z | I ],
+
+which is maximized pointwise across every λ ≥ 0 by the plug-in threshold policy ˆπ∗ 
+
+> λ,I
+
+= 1[g( ˆp∗I ) > λ]. When provisional decision v is withheld from I, confidence estimation on verifier validity U ∈ { 0, 1 } analogously targets s∗I = E[U | I ] for an (I, v)-measurable gate. 15 A.3 Proof of Proposition 3.1 
+
+At checkpoint t, let s = Pr (ϕt is valid and task-required | Ht) denote the conditional validity probability of the current verifier ϕt, with soundness penalty α+ > 0 (admitting an unsound verifier), coverage penalty α− > 0
+
+(dropping a required verifier), compute price λt ≥ 0, and checkpoint-local improvement and spoilage rates 
+
+(at, bt):• Provisional accept ( vt = + 1). The current outcome is suboptimal with probability 1 − s, where an additional exploration round fixes it (rejecting an unsound verifier or revising a defective required verifier) with probability at and saves α+; it is already optimal with probability s, where an additional round spoils it with probability bt and incurs α−. The expected loss reduction from investing another round is 
+
+atα+(1 − s) − btα−s = atα+ − (atα+ + btα−)s,
+
+which is at most λt if and only if 
+
+s ≥ atα+ − λt
+
+atα+ + btα−
+
+= θ+ 
+
+> t
+
+.
+
+• Provisional reject ( vt = −1). Rejecting a required verifier is suboptimal with probability s, where an additional round recovers it with probability at and saves α−; rejecting an unsound verifier is optimal with probability 1 − s, where an additional round spoils it into a false accept with probability bt and incurs α+.The expected loss reduction from investing another round is 
+
+atα−s − btα+(1 − s) = ( atα− + btα+)s − btα+,
+
+which is at most λt if and only if 
+
+s ≤ btα+ + λt
+
+atα− + btα+
+
+= θ− 
+
+> t
+
+.
+
+Combining both branches yields Equations (8) and (9) (branch-specific transition rates (at,±, bt,±) replace 
+
+(at, bt) accordingly in θ± 
+
+> t
+
+). Applying Proposition 2.1 separately on vt ∈ { +1, −1} bounds asymmetric invest-ment regret at any λt ≥ 0 by 
+
+max (︁ at,+α+ + bt,+α−, at,−α− + bt,−α+)︁ E[︁ |s − ˆst|]︁ .
+
+16 B S1bylSense Algorithm 
+
+Algorithm 1 summarizes the full S1bylSense verifier-generation procedure across iterative probing and ground-ing rounds. 2
+
+Algorithm 1 S1bylSense Verifier Generation 
+
+1: Input: Task x, sandbox W0, rounds R, checkpoint cap T, gates {(θ− 
+
+> t
+
+, θ+ 
+
+> t
+
+)}
+
+2: Initialize grounded verifier suite B−1 ← ∅
+
+3: for round r = 0, . . . , R − 1 do 
+
+4: if r = 0 then (P0, Oprop 0 ) ← Propose (W0, x)
+
+5: else Cr ← Probe (W0, x, Br−1); Pr ← Propose (W0, x, Cr , Br−1); Oprop  
+
+> r
+
+← Oprop 0
+
+6: Gr ← ∅
+
+7: for parallel each distinct verifier ϕ0 ∈ P r \ B r−1 do 
+
+8: (ok 0, Opre 0 ) ← PreTest (W0, ϕ0); O0 ← Opre 0 ∪ Oprop  
+
+> r
+
+; v0 ← +1
+
+9: for checkpoint t = 0, . . . , T do 
+
+10: Ht ← (x, ϕt, Ot ) {Evidence Pool (rollout-blind)} 11: if t = T then 
+
+12: if vT = + 1 then Gr ← G r ∪ { ϕT }
+
+13: break 
+
+14: end if 
+
+15: if not (t = 0 ∧ ¬ ok 0) then 
+
+16: ˆst ← S1-Investor (Ht ) ∈ [0, 1 ] {Blind to S2 prose & vt}17: if t = 0 ∧ ˆs0 ≤ θ− 
+
+> 0
+
+then 
+
+18: break {Early reject without S2} 19: else if (vt = + 1 ∧ ˆst ≥ θ+ 
+
+> t
+
+) ∨ (vt = −1 ∧ ˆst ≤ θ− 
+
+> t
+
+) then 
+
+20: if vt = + 1 then Gr ← G r ∪ { ϕt }
+
+21: break 
+
+22: end if 
+
+23: end if 
+
+24: (μt+1, ϕt+1, δOt+1) ← S2-Grounder (W0, Ht ) {Explore, revise, and decide} 25: vt+1 ← − 1 if μt+1 = reject else +1; Ot+1 ← Append (Ot, δOt+1)
+
+26: end for 
+
+27: end for 
+
+28: Br ← Deduplicate (Br−1 ∪ G r )
+
+29: end for 
+
+30: return BR−1
+
+> 2
+
+At initial checkpoint t = 0, each draft verifier ϕ0 was just proposed by S2, so its provisional decision is initialized to accept ( v0 = + 1). Before S2 grounding runs, a deterministic pre-test guard (ok 0) routes syntactically broken drafts directly to S2 for inspection and revision. 
+
+17 C Evaluation Protocol, Baselines, and Cost Accounting 
+
+Frozen evaluation pool and metric definitions. Across all 600 AutomationBench tasks ( 100 per enterprise domain), every generated verifier suite is evaluated deterministically under strict native assertion execution (runtime exceptions count as non-passing) over a shared frozen pool of 96 unguided trajectories per task: 
+
+32 rollouts from GPT-5.6 (high reasoning effort), 32 from GPT-6.2 Sol (low reasoning effort), and 32 from GPT-6.2 Sol (high reasoning effort). This pool contains zero reference solutions and is strictly disjoint from all verifier-generation inputs. Each trajectory receives a normalized suite score in [0, 1 ] equal to the fraction of passing verifiers (or the normalized weighted score for CTT and RRD following their original weighting schemes), evaluated against hidden official task grades: • BoN selection (%): Selects the trajectory achieving the highest verifier suite score in the 96 -rollout pool (averaging official full pass uniformly across ties, or across the whole pool if a suite is empty), averaged equally across all 600 tasks. • ROC-AUC (%): Computed within each mixed task (tasks containing both passing and failing trajectories in the pool) as the probability that the verifier suite ranks a passing trajectory strictly above a failing trajectory (counting ties as 0.5 ), averaged equally across mixed tasks. • Normalized Balanced Accuracy (BA norm , %): Computed on mixed tasks by treating satisfaction of the entire verifier suite as a binary pass prediction, reporting TPR + TNR − 1 averaged equally across mixed tasks (Yin et al., 2026). • Pearson r: Within-task Pearson correlation between verifier suite scores and official continuous partial credit across the 96 -rollout pool (defined as 0 when either sequence has zero variance), averaged equally across all 600 tasks. 
+
+Verifier-guided task completion. To measure test-time utility across all 600 tasks, we adapt Parallel-Distill-Refine (PDR) (Madaan et al., 2025; Kim et al., 2026), which runs parallel initial rollouts, compacts prior trajectories into context, and iteratively refines them. In our verifier-gated protocol, every method starts from the same 4 unguided GPT-6.2 Sol (high) rollouts per task and scores them with its verifier suite. If any initial rollout satisfies the entire suite, refinement stops immediately; otherwise, the top-2 initial rollouts are compacted and placed in context alongside failed-verifier feedback to guide 1 fresh refinement rollout (up to 
+
+30 turns) followed by up to 1 in-place polish pass (up to 10 turns). Finally, all collected checkpoints are scored by the verifier suite and official full pass is averaged uniformly across checkpoints tied for the highest verifier score. No verifier (Unguided refine) runs the identical refinement pass unconditionally on two compacted unguided rollouts without verifier gating or feedback. Natural-language rubric baselines (CTT and RRD) run their verbatim LLM judges. 
+
+Models, baselines, and hyperparameters. Unless explicitly specified, all methods share GPT-6.2 Sol (OpenAI, 2026) (high reasoning effort) as the S2 backbone, identical sandbox tool schemas, and strict ground-truth-free verifier generation. S1bylSense additionally uses Decision-1.1 (Microsoft, 2026) as the single-pass S1 compute investor, running R = 4 rounds ( R0 to R3) with 12 initial proposals in R0 (4 read-only sandbox turns), 6
+
+non-duplicate proposals per probing round in R1 to R3 (1 read-only turn), checkpoint cap T = 3, and 2
+
+adversarial probing chains of depth 2 per round (up to 30 turns per rollout, halting a chain once it passes the cumulative suite). In addition to the four baselines below, Table 1 includes four verifier-free reference points: 
+
+Random selection (uniform expectation over the 96 -rollout pool), Oracle@96 (official upper bound on the pool), GPT-6.2 Sol high (Pass@1) (average single-attempt pass rate across four unguided rollouts), and No verifier (Unguided refine) .• CodeT (Chen et al., 2022) generates multiple independent candidate verifier bundles from initial sandbox inspection and clusters them via dual execution agreement over fresh unguided rollouts, selecting the highest-agreement consensus cluster. We evaluate small ( m = 1 bundle of 8 verifiers, n = 8 rollouts) and scaled-up ( m = 8 bundles, n = 64 rollouts) budgets using the same tool-only AutomationBench assertion catalog as S1bylSense. 18 • Chasing the Tail (CTT) (Zhang et al., 2026c) iteratively updates a weighted rubric across rounds by contrasting top-scoring off-policy trajectories to surface remaining quality gaps. We run the upstream verbatim natural-language rubric pipeline (CTT) using 16 disjoint high-effort off-policy rollouts across 4
+
+refinement rounds ( R0 to R4, criterion weights in {1, 2, 3 }). To build the executable adaptation (CTT-Exec), we provide the identical AutomationBench tool-only assertion catalog and deterministic sandbox executor used by S1bylSense, instructing the same iterative loop to output weighted executable verifiers instead of natural-language rubrics. • RRD (Shen et al., 2026) recursively decomposes and filters candidate rubrics by contrasting stronger and weaker solver rollouts, pruning redundant or low-discrimination items under weighted aggregation. We run the upstream natural-language pipeline (RRD) using 8 high-effort and 8 low-effort rollouts per task, an initial bundle of 8 criteria, maximum recursion depth 3, and termination threshold 15 . For the executable adaptation (RRD-Exec), we provide the same AutomationBench tool-only assertion catalog and sandbox executor as S1bylSense so that the identical recursive decomposition and filtering procedure outputs executable verifiers. • Veritas (Zhang et al., 2026b) synthesizes a task-specific executable binary Python verifier ( judge(messages, db_before, db_after) -> bool ) from task specifications and serialized initial sandbox database dumps via specification-driven authoring principles and automated probe-and-repair. We adapt the verbatim Veritas authoring prompt and probe-and-repair contract inside an isolated per-task coding-agent workspace exposing file-reading, Python execution, and checker-writing tools (up to 28 turns, plus up to 1 probe-triggered repair pass). 
+
+Cost accounting. Full-pipeline build costs sum cache-aware S2 tokens at published API rates for GPT-6.2 Sol at the time of writing (OpenAI, 2026) ( $2.00 per 1M uncached input tokens, $0.10 per 1M cached input tokens, and $10.00 per 1M completion/reasoning tokens). For S1bylSense, single-pass S1 queries are included at published Decision-1.1 API rates at the time of writing (Microsoft, 2026) ( $0.042 per 1M input tokens; output tokens free), contributing ≈ $0.03 /task across an average of 63.1 single-pass queries ( ≈ 0.73 M input tokens per task). 19

@@ -1,0 +1,305 @@
+Title: ActView: Policy-Controlled Evidence Exposure for Knowledge Graph Agents
+
+URL Source: https://arxiv.org/pdf/2612.33402v1
+
+Published Time: Tue, 22 Dec 2026 04:30:34 GMT
+
+Number of Pages: 9
+
+Markdown Content:
+# ActView: Policy-Controlled Evidence Exposure for Knowledge Graph Agents 
+
+# Yifeng Chen 
+
+Independent Researcher chenyf08@bu.edu 
+
+Abstract 
+
+Knowledge-graph agents often retrieve more relations or en-tities than can fit in the model prompt. Most systems expose only a fixed subset of the retrieved information and discard the rest. This can hide evidence needed for the next reason-ing step and can produce incorrect computations when a dis-played preview is treated as the complete result. We call this mismatch between what the model sees and what the back-end stores the observation–execution gap. ActView addresses this gap by separating evidence exploration from graph exe-cution. The model progressively explores a structured view of the available relations, while the backend always applies selected operations to complete intermediate results. We also transform benchmark programs into training interactions that include the required exploration steps and verify that these in-teractions can be executed correctly on the knowledge graph. Across fixed 1,000-question evaluations, ActView achieves exact-match scores of 87.5 on CWQ, 92.2 on WebQSP, 91.3 on GrailQA, and 90.0 on KQA Pro. Compared with matched fixed-view baselines, ActView improves by 13.1 points on CWQ and 17.5 points on KQA Pro. Across all four bench-marks, it converts 98.2–99.8% of source programs into valid training interactions. Its advantage grows as backend results become larger, while total token usage decreases. 
+
+Project repository — https://github.com/esen113/ActView 
+
+# Introduction 
+
+Tool-augmented language models answer knowledge-intensive questions by retrieving external evidence and se-lecting executable actions. Knowledge graphs are attractive backends because their typed entities and relations support deterministic, auditable multi-step operations. A common KG agent repeatedly retrieves candidate relations or entities, places a bounded representation of the result in the prompt, and asks the language model to select the next graph opera-tion (Sun et al. 2024; Luo et al. 2024; Chen et al. 2024; Jiang et al. 2025; Chen et al. 2026). When a retrieval result exceeds the available context, exist-ing systems typically expose a fixed relation list and a small preview of the retrieved entities. This fixed view is selected before the model knows which evidence its next decision 
+
+Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. 
+
+will require. It can therefore fail in two ways. First, a relation needed for the next action may exist in the backend but be ab-sent from the prompt. Second, if the displayed entity preview is later treated as the complete input to a graph operation, the system computes over only part of the retrieved result. We call this mismatch between bounded model-visible evidence and complete backend state the observation–execution gap .ActView addresses this gap by separating what the model inspects from what the backend computes. Relations avail-able from a backend result are organized into a reusable hi-erarchy, and the model progressively opens only the branch relevant to its next decision. Once a concrete relation be-comes visible, the backend executes the selected operation over the complete stored result. Every newly produced result is exposed through the same interface, allowing multi-step reasoning without serializing all intermediate entities. This interaction interface also changes how training su-pervision must be constructed. Benchmark datasets provide executable programs that specify which graph operations produce an answer, but they do not specify the observation steps needed to make each operation available to a bounded-view agent (Talmor and Berant 2018; Yih et al. 2016; Gu et al. 2021; Jiang et al. 2025; Chen et al. 2026). Building on prior program-to-plan compilation, our compiler inserts the required Expand actions before each graph operation. It then retains a trajectory only when every target action is supported by the prompt available at that step and the full trajectory re-executes correctly on the KG. The online interface requires a stable organization of re-lations, rather than a particular KG naming convention. The CWQ, WebQSP, and GrailQA experiments use Freebase, whose structured relation identifiers provide a deterministic way to construct the hierarchy. To test whether ActView de-pends on this convention, we additionally evaluate KQA Pro, a benchmark over a Wikidata-derived knowledge base (Cao et al. 2022). For KQA Pro, a fixed LLM constructs the rela-tion hierarchy once from relation labels, after which the map-ping remains unchanged throughout compilation, training, and inference. On matched development questions, ActView improves exact match from 72.5 to 90.0, providing evidence that the interface remains effective across KG schemas and hierarchy-construction methods. Our contributions are: 
+
+• Policy-controlled KG interaction. We formulate the arXiv:2612.33402v1 [cs.AI] 20 Dec 2026 observation–execution gap between bounded model-visible evidence and complete backend state, and intro-duce ActView, which progressively exposes relation ev-idence while preserving exact execution over complete intermediate results. 
+
+• Active-view supervision. We extend program-to-plan compilation with the observation actions required by the ActView interface. The resulting trajectories are re-tained only when their target actions are supported by the decision-time prompts and their execution can be repro-duced on the KG. 
+
+• Cross-KG validation. We conduct controlled exper-iments across four benchmarks and two catalog-construction regimes: deterministic Freebase hierarchies and an independently induced KQA Pro hierarchy. ActView improves matched fixed-view variants, converts more than 98% of executable programs into valid train-ing interactions, and provides larger gains as backend state grows while reducing cumulative token usage. 
+
+# Task Setup and the Observation–Execution Gap 
+
+Bounded-View KG Interaction 
+
+Let G = ( E, R, F) be a knowledge graph, where E is the set of entities, R is the set of directed relation types, and 
+
+F ⊆ E ×R×E is the set of factual triples. Let q be a natural-language question. During reasoning, the backend produces intermediate entity sets. We denote the i-th complete back-end result by Si ⊆ E and assign it a short state identifier i. At reasoning step t, the model receives a prompt Vt containing the question, the interaction history, visible state identifiers, and a bounded representation of their associated graph ev-idence. The model may request more evidence, execute a graph operation, or return an answer. The model acts only on information present in Vt, while the backend may retain complete results that are not fully serialized in the prompt. 
+
+Failure Modes and Design Requirements 
+
+For a backend result Si, let R(Si) ⊆ R denote the union of incoming and outgoing relation types incident to any entity in Si.
+
+Evidence omission. A relation required by the next action may exist in the backend, 
+
+r⋆ ∈ R (Si),
+
+but be absent from the prompt. Retrieval has succeeded, yet the model cannot select the required action. 
+
+Execution distortion. For a large result Si, the prompt may show only a preview ˆ︁ Si ⊂ Si. For an execution operator 
+
+o, let Exec G (S, o ) denote the result of applying o to entity set S on G. If the displayed preview is incorrectly used as the execution input, then in general 
+
+Exec G (ˆ︁ Si, o )̸ = Exec G (Si, o ).
+
+For a relation hop in direction d ∈ { out , in },
+
+Hop G (ˆ︁ Si, r, d ) ⊆ Hop G (Si, r, d ),
+
+unless the omitted entities contribute no additional r-neighbors in direction d.These failures imply three design requirements. First, the model-visible evidence must fit within the available context. Second, every identifier and relation explicitly used by an action must be visible when that action is selected. Third, graph operations must execute over complete backend re-sults rather than their displayed previews. We call a view 
+
+decision-sufficient when it contains every symbolic argu-ment required by the next action. Here, symbolic arguments include state identifiers, relations, classes, and attributes ex-plicitly written in an action. Under this decision-time visi-bility requirement, if a required relation is absent from the prompt, the agent cannot issue a grounded execution action until its observation has been updated. ActView performs this evidence-acquisition step explicitly through Expand. 
+
+# ActView: Progressive Relation Views with Exact Execution 
+
+System Overview 
+
+ActView answers a question through an iterative Expand– Execute–Finish loop. At each step, the backend maintains one or more complete results Si. The prompt shows a short state identifier, a summary of each result, and the relation categories currently available from it. The model can take three types of actions. Expand opens one visible relation category without traversing the KG. An execution action applies a visible relation or set operation to the complete backend result and registers its output as a new result. Finish returns the answer. The model decides which evidence to inspect and which operation to invoke; the KG engine performs the complete set computation required by that operation. This decomposition is deliberate. A fixed-view agent must make a single high-branching choice from the relations se-lected in advance, whereas ActView replaces that choice with a sequence of smaller decisions, each supported by the relation evidence currently shown to the model. An execution action creates a new result, and the same loop then repeats. Because every entity-valued output re-enters the same interface, multi-step reasoning does not require a different interaction protocol for singleton entities and large intermediate sets. The model refers to the result through its state identifier rather than serializing or reproducing all of its members. We call the categories and concrete relations currently shown in the prompt the visible frontier .Thus, Expand controls what relation evidence enters the prompt, while execution controls what the backend com-putes. Figure 1 illustrates one iteration of this loop. 
+
+Relation Catalog and Result-Specific Trees 
+
+A relation catalog , denoted by C, is a global, fixed mapping from every KG relation to a category path. For a particular backend result Si, the backend first collects its complete outgoing or incoming relation inventory: 
+
+Rd(Si) = Unique (︄⋃︂ 
+
+> e∈Si
+
+Rel d(e))︄ , (1) Figure 1: A real CWQ case study of progressive relation-tree expansion and exact execution. Retrieving regions containing Littleton produces a backend result S1 with five candidate regions, while the trajectory encounters up to 442 backend relations. The target predicate is present in the backend graph but absent from the prompt before Expand opens the Location branch of the fixed relation catalog. The model then selects co2_emissions_commercial ; exact execution, value filtering, and traceable reverse traversal identify Jefferson County . The Freebase relation catalog used in this experiment is constructed once and is independent of the question and gold query; non-semantic formatting retries are omitted. Here, d ∈ { out , in } and Rel d(e) ⊆ R is the set of rela-tion types incident to entity e in direction d. Projecting this inventory onto the global catalog produces a result-specific 
+
+relation tree :
+
+Td(Si) = Project (︁ Rd(Si), C)︁ . (2) 
+
+Project( I, C) prunes the global catalog to the category paths whose leaf relations belong to inventory I. The visible fron-tier defined above is the part of Td(Si) currently shown to the model. Freebase represents knowledge through typed entities and relations (Bollacker et al. 2008). In our Freebase dump, we construct CFB by deterministically parsing dot-separated relation identifiers into category paths. For exam-ple, people.person.place_of_birth maps to Peo-ple → Person → Place of Birth. Each relation is assigned to one fixed path. Oversized categories are recursively di-vided or paginated; we use a leaf budget of eight relations and a maximum depth of four. ActView is agnostic to catalog source but requires the mapping to remain fixed across compilation, training, and inference. For KQA Pro, a fixed LLM assigns each global relation label to one category path once offline; the resulting mapping is frozen before trajectory compilation. The tree is only an index over the underlying KG. It re-places one broad relation-selection decision with a sequence of smaller, coarse-to-fine choices. 
+
+Progressive Relation Expansion 
+
+Given a visible category c, the model may invoke 
+
+Expand( Si, c, d ) (3) to reveal the next level of that category for result Si and direction d. The updated frontier may contain finer subcate-gories or a bounded block of concrete relations. If the branch remains large, it may be expanded again. Expand changes only the relation information shown in the next prompt. It does not traverse the KG, modify Si, or produce a new entity result. A concrete relation may be used by an execution action only after it appears in the visible frontier. 
+
+Exact Execution over Complete Results 
+
+Once relation r is visible, the backend computes 
+
+Sj = Hop G (Si, r, d ). (4) Algorithm 1 Program-to-interaction compilation 
+
+Require: question q, executable query p, KG G 
+
+> 1:
+
+normalize p; initialize source results and trajectory  
+
+> 2:
+
+for each operator u in execution order do  
+
+> 3:
+
+resolve backend result Si 
+
+> 4:
+
+get required relation r and direction d 
+
+> 5:
+
+for hidden c on r’s catalog path do  
+
+> 6:
+
+apply Expand (Si, c, d ) 
+
+> 7:
+
+end for  
+
+> 8:
+
+execute the graph operation over complete Si 
+
+> 9:
+
+register entity-valued outputs as backend results  
+
+> 10:
+
+end for  
+
+> 11:
+
+emit Finish; certify and retain the trajectory over the complete result Si. The resulting entity set is regis-tered under a fresh state identifier j. The prompt may display a small preview to help the model understand the result, but that preview is never used as an operator input. The same rule applies to filtering, intersection, difference, ordering, and aggregation. Progressive expansion determines which relation evidence the model sees; exact execution preserves the semantics of the graph computation. Internally, a result may be stored explicitly or as a replayable expression so that later actions can be verified. 
+
+# Training ActView 
+
+Program-to-Interaction Compilation 
+
+This is not a direct linearization of the executable query (Jiang et al. 2025; Chen et al. 2026): the compiler must also synthesize the observation actions that make each graph operator legal from the agent’s current prompt. Benchmark executable queries (Talmor and Berant 2018; Yih et al. 2016; Gu et al. 2021) specify which graph oper-ations produce the answer, but they assume a global view of the KG. They do not specify how a bounded-view agent makes each required relation visible. For every required relation, our compiler follows its fixed catalog path, inserts the missing Expand actions, and emits the graph operation only after the relation is visible. Each entity-valued output is registered as a new backend result for subsequent steps. 
+
+Trajectory certification. Following Graph Explorer’s Vis-ibility Check (Chen et al. 2026), every state identifier, rela-tion, class, or attribute explicitly referenced by a target action must appear in the decision-time prompt. A trajectory fails if this condition is violated at any step. After active-view augmentation, we also replay the trajectory against the KG: every non-initial state identifier must be produced by an ear-lier action, every operation must execute successfully, and the final result must match the original executable query. Only trajectories satisfying both conditions are retained. ActView therefore uses the same decision-time visibility criterion as Graph Explorer; its higher pass rate comes from constructing the required view through Expand, rather than relaxing the certification standard. 
+
+Policy Learning and Inference 
+
+Let Dcert be the set of retained certified trajectories. For a trajectory τ ∈ D cert , at is its target action at step t, v≤t is the model-visible interaction context up to that step, and πθ
+
+is the action policy. We optimize 
+
+L(θ) = −∑︂  
+
+> τ∈D cert
+
+∑︂ t
+
+log πθ (at | q, v ≤t). (5) At inference, the model receives only the question, initialized source results, the visible frontier, and its interaction history. The compiler and gold executable query are absent. 
+
+# Related Work 
+
+Agentic KG question answering. Think-on-Graph per-forms iterative LLM-guided search (Sun et al. 2024); Reason-ing on Graphs plans relation paths before retrieving grounded evidence (Luo et al. 2024); DARA separates task decompo-sition from relation grounding (Fang, Zhu, and Gurevych 2024); and Plan-on-Graph adds adaptive planning, mem-ory, and reflection (Chen et al. 2024). KG-Agent combines a tool interface, executor, and memory and tunes an agent on program-derived instructions (Jiang et al. 2025); Chain-of-Relations emphasizes relation-centric exploration (Liu, Zhou, and Wang 2026). Most prior KG agents focus on re-trieval, path planning, or tool selection. ActView instead ad-dresses the post-retrieval interface: how retrieved graph state becomes usable for the next model decision. 
+
+Scalable graph interfaces and supervision. Graph Ex-plorer checks target actions against a fixed visible view and discards unsupported trajectories. ActView makes the view expandable and compiles the required expansion actions into supervision (Chen et al. 2026). 
+
+# Experiments 
+
+We evaluate end-task accuracy, active-view ablation, cross-KG catalog portability, certified supervision recovery, context/backend-load scaling, and model-side interaction cost. 
+
+Experimental Setup 
+
+Benchmarks and models. Following Graph Explorer (Chen et al. 2026), we evaluate all in-house methods on the same fixed 1,000-question subsets sampled with seed 42. This preserves question-level comparability with the prior system. All in-house methods use exactly the same examples, answer normalization, and evaluator. CWQ contains complex compositional questions (Talmor and Berant 2018); WebQSP provides Freebase semantic parses for questions derived from WebQuestions (Yih et al. 2016); and GrailQA evaluates i.i.d., compositional, and zero-shot generalization (Gu et al. 2021). KQA Pro contains 117,970 questions paired with executable KoPL programs and SPARQL queries over a dense Wikidata-derived KB (Cao et al. 2022). For controlled evaluation, we sample 1,000 questions uniformly from its official develop-ment split using seed 42 and use the same question IDs for the fixed-view and ActView settings. Following prior KG agents, Setting Method CWQ WebQSP GrailQA                                                                
+
+> LLM-only
+> IO Prompt (Brown et al. 2020) 37.6 63.3 29.4 CoT (Wei et al. 2022) 38.8 62.2 28.1 SC (Wang et al. 2023b) 45.4 61.1 29.6
+> Fine-tuned KG-augmented LLMs
+> UniKGQA (Jiang et al. 2023b) 51.2 79.1 –TIARA (Shu et al. 2022) –75.2 73.0 RE-KBQA (Cao et al. 2023) 50.3 74.6 –DecAF (Yu et al. 2023) 70.4 82.1 68.4 RoG (Luo et al. 2024) 62.6 85.7 –
+> Prompting KG-augmented LLMs (GPT-3.5/others)
+> KD-CoT (Wang et al. 2023a) 50.5 73.7 –KB-BINDER (Li et al. 2023) –74.4 50.6 StructGPT (Jiang et al. 2023a) 54.3 72.6 –ToG (Sun et al. 2024) 57.1 76.2 68.7 Plan-on-Graph (Chen et al. 2024) 63.2 82.0 76.5
+> Prompting KG-augmented LLMs (GPT-4)
+> Interactive-KBQA (Xiong, Bao, and Zhao 2024) 59.2 72.5 –ToG (Sun et al. 2024) 67.6 82.6 81.4 Plan-on-Graph (Chen et al. 2024) 75.0 87.3 84.7
+> Qwen3-8B methods (same subset/evaluator)
+> ToG (Sun et al. 2024) 38.6 65.2 –Plan-on-Graph (Chen et al. 2024) 56.8 66.8 –Qwen3-8B (Yang et al. 2025) 39.2 63.1 71.4 Graph Explorer (BE) (Chen et al. 2026) 78.4 86.1 –
+> ActView (Ours; FT) 87.5 92.2 91.3
+
+Table 1: Exact-match Hits@1 (%). The first four blocks follow Plan-on-Graph (Chen et al. 2024). Qwen3-8B CWQ/WebQSP baselines are reproductions from Graph Explorer (Chen et al. 2026); GrailQA Qwen3-8B is evaluated in house. The final block shares fixed subsets and evaluators. BE denotes best effort.      
+
+> Method Score BART-SPARQL (Cao et al. 2022) 89.68 KG-Agent (Jiang et al. 2025) 92.15 Fixed View 72.5 ActView (Ours) 90.0
+
+Table 2: KQA Pro exact-match accuracy (%). all controlled methods are initialized with the benchmark-provided topic entities linked to each question (Chen et al. 2026). We fine-tune Qwen3-8B (Yang et al. 2025) using a parameter-efficient rank-96 LoRA adapter (Hu et al. 2022) on the automatically compiled trajectories. For KQA Pro, we randomly sample 10,000 questions from its official training split of 94,376 examples. For GrailQA, the initial entity and class anchors are taken from the benchmark-annotated graph query. We report this result as a schema-oracle setting; after initialization, the model uses the same ActView interface as on the other benchmarks. 
+
+Metrics. Following Plan-on-Graph (Chen et al. 2024), we report exact-match Hits@1 on CWQ, WebQSP, and GrailQA. For KQA Pro, we follow prior work and re-port exact-match accuracy. Our Qwen3-8B methods use the same answer normalization and evaluator; invalid, unfin-ished, halted, or skipped trajectories are counted as incorrect. 
+
+Comparison Methods 
+
+Table 1 compares four method families on the Free-base benchmarks: LLM-only prompting, fine-tuned KG-augmented models, prompting-based KG agents, and Qwen3-8B systems. The first four blocks cover representative published systems, while the final block provides a focused Qwen3-8B comparison. The final block shares fixed question subsets, answer normalization, and evaluator. The published Graph Explorer best-effort result is included as a same-subset reference; Table 3 provides the protocol-matched system ab-lation. For GrailQA, both methods use the schema-oracle initialization described above. Table 2 extends the comparison to KQA Pro with BART-SPARQL, KG-Agent, Fixed View, and ActView. 
+
+Overall Performance 
+
+Within the matched Qwen3-8B block, Table 1 shows that ActView obtains 87.5 Hits@1 on CWQ, 92.2 on WebQSP, and 91.3 on GrailQA. Relative to Graph Explorer (BE), it improves from 78.4 to 87.5 on CWQ and from 86.1 to 92.2 on WebQSP, gains of 9.1 and 6.1 points. The gains over the matched Plan-on-Graph results are 30.7 and 25.4 points, while those over ToG are 48.9 and 27.0 points. Compared with untuned Qwen3-8B, the complete ActView system im-proves by 48.3 points on CWQ, 29.1 on WebQSP, and 19.9 on GrailQA, where the score increases from 71.4 to 91.3. The cross-paper rows provide a complementary compar-ison. ActView is numerically above the strongest published value shown in each column—75.0 on CWQ, 87.3 on We-bQSP, and 84.7 on GrailQA—by 12.5, 4.9, and 6.6 points, Setting View Interface Hits@1 ActView w/o active view Non-expandable 74.4 ActView Progressive Expand 87.5 
+
+Table 3: Active-view interface ablation on CWQ. Removing the active view reverts both inference-time relation expo-sure and trajectory compilation to a fixed, non-expandable interface. The comparison therefore evaluates the coupled ActView system rather than Expand in isolation. This cou-pled ablation is distinct from the Graph Explorer (BE) system reported in Table 1. respectively. The 91.3 GrailQA result should additionally be interpreted under its schema-oracle initialization. On KQA Pro, Table 2 shows a 17.5-point controlled im-provement from 72.5 with Fixed View to 90.0 with ActView on identical random-1K development questions. ActView also exceeds BART-SPARQL at 89.68 and is within 2.15 points of KG-Agent at 92.15. Together with the controlled gain, these results support portability to the frozen LLM-induced KQA Pro catalog. 
+
+Active-View Interface Ablation 
+
+The end-task results evaluate the complete system. We now test whether its central observation interface is necessary by removing active relation exposure from both inference and trajectory construction. Table 3 reports this coupled ablation. The comparison therefore evaluates the coupled observation interface rather than the relation-tree data structure or the Expand token in isolation. The full interface improves Hits@1 from 74.4 to 87.5, a gain of 13.1 points. This result supports the paper’s cen-tral claim: allowing the policy to acquire relation evidence progressively, and compiling supervision for those acquisi-tion decisions, is substantially more effective than fixing the visible relation set before the next decision is known. 
+
+Visibility-Grounded Supervision Recovery 
+
+The preceding ablation measures the coupled accuracy ef-fect. We next test the training-side consequence: whether ex-ecutable benchmark programs yield valid supervision under bounded observations. On CWQ and WebQSP, both compilers use the same source programs and certification criteria. The fixed view re-jects a trajectory when a required symbol is absent from the serialized prompt, whereas ActView first inserts the missing Expand actions. Table 4 reports the resulting certified yield. Let Nsource be the number of source questions with benchmark-provided executable queries, and let NVC ∩Exec 
+
+be the number for which compilation produces a trajectory that passes both the Visibility Check and execution replay. 
+
+CertYield = NVC ∩Exec 
+
+Nsource 
+
+. (6) ActView certifies more than 98% of source programs across all four benchmarks, including 99.8% under the in-dependently induced KQA Pro catalog. This shows that the        
+
+> Compiler CWQ WQSP GQA KQA Pro Graph Explorer 74.40 84.60 ––ActView 98.17 98.72 98.20 99.80
+
+Table 4: Certified trajectory yield (%). A source program is retained only if every target action satisfies decision-time visibility and the full trajectory replays successfully on the KG. interface supports high-yield trajectory construction across both KG and catalog regimes. 
+
+Scaling with Context Length 
+
+A simple alternative to progressive evidence exposure is to provide the fixed view with a larger context window. We test this explanation by evaluating both interfaces from 4K to 60K tokens. For each method, we use the same trained policy and prompt-construction rule across context budgets; a run that exceeds the selected budget is halted and counted as incorrect. Figure 2 shows the resulting scaling curves. If raw con-text capacity were sufficient, the fixed-view baseline should largely close the gap when its budget increases to 60K to-kens. Instead, ActView at 8K already exceeds the fixed view at 60K on both datasets, and its performance nearly saturates by 16K. The result shows that the problem is not only how many tokens the model receives, but how the available context is allocated. A longer fixed serialization continues to ex-pose relations chosen before the model’s current decision is known. ActView instead spends the available observation budget on branches selected by the policy. The persistent gap at 60K therefore supports policy-controlled evidence expo-sure rather than a capacity-only explanation. 
+
+Scaling with Backend Retrieval Load 
+
+The observation–execution gap predicts two scaling effects. Broader relation inventories should increase evidence omis-sion by enlarging the candidate set, whereas larger interme-diate entity sets should increase execution distortion because less of the complete result can be serialized. We test these effects separately. To measure retrieval load independently of either model, we deterministically replay each benchmark-provided gold executable query. At every step, before relation grouping, member sampling, or prompt serialization, we record the complete candidate relation set Rgold  
+
+> t
+
+(q) and the complete intermediate entity set Sgold  
+
+> t
+
+(q). We define 
+
+R(q) = max  
+
+> t
+
+|R gold  
+
+> t
+
+(q)|, N (q) = max  
+
+> t
+
+|Sgold  
+
+> t
+
+(q)|.
+
+(7) The workload subset contains questions whose gold query can be replayed with complete structured logs. Thus, R(q)
+
+and N (q) measure the size of the backend state along the gold reasoning path rather than the amount of information shown to either model. Table 5 reports performance on nested high-load slices defined by these two quantities. Figure 2: Hits@1 at different context lengths. ActView sur-passes the fixed-view baseline from 8K onward and ap-proaches saturation by 16K. Relation width R(q) stresses decision-time relation selec-tion. As R(q) increases, the gap grows from 21.9 to 34.7 points on CWQ and from 9.6 to 13.3 points on WebQSP, supporting ActView’s coarse-to-fine relation exposure. Intermediate-set size N (q) stresses preservation of com-plete backend state. In the top-5% slices, ActView leads by 83.7 points on CWQ and 58.1 points on WebQSP, supporting state identifiers and exact execution over complete intermedi-ate results whose members are not serialized into the prompt. 
+
+Model-Side Interaction Cost 
+
+Progressive exposure adds model decisions and could sub-stantially increase inference cost. We therefore compare the number and token cost of all model-emitted actions un-der the same accounting. Table 6 reports this comparison. ActView uses more actions per question, increasing from 8.26 to 13.84 on CWQ and from 5.89 to 9.23 on WebQSP. However, input tokens per action decrease by 43.2% and 45.1%, reducing cumulative tokens per question by 5.1% and 14.1%, respectively. Progressive expansion therefore trades one broad, context-heavy decision for more short, targeted decisions without increasing cumulative token usage. This analysis does not measure wall-clock latency. 
+
+# Limitations 
+
+ActView currently assumes access to benchmark-provided executable queries, such as SPARQL, from which we syn-thesize interaction trajectories for supervised fine-tuning, as                                                               
+
+> CWQ slice Size Fixed ActView ∆
+> Rel. 20% ( R≥214 ) 20.0 69.4 91.3 +21.9 Rel. 10% ( R≥261 ) 10.1 63.6 91.9 +28.3 Rel. 5% ( R≥303 )5.0 61.2 95.9 +34.7 Node 20% ( N≥23 ) 20.3 46.7 90.5 +43.7 Node 10% ( N≥65 ) 10.0 30.6 85.7 +55.1 Node 5% ( N≥191 )5.0 6.1 89.8 +83.7
+> WebQSP slice Size Fixed ActView ∆
+> Rel. 20% ( R≥148 ) 20.3 88.0 97.6 +9.6 Rel. 10% ( R≥215 )9.9 86.9 96.7 +9.8 Rel. 5% ( R≥260 )4.9 83.3 96.7 +13.3 Node 20% ( N≥14 ) 20.0 59.3 94.3 +35.0 Node 10% ( N≥44 )9.9 37.7 91.8 +54.1 Node 5% ( N≥122 )5.0 25.8 83.9 +58.1
+
+Table 5: Hits@1 on nested slices of increasing backend re-trieval load. Size is the percentage of the corresponding gold-query workload subset. R(q) stresses decision-time relation selection, whereas N (q) stresses preservation of complete intermediate state.             
+
+> Data Method Act./Q In/Act. Out/Act. Total/Q CWQ Graph Expl. 8.26 6,291.54 66.82 52,495 ActView 13.84 3,574.81 27.26 49,835 WebQSP Graph Expl. 5.89 5,907.85 102.37 35,370 ActView 9.23 3,245.37 47.81 30,393
+
+Table 6: Controlled comparison of model-side interaction cost between ActView and Graph Explorer. well as a deterministic KG backend capable of preserving and replaying intermediate expressions. Deploying ActView on a new KG additionally requires constructing a relation tree over the target schema. Our current policy is trained only with supervised fine-tuning on these synthesized trajectories. Fu-ture work could use the same trajectories to train a reward model and optimize the policy with reinforcement learning, potentially improving generalization beyond the supervised training distribution. 
+
+# Conclusion 
+
+ActView bridges bounded model observations and complete KG execution. It lets the policy progressively expose relation evidence while executing selected operations over complete backend results. Its compiler augments existing operation plans with grounded Expand actions, recovering supervi-sion rejected by fixed views. Across experiments, its advan-tage grows as context becomes shorter and backend load increases, without increasing cumulative token usage. The KQA Pro results further show that the same interface sup-ports a frozen LLM-induced catalog rather than relying on Freebase-specific hierarchical identifiers. 
+
+# References 
+
+Bollacker, K.; Evans, C.; Paritosh, P.; Sturge, T.; and Tay-lor, J. 2008. Freebase: A Collaboratively Created Graph Database for Structuring Human Knowledge. In Proceed-ings of the 2008 ACM SIGMOD International Conference on Management of Data .Brown, T. B.; Mann, B.; Ryder, N.; Subbiah, M.; Kaplan, J.; Dhariwal, P.; Neelakantan, A.; Shyam, P.; Sastry, G.; Askell, A.; Agarwal, S.; Herbert-Voss, A.; Krueger, G.; Henighan, T.; Child, R.; Ramesh, A.; Ziegler, D. M.; Wu, J.; Winter, C.; Hesse, C.; Chen, M.; Sigler, E.; Litwin, M.; Gray, S.; Chess, B.; Clark, J.; Berner, C.; McCandlish, S.; Radford, A.; Sutskever, I.; and Amodei, D. 2020. Language Models are Few-Shot Learners. In Advances in Neural Information Processing Systems , volume 33. Cao, S.; Shi, J.; Pan, L.; Nie, L.; Xiang, Y.; Hou, L.; Li, J.; He, B.; and Zhang, H. 2022. KQA Pro: A Dataset with Explicit Compositional Programs for Complex Question An-swering over Knowledge Base. In Proceedings of the 60th Annual Meeting of the Association for Computational Lin-guistics (Volume 1: Long Papers) , 6101–6119. Association for Computational Linguistics. Cao, Y.; Li, X.; Liu, H.; Dai, W.; Chen, S.; Wang, B.; Chen, M.; and Hershcovich, D. 2023. Pay More Attention to Rela-tion Exploration for Knowledge Base Question Answering. In Findings of ACL 2023 , 2119–2136. Association for Com-putational Linguistics. Chen, L.; Tong, P.; Jin, Z.; Sun, Y.; Ye, J.; and Xiong, H. 2024. Plan-on-Graph: Self-Correcting Adaptive Planning of Large Language Model on Knowledge Graphs. In Advances in Neural Information Processing Systems , volume 37, 37665– 37691. Chen, Y.; Wan, S.; Zhang, T.; and Zhang, X. 2026. Graph Explorer: Training Faithful KG Agents with Visibility-Grounded Supervision. In Findings of the Association for Computational Linguistics: ACL 2026 , 7875–7890. Associ-ation for Computational Linguistics. Fang, H.; Zhu, X.; and Gurevych, I. 2024. DARA: Decomposition-Alignment-Reasoning Autonomous Lan-guage Agent for Question Answering over Knowledge Graphs. In Findings of the Association for Computational Linguistics: ACL 2024 , 3406–3432. Association for Compu-tational Linguistics. Gu, Y.; Kase, S.; Vanni, M.; Sadler, B.; Liang, P.; Yan, X.; and Su, Y. 2021. Beyond I.I.D.: Three Levels of General-ization for Question Answering on Knowledge Bases. In 
+
+Proceedings of the Web Conference 2021 .Hu, E. J.; Shen, Y.; Wallis, P.; Allen-Zhu, Z.; Li, Y.; Wang, S.; Wang, L.; and Chen, W. 2022. LoRA: Low-Rank Adaptation of Large Language Models. In International Conference on Learning Representations .Jiang, J.; Zhou, K.; Dong, Z.; Ye, K.; Zhao, W. X.; and Wen, J.-R. 2023a. StructGPT: A General Framework for Large Language Model to Reason over Structured Data. In 
+
+Proceedings of EMNLP 2023 , 9237–9251. Association for Computational Linguistics. Jiang, J.; Zhou, K.; Zhao, W. X.; Song, Y.; Zhu, C.; Zhu, H.; and Wen, J.-R. 2025. KG-Agent: An Efficient Autonomous Agent Framework for Complex Reasoning over Knowledge Graph. In Proceedings of the 63rd Annual Meeting of the As-sociation for Computational Linguistics (Volume 1: Long Pa-pers) , 9505–9523. Association for Computational Linguis-tics. Jiang, J.; Zhou, K.; Zhao, W. X.; and Wen, J.-R. 2023b. UniKGQA: Unified Retrieval and Reasoning for Solving Multi-hop Question Answering over Knowledge Graph. In 
+
+International Conference on Learning Representations .Li, T.; Ma, X.; Zhuang, A.; Gu, Y.; Su, Y.; and Chen, W. 2023. Few-shot In-context Learning for Knowledge Base Question Answering. arXiv preprint arXiv:2305.01750 .Liu, C.; Zhou, J.; and Wang, J. 2026. Chain-of-Relations: Faithful and Efficient LLM Reasoning over Knowledge Graphs via Relation-Centric Exploration. In Findings of the Association for Computational Linguistics: ACL 2026 ,43108–43119. Association for Computational Linguistics. Luo, L.; Li, Y.-F.; Haffari, G.; and Pan, S. 2024. Reason-ing on Graphs: Faithful and Interpretable Large Language Model Reasoning. In The Twelfth International Conference on Learning Representations .Shu, Y.; Yu, Z.; Li, Y.; Karlsson, B. F.; Ma, T.; Qu, Y.; and Lin, C.-Y. 2022. TIARA: Multi-grained Retrieval for Robust Question Answering over Large Knowledge Bases. In Proceedings of EMNLP 2022 , 8108–8121. Association for Computational Linguistics. Sun, J.; Xu, C.; Tang, L.; Wang, S.; Lin, C.; Gong, Y.; Ni, L. M.; Shum, H.-Y.; and Guo, J. 2024. Think-on-Graph: Deep and Responsible Reasoning of Large Language Model on Knowledge Graph. In The Twelfth International Conference on Learning Representations .Talmor, A.; and Berant, J. 2018. The Web as a Knowledge-Base for Answering Complex Questions. In Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Lan-guage Technologies, Volume 1 , 641–651. Association for Computational Linguistics. Wang, K.; Duan, F.; Wang, S.; Li, P.; Xian, Y.; Yin, C.; Rong, W.; and Xiong, Z. 2023a. Knowledge-Driven CoT: Exploring Faithful Reasoning in Large Language Models for Knowledge-intensive Question Answering. arXiv preprint arXiv:2308.13259 .Wang, X.; Wei, J.; Schuurmans, D.; Le, Q. V.; Chi, E. H.; Narang, S.; Chowdhery, A.; and Zhou, D. 2023b. Self-Consistency Improves Chain of Thought Reasoning in Lan-guage Models. In The Eleventh International Conference on Learning Representations .Wei, J.; Wang, X.; Schuurmans, D.; Bosma, M.; Xia, F.; Chi, E.; Le, Q. V.; and Zhou, D. 2022. Chain-of-Thought Prompting Elicits Reasoning in Large Language Models. In 
+
+Advances in Neural Information Processing Systems , vol-ume 35. Xiong, G.; Bao, J.; and Zhao, W. 2024. Interactive-KBQA: Multi-Turn Interactions for Knowledge Base Question An-swering with Large Language Models. In Proceedings of ACL 2024 , 10561–10582. Association for Computational Linguistics. Yang, A.; Li, A.; Yang, B.; Zhang, B.; Hui, B.; Zheng, B.; Yu, B.; Gao, C.; Huang, C.; Lv, C.; et al. 2025. Qwen3 Technical Report. arXiv preprint arXiv:2505.09388 .Yih, W.-t.; Richardson, M.; Meek, C.; Chang, M.-W.; and Suh, J. 2016. The Value of Semantic Parse Labeling for Knowledge Base Question Answering. In Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics, Volume 2: Short Papers , 201–206. Association for Computational Linguistics. Yu, D.; Zhang, S.; Ng, P.; Zhu, H.; Li, A. H.; Wang, J.; Hu, Y.; Wang, W.; Wang, Z.; and Xiang, B. 2023. DecAF: Joint Decoding of Answers and Logical Forms for Question An-swering over Knowledge Bases. In International Conference on Learning Representations .
