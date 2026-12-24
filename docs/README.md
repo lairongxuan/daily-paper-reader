@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-22</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-24</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 26 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>11</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>15</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-22 23:40:27 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-24 00:26:42 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精读 11 篇、速读 15 篇，共 26 篇，聚焦智能体自我进化：反馈感知的递归自我改进与技能-策略协同进化均获 9.0 分。最值得看的是这两条路线如何共同支撑自我改进：精读中的技能-策略协同进化，以及速读中“证据门控记忆”对幸运偶发与真实教训的区分。普通读者可先读两篇 9.0 分精读，建立反馈与协同进化的整体框架，再按需补读速读中的相关方法。</p>
+<p>今日梳理19篇论文（精读7篇、速读12篇），聚焦LLM智能体的长程工具调用与经验自演化。</p>
+<p>最值得看的是两篇9.0分精读：《Rethinking Data Generation for Long-Horizon Tool Calling》反思长程工具调用数据生成，《How should experience act? Adaptive experience binding for agent self-evolution》提出自适应经验绑定，二者均指向智能体自我进化。</p>
+<p>普通读者可先读这两篇精读，再借速读中的MemDelta与Selective Evolution理解长期记忆和演化时机选择。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">11 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Learning Dynamics for Feedback-Aware Recursive Self-Improvement">Learning Dynamics for Feedback-Aware Recursive Self-Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning to Evolve: Skill-Policy Co-Evolution for Self-Evolving Agents">Learning to Evolve: Skill-Policy Co-Evolution for Self-Evolving Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Failures to Evolution: Behavioral Rubrics for Self-Evolving Agent Harnesses">From Failures to Evolution: Behavioral Rubrics for Self-Evolving Agent Harnesses</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Rethinking Data Generation for Long-Horizon Tool Calling">Rethinking Data Generation for Long-Horizon Tool Calling</span></li><li><span class="dpr-home-dashboard-paper-title" title="How should experience act? Adaptive experience binding for agent self-evolution">How should experience act? Adaptive experience binding for agent self-evolution</span></li><li><span class="dpr-home-dashboard-paper-title" title="Super-Mem: A Structure-Preserving Agent Memory Framework for Long-Term Large Language Model Agents">Super-Mem: A Structure-Preserving Agent Memory Framework for Long-Term Large Language Model Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>5</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">15 篇</strong>
+    <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Lucky Runs or Real Lessons? Evidence-Gated Memory for Self-Improving Multimodal Agents">Lucky Runs or Real Lessons? Evidence-Gated Memory for Self-Improving Multimodal Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Runtime Intervention for Reliable Coding Agents">Runtime Intervention for Reliable Coding Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="MUSEA: Towards Sample-Efficient Recursive Self-Improvement in Algorithm Synthesis">MUSEA: Towards Sample-Efficient Recursive Self-Improvement in Algorithm Synthesis</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="MemDelta: Learning Long-Term Parametric Memory for LLM Agents through Selective Delta-Rule Updates">MemDelta: Learning Long-Term Parametric Memory for LLM Agents through Selective Delta-Rule Updates</span></li><li><span class="dpr-home-dashboard-paper-title" title="Choose Your Moment: Selective Evolution of LLM Agents via Latent Reasoning Dynamics">Choose Your Moment: Selective Evolution of LLM Agents via Latent Reasoning Dynamics</span></li><li><span class="dpr-home-dashboard-paper-title" title="Understanding the &quot;Recursive&quot; in Recursive Self-Improvement: Lessons from Automated Kernel Optimization">Understanding the &quot;Recursive&quot; in Recursive Self-Improvement: Lessons from Automated Kernel Optimization</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>9</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>7</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>5</strong></span></div>
 </section>
 </div>
 

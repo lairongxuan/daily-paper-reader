@@ -1,0 +1,915 @@
+Title: Choose Your Moment: Selective Evolution of LLM Agents via Latent Reasoning Dynamics
+
+URL Source: https://arxiv.org/pdf/2612.33056v1
+
+Published Time: Tue, 22 Dec 2026 03:50:55 GMT
+
+Number of Pages: 29
+
+Markdown Content:
+Published as a conference paper at ICLR 2027 
+
+# CHOOSE YOUR MOMENT : S ELECTIVE EVOLUTION OF 
+
+# LLM A GENTS VIA LATENT REASONING DYNAMICS 
+
+Wenhao Yuan 1, Chenchen Lin 1, Jian Chen 1, Jinfeng Xu 2, Shujie Li 1, Edith Cheuk-Han Ngai 1,∗ 
+
+> 1
+
+Department of Electrical and Computer Engineering, The University of Hong Kong  
+
+> 2
+
+Department of Electrical and Computer Engineering, The University of British Columbia 
+
+{wenhao.yuan, chenchen.lin, ccccccj03, shujie.li }@connect.hku.hk ,
+
+jinfeng.xu@ubc.ca, chngai@eee.hku.hk 
+
+ABSTRACT 
+
+Long-horizon LLM agents can continually improve by consolidating accumulated experience into their model parameters, yet indiscriminate updating is neither nec-essary nor always beneficial. Frequent updates incur substantial training costs and may overfit transient experience or interfere with previously acquired capabilities, whereas delayed updates can force agents to repeatedly reconstruct reasoning pat-terns that could have been internalized. This raises a key question for self-evolving agents: when is model evolution actually worthwhile? In this paper, we study this problem through the lens of latent reasoning dynamics and introduce L ATCH , a se-lective evolution framework that encodes latent reasoning trajectories and extracts deep-to-shallow reasoning corrections. We further characterize whether these cor-rections are locally realizable by a shared parameter change and remain consistent across past queries, providing evidence of whether the accumulated reasoning pat-terns can be jointly internalized. These signals are then used to predict the finite-horizon advantage of updating immediately over waiting, supervised by paired update–wait rollouts that measure downstream task performance and capability retention. For evolution steps predicted to be worthwhile, we perform on-policy self-distillation, using a frozen deeper reasoning path to supervise the current shal-low model on student-generated prefixes while using experience replay to mitigate degradation of prior capabilities. Experiments across long-horizon benchmarks demonstrate consistent improvements in cumulative task utility and capability re-tention with reduced update overhead. 
+
+1 INTRODUCTION 
+
+Large language models (LLMs) are increasingly deployed as agents that operate over extended in-teractions, creating opportunities to learn from experience accumulated (Zhang et al., 2026a; Shao et al., 2026; Yuan et al., 2026a). Consolidating this experience into the model can endow agents with capabilities that persist across subsequent tasks (Cao et al., 2026; Zheng et al., 2026). How-ever, newly acquired experience does not necessarily justify an immediate update. A limited set of recent interactions may provide an incomplete basis for learning, while adapting to such limited ev-idence can compromise capabilities that remain useful elsewhere (Yu et al., 2026a; Qiu et al., 2025). Delaying an update allows additional evidence to accumulate, but may also postpone improvements that could benefit intervening tasks. This creates a fundamental tension between responsiveness and stability in long-horizon model evolution. For a continually operating agent, the central challenge is therefore to determine when accumulated experience is sufficiently valuable to justify evolution. In self-evolving LLM agents, model updates are typically scheduled at fixed intervals (Zhang et al., 2026c;b; Weng et al., 2026) or triggered by observable signals such as error rate, uncertainty, and distribution changes (Xiao & Snoek, 2024; Chen et al., 2026; Gu et al., 2026). These strategies provide practical adaptation criteria, but only indirect evidence of whether evolving the model at a given moment will improve future behavior. Outcome-level signals characterize how the current policy handles recent experience, yet they do not reveal whether that experience contains reusable 
+
+> ∗
+
+Corresponding Author 
+
+1arXiv:2612.33056v1 [cs.AI] 20 Dec 2026 Published as a conference paper at ICLR 2027 structure that can support future tasks (Xiong et al., 2024; Song et al., 2024). As a result, inter-action histories with similar observed outcomes may differ substantially in their value for model evolution (Peng et al., 2025; Lin et al., 2026). Errors may arise from unrelated examples with little shared structure, whereas stable accuracy may conceal recurring reasoning patterns that the agent repeatedly reconstructs (Didolkar et al., 2025). Recent advances in adaptive and latent reasoning expose richer process-level information about how answers are formed (Hao et al., 2025; Zhu et al., 2025; Yuan et al., 2026b). This information may reveal reusable reasoning structure in accumulated experience, but it remains insufficient to determine whether the model should evolve at the current moment. Update timing is therefore inherently comparative: evolving now must be evaluated against continuing with the current model while retaining the option to evolve after further experience (Pi-aseczny et al., 2025; ang Gao et al., 2026). This leads to our key question: How can a long-running LLM agent determine whether evolving now will yield greater future benefit than waiting? 
+
+To address these limitations, we introduce L ATCH , a selective evolution framework built on lat ent reasoning traje ctories and deep-to-s hallow corrections. L ATCH combines trajectories collected dur-ing normal operation with corrections revealed by deeper reasoning over past queries, and assesses whether these corrections can be jointly realized through a shared change to the reasoning adapter. This evidence is used to predict the finite-horizon advantage of evolving now over waiting, with su-pervision from paired update–wait continuations that capture both future task performance and ca-pability retention. When evolution is favored, L ATCH performs on-policy self-distillation (OPSD), using the deeper reasoning path to supervise the shallow policy while experience replay preserves previously acquired capabilities. Our contributions are summarized as follows: • We formulate selective self-evolution as an update–wait decision, recognizing that current difficulty alone does not determine whether a parameter update is more valuable now than after further experience has accumulated. • We introduce L ATCH , which combines latent trajectory encoding, deep-to-shallow correc-tion diagnostics, shared parameter realizability, and finite-horizon advantage prediction to trigger on-policy self-distillation at selected decision points. • We conduct extensive experiments across various benchmarks, showing that L ATCH im-proves cumulative task utility and capability retention via selective evolution. 
+
+2 RELATED WORK 
+
+2.1 CONTINUAL ADAPTATION AND SELF -E VOLVING LLM A GENTS 
+
+LLM agents increasingly retain information from prior interactions and leverage accumulated expe-rience to improve subsequent behavior (Xiong et al., 2026; Yu et al., 2026b; Yang et al., 2026a). Existing approaches broadly follow two directions. External memory, reflection, and retrieval mechanisms reuse prior trajectories without modifying model parameters (Dai et al., 2026; Yuan et al., 2026c), whereas self-training, feedback-driven refinement, and test-time adaptation update the model itself, allowing experience to alter the underlying policy rather than only its context (Yang et al., 2026b; Wu et al., 2026a). Continual-learning methods further employ replay, regularization, and parameter-efficient adaptation to incorporate new knowledge while mitigating interference with previously acquired capabilities (Feng et al., 2026; Qiao & Mahdavi, 2026; Xiao et al., 2026). More recent work studies when such adaptation should occur, using periodic consolidation or selective triggers based on errors, uncertainty, novelty, and distribution change (Wu et al., 2026a). Despite this progress, update timing still relies largely on predefined schedules or observable proxies of current difficulty. These signals can identify challenging experiences, but not whether adapting will improve future behavior. Since waiting allows evidence to accumulate, the decision is inherently sequential. Existing approaches offer limited guidance on the value of adapting now versus later. 2.2 LATENT REASONING AND REASONING INTERNALIZATION 
+
+Recent work on LLM agents increasingly focuses on improving the reasoning underlying their de-cisions rather than only final outputs. Chain-of-thought prompting, sampled deliberation, verifier-guided search, and inference-time scaling improve reasoning by allocating additional inference-time computation (Wei et al., 2022; Li & Cao, 2026; Snell et al., 2025). Latent-reasoning methods instead 2Published as a conference paper at ICLR 2027 (a) Same accuracy, different update value  (b) Different corrections, one shared update        
+
+> Window A Window B
+> Same observed outcomes
+> A. A recurring reasoning pattern
+> Standard reasoning Extra reasoning
+> Query 1
+> Query 2
+> Query 3
+> Repeated correction
+> Same future queries
+> Wait
+> Update now
+> Potential gain
+> B. Unrelated reasoning difficulties
+> Standard reasoning Extra reasoning
+> Query 1
+> Query 2
+> Query 3
+> Different corrections
+> Same future queries
+> Wait
+> Update now
+> Little or negative gain
+> Current accuracy does not reveal what learning will change.
+> Corrections that can be learned together
+> Before update One adapter update After update
+> Q1
+> Q2
+> Q3
+> Adapter
+> Shared change
+> Fit
+> queries
+> Held -out
+> query
+> The same parameter change realizes different corrections.
+> Conflicting or locally unreachable corrections
+> Before update One adapter update After update
+> Q1
+> Q2
+> Q3
+> Adapter
+> Shared change
+> Conflict
+> Held -out
+> query Locally reachable
+> Helping one query may hurt another; some targets remain out of reach.
+> A large correction is not enough: it must be learnable and reusable.
+
+Figure 1: (a) Experience windows with identical observed accuracy can differ in recurring reason-ing patterns and potential update benefits. (b) A shared adapter update can realize query-specific corrections, whereas conflicting corrections or locally unreachable targets limit consolidation. perform part of this computation through recurrent hidden-state transitions, continuous thought rep-resentations, or adaptive latent depth (Geiping et al., 2025; Du et al., 2026). Reasoning distillation internalizes stronger reasoning behavior by transferring capabilities from deeper or more capable processes into efficient student policies (Lee et al., 2025; Kang et al., 2025; Yang et al., 2025). On-policy variants supervise the student on states or prefixes induced by its own behavior, reducing the mismatch between training and deployment trajectories (Agarwal et al., 2024; Zhao et al., 2026). Despite this progress, latent reasoning and reasoning distillation mainly prioritize improving infer-ence efficiency or transferring stronger reasoning into a target model. They provide limited guidance on when to incorporate such experience during long-horizon agent operation. Richer or more effec-tive reasoning does not itself indicate whether adapting the model now will improve future behavior. 
+
+3 OBSERVATIONS 
+
+We introduce two observations that motivate when accumulated experience warrants a parameter update, as illustrated in Figure 1, demonstrating why similar observable outcomes can have different update values and how distinct latent corrections may admit a shared parameter change. 
+
+Observation 1: Similar outcomes can imply different evolution advantages. Observable signals such as task outcomes, confidence, and recent error rates characterize current performance, but do not reveal how the policy would change after adaptation. Two experience windows with similar ac-curacy may therefore support different evolution decisions. One may exhibit a recurring reasoning pattern whose consolidation benefits subsequent queries, whereas the other may consist of unre-lated difficulties with little reusable structure. Thus, comparable observable performance does not necessarily imply comparable evolution advantage. 
+
+Observation 2: Useful latent corrections admit a shared parameter update. Additional reason-ing may reveal corrections that are not captured by the agent’s usual reasoning process, but their presence alone does not justify model evolution. Useful corrections should be compatible across queries and admit a shared change in the trainable parameters. If multiple corrections can be ap-proximated by the same local parameter change, they may be jointly internalized; conflicting or locally unreachable corrections instead limit reusable adaptation. Thus, useful corrections should be jointly compatible and locally realizable in parameter space. 
+
+4 METHODOLOGY 
+
+In this section, we present our framework in Figure 2. We formulate self-evolution as an update–wait decision in § 4.1, characterize latent reasoning dynamics and deep-to-shallow corrections in § 4.2, 3Published as a conference paper at ICLR 2027 Shared 
+
+Realizability 
+
+Evolution Advantage 
+
+Prediction 
+
+Impulse-Triggered 
+
+OPSD 
+
+> Current
+> Query
+> Verifier
+> Outcome
+
+✓ ×
+
+> Experience
+> History
+
+❯❯  ❯❯       
+
+> Frozen Backbone Θ| Current Adapter ϕt
+> Current Task Policy
+> Recent Latent Trajectories
+> Zt−m Zt−1 Zt
+> most recent M experiences
+> Completion Verifier
+> Outcome
+
+✓  
+
+> Diagnostic Queries P ₜDiagnostic
+> evidence
+> Same initial state
+> (same current model)
+> Z0
+> Shallow Path:
+> Deep Path:
+> S⋯
+> Output Shift κ
+> pTpS
+> KL(· || ·)
+> Decision-Point Representation
+
+⋯       
+
+> Probe Gradients from Diagnostic Queries
+> q1q2q3qK
+
+⋯                            
+
+> relevant
+> adapter
+> directions
+> Update-Aligned Subspace St
+> Fit set Consistency set
+> ⋯⋯
+> Fit shared candidate change
+> (in subspace S ₜ)
+> Assess on fit set
+> approaches
+> deep targets
+> Assess on
+> consistency set
+> transfers to
+> held-out queries
+> Local Realizability
+> alignment score
+> Cross-Query
+> Consistency
+> alignment score
+> Can one shared change absorb them?
+> Trajectory
+> Evidence
+> Local
+> Realizability
+> Cross-Query
+> Consistency
+> MLP Predictor
+> Predicted Advanta ge ෡At,H
+> ෡At,H > 0 ?
+> Yes No
+> UPDATE NOW WAIT
+> Development-Time Supervision
+> Same starting state
+> and future queries
+> H-step
+> continuation
+> Z0
+> Update
+> Wait
+> Finite-Horizon
+> Advantage At,H
+> UPDATE NOW WAIT
+> retain current
+> adapter ϕt
+> On-Policy Self-Distillation
+> Current-policy-generated prefixes
+> Frozen Deep Path: NT
+> Z₀ Current Shallow Path: N𝑆
+> Behavior
+> Distillation
+> Latent
+> Alignment
+> Replay
+> Retention
+> ϕt→ϕt+1
+> Task Policy for Future Queries
+> Θ|ϕt(if wait)
+> Θ|ϕt+1 (if updated)
+> Future Queries →Completion →Verification
+
+✓  
+
+> qt
+> rt
+> ζt
+> NS
+> NT
+> ZT
+> ht
+> Deep-to-Shallow Correction δ
+> Retained Adapter ϕt
+> ⋯
+> Trajectory Encoder
+
+Latent Dynamics 
+
+Representation 
+
+❯❯  ❯❯ 
+
+> 𝑟 𝑡+1
+
+Experience Update 
+
+Figure 2: An overview of our proposed framework, L ATCH . The diagram illustrates latent dynamics representation, shared realizability assessment, evolution advantage prediction, impulse-triggered on-policy self-distillation, and the feedback loop through subsequent agent experience. predict finite-horizon evolution advantage from trajectory evidence and parameter realizability in § 4.3, and realize selected updates through impulse-triggered on-policy self-distillation in § 4.4. 4.1 PROBLEM FORMULATION 
+
+We consider a temporally ordered stream of queries {xt}Tt=1 . Let θt denote the parameters of the agent at time step t. Given a query xt, the agent performs multi-step latent reasoning and generates a completion yt ∼ πθt (· | xt). A task-provided verifier V then evaluates the generated completion and returns a task outcome rt = V(xt, y t, I t), where It denotes the task-specific information required to determine correctness. For verifiable reasoning tasks, V may compare the generated answer with a reference solution, apply a deterministic validation rule, or use another task-defined correctness criterion. We denote by ζt the experience available up to time t, including historical queries, latent reasoning trajectories, generated completions, and verifier outcomes, which evolves with the task policy, as updates to θt affect the trajectories and outputs generated for subsequent queries. At each decision point, the evolution policy determines whether the agent should update. After the current query has been completed and evaluated, the policy observes (θt, ζ t) and selects a meta-action at ∈ { 0, 1}, where at = 0 denotes wait and at = 1 denotes update . Let U be a parameter-update operator that learns from experience available at the decision point. The agent evolves by 
+
+θt+1 = θt + at[U(θt; ζt) − θt], (1) which determines whether the accumulated experience is sufficiently valuable to justify an update, accounting for expected benefits on future queries and effects on previously acquired capabilities. This formulation separates the evolution decision from the update operator: the evolution policy determines whether the accumulated experience justifies an update, while U specifies how the pa-rameters evolve once an update is triggered. 4.2 LATENT DYNAMICS REPRESENTATION 
+
+We instantiate the agent parameters θt as a frozen backbone Θ and a trainable reasoning adapter ϕt,yielding the task policy πΘ,ϕ t , where the backbone provides the latent-state interface and decoder, while the adapter controls the iterative reasoning transition. For a query xi, let ϕi denote the reason-ing adapter active when the query arrives, and let Z(0) 
+
+i be the initial latent state obtained from the backbone representation of xi. The shallow task policy evolves the latent state for NS steps: 
+
+Z(n+1) 
+
+i = FΘ,ϕ i (Z(n)
+
+i ; xi), n = 0 , . . . , N S − 1, (2) 4Published as a conference paper at ICLR 2027 where F (·) denotes the shared latent transition. The resulting sequence {Z(0)  
+
+> i
+
+, . . . , Z (NS ) 
+
+> i
+
+} records the internal reasoning trajectory that precedes the completion and is retained as part of the agent’s experience ζt. To characterize the reasoning dynamics observed, the trajectory encoder processes the most recent recorded sequences in temporal order and summarizes how their latent states evolve across reasoning steps. These recorded trajectories characterize the latent dynamics induced by the deployed policy, but fail to reveal how the same queries would be processed under increased reason-ing depth. At decision point t, we therefore sample a small diagnostic set Pt from the accumulated history ζt and reevaluate each query under the current adapter ϕt. For each i ∈ P t, the model exe-cutes both the standard NS -step path and a deeper NT -step path, where NT > N S . Let ZS,n i (ϕt)
+
+denote the shallow state at step n, with ZSi (ϕt) = ZS,N S 
+
+> i
+
+(ϕt) denoting its terminal state, and let 
+
+ZTi (ϕt) denote the terminal state of the deep path. The operator Proj maps normalized latent states into a shared diagnostic space through a fixed row-orthogonal projection. We use the deep terminal state as the reference for measuring corrections along the shallow reasoning path: 
+
+δi,n = sg(Proj( ZTi (ϕt))) − Proj( ZS,n i (ϕt)) , n = 0 , . . . , N S , δi = δi,N S , (3) where sg denotes stop-gradient. The profile {δi, 0, . . . , δ i,N S } captures how the discrepancy between shallow and deep reasoning evolves along the shallow path, while the terminal correction δi repre-sents the latent displacement between the shallow and deep terminal states. Since latent differences need not induce corresponding behavioral changes, we additionally compare the next-token distri-butions of the deep and shallow paths under the same token prefixes: 
+
+κi = Avg j DKL (sg( pT,τ i,j )∥pS,τ i,j (ϕt)) , (4) where pT,τ i,j and pS,τ i,j (ϕt) denote the temperature-scaled next-token distributions of the deep and shallow paths under the shared prefix, Avg j averages over token positions, and τ is the temperature parameter. The resulting κi quantifies the output-level discrepancy induced by increased reasoning depth under the current adapter. A lightweight sequence encoder maps each latent trajectory to a query-level representation. For diagnostic queries, the representation additionally incorporates the correction profile and κi. A cross-query attention layer then aggregates the most recent M query representations together with their observed outcomes: 
+
+ht = TrajEnc ψ (ζt, {δi, 0: NS , κ i}i∈P t ). (5) where ψ denotes the learnable parameters of the trajectory encoder. The resulting representation 
+
+ht combines latent dynamics observed during normal operation with corrections revealed by deeper reasoning, providing trajectory-level evidence for evolution advantage prediction. 4.3 EVOLUTION ADVANTAGE PREDICTION 
+
+The deep-to-shallow corrections characterize the changes induced by additional latent reasoning. We next examine whether these corrections can also be induced through changes to the reasoning adapter. For a candidate adapter ϕ, let ZSi (ϕ) denote the terminal state obtained by running the same 
+
+NS -step shallow path on query i. We define κi(ϕ) by replacing the shallow distribution in Eq. (4) with pS,τ i,j (ϕ), such that κi(ϕt) = κi. For each i ∈ P t, we define the probe objective as 
+
+Lp 
+
+> i
+
+(ϕ) = τ 2κi(ϕ) + ⃦⃦ [Proj( ZSi (ϕ)) − Proj( ZSi (ϕt))] − δi⃦⃦ 22 , (6) where the first term encourages the candidate shallow path to match the current deep path at the output level, while the bracketed difference captures the latent displacement induced by moving from ϕt to ϕ and matches it to the target correction δi. The deep-path distribution and correction target are fixed, so gradients are taken only through the shallow path. We use the probe gradients across diagnostic queries to construct a low-dimensional local update subspace St that captures their dominant shared parameter directions. Let Jϕ denote the Jacobian with respect to the adapter parameters. The first-order response of query i within this subspace is 
+
+Gi = Jϕ[︁ Proj( ZSi (ϕ)) ]︁⃓⃓ ϕ=ϕt St. For a subspace coordinate u, Giu approximates the latent correc-tion locally induced on query i, while δi is its target correction. We partition the diagnostic queries into a fitting subset A and a disjoint consistency subset C to assess whether a shared parameter change can account for the observed corrections beyond the queries used to estimate it. For any 
+
+S ⊆ P t, we define the correction fitting error and the shared local change as 
+
+ES (u) = Avg i∈S ∥Giu − δi∥22 , u ⋆t = arg min  
+
+> ∥u∥2≤ϵ
+
+EA(u), (7) 5Published as a conference paper at ICLR 2027 where ϵ limits the fit to the local regime, and u⋆t serves as a diagnostic of whether a common param-eter change can explain the observed corrections. To determine whether updating is preferable to waiting, we construct two branches and fix their first actions to at = 1 and at = 0 . Both branches then process the same query stream for H subsequent batches under a shared continuation policy. Let rret  
+
+> s
+
+denote the mean verifier outcome on a fixed retention set at time s. For a prescribed first action a, we define the finite-horizon return and its associated evolution advantage as 
+
+Jt,H (a) = E[︃ 1
+
+H∑︂  
+
+> Hk=1
+
+rt+k − (rret  
+
+> t
+
+− rret  
+
+> t+H
+
+) | θt, ζ t, a t = a]︃ , A t,H = Jt,H (1) − J t,H (0) , (8) where Jt,H (a) measures future task performance while accounting for capability degradation over the same horizon. Since the wait branch may still trigger an update at later decision points, At,H > 0
+
+indicates that updating at the current decision point is preferable to postponing the update. We use this paired advantage as the supervision target for a lightweight predictor based on the evidence available at the current decision point: ˆ︁ 
+
+At,H = MLP ω (ht, E A(0) − EA(u⋆t )
+
+⏞ ⏟⏟ ⏞
+
+> local realizability
+
+, E C (0) − EC (u⋆t )
+
+⏞ ⏟⏟ ⏞
+
+> cross-query consistency
+
+). (9) 4.4 IMPULSE -T RIGGERED ON-P OLICY SELF -D ISTILLATION 
+
+The evolution policy triggers OPSD when the predicted finite-horizon advantage favors an imme-diate update, at = 1[ˆ︁ At,H > 0] . Otherwise, the adapter is retained until the next decision point. The zero boundary follows directly from the advantage definition in Eq. (8), without introducing an additional decision threshold. Once triggered, OPSD samples historical queries from ζt and has the shallow student regenerate completions at each optimization step, forming an on-policy batch 
+
+Oϕ. The teacher and student share the same query and initial latent state, but operate at different reasoning depths: ZT = F [NT ]Θ, ¯ϕ (Z(0) ; x), ZS (ϕ) = F [NS ]Θ,ϕ (Z(0) ; x), where NT > N S , [·] denotes repeated latent transitions, and ¯ϕ is a frozen copy of the adapter ϕt. The teacher operates on student-generated prefixes and provides both next-token distributions and terminal latent targets. As the student changes during optimization, completions are resampled at each step to keep the supervi-sion aligned with its current policy. Let pT,τ j and pS,τ j (ϕ) denote the temperature-scaled teacher and student distributions at position j under the same student-generated prefix. Here, Avg tok averages first over tokens within each completion and then over the batch. The behavioral distillation loss is 
+
+Lb(ϕ) = Avg tok 
+
+> Oϕ
+
+[︂ τ 2DKL (sg( pT,τ j )∥pS,τ j (ϕ)) ]︂ , (10) which transfers the deeper path’s predictive behavior under the student’s own prefixes. We further align the terminal latent states in the same diagnostic projection space: 
+
+Llat (ϕ) = Avg qry 
+
+> Oϕ
+
+[︁ ∥ Proj( ZS (ϕ)) − sg(Proj( ZT )) ∥22]︁ , (11) where Avg qry averages over sampled queries. This term encourages the shallow path to approximate the deep terminal representation within its limited reasoning depth. To retain previously acquired be-havior, we maintain a replay memory Rt of verified agent-generated completions. On their recorded prefixes, the shallow student minimizes 
+
+Lr(ϕ) = − Avg tok  
+
+> Rt
+
+[log pSj (y⋆j ; ϕ)] , (12) where pSj (y⋆j ; ϕ) is the conditional probability assigned to replay token y⋆j under its corresponding prefix. The complete update objective is 
+
+LOPSD (ϕ) = Lb(ϕ) + αLlat (ϕ) + βLr(ϕ), (13) where α and β control latent distillation and capability retention, respectively. 
+
+5 EXPERIMENTS 
+
+5.1 EXPERIMENTAL SETUPS 
+
+Datasets. We evaluate on seven benchmarks covering mathematical reasoning, code generation, general reasoning, and multi-hop question answering. GSM8K (Cobbe et al., 2021) contains grade-school math word problems, while MATH (Hendrycks et al., 2021) covers competition-level math-ematics across diverse domains. For code generation, we use HumanEval+ and MBPP+ from 6Published as a conference paper at ICLR 2027 Table 1: Performance of L ATCH and other baselines on various tasks and backbones. The best result in each column is marked in bold .                                                                                                                                                                                                            
+
+> Methods GSM8K MATH HumanEval+ MBPP+ BBH HotpotQA MuSiQue
+> EM ↑EM ↑Pass@1 ↑Pass@1 ↑Acc(%) ↑EM ↑F1 ↑EM ↑F1 ↑
+> LLaMA-3.1-8B
+> VANILLA 78.1 41.4 59.8 61.4 58.2 34.5 43.7 23.4 34.2 PERIODIC 78.7 42.9 60.4 61.9 59.2 35.1 44.2 23.9 35.4 ALWAYS 82.2 47.8 64.7 66.1 62.3 39.1 48.5 29.4 40.2 RANDOM 78.4 42.7 59.1 62.6 58.5 35.8 43.9 23.7 35.3 EARLY 79.2 43.4 61.0 62.4 59.1 35.7 44.8 24.4 36.0 ACE 80.3 44.5 60.4 62.7 60.2 39.2 48.3 28.0 39.3 REME79.5 43.8 60.9 63.2 60.8 40.3 49.1 29.1 41.4 MATTS 83.6 49.2 65.2 67.4 63.6 39.1 48.4 28.4 40.9 EVOLVE R81.5 46.8 62.8 64.9 62.7 41.8 51.0 30.5 42.7 LATCH 88.2 53.6 69.4 70.5 67.9 44.3 52.8 32.5 43.6
+> Qwen3.8-27B
+> VANILLA 92.3 75.2 79.3 76.2 77.6 50.4 59.3 40.6 50.6 PERIODIC 92.7 75.8 80.5 76.7 78.1 51.1 60.1 41.3 51.4 ALWAYS 94.2 78.6 84.3 80.6 82.7 55.9 64.8 50.2 59.8 RANDOM 92.5 75.5 79.9 76.5 77.9 50.8 59.8 41.0 51.1 EARLY 93.0 76.5 81.1 77.2 78.7 51.8 60.8 42.0 52.2 ACE 93.2 77.2 80.5 78.0 79.8 56.0 64.5 46.2 56.8 REME92.9 76.8 81.1 78.6 80.2 57.1 65.5 47.4 58.0 MATTS 94.5 81.5 85.4 83.1 84.0 56.3 65.0 46.7 57.2 EVOLVE R93.7 79.6 83.5 80.4 82.0 59.4 68.1 49.6 60.3 LATCH 96.8 83.5 88.4 86.2 87.9 62.4 71.2 53.9 63.1
+
+EvalPlus (Liu et al., 2023), which extend HumanEval (Chen et al., 2021) and MBPP (Austin et al., 2021) with substantially expanded unit tests. BBH (Suzgun et al., 2023) comprises challenging BIG-Bench reasoning tasks. HotpotQA (Yang et al., 2018) evaluates multi-hop QA over multiple documents under the distractor setting. MuSiQue (Trivedi et al., 2022) evaluates compositional multi-hop reasoning through connected single-hop steps. SWE-bench (Jimenez et al., 2024) eval-uates repository-level code modifications for real-world GitHub issues using the Verified subset. 
+
+WebArena (Zhou et al., 2024) evaluates multi-step web interaction on realistic websites. App-World (Trivedi et al., 2024) evaluates interactive coding and API use across multiple applications on the Test-Normal split. 
+
+Baselines. We compare L ATCH with five update-timing baselines and four experience-learning methods. V ANILLA processes the query stream without updates. P ERIODIC updates at fixed inter-vals, A LWAYS updates at every decision point, R ANDOM at randomly selected points, and E ARLY 
+
+near the beginning of the stream. ACE (Zhang et al., 2026c) incrementally refines a contextual play-book from agent experience. R EME (Cao et al., 2026) builds procedural memory for future tasks. MATTS (Ouyang et al., 2026) combines memory-based learning with additional test-time explo-ration and consolidates resulting trajectories into reusable memory. E VOLVE R (Wu et al., 2026b) distills interaction trajectories into strategic principles to evolve the agent policy. 
+
+Evaluation Metrics. We use benchmark-specific metrics for task performance. GSM8K and MATH are evaluated by exact match (EM) on normalized final answers, HumanEval+ and MBPP+ by Pass@1 under the EvalPlus test suites, and BBH by accuracy (Acc.). For HotpotQA and MuSiQue, we report both exact match and token-level F1. In the online task stream, each response is evaluated before its outcome is added to the agent’s experience or used for subsequent updates. SWE-bench is evaluated by Resolved Rate (RR) under its test-based evaluation, WebArena by Success Rate (SR) based on functional correctness, and AppWorld by Task Goal Completion (TGC), requiring all evaluation tests for a task to pass. 
+
+Implementation Details. We use LLaMA-3.1-8B (Touvron et al., 2023) and Qwen3.8-27B (Qwen Team, 2026) as frozen backbones with rank-16 LoRA reasoning adapters. All experiments run in bfloat16 on an NVIDIA RTX PRO 6000 GPU. Each benchmark is organized into an online stream of experience batches. GSM8K examples are grouped by annotated arithmetic operations and reference-solution length, MATH by difficulty level, BBH by task category, HotpotQA by question type, and MuSiQue by reasoning hops; HumanEval+ and MBPP+ use seeded random permutations. 7Published as a conference paper at ICLR 2027 90 92 94 96      
+
+> EM
+> w/o Latent KD w/o Advantage w/o Realizability w/o Correction Latch
+> GSM 8K
+> 80 85
+> Pass @1
+> MBPP +80 85 90
+> Acc BBH
+> 60 65
+> F1
+> MusiQue
+
+Figure 3: Ablation study across different representative reasoning tasks on Qwen3.8-27B. 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 Decision point Latch Periodic Early Random Vanilla   
+
+> Update Wait Beneficial (ref.)
+
+(a) LLaMA-3.1-8B 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 Decision point Latch Periodic Early Random Vanilla    
+
+> Update Wait Beneficial (ref.)
+
+(b) Qwen3.8-27B 
+
+Figure 4: Evolution timing on GSM8K with different backbones. Examples are shuffled within groups and batches are interleaved to induce recurring distribution shifts. Each query appears once, all methods share the same stream for a given seed, and an update– wait decision is made after each nonterminal batch. Stream-construction annotations are hidden from the evolution policy. The deployed policy uses NS = 2 latent reasoning steps and the deeper path NT = 4 . At each decision point, the trajectory encoder processes the most recent M = 64 
+
+experiences; we sample |P t| = 16 diagnostic queries and retain d = 4 shared parameter directions for local realizability analysis. A sequence encoder with cross-query attention produces the trajec-tory representation, which a two-layer MLP combines with realizability and consistency signals to predict evolution advantage. The predictor is trained on paired update–wait rollouts from develop-ment streams disjoint from online evaluation, using identical future queries and random seeds for both branches. We set H = 2 experience batches and freeze the predictor during online evaluation. When updating, OPSD resamples student completions at each optimization step and performs eight AdamW steps with effective batch size eight and learning rate 10 −4. We set τ = 1 .5, α = 0 .5, and 
+
+β = 0 .3 for distillation temperature, latent distillation, and replay, respectively. All update-timing policies share the same backbone and adapter initialization, update operator, teacher construction, on-policy resampling, historical-query sampling, replay-buffer protocols, and optimization settings. They follow identical task streams and feedback protocols, differing only in their update schedules. 5.2 EXPERIMENTAL RESULTS 
+
+Table 2: Task performance comparison on long-horizon interactive agent benchmarks across different backbones.                                                                         
+
+> Methods SWE-bench WebArena AppWorld SWE-bench WebArena AppWorld
+> RR(%) ↑SR(%) ↑TGC ↑RR(%) ↑SR(%) ↑TGC ↑
+> LLaMA-3.1-8B Qwen3.8-27B
+> VANILLA 10.9 12.4 18.8 25.1 27.8 33.8 PERIODIC 12.2 14.1 20.1 27.3 29.5 35.2 RANDOM 11.5 13.9 19.6 26.4 28.2 34.7 EARLY 12.6 14.5 20.5 27.9 30.4 35.6 ACE 16.7 18.6 25.8 32.8 34.5 42.4 REME18.4 20.5 27.4 34.2 36.2 45.1 MATTS 19.8 22.8 26.5 36.8 39.8 43.7 EVOLVE R19.2 21.6 28.3 35.9 38.4 46.3 LATCH 23.5 26.7 31.9 40.5 42.6 50.5
+
+We compare our method with a range of baselines across two backbone mod-els and diverse reasoning tasks, as shown in Table 1. LATCH consistently achieves the strongest overall perfor-mance across mathematical reasoning, code generation, general reasoning, and multi-hop question answering. The gains are preserved across both backbones, indicating that the proposed evolution policy is not tied to a partic-ular model scale or architecture. The comparison with P ERIODIC , R ANDOM , E ARLY , and A LWAYS 
+
+8Published as a conference paper at ICLR 2027 1 2 3 4 5          
+
+> H
+> 20 30 40 50
+> EM  LLaMA Qwen 3456
+> NT
+> 20 30 40 50
+> EM  LLaMA Qwen 124816
+> d
+> 20 30 40 50
+> EM  LLaMA Qwen 4816 32 |Pt|20 40
+> EM  LLaMA Qwen
+
+Figure 5: Hyperparameter analysis on MuSiQue under various backbones. highlights the importance of selective update timing. While indiscriminate updating generally im-proves, L ATCH consistently achieves better performance by selectively internalizing valuable rea-soning experience. L ATCH also outperforms stronger adaptive and self-evolving baselines, suggest-ing that update timing benefits from explicitly modeling latent reasoning dynamics, deep-to-shallow corrections, and their parameter realizability rather than relying only on observable outcomes or generic update schedules. The improvements are consistent across heterogeneous task families. On mathematical and general reasoning tasks, L ATCH benefits from recognizing recurring reasoning patterns that can be consolidated into the model. On code-generation and multi-hop QA bench-marks, where task-specific corrections and longer reasoning dependencies can make indiscriminate updates particularly harmful, selective evolution remains effective. Beyond static reasoning tasks, Table 2 further demonstrates the effectiveness of L ATCH on long-horizon interactive benchmarks. The consistent advantages suggest that selective evolution also benefits agents operating through multi-step interactions, environment-state transitions, and execution feedback. 
+
+Ablation Study. In Figure 3, we report ablation results across four representative tasks. Removing deep-to-shallow corrections or evolution advantage prediction generally leads to the largest perfor-mance degradation, indicating that effective evolution requires both process-level evidence of miss-ing reasoning and an explicit comparison between updating and waiting. Omitting parameter-space realizability also consistently hurts performance, as the magnitude of a latent correction does not de-termine whether it can be induced by a shared parameter update. Removing latent distillation yields a smaller but consistent decline, showing that latent-state alignment transfers information beyond output-level distillation. The uniform advantage of the full model indicates that these components address distinct stages of the evolution process. 
+
+Evolution Decision Analysis. Figure 4 compares update decisions across all decision points on GSM8K. The red stars indicate points at which updating has a positive measured advantage on a fixed reference trajectory, rather than optimal decisions shared by all methods. With LLaMA-3.1-8B, L ATCH updates at five of the six marked points, while with Qwen3.8-27B it updates at four of the five marked points. Its decisions also change across backbones, consistent with an update policy that responds to the current model and its accumulated experience. P ERIODIC and E ARLY 
+
+updating follow predetermined schedules and overlap with fewer marked points in both settings. This comparison indicates that L ATCH identifies favorable opportunities on the reference trajectory. Table 3: Efficiency and computational cost on MuSiQue.                                                                                        
+
+> Methods LLaMA-3.1-8B Qwen3.8-27B
+> Avg. Latency ↓
+> LLM Calls ↓
+> Train Cost ↓
+> Total Cost ↓
+> Avg. Latency ↓
+> LLM Calls ↓
+> Train Cost ↓
+> Total Cost ↓
+> VANILLA 3.42 1.00 –2.30 9.68 1.00 –6.50 PERIODIC 4.84 1.24 0.88 3.25 13.49 1.24 2.31 9.06 ALWAYS 7.48 1.69 2.53 5.01 22.38 1.80 7.72 15.03 RANDOM 4.93 1.24 0.91 3.31 13.72 1.24 2.39 9.21 EARLY 4.59 1.24 0.76 3.08 12.96 1.24 2.02 8.70 ACE 8.91 3.00 3.34 5.98 25.83 3.00 9.61 17.34 REME4.01 1.34 0.39 2.69 11.20 1.34 1.02 7.52 MATTS 22.84 6.00 1.07 15.33 65.37 6.00 3.08 43.89 EVOLVE R31.86 9.00 15.37 21.39 89.46 9.00 45.62 60.06 LATCH 4.68 1.78 0.84 3.14 13.11 1.78 2.30 8.80
+
+Hyperparameter Sensitivity. We conduct hyperparameter analysis in Figure 5, evaluating the sensitivity of L ATCH to four key hyperparam-eters on MuSiQue across two back-bones. Increasing the rollout hori-zon H first improves performance by providing a more informative estimate of the update–wait conse-quence, but overly long horizons weaken credit assignment as the ef-fect of the initial action becomes increasingly entangled with subse-quent decisions. The teacher depth 
+
+NT exhibits a milder trade-off: deeper reasoning initially yields more informative deep-to-shallow corrections, whereas excessive depth enlarges the teacher–student gap and makes these corrections harder to internalize. The subspace dimension d is relatively stable around the default setting, with small values limiting the capacity to capture shared correction directions and large values intro-ducing less consistent parameter directions. The diagnostic set size |P t| is more sensitive when 9Published as a conference paper at ICLR 2027 small, since insufficient queries lead to unreliable estimates of shared realizability and cross-query consistency; performance improves as more evidence is incorporated and then gradually saturates. Table 4: Efficiency and computational cost analysis on interactive agent benchmarks under LLaMA-3.1-8B.                                                                                
+
+> Methods SWE-bench WebArena
+> Avg. Latency ↓
+> LLM Calls ↓
+> Train Cost ↓
+> Total Cost ↓
+> Avg. Latency ↓
+> LLM Calls ↓
+> Train Cost ↓
+> Total Cost ↓
+> VANILLA 312.5 23.6 –45.2 142.4 13.8 –26.7 PERIODIC 413.6 26.1 9.6 60.5 194.9 15.9 5.2 36.6 RANDOM 421.2 26.5 10.2 61.9 207.3 16.4 5.6 37.9 EARLY 383.7 25.8 8.2 57.6 195.7 15.5 4.6 35.4 ACE 765.1 43.2 29.4 119.7 388.5 26.8 16.5 70.1 REME364.7 27.4 4.5 54.1 177.3 16.8 2.3 32.0 MATTS 1563.4 98.7 11.8 207.6 982.7 48.9 6.9 104.3 EVOLVE R2208.9 86.3 121.7 307.8 1316.9 62.5 70.3 192.7 LATCH 391.5 30.2 8.1 59.3 193.6 19.6 4.5 36.2
+
+Efficiency and Cost Analysis. 
+
+Table 3 reports the inference and evolution costs of different methods on MuSiQue. L ATCH 
+
+incurs moderate overhead over lightweight update strategies while remaining more effi-cient than methods that rely on frequent evolution or re-peated LLM interactions. Se-lective triggering reduces la-tency and training cost by in-voking OPSD only when the predicted evolution advantage is positive. This trend is con-sistent across both backbones, suggesting that the efficiency gain is not model-specific. Combined with the performance gains in Table 1, these results demonstrate a favorable performance–cost trade-off: L ATCH concentrates additional computation on diagnostic reasoning and model updates when evolution is expected to be beneficial. Table 4 further demonstrates that these efficiency gains extend to interactive agent environments. Across SWE-bench and WebArena, L ATCH achieves a favorable balance between task performance and computational cost, maintaining competitive latency and evolution overhead under complex interaction environments. Table 5: Performance comparison between shallow and deep reasoning paths across online streams on representative benchmarks and different backbones. ∆ denotes the performance improvement of the deep path over the shallow path.                                      
+
+> Path LLaMA-3.1-8B Qwen3.8-27B
+> GSM8K HumanEval+ BBH HotpotQA (F1) GSM8K HumanEval+ BBH HotpotQA (F1)
+> Ns= 2 88.2 69.4 67.9 52.8 96.8 88.4 87.9 71.2
+> NT= 4 91.7 73.5 72.1 56.5 97.6 91.3 90.7 74.4
+> ∆+3.5 +4.1 +4.2 +3.7 +0.8 +2.9 +2.8 +3.2
+
+Deep–Shallow Reasoning Performance Analysis. We compare shallow and deep reasoning paths on identical queries using the same adapter checkpoints throughout online evolution, as shown in Table 5. The deep path consistently achieves superior task performance across benchmarks and backbones, supporting its role as a stronger supervisory reference for on-policy self-distillation. 
+
+6 CONCLUSION 
+
+In this work, we investigate when model evolution is worthwhile for long-horizon LLM agents and introduce L ATCH , a selective evolution framework based on latent reasoning dynamics. L ATCH ex-tracts deep-to-shallow reasoning corrections, assesses whether they can be jointly realized through shared parameter changes, and uses these signals to predict the finite-horizon advantage of updating now over waiting. When evolution is triggered, on-policy self-distillation transfers deeper reasoning into the shallow policy while replay preserves prior capabilities. Experiments across diverse rea-soning benchmarks and model backbones show that L ATCH improves cumulative performance and capability retention while reducing unnecessary updates. 
+
+ACKNOWLEDGMENTS 
+
+This work was supported by the UGC General Research Fund no. 17209822, UGC Theme-based Research Scheme T45-701/22-R, and the Innovation and Technology Commission Fund no. ITS/383/23FP from Hong Kong. 10 Published as a conference paper at ICLR 2027 
+
+AI USE STATEMENT 
+
+This work is entirely original and was conducted by the authors. Generative AI tools were not used to produce any content of the work; they were used solely to assist with language refinement and to improve the clarity and quality of the text. 
+
+REFERENCES 
+
+Rishabh Agarwal, Nino Vieillard, Yongchao Zhou, Piotr Stanczyk, Sabela Ramos Garea, Matthieu Geist, and Olivier Bachem. On-policy distillation of language models: Learning from self-generated mistakes. In International Conference on Learning Representations , volume 2024, pp. 21246–21263, 2024. Huan ang Gao, Jiayi Geng, Wenyue Hua, Mengkang Hu, Xinzhe Juan, Hongzhang Liu, Shilong Liu, Jiahao Qiu, Xuan Qi, Qihan Ren, Yiran Wu, Hongru WANG, Han Xiao, Yuhang Zhou, Shaokun Zhang, Jiayi Zhang, Jinyu Xiang, Yixiong Fang, Qiwen Zhao, Dongrui Liu, Cheng Qian, Zhenhailong Wang, Minda Hu, Huazheng Wang, Qingyun Wu, Heng Ji, and Mengdi Wang. A survey of self-evolving agents: What, when, how, and where to evolve on the path to artificial super intelligence. Transactions on Machine Learning Research , 2026. ISSN 2835-8856. URL 
+
+https://openreview.net/forum?id=CTr3bovS5F . Survey Certification. Jacob Austin, Augustus Odena, Maxwell Nye, Maarten Bosma, Henryk Michalewski, David Dohan, Ellen Jiang, Carrie Cai, Michael Terry, Quoc Le, et al. Program synthesis with large language models. arXiv preprint arXiv:2108.07732 , 2021. URL https://arxiv.org/abs/2108. 07732 .Zouying Cao, Jiaji Deng, Li Yu, Weikang Zhou, Zhaoyang Liu, Bolin Ding, and Hai Zhao. Re-member me, refine me: A dynamic procedural memory framework for experience-driven agent evolution. In Findings of the Association for Computational Linguistics: ACL 2026 , pp. 16803– 16822, 2026. Arthur Chen, Zuxin Liu, Jianguo Zhang, Akshara Prabhakar, Zhiwei Liu, Shelby Heinecke, Silvio Savarese, Victor Zhong, and Caiming Xiong. Test-time adaptation for llm agents via environment interaction. In International Conference on Learning Representations , volume 2026, pp. 39256– 39288, 2026. Mark Chen, Jerry Tworek, Heewoo Jun, Qiming Yuan, Henrique Ponde de Oliveira Pinto, Jared Kaplan, Harri Edwards, Yuri Burda, Nicholas Joseph, Greg Brockman, Alex Ray, Raul Puri, Gretchen Krueger, Michael Petrov, Heidy Khlaaf, Girish Sastry, Pamela Mishkin, Brooke Chan, Scott Gray, Nick Ryder, Mikhail Pavlov, Alethea Power, Lukasz Kaiser, Mohammad Bavarian, Clemens Winter, Philippe Tillet, Felipe Petroski Such, Dave Cummings, Matthias Plappert, Fo-tios Chantzis, Elizabeth Barnes, Ariel Herbert-Voss, William Hebgen Guss, Alex Nichol, Alex Paino, Nikolas Tezak, Jie Tang, Igor Babuschkin, Suchir Balaji, Shantanu Jain, William Saunders, Christopher Hesse, Andrew N. Carr, Jan Leike, Josh Achiam, Vedant Misra, Evan Morikawa, Alec Radford, Matthew Knight, Miles Brundage, Mira Murati, Katie Mayer, Peter Welinder, Bob Mc-Grew, Dario Amodei, Sam McCandlish, Ilya Sutskever, and Wojciech Zaremba. Evaluating large language models trained on code, 2021. URL https://arxiv.org/abs/2107.03374 .Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian, Mark Chen, Heewoo Jun, Lukasz Kaiser, Matthias Plappert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano, et al. Training verifiers to solve math word problems. arXiv preprint arXiv:2110.14168 , 2021. URL https://arxiv. org/abs/2110.14168 .Zijie Dai, Shiyuan Deng, Sheng Guan, Yizhou Tian, Xin Yao, Xiao Yan, and James Cheng. Recmem: Recurrence-based memory consolidation for efficient and effective long-running llm agents. In Findings of the Association for Computational Linguistics: ACL 2026 , pp. 32353– 32376, 2026. Aniket Didolkar, Nicolas Ballas, Sanjeev Arora, and Anirudh Goyal. Metacognitive reuse: Turning recurring llm reasoning into concise behaviors. arXiv preprint arXiv:2509.13237 , 2025. 11 Published as a conference paper at ICLR 2027 Zhuoyun Du, Runze Wang, Huiyu Bai, Zouying Cao, Xiaoyong Zhu, Yu Cheng, Bo Zheng, Wei Chen, and Haochao Ying. Enabling agents to communicate entirely in latent space. In Proceed-ings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 27106–27129, 2026. Yujie Feng, Hao Wang, Jian Li, Xu Chu, Zhaolu Kang, Yiran Liu, Yasha Wang, Philip S Yu, and Xiao-Ming Wu. Forever: Forgetting curve-inspired memory replay for language model contin-ual learning. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 24945–24965, 2026. Jonas Geiping, Sean McLeish, Neel Jain, John Kirchenbauer, Siddharth Singh, Brian Bartoldson, Bhavya Kailkhura, Abhinav Bhatele, and Tom Goldstein. Scaling up test-time compute with latent reasoning: A recurrent depth approach. Advances in Neural Information Processing Systems , 38: 41340–41391, 2025. Bincheng Gu, Min Gao, Zongwei Wang, Yibing Bai, Yulan He, and Junliang Yu. Beyond confi-dence: Stability-aware test-time adaptation for llm reasoning. arXiv preprint arXiv:2609.11393 ,2026. Shibo Hao, Sainbayar Sukhbaatar, DiJia Su, Xian Li, Zhiting Hu, Jason E Weston, and Yuan-dong Tian. Training large language models to reason in a continuous latent space. In Second Conference on Language Modeling , 2025. URL https://openreview.net/forum?id= Itxz7S4Ip3 .Dan Hendrycks, Collin Burns, Saurav Kadavath, Akul Arora, Steven Basart, Eric Tang, Dawn Song, and Jacob Steinhardt. Measuring mathematical problem solving with the math dataset. In Thirty-fifth Conference on Neural Information Processing Systems Datasets and Benchmarks Track (Round 2) , 2021. URL https://openreview.net/forum?id=7Bywt2mQsCe .Carlos E Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik Narasimhan. Swe-bench: Can language models resolve real-world github issues? In B. Kim, Y. Yue, S. Chaudhuri, K. Fragkiadaki, M. Khan, and Y. Sun (eds.), International Conference on Learning Representations , volume 2024, pp. 54107–54157, 2024. Minki Kang, Jongwon Jeong, Seanie Lee, Jaewoong Cho, and Sung Ju Hwang. Distilling llm agent into small models with retrieval and code tools. Advances in Neural Information Processing Systems , 38:106501–106538, 2025. Kyumin Lee, Minjin Jeon, Sanghwan Jang, and Hwanjo Yu. Steper: Step-wise knowledge dis-tillation for enhancing reasoning ability in multi-step retrieval-augmented language models. In 
+
+Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing , pp. 29489–29511, 2025. Rui Li and Shuang Cao. From trajectories to graphs: Contract-checked editing for verifier-guided llm reasoning. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 43259–43306, 2026. Chenchen Lin, Wenhao Yuan, Xuehe Wang, and Edith Cheuk Han Ngai. Beyond memory majority: Latent-source reasoning for multi-agent memory arbitration. arXiv preprint arXiv:2608.19701 ,2026. Jiawei Liu, Chunqiu Steven Xia, Yuyao Wang, and Lingming Zhang. Is your code generated by chat-gpt really correct? rigorous evaluation of large language models for code generation. Advances in neural information processing systems , 36:21558–21572, 2023. Siru Ouyang, Jun Yan, I Hsu, Yanfei Chen, Ke Jiang, Zifeng Wang, Rujun Han, Long Le, Samira Daruki, Xiangru Tang, et al. Reasoningbank: Scaling agent self-evolving with reasoning memory. In International Conference on Learning Representations , volume 2026, pp. 94327–94354, 2026. Xiangyu Peng, Congying Xia, Xinyi Yang, Caiming Xiong, Chien-Sheng Wu, and Chen Xing. Regenesis: Llms can grow into reasoning generalists via self-improvement. In International Conference on Learning Representations , volume 2025, pp. 62484–62519, 2025. 12 Published as a conference paper at ICLR 2027 Adam Piaseczny, Md Kamran Chowdhury Shisher, Shiqiang Wang, and Christopher Brinton. Rccda: Adaptive model updates in the presence of concept drift under a constrained resource budget. 
+
+Advances in Neural Information Processing Systems , 38:154900–154944, 2025. Fuli Qiao and Mehrdad Mahdavi. Merge before forget: A single lora continual learning via continual merging. In International Conference on Learning Representations , volume 2026, pp. 8133– 8159, 2026. Xihe Qiu, Leijun Cheng, Teqi Hao, and Xiaoyu Tan. Arma: Mitigating catastrophic forgetting using attention-regularized model averaging in continual fine-tuning large language models. IEEE Transactions on Artificial Intelligence , 2025. Qwen Team. Qwen3.8-Max: A new bar for coding and cowork, August 2026. URL https: //qwen.ai/blog?id=qwen3.8 .Shuai Shao, Qihan Ren, Dongrui Liu, Chen Qian, Boyi Wei, Dadi Guo, Jingyi Yang, Xinhao Song, Linfeng Zhang, Weinan Zhang, et al. Your agent may misevolve: Emergent risks in self-evolving llm agents. In International Conference on Learning Representations , volume 2026, pp. 99728– 99793, 2026. Charlie Snell, Jaehoon Lee, Kelvin Xu, and Aviral Kumar. Scaling llm test-time compute optimally can be more effective than scaling parameters for reasoning. In International Conference on Learning Representations , volume 2025, pp. 10131–10165, 2025. Yifan Song, Da Yin, Xiang Yue, Jie Huang, Sujian Li, and Bill Yuchen Lin. Trial and error: Exploration-based trajectory optimization of llm agents. In Proceedings of the 62nd Annual Meet-ing of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 7584–7600, 2024. Mirac Suzgun, Nathan Scales, Nathanael Sch¨ arli, Sebastian Gehrmann, Yi Tay, Hyung Won Chung, Aakanksha Chowdhery, Quoc Le, Ed H Chi, Denny Zhou, et al. Challenging big-bench tasks and whether chain-of-thought can solve them. In Findings of the Association for Computational Linguistics: ACL 2023 , pp. 13003–13051, 2023. Hugo Touvron, Thibaut Lavril, Gautier Izacard, Xavier Martinet, Marie-Anne Lachaux, Tim-oth´ ee Lacroix, Baptiste Rozi` ere, Naman Goyal, Eric Hambro, Faisal Azhar, Rodriguez Aurelien, Joulin Armand, Grave Edouard, and Lample Guillaume. Llama: Open and efficient foundation language models. arXiv preprint arXiv:2302.13971 , 2023. URL 
+
+https://formacion.actuarios.org/wp-content/uploads/2024/05/2302. 13971-LLama-Open-and-Efficient-Foundation-Language-Models.pdf .Harsh Trivedi, Niranjan Balasubramanian, Tushar Khot, and Ashish Sabharwal. Musique: Multihop questions via single-hop question composition. Transactions of the Association for Computational Linguistics , 10:539–554, 05 2022. ISSN 2307-387X. doi: 10.1162/tacl a 00475. URL https: //doi.org/10.1162/tacl_a_00475 .Harsh Trivedi, Tushar Khot, Mareike Hartmann, Ruskin Manku, Vinty Dong, Edward Li, Shashank Gupta, Ashish Sabharwal, and Niranjan Balasubramanian. AppWorld: A controllable world of apps and people for benchmarking interactive coding agents. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 16022– 16076, Bangkok, Thailand, August 2024. Association for Computational Linguistics. Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Fei Xia, Ed Chi, Quoc V Le, Denny Zhou, et al. Chain-of-thought prompting elicits reasoning in large language models. Advances in neural information processing systems , 35:24824–24837, 2022. Zhaotian Weng, Antonis Antoniades, Deepak Nathani, Zhen Zhang, Xiao Pu, and Xin Eric Wang. Group-evolving agents: Open-ended self-improvement via experience sharing. arXiv preprint arXiv:2602.04837 , 2026. Bin Wu, Edgar Meij, and Emine Yilmaz. Beyond static toolsets: Self-evolving llm tool agents via continual documentation adaptation. In Findings of the Association for Computational Linguis-tics: ACL 2026 , pp. 21519–21539, 2026a. 13 Published as a conference paper at ICLR 2027 Rong Wu, Xiaoman Wang, Jianbiao Mei, Pinlong Cai, Daocheng Fu, Cheng Yang, Licheng Wen, Xuemeng Yang, Yufan Shen, Yuxin Wang, and Botian Shi. From interactions to principles: Experience-driven self-distillation for evolving LLM agents. In Forty-third International Con-ference on Machine Learning , 2026b. URL https://openreview.net/forum?id= BamDfCP5R3 .ShiLin Xiao, Tianxiang Xu, Canran Xiao, Weihao Luo, Liwei Hou, and Chuangxin Zhao. Meta-ucf: Unified task-conditioned lora generation for continual learning in large language models. In The Fourteenth International Conference on Learning Representations , 2026. Zehao Xiao and Cees GM Snoek. Beyond model adaptation at test time: A survey. arXiv preprint arXiv:2411.03687 , 2024. Weimin Xiong, Yifan Song, Xiutian Zhao, Wenhao Wu, Xun Wang, Ke Wang, Cheng Li, Wei Peng, and Sujian Li. Watch every step! llm agent learning via iterative step-level process refinement. In 
+
+Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing , pp. 1556–1572, 2024. Zidi Xiong, Yuping Lin, Wenya Xie, Pengfei He, Zirui Liu, Jiliang Tang, Himabindu Lakkaraju, and Zhen Xiang. How memory management impacts llm agents: An empirical study of experience-following behavior. In Proceedings of the 64th Annual Meeting of the Association for Computa-tional Linguistics (Volume 1: Long Papers) , pp. 623–645, 2026. Cheng Yang, Xuemeng Yang, Licheng Wen, Daocheng Fu, Jianbiao Mei, Rong Wu, Pinlong Cai, Yufan Shen, Nianchen Deng, Jia Xu, et al. Towards self-evolving agents: Enabling autonomy through interactive experience refinement. In Findings of the Association for Computational Linguistics: ACL 2026 , pp. 30424–30451, 2026a. Ling Yang, Zhaochen Yu, Tianjun Zhang, Minkai Xu, Joseph E Gonzalez, Bin Cui, and Shuicheng Yan. Supercorrect: Advancing small llm reasoning with thought template distillation and self-correction. In International Conference on Learning Representations , volume 2025, pp. 3386– 3418, 2025. Shuo Yang, Caren Han, Xueqi Ma, Yan Li, Mohammad Reza Ghasemi Madani, and Eduard Hovy. Evotool: Self-evolving tool-use policy optimization in llm agents via blame-aware mutation and diversity-aware selection. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 43553–43572, 2026b. Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William Cohen, Ruslan Salakhutdinov, and Christopher D Manning. Hotpotqa: A dataset for diverse, explainable multi-hop question answering. In Proceedings of the 2018 conference on empirical methods in natural language processing , pp. 2369–2380, 2018. URL https://aclanthology.org/D18-1259 .Ye Yu, Xiaopeng Yuan, Haibo Jin, Heming Liu, Yaoning Yu, and Haohan Wang. Do self-evolving agents forget? capability degradation and preservation in lifelong llm agent adaptation. arXiv preprint arXiv:2605.09315 , 2026a. Yi Yu, Liuyi Yao, Yuexiang Xie, Qingquan Tan, Jiaqi Feng, Yaliang Li, and Libing Wu. Agentic memory: Learning unified long-term and short-term memory management for large language model agents. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 21457–21483, 2026b. Wenhao Yuan, Chenchen Lin, Jian Chen, Weijie Liu, Jinfeng Xu, Shuo Yang, and Edith Cheuk-Han Ngai. Leaving the past behind: Breaking personalization inertia in long-term LLM agents. In Findings of the Association for Computational Linguistics: EMNLP 2026 , pp. 37311–37333, Budapest, Hungary, October 2026a. Association for Computational Linguistics. ISBN 979-8-89176-462-0. doi: 10.18653/2026.findings-emnlp.1744. URL https://aclanthology. org/2026.findings-emnlp.1744/ .Wenhao Yuan, Chenchen Lin, Jian Chen, Jinfeng Xu, Xuehe Wang, and Edith Cheuk-Han Ngai. Verify before you commit: Towards faithful reasoning in LLM agents via self-auditing. In Pro-ceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: 
+
+14 Published as a conference paper at ICLR 2027 
+
+Long Papers) , pp. 31201–31225, San Diego, California, United States, July 2026b. Association for Computational Linguistics. ISBN 979-8-89176-390-6. doi: 10.18653/v1/2026.acl-long.1440. URL https://aclanthology.org/2026.acl-long.1440/ .Wenhao Yuan, Chenchen Lin, Jian Chen, Jinfeng Xu, Shuo Yang, and Edith Cheuk-Han Ngai. Learning what to activate: Combinatorial capability allocation for long-horizon multimodal agents. arXiv preprint arXiv:2609.27869 , 2026c. Hanrong Zhang, Shicheng Fan, Henry Peng Zou, Yankai Chen, Zhenting Wang, Jiayu Zhou, Chengze Li, Wei-Chieh Huang, Yifei Yao, Kening Zheng, Xue Liu, Xiaoxiao Li, and Philip S. Yu. Coevoskills: Self-evolving agent skills via co-evolutionary verification. In Third Con-ference on Language Modeling , 2026a. URL https://openreview.net/forum?id= gQjmJIichQ .Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange, and Jeff Clune. Darwin g¨ odel machine: open-ended evolution of self-improving agents. In International Conference on Learning Representa-tions , volume 2026, pp. 104223–104294, 2026b. Qizheng Zhang, Changran Hu, Shubhangi Upasani, Boyuan Ma, Fenglu Hong, Vamsidhar Kama-nuru, Jay Rainton, Chen Wu, Mengmeng Ji, Hanchen Li, et al. Agentic context engineering: Evolving contexts for self-improving language models. In International Conference on Learning Representations , volume 2026, pp. 86069–86100, 2026c. Siyan Zhao, Zhihui Xie, Mengchen Liu, Jing Huang, Guan Pang, Feiyu Chen, and Aditya Grover. Self-distilled reasoner: On-policy self-distillation for large language models. arXiv preprint arXiv:2601.18734 , 2026. Junhao Zheng, Chengming Shi, Xidi Cai, Qiuke Li, Duzhen Zhang, Chenxing Li, Dong Yu, and Qianli Ma. Lifelong learning of large language model based agents: A roadmap. IEEE Transac-tions on Pattern Analysis and Machine Intelligence , 2026. Shuyan Zhou, Frank F Xu, Hao Zhu, Xuhui Zhou, Robert Lo, Abishek Sridhar, Xianyi Cheng, Tianyue Ou, Yonatan Bisk, Daniel Fried, Uri Alon, and Graham Neubig. Webarena: A realistic web environment for building autonomous agents. In B. Kim, Y. Yue, S. Chaudhuri, K. Fragki-adaki, M. Khan, and Y. Sun (eds.), International Conference on Learning Representations , vol-ume 2024, pp. 15585–15606, 2024. Hanlin Zhu, Shibo Hao, Zhiting Hu, Jiantao Jiao, Stuart J Russell, and Yuandong Tian. Reasoning by superposition: A theoretical perspective on chain of continuous thought. Advances in Neural Information Processing Systems , 38:79931–79963, 2025. 15 Published as a conference paper at ICLR 2027 
+
+A LATENT REASONING PATH 
+
+For an input query, we process its token embeddings with the frozen backbone and use the con-textual hidden representation at the final query position to obtain the initial latent state Z(0) . The shallow and deep paths start from this same state and apply the transition in Eq. (2) for NS and 
+
+NT steps, respectively. At each step, the current latent state is appended to the query and preceding latent states as a continuous embedding. We run the backbone on this extended sequence, extract the hidden representation at the newly appended position, and apply the reasoning adapter to obtain the next latent state. Specifically, the online adapter contributes a low-rank residual to this repre-sentation at each latent transition; it acts on the recurrent latent state rather than on the backbone’s attention or feed-forward projections. The rank-16 reasoning adapter is initialized without offline pre-training using a zero-output residual, with one low-rank factor randomly initialized and the other set to zero. Consequently, the initial adapter introduces no residual, while the frozen backbone per-forms recurrent latent transitions through the continuous-embedding interface. Subsequent OPSD updates adapt these transitions using accumulated experience, with the backbone remaining frozen throughout. All update-timing methods share the same initial backbone and adapter. After the fi-nal step, we append the terminal latent state to the query as a continuous embedding and generate the completion autoregressively with the backbone decoder. For diagnostic comparisons, Proj is applied to the resulting latent states, including the shallow and deep terminal states. We first apply layer normalization along the hidden dimension, flatten the state, and scale it by the square root of its dimensionality. We then map it into the shared diagnostic space using a projection constructed by drawing a Gaussian matrix and orthogonalizing its columns with QR decomposition. The resulting 128-dimensional diagnostic space is distinct from the four-dimensional parameter-update subspace used for local realizability analysis. This projection is generated once with a fixed random seed and reused across queries, reasoning depths, and update steps. 
+
+B DECISION -P OINT EVIDENCE CONSTRUCTION 
+
+At a decision point, we retrieve the most recent M experiences and use the shallow latent trajectories recorded when those queries were originally answered. Each trajectory therefore reflects the adapter that was active at the time of the query. To obtain diagnostic evidence under the current adapter 
+
+ϕt, we select the most recent |P t| queries from the available experience and rerun each query along both the NS -step shallow path and the NT -step deep path. We set |P t| = 16 and partition these queries into eight fitting queries ( A) and eight disjoint consistency queries ( C) using a fixed-seed random split. The shared parameter change is estimated exclusively on A and evaluated on the held-out subset C to assess cross-query consistency. These reruns produce the correction profile 
+
+{δi,n }NS 
+
+> n=0
+
+defined in § 4.2. For the output-level comparison, we generate a completion with the current shallow policy and score its token prefixes with both paths. The prefixes are thus identical in the two evaluations, and their next-token distributions yield κi in Eq. (4). To construct ht, the trajectory encoder first summarizes each recorded shallow path from its latent states and their changes across reasoning steps. For a diagnostic query, a separate sequence encoder summarizes its correction profile, and the resulting representation also includes κi. We associate each historical query with its recorded verifier outcome, its position in the recent experience window, and whether it was originally processed by an earlier adapter. The available trajectory, diagnostic, and historical features are combined into a query-level representation; queries outside Pt contribute their recorded trajectories and outcomes without diagnostic features. An attention layer assigns weights to the M query representations and aggregates them into the decision-point representation 
+
+ht used for evolution advantage prediction. 
+
+C PAIRED EVOLUTION ADVANTAGE ESTIMATION 
+
+We construct predictor training examples at decision points in development streams disjoint from the online evaluation streams. At each point, we compute the trajectory and realizability features from the experience available before the decision, then copy the same agent state, including the current adapter, experience history, and replay memory, into two rollout branches. The first branch is forced to update immediately with OPSD, while the second is forced to wait. Both branches receive the same subsequent experience batches over horizon H. After the first action, they follow the same 16 Published as a conference paper at ICLR 2027 
+
+Algorithm 1 LATCH : Selective Agent Evolution 
+
+Require: Frozen backbone Θ, initialized adapter ϕ0, development streams, online batches {B t}Tt=1  
+
+> 1:
+
+Initialize a fixed continuation policy  
+
+> 2:
+
+for each predictor-training round do  
+
+> 3:
+
+for each development decision point reached under the continuation policy with H subse-quent batches available do  
+
+> 4:
+
+Construct trajectory and realizability evidence from the current experience  
+
+> 5:
+
+Fork identical states; force update and wait as their first actions  
+
+> 6:
+
+Continue both branches on the same next H batches under the shared continuation pol-icy, with paired random seeds  
+
+> 7:
+
+Compute the paired target At,H using Eq. (8)  
+
+> 8:
+
+end for  
+
+> 9:
+
+Train TrajEnc ψ and MLP ω on the paired targets  
+
+> 10:
+
+Use the frozen predictor’s update–wait rule as the next continuation policy  
+
+> 11:
+
+end for  
+
+> 12:
+
+Freeze the final predictor; set ϕ ← ϕ0 and initialize online experience and replay memory  
+
+> 13:
+
+for t = 1 , . . . , T do  
+
+> 14:
+
+Answer and verify all queries in Bt; record their experiences and maintain replay memory  
+
+> 15:
+
+if t < T then  
+
+> 16:
+
+Reevaluate diagnostic queries under ϕ to obtain δi, 0: NS and κi 
+
+> 17:
+
+Compute ht, local realizability, and cross-query consistency  
+
+> 18:
+
+Predict ˆ︁ At,H using Eq. (9)  
+
+> 19:
+
+if ˆ︁ At,H > 0 then  
+
+> 20:
+
+Update ϕ with OPSD using Eq. (13)  
+
+> 21:
+
+end if  
+
+> 22:
+
+end if  
+
+> 23:
+
+end for 
+
+continuation policy, which evaluates each branch’s current state at later decision points. We use a fixed continuation policy in the initial round of label generation. In subsequent rounds, the predictor trained in the preceding round is frozen and used as the continuation policy for both branches; the resulting labels are used to train the next predictor. We pair stochastic operations across the two branches by using the same random seed for each rollout replicate and the same seed at corresponding update opportunities. For each branch, we average the verifier outcomes within each future batch and compute the finite-horizon return in Eq. (8). To measure retention, we select a fixed set of held-out, verified queries from the pre-online data, disjoint from the continuation batches. We evaluate this same set before branching and at the end of each rollout; its mean verifier outcome supplies the retention term in the return. The update-branch return minus the wait-branch return gives one paired estimate of At,H . When multiple replicates are used, their mean provides the regression target, and their variance records the uncertainty of that estimate. The predictor receives only features computed before the branches diverge: ht, local realizability, and cross-query consistency. We standardize the advantage targets using statistics from the predictor training split and fit the predictor with a Huber regression loss. When labels have multiple rollout replicates, estimates with greater replicate variance receive lower weight. Model selection uses held-out development streams, and the resulting predictor is frozen before online evaluation. During online evaluation, its predicted advantage ˆ︁ At,H determines the update–wait action. 
+
+D DETAILED EXPERIMENTAL SETTINGS 
+
+D.1 DATASET DESCRIPTIONS 
+
+Our evaluation uses seven datasets spanning four task types: mathematical reasoning, code genera-tion, general reasoning, and multi-hop question answering. The mathematical datasets range from grade-school word problems to competition-level questions across several subject areas. The code-generation datasets specify Python programming tasks and provide tests that exercise the required 17 Published as a conference paper at ICLR 2027 behavior. The remaining datasets include heterogeneous reasoning problems and questions whose answers depend on evidence distributed across multiple documents. We describe the content and distinguishing characteristics of each dataset below. 
+
+GSM8K. GSM8K (Cobbe et al., 2021) consists of grade-school mathematics word problems writ-ten by human annotators. It contains 7,473 training problems and 1,319 test problems. Each prob-lem describes a situation in natural language, often involving several quantities and relationships that must be identified before a calculation can be performed. Although the required operations are elementary—primarily addition, subtraction, multiplication, and division—solving a problem typically involves multiple dependent steps. For example, an intermediate quantity may need to be calculated before it can be used to determine the final answer. Each example provides a worked solu-tion that records the calculations and ends with a numerical answer. The dataset therefore combines comprehension of a word problem with the ability to maintain a consistent sequence of arithmetic operations. 
+
+MATH. MATH (Hendrycks et al., 2021) contains 12,500 problems from high-school mathematics competitions, divided into 7,500 training and 5,000 test problems. It covers seven subject areas: prealgebra, algebra, intermediate algebra, geometry, number theory, counting and probability, and precalculus. Problems are also assigned difficulty levels from one to five. Each example includes a complete step-by-step solution and a final answer, commonly expressed as a mathematical ex-pression rather than a single integer. Depending on the subject, a solution may involve manipu-lating equations, applying geometric properties, constructing a counting argument, or combining several mathematical results. The range of subjects and difficulty levels distinguishes MATH from arithmetic-focused word-problem datasets: the solver must identify an appropriate approach as well as carry out the subsequent derivation. 
+
+HumanEval+. HumanEval+ is the EvalPlus (Liu et al., 2023) extension of HumanEval (Chen et al., 2021). HumanEval contains 164 Python function-completion problems. A problem supplies the beginning of a function, including its signature and a docstring describing the desired behavior, and asks for an implementation of that function. The specifications cover varied operations on numbers, strings, lists, and other Python objects; a correct implementation must satisfy the behavior described by the docstring, including cases beyond any examples it contains. HumanEval includes reference implementations and unit tests for its problems. HumanEval+ keeps the underlying programming tasks but substantially expands the test suites, introducing many more inputs for each function. This expansion helps distinguish implementations that satisfy the general specification from those that happen to work on only a small set of familiar cases. 
+
+MBPP+. MBPP+ extends Mostly Basic Programming Problems (MBPP) (Austin et al., 2021) through EvalPlus (Liu et al., 2023). The original MBPP dataset contains 974 short Python program-ming tasks intended to be accessible to entry-level programmers. Each task has a natural-language description and example test cases that illustrate the requested behavior. The problems involve basic program synthesis across a range of common operations, including numerical calculations, string processing, and manipulation of Python data structures. The examples clarify the intended input– output relationship but need not cover every case that a correct program should handle. MBPP+ builds on a manually curated subset of these tasks and adds a substantially larger collection of unit tests. As with HumanEval+, the expanded tests expose programs that reproduce the provided exam-ples without correctly implementing the more general task description. 
+
+BBH. BIG-Bench Hard (BBH) (Suzgun et al., 2023) is a collection of 23 tasks selected from BIG-Bench. At the time of its construction, these tasks were among those on which evaluated language models had not surpassed average human-rater performance. BBH does not follow a single question template: its tasks include logical deduction, tracking shuffled objects, reasoning about dates, inter-preting sequences of operations, and resolving ambiguities in language. The information needed to answer a question is generally contained in its prompt, but reaching the answer may require main-taining several intermediate states or applying multiple constraints in the correct order. Task formats also vary, with some questions requesting a choice from specified options and others requiring a short generated answer. This heterogeneity makes BBH a collection of distinct reasoning challenges rather than a benchmark centered on one domain or operation. 
+
+HotpotQA. HotpotQA (Yang et al., 2018) contains approximately 113,000 question–answer pairs constructed from Wikipedia articles. Its questions are designed to require information from mul-18 Published as a conference paper at ICLR 2027 tiple documents rather than a single passage. In a bridge question, information in one document identifies an intermediate entity that must be investigated in another document. In a comparison question, the answer depends on retrieving facts about two entities and determining how those facts relate. Each example provides an answer together with sentence-level supporting-fact annotations that identify the evidence required for the reasoning chain. HotpotQA offers a distractor setting, in which the relevant documents are mixed with unrelated documents, and a full-wiki setting, in which evidence must be located within the broader Wikipedia collection. Thus, the questions involve both identifying relevant evidence and combining it across documents. 
+
+MuSiQue. MuSiQue (Trivedi et al., 2022) is a multi-hop question-answering dataset constructed by composing single-hop questions into connected reasoning chains. During construction, an answer obtained at one step becomes necessary for resolving another step; the final question is therefore in-tended to depend on the intervening information rather than on one isolated passage. MuSiQue-Ans contains approximately 25,000 answerable questions with two to four reasoning hops and several composition structures. Questions are accompanied by passages that contain the necessary evidence as well as distractor passages, requiring the solver to identify and connect the relevant information. The dataset also provides MuSiQue-Full, which adds unanswerable contrast questions created by withholding information needed at an intermediate step. These design choices target disconnected reasoning, in which a system reaches an answer without following the full chain of evidence. 
+
+SWE-bench. SWE-bench (Jimenez et al., 2024) evaluates the ability of language-model agents to resolve real-world software engineering issues collected from open-source GitHub repositories. Each task provides an issue description and a repository at a specified commit, requiring the agent to inspect the codebase, identify the underlying problem, and implement appropriate modifica-tions. Unlike conventional code-generation benchmarks that focus on isolated functions, SWE-bench requires repository-level understanding, navigation across multiple files, and coordinated code changes. Solutions are evaluated by executing task-specific tests that verify whether the generated patches resolve the reported issues without introducing regressions. We use SWE-bench Verified, a human-validated subset of 500 instances designed to improve task clarity, correctness, and evalu-ation reliability. This benchmark assesses agents’ ability to integrate code understanding, iterative problem solving, and execution feedback in realistic software maintenance tasks. 
+
+WebArena. WebArena (Zhou et al., 2024) provides a realistic and reproducible environment for evaluating autonomous agents on interactive web tasks. It consists of fully functional websites spanning e-commerce, social forums, collaborative software development, and content management, supplemented by tools and external knowledge resources. Each task specifies a natural-language goal that the agent must accomplish through sequential browser interactions, such as navigating pages, retrieving information, completing forms, and modifying website content. These tasks often require multi-step planning and adaptation to intermediate observations, as individual actions may alter the environment and determine subsequent operations. Task completion is evaluated using programmatic functional correctness checks that verify whether the intended goal has been achieved. WebArena therefore measures the ability to translate high-level instructions into coordinated actions while maintaining consistency across extended interaction trajectories. 
+
+AppWorld. AppWorld (Trivedi et al., 2024) evaluates interactive coding agents in a simulated dig-ital environment comprising nine interconnected applications accessible through 457 APIs. The en-vironment models everyday digital activities, including communication, information management, and application-based transactions, with persistent states and simulated user data. Tasks are speci-fied through natural-language instructions and require agents to interact with multiple applications by generating and executing code that coordinates API calls, processes intermediate results, and modifies application states. Unlike conventional tool-use benchmarks centered on isolated API calls, AppWorld emphasizes complex control flow, multi-application coordination, and iterative interac-tion with a stateful environment. Task outcomes are assessed through programmatic state-based tests that verify the required changes while detecting unintended side effects. We evaluate on the Test-Normal split, which measures task completion under the standard evaluation setting. Together, the seven datasets cover different sources of difficulty: translating natural-language de-scriptions into calculations or programs, selecting and combining mathematical techniques, main-taining intermediate states across varied reasoning tasks, and integrating evidence across documents. Their distinct problem formats and annotation structures provide a broad characterization of the tasks considered in this work. 19 Published as a conference paper at ICLR 2027 D.2 COMPARISON BASELINES 
+
+We consider four controls for update timing and four methods for learning from agent experience. The timing controls vary when an adapter update is performed, while the experience-learning meth-ods differ in how they extract, retain, and reuse information from past interactions. We describe each baseline below. • V ANILLA uses the initialized agent throughout the query stream without updating its rea-soning adapter or adding an experience-learning mechanism. The agent processes each incoming query with the same policy, so completed tasks do not change its behavior on later queries. This baseline establishes the performance of the underlying backbone and its initial adapter in the absence of online evolution. It also provides a reference for the computational cost incurred by methods that adapt during the stream. • P ERIODIC performs an adapter update at fixed intervals. Its decisions depend only on the position in the stream: once the interval is specified, the update points are determined in advance and do not depend on task outcomes or the content of recent experiences. The policy therefore distributes updates across the stream but cannot respond to changes in the potential value of adaptation. Comparing against P ERIODIC tests whether selecting update times from accumulated experience is more useful than following a predetermined schedule. • A LWAYS performs an adapter update at every decision point, regardless of task outcomes or accumulated experience. Unlike selective update strategies, it applies the same OPSD up-date operator without evaluating whether the current experience warrants adaptation. This aggressive schedule maximizes update frequency but incurs additional training costs and may reinforce transient or unhelpful reasoning patterns. Comparing against A LWAYS tests whether selective evolution can achieve better performance and efficiency than indiscrimi-nate updating. • R ANDOM selects update points at random, without using feedback or features of the accu-mulated experience to guide the selection. Unlike P ERIODIC , its updates need not be evenly spaced, allowing the comparison to separate the effect of a regular schedule from that of making updates at arbitrary points. The resulting decisions may occur during both useful and unproductive periods of adaptation, providing a control for improvements attributable merely to performing updates. • E ARLY concentrates adapter updates near the beginning of the stream and subsequently re-tains the resulting adapter. This schedule tests the assumption that adaptation is most valu-able when the agent has encountered relatively few tasks and can use the learned changes throughout the remainder of the stream. Because its decisions are fixed in advance, it does not account for useful patterns or changes in task demands that emerge later. • ACE (Zhang et al., 2026c) treats an agent’s context as an evolving playbook of task-relevant strategies. Its workflow separates experience generation, reflection on successful and unsuccessful behavior, and curation of the resulting insights. Rather than repeatedly rewriting the entire playbook, ACE applies structured, incremental edits that retain useful details while controlling redundancy. The updated playbook is supplied as context for sub-sequent tasks. ACE thus provides a comparison with experience-driven adaptation through the agent’s external context rather than its model parameters. • R EME (Cao et al., 2026) maintains a procedural memory containing reusable “how-to” knowledge derived from agent interactions. It distills experience through success-pattern extraction, failure analysis, and comparisons between outcomes. For a new task, it retrieves relevant memories using context-sensitive indexing; as more experience becomes available, utility-based refinement adds useful entries and removes outdated ones. This memory life-cycle goes beyond storing raw trajectories or accumulating an append-only collection of notes. ReMe provides a comparison with an agent that improves future decisions by refin-ing and retrieving procedural knowledge. • M ATTS (Ouyang et al., 2026) extends ReasoningBank, which distills reusable reasoning strategies from successful and failed agent trajectories. ReasoningBank retrieves relevant strategies to guide a new task and incorporates lessons from the resulting interaction into 20 Published as a conference paper at ICLR 2027 its memory. MaTTS allocates additional test-time computation to generate multiple trajec-tories or refinement steps for a task. It uses the resulting contrast between successful and unsuccessful explorations to construct more informative memory items, while the exist-ing memory guides further exploration. This baseline combines experience-based memory evolution with increased test-time exploration rather than selecting when to update a rea-soning adapter. • E VOLVE R (Wu et al., 2026b) organizes agent improvement as a closed-loop experience lifecycle. An offline self-distillation stage converts interaction trajectories into a reposi-tory of abstract, reusable strategic principles. During online interaction, the agent retrieves relevant principles to guide its behavior and accumulates new trajectories. A policy re-inforcement mechanism then uses interaction outcomes to iteratively improve the agent. EvolveR therefore provides a comparison with a method that couples explicit strategy dis-tillation and retrieval with policy evolution, rather than deciding whether a particular batch of experience warrants an immediate adapter update. D.3 METRIC DESCRIPTIONS 
+
+We report task performance using the metrics associated with each benchmark. All scores in the main results table are expressed as percentages, with higher values indicating better performance. Metrics are computed from the agent’s response to each query and then aggregated over the corre-sponding benchmark. 
+
+Exact Match for Mathematical Reasoning. For GSM8K and MATH, exact match (EM) measures whether the final answer extracted from a generated response matches the reference answer after benchmark-specific normalization. The intermediate explanation is not scored independently: a response receives credit only when its final answer is correct. For GSM8K, this comparison concerns the numerical answer to a word problem. MATH answers can also contain symbolic expressions, so answer extraction and normalization must preserve the mathematical content of the final expression. For a benchmark with N problems, EM is the percentage of problems whose normalized predicted and reference answers match: 
+
+EM = 100 
+
+N
+
+> N
+
+∑︂ 
+
+> i=1
+
+I[norm(ˆ ai) = norm( ai)] . (14) where ˆai and ai denote the extracted prediction and reference answer, respectively. 
+
+Pass@1 for Code Generation. For HumanEval+ and MBPP+, we report Pass@1 using the ex-panded EvalPlus test suites. A generated program is counted as correct only if it executes suc-cessfully and passes all tests associated with its task, including the additional tests introduced by EvalPlus. A solution that passes the original tests but fails an added test is therefore counted as incorrect. With one generated candidate per task, Pass@1 is the percentage of tasks for which that candidate passes the complete test suite: 
+
+Pass@1 = 100 
+
+N
+
+> N
+
+∑︂ 
+
+> i=1
+
+I[ˆ ci passes all tests for task i] . (15) where ˆci is the generated program for task i. This execution-based measure evaluates program behavior rather than textual similarity to a reference implementation. 
+
+Accuracy for BBH. For BBH, accuracy (Acc.) records whether the answer to each reasoning prob-lem is correct. The generated response is reduced to the answer required by the corresponding task and compared with its reference answer; an incorrect answer receives no partial credit even if the response contains intermediate reasoning. Because BBH contains tasks with different output for-mats, answer extraction follows the format of each task. The reported accuracy aggregates these per-example correctness judgments over the evaluated BBH problems. 
+
+Answer Exact Match for Multi-hop Question Answering. For HotpotQA and MuSiQue, answer EM measures whether the predicted answer matches a reference answer after text normalization. Unlike mathematical EM, this normalization operates on answer text, typically lowercasing it and removing punctuation, articles, and excess whitespace. The entire normalized answer must match for the example to receive credit. For MuSiQue examples with multiple accepted answer aliases, the 21 Published as a conference paper at ICLR 2027 prediction is compared against the available references and receives credit if it matches any of them. We report answer EM rather than exact match on supporting-fact annotations or reasoning traces. 
+
+Token-level F1 for Multi-hop Question Answering. Token-level F1 measures partial overlap be-tween a predicted answer and a reference answer. After text normalization, precision is the fraction of predicted tokens that occur in the reference, and recall is the fraction of reference tokens recovered by the prediction. Their harmonic mean gives the example-level score: 
+
+Pi = |T (ˆ ai) ∩ T (ai)||T (ˆ ai)| , R i = |T (ˆ ai) ∩ T (ai)||T (ai)| , F 1,i = 2PiRi
+
+Pi + Ri
+
+. (16) where token overlap counts repeated tokens according to their frequencies. F1 is zero when the an-swers share no tokens; cases involving empty answers follow the benchmark scorer. When multiple reference answers or aliases are available, the highest score is used. The reported F1 is the mean of the example-level scores, multiplied by 100. Together, answer EM and F1 distinguish fully correct answers from answers that recover only part of the reference text. 
+
+Scoring in the Online Stream. Each query is scored using the response produced by the agent’s policy at the time that query is encountered. The response and its outcome are recorded before the outcome is added to the experience history or used in a subsequent update decision. An update made after a batch can affect future responses, but it does not change the scores already assigned to completed queries. The reported task metrics therefore aggregate responses produced during the online stream rather than reevaluating earlier queries with the final adapted policy. D.4 STREAM CONSTRUCTION 
+
+We construct a separate online experience stream for each benchmark. Stream construction consists of three stages: organizing examples by dataset-specific attributes, forming batches within each group, and interleaving the resulting batches. For GSM8K, we include all 1,319 questions in the test split. We characterize each question using the number of annotated arithmetic operations and the length of its reference solution. Because these quantities have different scales, we rank questions separately by each quantity and combine the two normalized ranks into a difficulty score. Questions with similar scores are placed in the same diffi-culty group. The operation count captures the amount of explicit calculation, while solution length provides a complementary indication of the reasoning needed to reach the answer. For MATH, we use the dataset’s provided difficulty levels directly as groups, without deriving new labels from model predictions. For BBH, each task category forms a group, preserving the distinction among its different types of reasoning problems. HotpotQA questions are grouped by their annotated type, bridge or comparison. MuSiQue questions are grouped by the number of reasoning hops required to reach the answer. These attributes describe the structure of the questions and are used only to organize the stream. HumanEval+ and MBPP+ are handled differently: because we do not assign their programming problems difficulty groups, we generate a seeded random permutation for each dataset and form batches directly from that permutation. Within each group, we shuffle the examples using a fixed random seed and divide the shuffled se-quence into consecutive experience batches. A batch therefore contains examples from one group. For benchmarks with multiple groups, we cycle through groups with remaining batches and take one batch from each group per cycle. Once a group is exhausted, subsequent cycles continue over the remaining groups. This interleaving prevents the stream from presenting all examples of one type in a single uninterrupted segment and allows previously encountered types to recur later. The code-generation streams require no interleaving because they are formed from a single random per-mutation. The resulting batch contents, batch boundaries, and batch order are identical for all methods eval-uated on a benchmark with the same seed. Each query appears exactly once. The agent processes every query in a batch with the policy available at the start of that batch and does not update during batch execution. After the batch is complete, its responses are scored and the corresponding trajec-tories and feedback become available as experience. Every boundary after a nonterminal batch is then an update–wait decision point for the update-timing methods. An update can affect responses to later batches, whereas a wait decision retains the current adapter. For a stream containing T batches, this yields T − 1 decision opportunities. 22 Published as a conference paper at ICLR 2027 80 85 90      
+
+> EM
+> w/o Latent KD w/o Advantage w/o Realizability w/o Correction Latch
+> GSM 8K
+> 60 65 70
+> Pass @1
+> MBPP +65 70
+> Acc BBH
+> 40 45
+> F1
+> MusiQue
+
+Figure 6: Ablation study across different representative reasoning tasks on LLaMA-3.1-8B. Dataset annotations used for grouping, including GSM8K reference-solution properties, are not sup-plied as inputs to the evolution policy. At each decision point, the policy has access only to the completed experience and feedback available up to that boundary; future queries and their outcomes remain unavailable. Reference solutions used to organize the stream are not used as answers or adaptation targets before their associated queries have been processed. D.5 DETAILS OF THE ABLATION STUDY 
+
+We evaluate four ablations of L ATCH to examine the contributions of deep-to-shallow correction evidence, shared parameter realizability, evolution-advantage prediction, and latent-state distillation. The full model includes all four components. All variants use the same backbone, initial adapter, benchmark stream, diagnostic-query budget, and OPSD optimization settings unless the ablated component requires a change. Predictors whose inputs or update operators differ from those of the full model are trained on the corresponding development streams. • Without Correction. We remove the correction profile {δi,n }NS 
+
+> n=0
+
+and output-distribution discrepancy κi from the query representations used to construct ht. The trajectory encoder therefore represents recorded shallow reasoning trajectories and verifier outcomes without these direct correction features. The deep and shallow diagnostic paths remain available for computing the realizability and consistency scores, and the deep teacher remains available for OPSD. We retrain the advantage predictor using the reduced trajectory representation. • Without Realizability. We remove the local realizability score EA(0) − EA(u⋆t ) and cross-query consistency score EC (0) − EC (u⋆t ) from the advantage predictor. Its input consists only of the trajectory representation ht, which still includes the deep-to-shallow correction evidence. The local subspace fitting procedure is omitted at decision time. We retrain the predictor on paired update–wait rollouts using this reduced input. • Without Advantage. We replace the learned finite-horizon advantage predictor with a deci-sion rule based on the realizability diagnostics. At each decision point, we compute 
+
+st =[︁ EA(0) − EA(u⋆t )]︁ +[︁ EC (0) − EC (u⋆t )]︁ . (17) OPSD is triggered when st exceeds a threshold calibrated on development streams. This variant retains the diagnostic paths, local subspace analysis, and OPSD update operator, but does not use paired finite-horizon rollouts to train an update–wait predictor. • Without Latent KD. We remove the terminal latent-state alignment term from OPSD by setting α = 0 . The update objective becomes 
+
+L−lat OPSD (ϕ) = Lb(ϕ) + βLr(ϕ). (18) Behavioral distillation from the frozen deep teacher, on-policy resampling of student com-pletions, and replay retention remain unchanged. We generate paired development rollouts using this ablated update operator and train its advantage predictor on the resulting update– wait targets. 
+
+E ADDITIONAL EXPERIMENTAL RESULTS 
+
+E.1 ABLATION STUDIES 
+
+Figure 6 reports additional ablation results on GSM8K, MBPP+, BBH, and MuSiQue with LLaMA-3.1-8B. The full L ATCH model consistently outperforms all ablated variants, while the relative im-23 Published as a conference paper at ICLR 2027 pact of each component varies across tasks. Removing deep-to-shallow correction produces the largest degradation on GSM8K and BBH, indicating the value of additional latent reasoning for identifying reusable corrections. This result suggests that historical trajectories and observed out-comes alone provide incomplete evidence about what the agent could gain from adaptation. Re-moving realizability analysis has the greatest impact on MBPP+, highlighting the importance of assessing whether query-specific corrections can be jointly internalized through a shared parameter update. The observed decline supports distinguishing corrections revealed by deeper reasoning from those that the reasoning adapter can effectively realize. On MuSiQue, removing advantage predic-tion causes the largest decline, supporting the role of future performance and capability retention in selecting update opportunities. This finding emphasizes the importance of evaluating the antici-pated consequences of adaptation alongside the correction evidence available at the current decision point. Removing latent distillation also reduces performance across all four benchmarks, showing that terminal-state alignment contributes beyond behavioral distillation and replay. Although this ablation retains more performance than the other variants, its consistent deficit supports explicitly transferring deeper latent representations into the shallow policy. Together, these results support the complementary roles of correction discovery, realizability analysis, advantage prediction, and latent distillation in determining when to evolve and how to realize the selected updates. 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 Decision point Latch Periodic Early Random Vanilla   
+
+> Update Wait Beneficial (ref.)
+
+(a) LLaMA-3.1-8B 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 Decision point Latch Periodic Early Random Vanilla    
+
+> Update Wait Beneficial (ref.)
+
+(b) Qwen3.8-27B 
+
+Figure 7: Evolution timing on MATH with different backbones. 1 2 3 4 5 6 7 8 9Decision point Latch Periodic Early Random Vanilla   
+
+> Update Wait Beneficial (ref.)
+
+(a) LLaMA-3.1-8B 1 2 3 4 5 6 7 8 9Decision point Latch Periodic Early Random Vanilla    
+
+> Update Wait Beneficial (ref.)
+
+(b) Qwen3.8-27B 
+
+Figure 8: Evolution timing on HumanEval+ with different backbones. E.2 ADDITIONAL EVOLUTION TIMING ANALYSIS 
+
+Figures 7–12 extend the evolution-timing analysis to MATH, HumanEval+, MBPP+, BBH, Hot-potQA, and MuSiQue under both backbones. Red stars identify decision points with positive paired advantage along the fixed reference trajectory for each backbone. These markers provide a common reference for comparing the update schedules within each panel. Across the six benchmarks, L ATCH 
+
+generally exhibits closer alignment with the marked points than the predefined timing policies, while distributing its updates across different stages of the stream. The code-generation benchmarks illustrate this distinction at matched update counts. On MBPP+ with LLaMA-3.1-8B, L ATCH and P ERIODIC each perform six updates, but all six L ATCH updates coincide with marked points, compared with two periodic updates. On HumanEval+ with Qwen3.8-27B, L ATCH selects all three marked points, whereas the three periodic updates fall between them. 24 Published as a conference paper at ICLR 2027 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 Decision point Latch Periodic Early Random Vanilla   
+
+> Update Wait Beneficial (ref.)
+
+(a) LLaMA-3.1-8B 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 Decision point Latch Periodic Early Random Vanilla    
+
+> Update Wait Beneficial (ref.)
+
+(b) Qwen3.8-27B 
+
+Figure 9: Evolution timing on MBPP+ with different backbones. 1 4 7 10 13 16 19 22 25 28 31 34 37 40 43 46 49 52 Decision point Latch Periodic Early Random Vanilla 
+
+Update Wait Beneficial (ref.) 
+
+(a) LLaMA-3.1-8B 1 4 7 10 13 16 19 22 25 28 31 34 37 40 43 46 49 52 Decision point Latch Periodic Early Random Vanilla 
+
+Update Wait Beneficial (ref.) 
+
+(b) Qwen3.8-27B 
+
+Figure 10: Evolution timing on BBH with different backbones. Thus, the difference in reference alignment arises from the selected positions even when the number of updates is identical. The HumanEval+ result with LLaMA-3.1-8B also shows that this alignment is not uniformly exact: L ATCH updates at point 6, while the corresponding marked opportunity occurs at point 7. 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 Decision point Latch Periodic Early Random Vanilla   
+
+> Update Wait Beneficial (ref.)
+
+(a) LLaMA-3.1-8B 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 Decision point Latch Periodic Early Random Vanilla    
+
+> Update Wait Beneficial (ref.)
+
+(b) Qwen3.8-27B 
+
+Figure 11: Evolution timing on HotpotQA with different backbones. 25 Published as a conference paper at ICLR 2027 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 Decision point Latch Periodic Early Random Vanilla   
+
+> Update Wait Beneficial (ref.)
+
+(a) LLaMA-3.1-8B 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 Decision point Latch Periodic Early Random Vanilla    
+
+> Update Wait Beneficial (ref.)
+
+(b) Qwen3.8-27B 
+
+Figure 12: Evolution timing on MuSiQue with different backbones. 1 2 3 4 5          
+
+> H
+> 85 90 95
+> EM  LLaMA Qwen 3456
+> NT
+> 85 90 95
+> EM  LLaMA Qwen 124816
+> d
+> 85 90 95
+> EM
+> LLaMA Qwen 4816 32 |Pt|80 90
+> EM
+> LLaMA Qwen
+
+Figure 13: Hyperparameter analysis on GSM8K under various backbones. On MATH, L ATCH selects updates throughout the stream and captures several marked opportunities beyond the initial batches. With LLaMA-3.1-8B, five of its seven updates coincide with reference markers; with Qwen3.8-27B, five of its six updates coincide. In comparison, E ARLY allocates its updates entirely to the beginning of the stream, leaving subsequent marked opportunities unused. The periodic schedule covers a broader temporal range, but its fixed spacing often places updates away from the reference markers. The longer BBH streams make these scheduling differences more apparent. L ATCH continues to select updates across early, middle, and late stages, maintaining substantial overlap with the refer-ence points over the extended sequence. E ARLY exhausts its updates near the beginning, while the periodic and random schedules show less consistent alignment with the marked opportunities. The BBH results therefore complement the shorter streams by showing that the reference alignment of LATCH persists across a larger number of decision points. The multi-hop question-answering benchmarks exhibit a similar pattern. On HotpotQA, five of the six L ATCH updates with LLaMA-3.1-8B and four of the five updates with Qwen3.8-27B coincide with reference markers. On MuSiQue, the corresponding counts are six of seven and five of six. The remaining differences are localized: for example, L ATCH updates at point 8 rather than the marked point 9 on MuSiQue with LLaMA-3.1-8B, and at point 13 rather than point 14 with Qwen3.8-27B. Across both datasets, the selected schedules nevertheless capture marked opportunities at multiple stages of the stream. Finally, the schedules vary across backbones. In the displayed streams, L ATCH performs fewer up-dates with Qwen3.8-27B than with LLaMA-3.1-8B on all six benchmarks. The selected positions also change: on HumanEval+, for instance, the schedule shifts from points {2, 4, 6, 9} to {3, 6, 9}.These differences illustrate that the learned evolution policy produces schedules specific to the cur-rent agent, adapting both update frequency and placement to its decision-point evidence. E.3 ADDITIONAL HYPERPARAMETER SENSITIVITY ANALYSIS 
+
+Figures 13 and 14 report additional sensitivity results on GSM8K and HumanEval+ under both backbones. Across the tested configurations, both benchmarks favor H = 2 , NT = 4 , d = 4 , and 
+
+|P t| = 16 , consistent with the settings used in our main experiments. Increasing the prediction horizon from H = 1 to H = 2 improves performance on both bench-marks, while longer horizons progressively reduce it. This pattern suggests that the immediate next batch provides an incomplete view of an update’s value, whereas a moderate horizon captures useful 26 Published as a conference paper at ICLR 2027 1 2 3 4 5          
+
+> H
+> 60 70 80 90
+> EM  LLaMA Qwen 3456
+> NT
+> 70 80 90
+> EM  LLaMA Qwen 124816
+> d
+> 60 70 80 90
+> EM
+> LLaMA Qwen 4816 32 |Pt|60 70 80 90
+> EM  LLaMA Qwen
+
+Figure 14: Hyperparameter analysis on HumanEval+ under various backbones. downstream effects. The decline at larger H is consistent with the greater difficulty of predicting outcomes across additional changes in the stream. LLaMA exhibits a larger variation across hori-zons, particularly on GSM8K, indicating greater sensitivity to this choice than Qwen in the evaluated settings. For the deep reasoning path, increasing NT from 3 to 4 improves performance, but further increases provide no additional benefit. The peak at NT = 4 suggests that additional latent reasoning supplies useful correction signals up to a moderate depth. Beyond that point, deeper targets may become harder for the fixed shallow path to approximate and internalize. The similar trend on mathematical reasoning and code generation supports selecting the deep-path length according to the usefulness of its corrections rather than reasoning depth alone. The subspace dimension exhibits a comparable pattern. Performance improves as d increases from 
+
+1 to 4, then declines at d = 8 and d = 16 . A very small subspace restricts the parameter directions available to explain the observed corrections, while a larger subspace does not necessarily provide a more informative realizability signal. The results favor a compact set of shared directions, with 
+
+d = 4 providing the strongest performance across both benchmarks and backbones. Finally, increasing the diagnostic set size from 4 to 16 consistently improves performance. This is consistent with broader query coverage supporting the estimation of shared corrections and their cross-query consistency. Expanding the set to 32 yields no further improvement and produces a small decline in the plotted means. Thus, |P t| = 16 provides sufficient diagnostic evidence in these experiments, while the additional queries offer diminishing returns. Together, these results support the selected configuration across both mathematical reasoning and code generation. E.4 DEVELOPMENT -T IME COMPUTATIONAL COST 
+
+In Table 6, we report the computational cost of training the evolution advantage predictor on MuSiQue. Training involves three rounds, each comprising 24 decision points with one paired rollout per point, where each pair consists of an Update and a Wait branch, yielding 144 individual branch rollouts for each backbone. Rollout generation accounts for most of the computational cost, while predictor training introduces minimal additional overhead. Although rollout costs increase with backbone size, these expenses are incurred only during development and do not contribute to online inference or evolution costs. Table 6: Development-time computational cost of advantage predictor training on MuSiQue.            
+
+> Backbones Branch Rollouts (#) Rollout Cost (GPU-h) ↓Predictor Training (GPU-h) ↓
+> LLaMA-3.1-8B 144 15.3 0.5
+> Qwen3.8-27B 144 42.8 0.7
+
+E.5 MULTI -S EED PERFORMANCE 
+
+We evaluate all methods over three independent random seeds on four representative benchmarks, as shown in Table 7. L ATCH consistently achieves the highest mean performance across all tasks, out-performing both conventional update strategies and stronger adaptive baselines. Moreover, L ATCH 
+
+exhibits relatively low standard deviations across different task types, indicating stable performance under varying random seeds. These results further demonstrate the effectiveness and robustness of selective evolution across diverse reasoning tasks. 27 Published as a conference paper at ICLR 2027 Table 7: Multi-seed performance comparison on representative benchmarks under LLaMA-3.1-8B. 
+
+Methods GSM8K HumanEval+ BBH HotpotQA 
+
+EM ↑ Pass@1 ↑ Acc(%) ↑ EM ↑ F1 ↑
+
+VANILLA 77.6 ±0.8 60.5 ±1.9 57.8 ±1.1 34.9 ±1.3 44.1 ±1.0
+
+PERIODIC 79.4 ±1.3 59.6 ±2.4 59.9 ±1.5 34.4 ±1.8 43.5 ±1.6
+
+ALWAYS 81.8 ±1.4 65.2 ±2.0 62.5 ±1.5 38.9 ±1.7 48.1 ±1.8
+
+RANDOM 77.8 ±1.6 60.3 ±2.7 57.7 ±1.8 36.5 ±2.2 44.7 ±1.9
+
+EARLY 79.8 ±1.1 60.1 ±1.6 59.8 ±1.2 35.0 ±1.7 45.5 ±1.3
+
+ACE 79.6 ±1.4 61.2 ±2.1 59.5 ±1.7 39.9 ±1.5 47.6 ±1.4
+
+REME 80.2 ±1.0 60.1 ±1.8 61.6 ±1.3 39.5 ±2.0 49.8 ±1.7
+
+MATTS 82.9 ±1.5 66.1 ±2.5 64.3 ±1.6 38.3 ±2.3 49.1 ±2.0
+
+EVOLVE R 82.3 ±1.7 61.9 ±2.2 63.5 ±1.9 42.6 ±1.6 50.2 ±1.8
+
+LATCH 87.6 ±0.7 70.3 ±1.1 68.5 ±0.9 43.6 ±1.3 53.5 ±1.1
+
+E.6 SPEARMAN RANK CORRELATIONS 
+
+We investigate the relationships between latent correction magnitude ( D), local realizability ( R), cross-query consistency ( C), and measured Update–Wait Advantage ( At,H ), as shown in Table 8. At each evolution decision point t, we compute Dt = 1
+
+> |P t|
+
+∑︁ i∈P t ∥δi∥2, where δi denotes the deep-to-shallow correction defined in Eq. (3), while Rt and Ct are defined by the realizability and consis-tency improvements in Eq. (9). The measured advantage At,H is obtained from paired Update–Wait rollouts in Eq. (8), and Spearman rank correlations are computed across decision points on four representative benchmarks and two backbones. The results show that correction magnitude exhibits relatively weak correlations with evolution advantage, indicating that larger reasoning discrepan-cies alone do not reliably identify beneficial updates. In contrast, local realizability and cross-query consistency exhibit substantially stronger positive correlations across all evaluated settings, suggest-ing that jointly realizable and consistent corrections provide more informative evidence of potential evolution benefits than correction magnitude alone. Table 8: Spearman rank correlations between diagnostic signals and measured Update–Wait Advan-tage across representative benchmarks and backbones. 
+
+Benchmarks LLaMA-3.1-8B Qwen3.8-27B 
+
+ρ(D, A ) ρ(R, A ) ρ(C, A ) ρ(D, A ) ρ(R, A ) ρ(C, A )
+
+GSM8K 0.294 0.756 0.819 0.271 0.782 0.798 
+
+HumanEval+ 0.339 0.724 0.775 0.318 0.748 0.762 
+
+BBH 0.351 0.737 0.791 0.319 0.763 0.774 
+
+HotpotQA 0.258 0.692 0.728 0.246 0.704 0.716 Table 9: Predictor Features Comparison under LLaMA-3.1-8B across different tasks. 
+
+Predictor Features GSM8K HumanEval+ BBH HotpotQA 
+
+EM ↑ Pass@1 ↑ Acc(%) ↑ F1 ↑
+
+ACCURACY 81.5 62.8 61.2 46.5 LOSS 82.3 64.2 62.6 46.3 UNCERTAINTY 82.7 63.4 63.8 48.2 GRADIENT 83.9 63.7 63.1 47.7 LATCH 88.2 69.4 67.9 52.8 
+
+E.7 PREDICTOR FEATURES COMPARISON 
+
+To evaluate the effectiveness of LATCH’s diagnostic mechanism, we compare four alternative evo-lution advantage predictors based on simple features: ACCURACY , L OSS , U NCERTAINTY , and 28 Published as a conference paper at ICLR 2027 GRADIENT , as shown in Table 9. ACCURACY measures the mean verifier outcome, L OSS the mean token-level negative log-likelihood of recorded completions, U NCERTAINTY the mean pre-dictive entropy across generated tokens, and G RADIENT the mean ℓ2 norm of adapter gradients. All features are computed from the same recent experience window, with L OSS , U NCERTAINTY , and GRADIENT evaluated under the current adapter. For a controlled comparison, all methods share the same training data, paired Update–Wait Advantage targets, predictor architecture, update bud-get, and OPSD settings, differing only in their input features. L ATCH consistently outperforms all simple-feature predictors across the evaluated benchmarks, although the strongest individual fea-ture varies across tasks. These results suggest that conventional performance-, uncertainty-, and gradient-based signals alone provide limited evidence of the benefits of immediate evolution. By jointly modeling deep-to-shallow corrections, shared parameter realizability, and cross-query con-sistency, L ATCH provides more informative evidence for selecting beneficial updates, supporting the effectiveness of its diagnostic mechanism. 29
