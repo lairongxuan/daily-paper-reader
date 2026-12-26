@@ -1,0 +1,1309 @@
+Title: Verification Loops in Agentic Workflows: When They Help, When They Hurt, and Where to Place Them
+
+URL Source: https://arxiv.org/pdf/2612.35337v1
+
+Published Time: Tue, 22 Dec 2026 07:59:47 GMT
+
+Number of Pages: 33
+
+Markdown Content:
+# Verification Loops in Agentic Workflows: When They Help, When They Hurt, and Where to Place Them 
+
+Nhan Pham * 1 Harikrishna Sivvala * 1 Manisha Verma 1 Biswa Sengupta 1
+
+# Abstract 
+
+Verifier-gated loops can repair errors or damage correct work in agentic workflows. We establish conditions under which locally non-harmful loops jointly preserve final accuracy relative to one-pass execution, under binary correctness and stated dependence assumptions. In chains with fixed conditional mechanisms and input-independent loop rates, isolated local non-harm checks suffice when downstream steps are at least as accurate on correct inputs as on wrong ones. For general directed acyclic graphs (DAGs), our guarantee requires non-harm for every parent-correctness configuration. Counterexamples show how local improvements can be reversed downstream and why pooled checks across task types can fail. We analyze fixed-round loops and stopping at first acceptance, and derive criteria for loop place-ment, verifier quality, and certification from fi-nite data. Lean 4 with Mathlib checks central results under these assumptions; written exten-sions are identified separately. Exploratory experi-ments on Grade School Math 8K (GSM8K) found equal observed accuracy across four policies and the lowest realized cost for one-pass generation. A controlled tool-call study compares checking and repair policies across several settings with injected errors. 
+
+> Disclaimer: This paper was prepared for informational purposes by the Forward Deployed Experts group of JPMorgan Chase and its affiliates (“JPMC”) and is not a product of the Research Department of JP Morgan. JP Morgan makes no representation, warranty or undertaking whatsoever and disclaims all liability for the completeness, accuracy or reliability of the information contained herein. This document is not intended as investment research or investment advice, or a recom-mendation, offer or solicitation for the purchase or sale of any security, financial instrument, financial product or service, or to be used in any way for evaluating the merits of participating in any transaction, and shall not constitute a solicitation under any jurisdiction or to any person, if such solicitation under such jurisdiction or to such person would be unlawful. © 2026
+> *
+
+Equal contribution 1JPMorgan Chase & Co. Cor-respondence to: Nhan Pham <nhan.pham@jpmorgan.com>, Harikrishna Sivvala <harikrishna.sivvala@jpmorgan.com>, Man-isha Verma <manisha.v@jpmorgan.com>, Biswa Sengupta <biswa.sengupta@jpmorgan.com>. 
+
+Preprint. December 21, 2026. 
+
+# 1. Introduction 
+
+An agentic workflow is a task-solving program that co-ordinates large language model (LLM)-based operations through explicit data dependencies and control flow (Zhang et al., 2024a; Zhuge et al., 2024). Each operation performs a prescribed subtask and may use tools; it need not correspond to a distinct model or autonomous agent. For example, a workflow can combine planning, retrieval, reconciliation of intermediate outputs, and final-answer generation. Our baseline executes each step once in dependency order, giv-ing a directed acyclic graph (DAG). We compare it with variants in which a verifier checks a step’s output and con-trols whether the step is repeated; an agentic workflow need not itself be acyclic. Repetition offers another opportunity to correct an error, but every round adds model calls and latency, and the extra attempts are not reliably helpful. With-out a strong external signal, models often fail to improve their own answers and can turn correct answers into wrong ones (Huang et al., 2024; Stechly et al., 2024). Sampling several answers and voting can also outperform iterative re-finement in reported call-budget comparisons (Liu & Meng, 2026). These observations motivate a quantitative question: when does adding a local repair loop improve the accuracy of the workflow’s final output? For a single loop, treating each round as a transition between a correct and a wrong state gives a closed form for accuracy after t rounds, a threshold on the rate at which a round in-troduces new errors, and optimal stopping rules (Yang et al., 2025; Liu & Meng, 2026; Wang et al., 2026b). Separating the verifier’s errors from the repairer’s yields stopping rules that account for a noisy verifier (Wu et al., 2026). A loop can improve one step without improving the final answer. In a multi-step workflow, it changes the inputs of downstream steps, which may preserve, reduce or reverse the local gain. Several loops also interact: an upstream improvement can leave less room for a later loop to help, and a later loop can reduce an earlier loop’s effect. Task types add another source of variation: a loop can help one type and hurt another, while a dataset average hides the difference. The central question is when local repair guarantees hold for the workflow as a whole. We call a loop non-harmful when it preserves or improves accuracy relative to the corresponding 1arXiv:2612.35337v1 [cs.AI] 21 Dec 2026 Verification Loops in Agentic Workflows 
+
+one-pass baseline. Work on multi-agent pipelines measures how errors spread (Singh & Pawar, 2026; Xie et al., 2026) or proves termi-nation and cost bounds (Wei, 2026; Bhardwaj et al., 2026; Dantas et al., 2025), while other systems select verification sites using fault-injection studies (Ro et al., 2025; Qian et al., 2026). We ask how a loop’s fix, break and verifier rates combine with downstream behavior to determine the change in final accuracy. Formal verification provides a comple-mentary perspective: Wang et al. (2026a) check workflow structure, semantic contracts and execution trajectories, as-suming local LLM correctness in their static semantic layer. We compare the final accuracy of the looped workflow with its one-pass baseline under assumptions about how correct-ness propagates between steps. 
+
+Research questions. We organize the theoretical analysis around three questions under the model and assumptions in Section 3. 1. When do verifier-gated loops improve or preserve final accuracy, individually and in combination? (Section 4) 2. How does task heterogeneity affect isolated loop tests and pooled predictions, and how sensitive are the guar-antees to small errors in model probabilities? (Sec-tion 5) 3. How should fixed-round loops be placed and budgeted in chains, what verifier quality is required, and when can non-harm be certified from finite data? (Section 6) 
+
+Approach. Under binary correctness and the stated depen-dence assumptions, each step and loop in a chain acts on the probability of being correct as an affine map. A step maps its input accuracy x to sx + w, where w is its accuracy on a wrong input and the slope s is how much better it does on a correct one. A homogeneous gated loop run for k rounds maps x to x⋆+( x−x⋆)λk, where x⋆ is the loop’s fixed-point accuracy and λ is the factor by which each round scales the gap to that fixed point; Section 3 defines both quantities in terms of the refiner’s and verifier’s error rates. End-to-end accuracy in a chain is the composition of these maps. For a single added loop at step i, its final-accuracy gain is its local gain multiplied by the slopes of every later step. This link between local gain and downstream effect connects the com-position guarantees to placement. It has three consequences. First, within one task type, isolated local non-harm checks suffice in a chain when conditional step mechanisms stay fixed, loop rates are input-independent, and downstream slopes are nonnegative. They guarantee accuracy at least as high as the one-pass baseline, not that each additional loop remains beneficial after others are added. Second, a loop that helps at its own step can lower final accuracy when the product of later slopes is negative. This can happen when a later step rewrites its input so aggressively that it fixes wrong inputs more often than it keeps correct ones; a single-loop analysis cannot see this. Third, the product of later slopes and loop factors determines a step’s importance and gives a placement rule that accounts for how loops interact (Figure 1). The later sections show how the checks change when these conditions change. Input-dependent loops need checks of their resulting kernels; shared-ancestor DAGs need condi-tional checks. Pooled isolated tests can fail, and pooled slope predictions can be optimistic under the orderings in Theorem 5(c). Our counterexamples show when isolated checks are not enough. 
+
+Contributions. To our knowledge, this work provides the first baseline-relative composition guarantees for multi-ple fallible verifier-gated repair loops in dependent agen-tic workflows . Under explicit probabilistic assumptions, we prove when isolated local non-harm checks suffice for joint final-accuracy preservation. We construct counterexamples showing why marginal checks in shared-ancestor DAGs and pooled checks across hidden task types can fail. These results lead to loop-placement and verifier-quality criteria. Specifically: • We establish when individually non-harmful loops 
+
+jointly preserve baseline accuracy : fixed conditional mechanisms, input-independent loop rates and nonneg-ative downstream slopes suffice in chains, while our general-DAG guarantee requires conditional non-harm for every input configuration. An exact counterex-ample shows why an average condition is insufficient (Section 4). • We extend composition guarantees to loops that stop at the first acceptance , deriving their exact accuracy and conditions for improvement rather than treating them as fixed-round loops (Sections 4.2 and 4.5). • We show how hidden task types invalidate pooled isolated tests and bias predictions, with optimism under stated shared-difficulty conditions. Mixture bounds and type-based routing characterize how loop budgets can respond to this heterogeneity (Section 5). • We derive loop-placement criteria and verifier-quality requirements from node importance, includ-ing finite-data certificates. Under an additional condi-tion, placement has diminishing returns; we verify the standard exact unit-cost greedy bound and separately cite more general allocation algorithms (Section 6). • A Lean/Mathlib artifact verifies core results across Sections 4–6 under their stated assumptions. Ap-2Verification Loops in Agentic Workflows 
+
+Step 1 Step 2 Step 3 Step 4         
+
+> h1L2◦h2h3L4◦h4
+> Figure 1. Schematic chain with verifier-gated loops at steps 2 and 4.
+
+pendix E documents verification coverage, distinguish-ing machine-checked statements from written deriva-tions and externally cited guarantees. • Exploratory studies of generated tasks, GSM8K and synthetic tool calls measure checking’s benefits, dam-age and realized cost , providing empirical context for the conditional theory (Section 7). 
+
+Empirical scope. The experiments cover generated tasks, studies that give policies the same starting answers, check placement, and a reserved GSM8K evaluation. A separate controlled tool-call study uses synthetic tasks and injected faults applied to shared model responses. It is a stress test of specified generation, checking and revision mechanisms, not an isolated estimate of feedback’s causal benefit. These are exploratory evaluations: ceilings, small samples, and unmatched realized costs limit what can be concluded, as detailed for each design in Section 7. 
+
+# 2. Related work 
+
+Markov models of self-correction. Repeated self-correction can be modeled as a two-state Markov chain over correct and wrong answers. Yang et al. (2025) derive the closed form Acc t = Upp − λt(Upp − Acc 0), in which accuracy approaches an upper bound geometrically (they write the rate as α). Liu & Meng (2026) obtain the diag-nostic condition that the error-correction/error-introduction ratio exceed Acc /(1 − Acc) . Their GSM8K comparison favors self-consistency over refinement at three reported API calls, without matching tokens or runtime. Wang et al. (2026b) derive stopping rules from dataset-level rates. For DeepSeek-R1-Distill-Qwen-7B, Wang et al. (2026b) report a mean absolute error of 2.88 percentage points in predict-ing convergence accuracy across five benchmarks. This sup-ports that approximation in the evaluated setting; constant rates for other models and rounds require separate checks. Liu et al. (2025) give an absorbing verification/refinement model whose limit is a special case of Proposition 2(b) for an initially wrong answer. We use this established fixed-round model as the basis for workflow composition (Section 4.1); an earlier one-step correctness decomposition appears in Yang et al. (2024, Eq. (5)). Reitich (2026) measures cor-rection and corruption with paired audits and shows that pooled rates mispredict when the task-group mix changes. The empirical composition test checks a consequence of correctness sufficiency (A1); aggregate agreement alone cannot establish A1 because discrepancies can cancel. 
+
+Imperfect verifiers. Wu et al. (2026) separate verifier errors from repairer fix and damage rates, update a per-task correctness belief from verification votes, and stop when the expected gain falls below a threshold. Their be-lief boundary equals x⋆ without a verifier, and substitut-ing effective rates recovers our one-step increment. Their history-dependent stopping policy and our fixed-round ob-jective remain distinct. Their population model concerns one candidate repaired every round; Proposition 2 sepa-rately describes stopping at first acceptance. Stroebl et al. (2026, App. C) analyze resampling with imperfect checks and conditionally independent attempts within easy and hard task types. Our regeneration can depend on the current answer and can break a correct one. Dorner et al. (2025) relate parallel selection and rejection-sampling accuracy to the verifier’s ROC curve; Khalaf et al. (2025) tune se-lection operating points. Yu et al. (2025) filter sequential generations at a fixed threshold. False acceptances bound resampling gains (Stroebl et al., 2026), while Song et al. (2025) link self-improvement to the generation-verification gap. The feedback source also matters: Stechly et al. (2024) use sound external checks, Huang et al. (2024) compare intrinsic correction with oracle feedback, and Zhang et al. (2024b) use strong but fallible model verifiers. 
+
+Allocating test-time compute. Chen et al. (2024) show that the accuracy of voting systems can first rise and then fall as calls are added. They explain this through a mixture of easy queries that gain from more calls and hard queries that lose. Snell et al. (2024) choose sequential-revision and parallel-sampling budgets per difficulty bin. Bilal et al. (2026) switch to fresh samples when the complete solution token sequence stops changing, and Gema et al. (2025) report tasks harmed by more reasoning. Our mixture result applies the easy/hard mechanism to sequential gated loops (Section 5.1). These studies allocate inference for individual queries rather than compose loops over a dependency graph. 3Verification Loops in Agentic Workflows 
+
+Error propagation in multi-agent pipelines. Singh & Pawar (2026) model injected-error propagation in a four-agent pipeline and find that intermediate checks reduce surviving errors. Their gates pass annotated corrections downstream rather than trigger stage regeneration. Xie et al. (2026) model message-graph cascades and evaluate block-ing, rewriting and capped resubmission. Tran-Truong & Le (2026) relate local transition perturbations in absorbing Markov models to end-to-end reliability, providing context for our robustness analysis. Cemri et al. (2025) supply a failure taxonomy, while Zhang et al. (2025) attribute failures to agents and decisive steps. Kotte (2026) gives joint confor-mal coverage of pipeline prediction sets. Choi et al. (2025) prove a martingale for individual correctness beliefs under a Bayesian count-update model and a neighbor-averaging condition. These results concern prediction coverage and belief dynamics, respectively, rather than our comparison of final-output accuracy. 
+
+Guarantees for agent graphs. Wei (2026) proves ter-mination for a DAG scheduler and bounds the probability that all node outputs are correct conditional on completed execution and independent validators. This event differs from our final-output correctness. Bhardwaj et al. (2026) allow a downstream failure to re-run a finished upstream node, prove termination and closed-form attempt bounds, and measure the false-accept rates of gates with mutated out-puts. Dantas et al. (2025) model a four-stage LLM-verifier pipeline as an absorbing chain and bound its expected num-ber of iterations. These results concern termination, cost and soundness. Wang et al. (2026a) verify workflow structure, semantic contracts and trajectories in Lean 4, assuming local LLM correctness in the static semantic layer. Koohestani (2025) and Koohestani et al. (2026) learn a Markov decision process of an agent from its traces and model-check quanti-tative properties in that abstraction. Koomullil (2026) gives perturbation certificates with a compiled two-layer lemma and a specified arbitrary-layer extension. Our formaliza-tion instead checks comparisons of looped and one-pass accuracy under probabilistic assumptions. 
+
+Inspection allocation and reliability theory. Qualitative probabilistic networks encode monotone probabilistic influ-ences; graphical reduction chains influence signs by mul-tiplication and combines paths by sign addition (Wellman, 1990). These classical sign-propagation and stochastic-order tools underpin our composition analysis. Eppen & Hurst (1974) use dynamic programming for inspection placement in multistage production with imperfect inspection, study-ing expected total cost. Inspection placement in production lines (Raz, 1986), component importance, coherent systems and association of random variables (Barlow & Proschan, 1975; Esary et al., 1967) are standard tools for systems of unreliable parts. Sherlock (Ro et al., 2025) uses counterfac-tual fault injection to choose verification sites and observes downstream correction and harm from misplaced checks. Qian et al. (2026) jointly choose models, verifiers and re-finement policies using task type and position. We model downstream correction and harm through fix/break rates and correctness kernels. 
+
+Positioning. MetaGPT and DSPy Assertions report ac-curacy gains from test-and-retry and assert-and-backtrack loops (Hong et al., 2023; Singhvi et al., 2023), and Ro et al. (2025) report gains from verifying selected nodes in case-by-case comparisons. We establish conditions un-der which several verifier-gated loops jointly preserve final accuracy relative to one-pass execution. Our counterexam-ples distinguish sufficient isolated checks in chains from misleading marginal checks in shared-ancestor DAGs and pooled checks across hidden task types. The single-loop formulas, sign algebra, stochastic-order tools and generic greedy bound build on the work above. We use them to connect loop interactions and stopping rules to placement and verifier-quality decisions, under explicit probabilistic assumptions. Appendix E details the verification coverage. 
+
+# 3. Model and assumptions 
+
+The model connects three quantities: a step’s accuracy given its inputs, a loop’s ability to repair or damage that step’s output, and the accuracy of the workflow’s final answer. We define each in turn, then state the assumptions under which they can be combined. Throughout, non-harm means preserving accuracy relative to the one-pass baseline being compared. For a task drawn from a distribution μ, every statement below holds for a fixed task or task type and is then av-eraged over μ. We represent the baseline computation of an agentic workflow by a DAG G = ( V, E ) with nodes 
+
+1, . . . , n numbered in topological order. A node represents a computational step, and an edge (u, v ) ∈ E indicates that step v uses the output of step u; this is the operation-level graph abstraction used by Zhuge et al. (2024). The graph specifies dependencies, not distinct agent identities, and we take node n as the designated output node. We compare this baseline with variants that repeat selected nodes or seg-ments under verifier control, while retaining G as the graph of dependencies between the resulting outputs. Each node 
+
+v has a correctness indicator Cv ∈ { 0, 1}, judged against a gold intermediate answer or a rubric for what the next step needs, and final-output accuracy is A = P (Cn = 1) .Table 1 collects the recurring notation used throughout the analysis; result-specific symbols are defined where they are used. 4Verification Loops in Agentic Workflows                                                                                                                          
+
+> Table 1. Summary of recurring notation. Symbol Meaning
+> Workflow and correctness
+> G= ( V, E ), n dependency DAG, node and edge sets, and designated output node
+> pa( v), c parents of node vand a parent-correctness configuration
+> Cvcorrectness indicator of node vhv(c), s vnode correctness probability given c; in a chain, sv=hv(1) −hv(0)
+> Afinal-output accuracy P(Cn= 1)
+> Refinement and verification
+> C, ˆ︁ Ccurrent and candidate correctness indicators
+> Vverifier verdict: 1for accept, 0for reject
+> xk, x 0accuracy after krounds and before the loop, respectively Rate Candidate gating Verify-then-regenerate
+> pP(ˆ︁ C= 1 |C= 0) P(ˆ︁ C= 1 |C= 0 ,V= 0)
+> qP(ˆ︁ C= 0 |C= 1) P(ˆ︁ C= 0 |C= 1 ,V= 0)
+> aP(V= 1 |C= 0 ,ˆ︁ C= 1) P(V= 0 |C= 0)
+> bP(V= 1 |C= 1 ,ˆ︁ C= 0) P(V= 0 |C= 1)
+> pa, qb effective wrong-to-correct and correct-to-wrong transition probabilities
+> λround factor 1−pa −qb x⋆fixed-point accuracy pa/ (pa +qb ), defined when pa +qb > 0
+> Composition and placement
+> S, k vset of looped nodes and round budget at node vgv, L vnode and fixed-round loop accuracy maps in a chain
+> x∅
+> vnode v’s accuracy in the one-pass baseline
+> A∅,ASfinal accuracy without loops and with loops at SIvdownstream importance: final-accuracy change per unit change at node v
+
+Node kernels. Let pa( v) denote the parents of node v. We describe the node’s accuracy conditional on their correctness by the kernel 
+
+hv (c) = P (Cv = 1 | Cpa( v) = c), (1) where c ∈ { 0, 1}|pa( v)| is a parent-correctness configuration. The kernels specify the conditional mechanisms for every configuration, including ones with zero probability under the baseline. Unrepeated steps retain these mechanisms when loops change the distribution of their inputs. This is part of the comparison model, not a consequence of conditional independence alone. For a node with one parent, hv (1) and 
+
+hv (0) are its accuracy on a correct and on a wrong input, and its propagation slope is sv = hv (1) − hv (0) .
+
+One round of a gated loop. From the current output, a refiner proposes a candidate and a verifier accepts or rejects it; a rejected candidate leaves the current answer in place. Within one round, let C, ˆ︁ C ∈ { 0, 1} denote current and candidate correctness, respectively, with 1 meaning correct and 0 wrong. Let V ∈ { 0, 1} be the verifier’s verdict, with 1
+
+meaning accept and 0 reject. Table 1 contrasts two rate conventions. For candidate gating, 
+
+p, q are proposal fix/break rates, and a, b are acceptance probabilities on fixing/breaking proposals. For verify-then-regenerate, a, b are rejection probabilities on wrong/correct current answers, and p, q are fix/break rates conditional on rejection (Remark 1). In every other candidate-gating case correctness is unchanged. We define the round factor and fixed-point accuracy below; the latter requires pa + qb > 0:
+
+λ := 1 − pa − qb, x⋆ := pa pa + qb . (2) The assumptions below specify when correctness alone de-termines the transitions and when the resulting accuracy maps are nondecreasing. 
+
+Assumption A1 (correctness sufficiency) . Given its parents’ post-loop correctness, Cv is conditionally independent of all other non-descendants. The correctness vector thus forms a Bayesian network on G.
+
+Assumption A2 (loop Markov property) . Each round’s transition depends only on the current correctness; the loop’s internal randomness is independent of everything else given that state; and p, q, a, b are the same in every round. 
+
+Assumption A3 (no oscillation) . pa + qb ≤ 1, so λ ∈ [0 , 1] .
+
+5Verification Loops in Agentic Workflows 
+
+We also assume pa + qb > 0; otherwise the loop is the identity and every statement is trivial. 
+
+Assumption A4 (monotone nodes) . Each hv is nondecreas-ing in every coordinate; for a chain, sv ≥ 0.Remark 1 (Two kinds of loop) . The loop above gates a 
+
+candidate . A second design, used by the rejection-triggered baseline of Wu et al. (2026), gates the current answer: a rejected answer is regenerated and replaced unconditionally. Here V records the verifier’s decision on the current answer. The recurrence is the same with a = P (V = 0 | C = 0) 
+
+and b = P (V = 0 | C = 1) , so the fixed-round results apply to both interpretations once the rates are estimated for the loop actually run. In this interpretation, p, q are regeneration rates conditional on rejection, as defined in Section 4.2. Stopping at acceptance changes the process and is analyzed separately in Proposition 2. 
+
+Remark 2 (Stopping on acceptance) . The recurrence as-sumes every answer is re-checked each round. Runtimes usually stop at the first acceptance, so an accepted answer is never checked again; Proposition 2 gives the exact accuracy of that loop. 
+
+Checking the assumptions. A3 is a substantive no-oscillation restriction, not a consequence of p, q, a, b being probabilities. For example, p = q = a = b = 1 gives 
+
+λ = −1 and xk+1 = 1 − xk, so accuracy alternates unless 
+
+x0 = 1 /2. Both A3 and the node monotonicity required by A4 must be checked for the workflow under study. The single-model evidence discussed in Section 2 supports A2 only in that setting. Applying A1 also requires checking whether the correctness indicators capture the relevant de-pendence and whether each node has a well-defined correct output. Appendix F summarizes failure modes and corre-sponding checks in Table 13. 
+
+# 4. Final-accuracy guarantees 
+
+We first connect local repair to final accuracy. We analyze a single loop with a fixed round budget and with stopping at first acceptance, then use its output behavior to compare looped and one-pass workflows. Chains allow isolated local non-harm checks under stated conditions; shared-ancestor DAGs require stronger conditional checks. 
+
+4.1. Fixed-round single-loop dynamics 
+
+We begin with the established fixed-round model of self-correction (Yang et al., 2025; Liu & Meng, 2026; Wang et al., 2026b; Wu et al., 2026). We separate verifier rates (a, b )
+
+from refiner rates (p, q ) for sensitivity analysis and composi-tion, then analyze stopping at first acceptance, whose active population follows different dynamics. Lean coverage is in Appendix E, Table 12; proofs are in Appendix B. 
+
+Fixed-round dynamics. Binary transitions map accuracy to accuracy and compose when intermediate correctness captures all relevant information. 
+
+Lemma 1 (Binary update) . If X, Y ∈ { 0, 1} with P (X =1) = x, P (Y = 1 | X = 1) = α and P (Y = 1 | X =0) = β, then P (Y = 1) = β + ( α − β)x. Consequently, binary kernels compose as affine maps on marginals: if 
+
+Z ⊥ X | Y , then P (Z = 1) is the composition of the two affine maps applied to x.
+
+Under Assumption A2, Lemma 1 gives the recurrence and closed form. Assumption A3 prevents oscillation and sup-ports monotone composition, but neither the closed form nor single-loop baseline non-harm needs it. 
+
+Theorem 1 (Single loop) . Under Assumption A2, let xk
+
+denote accuracy after k rounds, with p, q, a, b, x 0 ∈ [0 , 1] 
+
+and pa + qb > 0. Then (a) xk+1 = λx k + pa ; (b) xk =
+
+x⋆ +( x0 −x⋆)λk; (c) under Assumption A3, xk is monotone and converges to x⋆; (d) xk ≥ x0 for all k iff x0 ≤ x⋆.
+
+Part (d) compares every budget with the original baseline, not with the preceding round. Indeed, 
+
+xk − x0 = ( x⋆ − x0)(1 − λk).
+
+Valid rates give −1 ≤ λ < 1, so 1 − λk ≥ 0 even when λ < 
+
+0. For example, pa = qb = 1 and x0 = 1 /4 give alternating accuracies 1/4, 3/4, 1/4, . . . : every budget preserves the baseline, but the sequence is not monotone. 
+
+Remark 3 (A loop is one kernel) . By Lemma 1, k rounds act as one binary kernel with hL(1) = x⋆ + (1 − x⋆)λk
+
+and hL(0) = x⋆(1 − λk), whose marginal map is L(x) = 
+
+λkx + (1 − λk)x⋆, with slope λk ∈ [0 , 1] under A3. In particular, under A3 the increments of one homogeneous fixed-round loop cannot switch from positive to negative or vice versa; the non-monotone curves in Sections 4 and 5 come from structure. Under A3 the convex-combination property lets the com-position proof compare looped accuracy with the baseline even when another loop has already changed the starting accuracy. 
+
+Lemma 2 (Convex combination) . Suppose Assumptions A2 and A3 hold. Then L(y) is a convex combination of y and 
+
+x⋆. Hence if y ≥ z and x⋆ ≥ z, then L(y) ≥ z.
+
+When every additional round is charged the same cost, the fixed-round increment in Theorem 1 also determines when further rounds cease to pay for themselves. This is a fixed-round objective, distinct from the expected cost of an acceptance-stopping policy. 
+
+Proposition 1 (Rounds under a per-round cost) . Under As-sumption A2, let x0 < x ⋆, λ ∈ (0 , 1) and cost c > 0 per round. The gain of round k +1 is ∆k = ( x⋆ −x0)(1 −λ)λk,
+
+6Verification Loops in Agentic Workflows 
+
+which decreases in k. If K⋆ is the first nonnegative in-dex with ∆K⋆ ≤ c (all earlier gains being at least c), then K⋆ maximizes xK − cK . Solving the inequality, 
+
+K⋆ = max (︁ 0, ⌈ln r/ ln λ⌉)︁ with r = c/ [︁ (x⋆ − x0)(1 − λ)]︁ .The increment has the same algebraic form as the one-step expected-gain comparison of Wu et al. (2026) after substi-tuting effective fix and break rates; their history-dependent belief policy and this fixed-round cost objective are distinct. 
+
+Lean verifies the discrete optimality argument; the logarith-mic expression for K⋆ is a written consequence of solving the increment inequality. 
+
+4.2. Stopping at the first acceptance 
+
+The fixed-round model checks every answer at every round. A runtime that stops at first acceptance protects accepted answers from later changes, so it needs a different accuracy calculation. Accepted answers now leave the active popu-lation, so tracking total accuracy alone no longer describes the next round. We therefore track correct and wrong an-swers that remain active. Consider running the verify-then-regenerate loop of Remark 1 for at most K rounds: each round the verifier judges the current answer, an accepted answer is returned, and a rejected one is regenerated. We use the verify-then-regenerate column of Table 1, not its candidate-gating rates. Here V records acceptance of the current answer, and ˆ︁ C denotes the regenerated answer’s correctness when V = 0 . Thus 
+
+a = P (V = 0 | C = 0) , b = P (V = 0 | C = 1) ,p = P (ˆ︁ C = 1 | C=0 , V=0) , q = P (ˆ︁ C = 0 | C=1 , V=0) .
+
+Let uk and wk be the probabilities that the loop is still running after k rounds with a correct and with a wrong answer ( u0 = x0, w0 = 1 − x0), let AK be the accuracy of the returned answer, and let D = (1 − b)(1 − a + ap ) + 
+
+bq (1 − a).
+
+Proposition 2 (Stopping at the first acceptance) . Under Assumption A2 for the verify-then-regenerate loop, let 
+
+p, q, a, b, x 0 ∈ [0 , 1] and D > 0.(a) Per round. AK+1 − A K = pa w K − qb u K : the fixed-round increment, applied only to the answers still in the loop. (b) Limit. |A K − A ∞| ≤ max( a, b )K , where 
+
+A∞ = (1 − b)[︁ x0(1 − a) + pa ]︁ 
+
+D .
+
+(c) Closed form. eK = AK − A ∞ satisfies eK+2 =
+
+τ e K+1 − δe K with τ = b(1 − q) + a(1 − p) and 
+
+δ = ab (1 − p − q). The roots r1, r 2 of r2 − τ r + δ are real, and if they differ, 
+
+AK = A∞ + c1rK 
+
+> 1
+
++ c2rK 
+
+> 2
+
+,
+
+where e0 = x0 − A ∞ is the error before any rounds and e1 = x0 + pa (1 − x0) − qbx 0 − A ∞ is the error after one round. The coefficients c1, c 2 uniquely satisfy 
+
+c1 + c2 = e0 and c1r1 + c2r2 = e1.(d) Break-even. A∞ ≥ x0 if and only if x0 qb (1 − a) ≤
+
+(1 − x0) pa (1 − b). This is the fixed-round condition with the odds multiplied by (1 −b)/(1 −a) when a < 1,the ratio of the verifier’s acceptance rates on correct and on wrong answers. The displayed inequality also covers a = 1 . If a ≥ b, stopping at acceptance helps in the limit whenever the fixed-round loop does. (e) At most one turn. Let p + q ≤ 1. If a ≥ b, once a round helps, every later round helps. If a ≤ b, once a round hurts, every later round hurts. 
+
+The limit includes an earlier absorbing-model calculation of Liu et al. (2025, Section 3.4 and Appendix A.1). In their stated simplified model, x0 = 0 , a = 1 − α5, b = 1 − β5,
+
+p = Y v=0  
+
+> I
+
+and q = 1 − Y v=0  
+
+> C
+
+give their displayed limiting success fraction from part (b). The correspondence con-cerns the limiting expression in that simplified model. Our analysis additionally gives finite-budget accuracy, turning-point conditions, and composition guarantees for dependent workflows (Corollary 2). Stopping at acceptance changes both the limiting accuracy and the possible shape of the accuracy curve by protecting answers the verifier accepts. With x0 = 0 .9, p = 0 .3, q =0.1, a = 0 .9 and b = 0 .5, the fixed-round loop converges down to x⋆ = 27 /32 ≈ 84 .4% . The loop that stops at acceptance loses in the first round ( A1 = 88 .2% ) and then climbs to A∞ = 18 /19 ≈ 94 .7% . Under the additional condition p + q ≤ 1 in Proposition 2(e), stopping allows a homogeneous loop to turn once: if the verifier rejects correct answers more often than wrong ones ( b > a ) it can help and then hurt, and if a ≥ b it can only hurt first and help later. This proposition rather than Theorem 1 should be used to analyze runtimes that stop at acceptance, including the one in our experiments. 
+
+4.3. Chain composition 
+
+Single-loop theory measures accuracy at the loop’s own node, but users see only the final output. Three things can happen between the two: the gain is scaled by everything downstream, possibly to zero or below; a downstream node can reverse it; and several loops can interfere. Theorem 2 handles chains and Theorem 3 general DAGs. The key step is to treat each loop’s returned answer as the output of one binary kernel. The loop’s internal rounds then enter the workflow comparison through its effect on correctness at that node. 7Verification Loops in Agentic Workflows 
+
+Chains. Consider a chain 1 → 2 → · · · → n. Node 1 has accuracy x1, and node j ≥ 2 maps its input accuracy x to 
+
+gj (x) = hj (0) + sj x (Lemma 1). A set S of nodes carries loops; the loop at v has limit x⋆v , rate λv and kv rounds, and map Lv (Remark 3). Let x∅ 
+
+> v
+
+be node accuracies in the plain DAG, and A∅, AS final accuracy without and with the loops. A1–A2 give the affine composition formula. The non-harm conclusion in part (c) additionally requires A3, nonnegative downstream slopes and the isolated non-harm checks. 
+
+Theorem 2 (Chain composition) . Suppose Assumptions A1 and A2 hold. Then: (a) Affine structure. AS is the composition of the maps gj
+
+and Lv in chain order; the composition is affine with slope equal to the product of the slopes sj and loop factors λkv 
+
+> v
+
+.(b) Exact gain of one loop. If S = {v}, A{v} − A ∅ =(︁∏︁  
+
+> m>v
+
+sm)︁(︁ Lv (x∅ 
+
+> v
+
+) − x∅
+
+> v
+
+)︁ .(c) Isolated checks suffice. Under the additional Assump-tion A3 for every loop, if sj ≥ 0 for every j > min S,and x∅ 
+
+> v
+
+≤ x⋆v for every v ∈ S, then AS ≥ A ∅ for all round counts kv ≥ 0.(d) Downstream reversal. If ∏︁ m>v sm < 0, every loop at 
+
+v that strictly raises its own node’s accuracy strictly lowers final accuracy. (e) Non-additivity. There are chains satisfying (c) and sets 
+
+S′ ⊂ S with AS < AS′
+
+.
+
+By Theorem 1(d), the condition in (c) is exactly “the loop at v does not lower its own node’s accuracy when added alone”. It uses plain-DAG node accuracies, fixed condi-tional mechanisms and input-independent loop rates. With nonnegative downstream slopes these local checks suffice to preserve the baseline final accuracy jointly. An end-to-end non-harm check identifies the local condition only when the downstream slope product is positive; if that product is zero, the final output cannot reveal local harm. This guarantee does not say that adding a loop to an already looped chain always helps. 
+
+Example 1 (Local improvement can harm the final answer) .
+
+A negative downstream slope can reverse a loop’s local ben-efit. Let n = 2 , x1 = 0 .7, with a loop at node 1 having 
+
+x⋆ = 0 .95 , λ = 0 .7, k = 3 , so L1(0 .7) = 0 .86425 ; node 2 has h2(0) = 0 .8 and s2 = −0.2. Then A∅ = 0 .66 but 
+
+A{1} = 0 .62715 . Thus improving node 1 lowers final accu-racy, illustrating why downstream monotonicity matters. 
+
+Example 2 (Helpful loops can interfere) . Preserving the baseline does not mean each additional loop remains ben-eficial. Let x1 = 0 .7, g2(x) = 0 .1 + 0 .85 x, with loops at nodes 1 ( x⋆ = 0 .95 ) and 2 ( x⋆ = 0 .80 ), both with λ = 0 .7
+
+and k = 3 . Since x∅ 
+
+> 2
+
+= 0 .695 ≤ 0.80 , both loops help in isolation, and A∅ = 0 .695 ≤ A {1,2} = 0 .81187 , as (c) guarantees. But A{1} = 0 .83461 : the upstream loop raises node 2’s input above x⋆
+
+> 2
+
+, and node 2’s loop pulls accuracy back toward x⋆
+
+> 2
+
+. Both loops together still beat the baseline, but do worse than the first loop alone. 
+
+Relation to prior work. Using the affine structure of cas-caded binary channels, we derive baseline-relative non-harm conditions and explicit reversal and interference examples. The product bound of Wei (2026) concerns all node outputs being correct conditional on completed execution, whereas our formula concerns final-output correctness. The two bounds therefore address different correctness events. 
+
+Remark 4 (Input-dependent rates) . If a loop’s rates depend on whether its node’s input is correct (a refiner breaks less when its inputs are good), the looped node is still a binary kernel. Theorem 2(a) and (c) then apply with the non-harm condition required for both input cases, while the exact gain in Theorem 2(b) uses the input-specific loop maps. An alter-native sufficient condition in a chain is that every replaced node’s resulting input-to-output kernel is nondecreasing and does not lower the node’s accuracy at its baseline input distribution. Ordinary downstream nodes must also be non-decreasing. The same baseline-relative induction applies: a higher upstream accuracy is mapped to at least the replace-ment kernel’s baseline value, which is at least the original node’s baseline accuracy. Marginal checks alone do not suffice when a replacement kernel is non-monotone. 
+
+4.4. General-DAG guarantees 
+
+In a chain, the preceding result checks non-harm at each loop’s baseline input distribution. With shared ancestors, errors at different inputs of a node can be correlated, and tracking one accuracy per node no longer suffices. We there-fore check non-harm separately for every configuration of the parents’ correctness; Example 3 shows why an average check can fail. By A1 and A2, placing a loop on node v re-places hv by ˜hv = Lv ◦hv and leaves the system a Bayesian network on G (Lemma 3). The general-DAG result compares complete correctness vectors rather than only marginal node accuracies. This stronger conclusion follows from monotone kernels and a non-harm condition that holds separately for every parent configuration. 
+
+Theorem 3 (General DAGs) . Suppose Assumptions A1–A4 hold and every looped node satisfies the conditional non-harm condition hv (c) ≤ x⋆v for all parent configurations 
+
+c. Then the looped correctness vector CS stochastically dominates the plain one C∅. In particular E[f (CS )] ≥
+
+E[f (C∅)] for every nondecreasing f : {0, 1}n → R, and 
+
+8Verification Loops in Agentic Workflows 
+
+AS ≥ A ∅.
+
+The proof is a backward induction over the nodes in topo-logical order. Let Vv be the expected value of f given the correctness of nodes 1, . . . , v . Then Vv−1 = Vv |Cv =0 + hv ·
+
+(Vv |Cv =1 − Vv |Cv =0 ). Under A4 every Vv is nondecreasing, so the bracket is nonnegative, and replacing hv by the larger looped kernel can only raise Vv−1. Equivalently, the two systems can be coupled with one shared uniform per node so that the looped system is correct wherever the plain one is. Either way the conclusion is stronger than in Theorem 2: the guarantee holds for any metric that rewards more correct nodes, such as “all subtasks correct” or partial credit with nonnegative weights. We prove and formalize the theorem for binary correctness, the setting of this paper. A general version with graded outcomes (scores instead of correct or wrong) and stochas-tically monotone kernels needs the coupling argument in measure-theoretic form; we leave it to future work. The following counterexample demonstrates why Theo-rem 3 needs the condition for every parent configuration rather than just at the node’s average accuracy as in Theo-rem 2(c): 
+
+Example 3 (A marginal check can fail) . In the diamond 
+
+1 → { 2, 3} → 4, let node 1 be correct with probability 0.3;nodes 2 and 3 be correct only if node 1 is, with probabilities 
+
+0.7 and 0.9; and node 4 be correct with probability 0.9 when both inputs are correct and never otherwise. A loop at node 2 with x⋆ = 0 .3 and λk = 1 /2 passes the marginal check (P (C2 = 1) = 0 .21 ≤ 0.3). When node 1 is correct, the loop changes node 2’s correctness probability to 0.3+(0 .7−
+
+0.3) /2 = 0 .5. Thus 
+
+Aplain = 0 .3 · 0.7 · 0.9 · 0.9 = 0 .1701 ,
+
+Alooped = 0 .3 · 0.5 · 0.9 · 0.9 = 0 .1215 .
+
+Final accuracy falls despite passing the marginal check. The loop moves node 2’s correctness from runs where node 3 is correct to runs where it is wrong, so the conjunction at node 4 fails more often. All kernels are monotone; only the conditional condition fails ( h2(1) = 0 .7 > 0.3). The conditional condition is demanding when inputs are all cor-rect, because a node with good inputs often already exceeds its loop’s limit. Letting a loop’s rates depend on its inputs’ correctness relaxes it to hv (c) ≤ x⋆v,c , which is realistic because a refiner breaks less when its inputs are good. The theorem holds unchanged with this condition, because its proof needs only the plain kernels to be monotone. 
+
+4.5. Segment loops and acceptance-stopping extensions 
+
+We now ask whether the preceding composition guarantees cover loops that revise several steps or stop at the first ac-ceptance. The first extension treats a segment as one node when its output is the only connection to the rest of the graph. The second uses the binary-kernel representation of an acceptance-stopping loop from Proposition 2. 
+
+Corollary 1 (Loops over several nodes) . Let a validator check node j and, on rejection, rerun nodes i, . . . , j , where only node j feeds the rest of the graph. Contract the seg-ment into one node whose kernel hij (c) is the probability that node j is correct given the segment’s inputs c. Un-der Assumptions A1 and A4, the contracted system is a Bayesian network with monotone kernels. Under Assump-tions A2 and A3 for the segment loop conditional on each input c, Theorem 3 holds for metrics that see the segment only through node j if hij (c) ≤ x⋆ij (c) for every input con-figuration c. The segment-loop rates may depend on c. In a chain the segment is affine in its input, with intercept and slope given by Theorem 2(a). 
+
+Corollary 2 (Loops that stop at the first acceptance, in a pipeline) . Under Assumption A2, give a node a loop that stops at the first acceptance with budget K (Proposition 2), and let LK (y) be its output accuracy for input accuracy y.(a) LK (y) = LK (0) + (︁ LK (1) − LK (0) )︁ y: the loop is one binary kernel. (b) If ap +bq ≤ 1, LK is nondecreasing, and it maps [0 , 1] 
+
+into [0 , 1] .(c) Theorem 2(c) holds with such loops if each is nonde-creasing and helps when added alone, LK (x∅ 
+
+> v
+
+) ≥ x∅ 
+
+> v
+
+.(d) Theorem 3 holds with such loops if LK (hv (c)) ≥ hv (c)
+
+for every parent configuration c.(e) If a ≥ b and p + q ≤ 1, then LK (y) ≥ y for every budget K if and only if y bq ≤ (1 − y)ap , the fixed-round condition. When ap + bq > 0, this is equivalent to y ≤ ap/ (ap + bq ).
+
+Thus composition safety extends to acceptance-stopping loops under the conditions of Corollary 2; this does not auto-matically extend the fixed-round allocation or cost formulas. One difference matters in practice: whether a fixed-round loop helps when added alone does not depend on its number of rounds, but for a stopping loop it can. By (e), checking one round is enough when p + q ≤ 1 and the verifier rejects wrong answers at least as often as correct ones. 
+
+# 5. Task heterogeneity and robustness 
+
+We next ask how differences between task types affect these guarantees and the predictions made from pooled measure-ments. Per-type guarantees can survive averaging even when pooled isolated tests fail. We also study robustness when actual correctness probabilities differ slightly from the model’s predictions, bounding the resulting change in final accuracy. 9Verification Loops in Agentic Workflows 
+
+5.1. Mixture dynamics and type-based routing 
+
+Benchmarks can mix task types with different loop dynam-ics even when the homogeneous model applies within each type. This raises three questions: how average accuracy changes with more rounds, whether pooled isolated checks support a joint non-harm guarantee, and whether pooled rates predict the final-accuracy gain correctly. We address them in that order, then bound the effect of departures from the model. Let types j = 1 , . . . , m have weights wj > 0
+
+summing to one and per-type parameters (x0,j , x ⋆j , λ j ) sat-isfying A3. Aggregate accuracy is Xk =∑︁ j wj xk,j , and by Theorem 1 its per-round change is 
+
+∆Xk = Xk+1 − Xk =
+
+> m
+
+∑︂ 
+
+> j=1
+
+cj λkj ,cj = wj (1 − λj )( x⋆j − x0,j ).
+
+The coefficients separate types helped by additional rounds from those harmed by them. Their signs and round factors determine how aggregate accuracy can change direction; known types also allow separate round budgets. 
+
+Theorem 4 (Mixtures) . Under Assumptions A2 and A3 within each task type, with the weights and parameters defined above: (a) If x0,j ≤ x⋆j for every type, Xk is nondecreasing. (b) If the λj are positive, ∆Xk changes sign at most as many times as the sequence (cj ) ordered by λj , hence at most m − 1 times. With two types, Xk is monotone or turns exactly once. (c) Non-monotonicity occurs (Example 4). (d) Routing. Among policies that choose a number of rounds Kj ∈ { 0, . . . , ¯K} per type, with known types and no per-round cost, the optimum skips the loop (Kj = 0 ) for types with x0,j > x ⋆j and runs ¯K rounds otherwise. Remark 5 treats a per-round cost. Remark 5 (Routing with a per-round cost) . Under the type-specific assumptions of Theorem 4, a per-round cost c > 0
+
+gives the following capped routing rule. Choose Kj = 0 
+
+when x0,j ≥ x⋆j . Otherwise choose Kj = min( ¯K, K ⋆j ),where K⋆j is the first nonnegative index with (x⋆j −x0,j )(1 −
+
+λj )λK⋆j 
+
+> j
+
+≤ c. For 0 < λ j < 1, Proposition 1 gives this index. When λj = 0 , choose one round only if ¯K ≥ 1 and 
+
+x⋆j − x0,j > c ; otherwise choose zero rounds. Both the m−1 bound and the sharper coefficient-sign bound in part (b) are proved in Lean. Zero coefficients are ignored when counting sign changes, and equal round factors may be grouped by summing their coefficients; this cannot increase the count for the original ordered list. Appendix B develops a discrete Descartes-type proof, relating coefficient signs to direction changes; classical zero-counting methods provide the broader mathematical context (Pólya & Szeg˝ o, 1976, Part V). Part (b) bounds the number of direction changes, not the round indices at which they occur; reporting a gain at one k can therefore hide a loss at a larger k.
+
+Example 4 (Aggregate accuracy can rise then fall) . Even when each task type has monotone accuracy, their average need not be monotone: rapid improvement on one type can temporarily mask slower deterioration on another. Consider two equal-weight types: type 1 with x0 = 0 .5, x⋆ = 0 .9,
+
+λ = 0 .3 (pa = 0 .63 , qb = 0 .07 ), and type 2 with x0 =0.9, x⋆ = 0 .5, λ = 0 .95 (pa = qb = 0 .025 ). Aggregate accuracy is 70.0% at k = 0 , 83.0% at k = 1 , 86.6% at 
+
+k = 3 , 82.0% at k = 10 , 74.3% at k = 30 and 70.1% at 
+
+k = 100 . Extra rounds undo earlier gains without taking this mixture below its baseline, motivating different round budgets for different task types. 
+
+Relation to prior work. Chen et al. (2024) explain rise-then-fall for voting by an analogous easy/hard-mixture mechanism, Reitich (2026) shows that pooled correction and corruption rates mispredict when the group mix changes, and Snell et al. (2024) choose a strategy per difficulty bin. Our contribution here is the closed form and sign-change bound for gated sequential loops and its use for choosing round budgets by task type. The following corollary replaces a known type with a classifier prediction. Its calculation assumes the prediction and loop outcome are independent conditional on the true type; its sign-change conclusion uses the positive round factors required by Theorem 4(b). 
+
+Corollary 3 (Routing with a noisy classifier) . Under As-sumptions A2 and A3 within each task type, suppose a clas-sifier predicts type t for a task of true type j with probability 
+
+πjt , and the policy runs Kt rounds on tasks predicted as type t. Assume the prediction is independent of each fixed-budget loop outcome conditional on the true type. For the turning bound, also assume λj > 0. Aggregate accuracy is ∑︁ t∑︁ j wj πjt xKt,j , one term per predicted type, so the optimum chooses each Kt to maximize the mixture curve ∑︁  
+
+> j
+
+wj πjt xK,j of the types predicted as t. By (b), that curve turns at most m − 1 times. 
+
+5.2. Pooled isolated tests 
+
+The results of Section 4 assume correctness is enough (A1) within a task type. Pooling can violate A1 even when it holds within each type: shared difficulty can correlate failures across nodes, so a node’s correctness carries information about later nodes beyond what it passes on. A loop tested on a benchmark that mixes task types is tested on the pooled population. The distinction is between averaging valid per-type guaran-10 Verification Loops in Agentic Workflows 
+
+tees and testing a loop only on pooled accuracy; only the former inherits the composition guarantee without further conditions. 
+
+Proposition 3 (Pooled checks) . (a) Non-harm survives averaging. Under Assumptions A1–A3 within ev-ery task type and the downstream-slope and isolated non-harm conditions of Theorem 2(c) for a given set of loops, applying those loops together does not lower final accuracy averaged over the same task-type weights. (b) Pooled checks can fail. There exists a two-node chain with two equally weighted task types and a loop at each node where each loop alone increases pooled final accuracy relative to one-pass execution, but applying both lowers it below that baseline. 
+
+5.3. Pooled prediction bias 
+
+The previous result asks whether pooled checks establish non-harm. We now ask how far a pooled prediction can be from the actual gain, and when it overestimates that gain. Take a loop at node v and let the rest of the pipeline map type j’s accuracy at v to cj + Ij y [Theorem 2(a)]. Type 
+
+j has weight wj , plain accuracy zj at v, and loop gain 
+
+∆j at v. Bars denote w-weighted means and Cov w the weighted covariance across types. Here cj is a downstream intercept rather than the mixture coefficient used above, and 
+
+Ij is the type-specific downstream slope given by chain composition. These are local definitions for the following prediction result. 
+
+Theorem 5 (Predicting from pooled rates) . For parts (b)– (c), assume 0 < ¯z < 1, so both conditioning events have positive probability. (a) The true gain in final accuracy is ∑︁ j wj Ij ∆j = ¯I ¯∆ + Cov w(I, ∆) .(b) The downstream slope measured on the pooled plain system, ˆI = P (Cn = 1 | Cv = 1) − P (Cn = 1 |
+
+Cv = 0) , is 
+
+ˆI = ¯I + Cov w(z, I )¯z + Cov w(z, c )¯z(1 − ¯z) .
+
+(c) Shared difficulty makes pooled predictions optimistic. 
+
+If types that are easier at v are also easier downstream (z, c and I similarly ordered across types), the loop gains more on harder types ( I and ∆ oppositely or-dered), and ¯∆ ≥ 0, then ∑︁ j wj Ij ∆j ≤ ¯I ¯∆ ≤ ˆI ¯∆.
+
+The prediction ˆI ¯∆ is what one gets by measuring the pipeline’s rates on the pooled population and composing them. Part (b) separates two errors: measuring the down-stream slope by observation rather than by injecting correct and wrong inputs adds the two covariance terms, and pool-ing over types adds −Cov w(I, ∆) in (a). Part (c) signs our scalar gain-prediction bias under its ordering assumptions; it does not sign the nonnegative matrix-discrepancy metric of Reitich (2026). The estimation target here is rates per type, with slopes measured by injection (Section 6.4). 
+
+5.4. Robustness to model departures 
+
+Real nodes also depend on things A1 leaves out, such as task difficulty or the content of their inputs rather than only its correctness. The next proposition quantifies how uni-form departures from the model weaken the final-accuracy guarantee. It bounds how far the expected reward can move when each conditional correctness probability is uniformly close to the model kernel. Unlike the dominance conclusion, this approximation bound applies to any reward in [0 , 1] ,including rewards that are not monotone. 
+
+Proposition 4 (Robustness) . Suppose that in the real plain system the probability that node v is correct, given every-thing that happened before it, is always within εv of hv (c),where c is its parents’ correctness, and that in the real looped system it is within ˜εv of ˜hv (c). Then for every metric 
+
+f with values in [0 , 1] , real and model expectations differ by at most ∑︁ v εv (respectively ∑︁ v ˜εv ). Under the conditions of Theorem 3, the real looped system’s accuracy is therefore at least the real plain system’s minus ∑︁ v (εv + ˜ εv ), which is 2nε when every error is ε.
+
+# 6. Placement, budgets and certification 
+
+The third question is how to use the preceding results to place and budget loops and certify non-harm. We first com-pare local gains after accounting for their downstream ef-fect, then examine round budgets, verifier requirements, and uncertainty in estimated rates. The allocation results con-cern fixed-round loops within a task type; the acceptance-stopping composition guarantees have a separate scope and do not establish the same allocation formulas. 
+
+6.1. Importance and loop placement 
+
+Once Theorems 2 and 3 establish conditions for non-harm, the next question is where to spend a limited budget. Here we consider fixed-round loop budgets within a task type, re-taining the correctness-sufficiency assumptions of the com-position results. Acceptance-stopping composition safety alone does not establish the allocation formulas below. Com-mon heuristics such as placing a loop only at the end or plac-ing loops everywhere ignore that a node’s value depends on what lies downstream. Theorem 4(d) and Corollary 3 already give type-based round budgets. Here we consider the complementary question of where to place rounds within a chain. 11 Verification Loops in Agentic Workflows 
+
+To compare placements, we need both the gain at a node and the fraction of that gain passed downstream. Their prod-uct determines the change in final accuracy; downstream importance alone is not enough. Holding round counts fixed isolates the effect of a change at one node. 
+
+Proposition 5 (Importance in a chain) . Under Assump-tions A1 and A2, fix all round counts. A change δ in node 
+
+v’s post-loop accuracy changes final accuracy by Iv δ, with 
+
+Iv =∏︂ 
+
+> m>v
+
+sm ·∏︂ 
+
+> m>v, m ∈S
+
+λkm 
+
+> m
+
+.
+
+Under the additional Assumption A3, downstream loops weakly decrease absolute importance |Iv | because each factor λk lies in [0 , 1] . When Iv ≥ 0, signed importance also weakly decreases. If the intervening node slopes are nonnegative and intervening loops satisfy Assumption A3, an upstream loop that increases its post-loop accuracy at the current configuration weakly raises a downstream loop’s starting accuracy and therefore weakly reduces its local gain (x⋆v − xv )(1 − λkv 
+
+> v
+
+).
+
+For a single added loop, its local gain is therefore weighted by the slopes of the remaining chain, giving the following placement criterion directly from Theorem 2(b). 
+
+Corollary 4 (Best single loop) . Under Assumptions A1 and A2, among single-loop configurations, the best node maximizes (︁∏︁ m>v sm)︁(︁ Lv (x∅ 
+
+> v
+
+) − x∅
+
+> v
+
+)︁ [Theorem 2(b)]. 
+
+6.2. Diminishing returns and budget allocation 
+
+Preserving the baseline and choosing the best round budget are different questions. Greedy allocation gains a guaran-tee when additional rounds have diminishing returns: each added round helps no more as other round counts grow. The hypotheses of Theorem 2(c) alone do not make final accu-racy DR-submodular on the integer lattice of round vectors 
+
+(kv ), as the following counterexample shows. 
+
+Proposition 6 (Non-harm does not imply diminishing re-turns) . Even under the conditions of Theorem 2(c), final accuracy need not be DR-submodular in the round counts. 
+
+The mechanism is the same as in Example 2: once an up-stream loop pushes a node’s input above its loop’s limit, that loop’s rounds have negative gains that shrink geometrically. Excluding this case restores diminishing returns: 
+
+Theorem 6 (Diminishing returns) . Under Assumptions A1– A3, consider a chain satisfying Assumption A4, so sm ≥ 0
+
+for every node, and set λv = 1 at nodes without a loop. Further, suppose every looped node’s pre-loop accuracy is at most its limit x⋆v for every round vector. Then final accuracy F (k) is nondecreasing and DR-submodular in the round vector k = ( kv ): one more round at any node never gains more at a larger round vector. 
+
+For allocation, normalize the objective to G(k) = F (k) −
+
+F (0) . This preserves marginals and DR-submodularity, and 
+
+G(0) = 0 . Under the stronger condition just proved, each round can be assigned to the node with the largest current final-accuracy gain. The following standard greedy bound is also verified in Lean for the unit-cost case. 
+
+Corollary 5 (Unit-cost cardinality allocation) . Under As-sumptions A1–A4 and the additional pre-loop accuracy condition of Theorem 6, let B ≥ 1 be an integer budget. Starting at zero, add one round at a node with the largest exact marginal gain at each of B iterations, giving ˆk. With no coordinate caps, ∑︁ v ˆkv = B, and for every k with ∑︁  
+
+> v
+
+kv ≤ B,
+
+G(ˆk) ≥[︁ 1 − (1 − 1/B )B]︁ G(k)
+
+≥ (1 − e−1)G(k). (3) This guarantee concerns gain over the baseline, not a frac-tion of total accuracy. It assumes exact marginal evaluation, unit round costs, and only a total-round constraint. It does not verify the faster algorithms discussed next. With exact value-oracle access on a finite enclosing integer box, Soma & Yoshida (2018) give a 1 − 1/e − ϵ approxi-mation to the optimal gain under the corresponding budget assumptions: decreasing-threshold greedy for cardinality, continuous greedy with estimation and rounding for an in-tegral polymatroid, and decreasing-threshold greedy with partial enumeration for a single positive-weight knapsack. The polymatroid uses a normalized integer-valued mono-tone submodular rank function and an independence oracle. Its guarantee is in expectation over rounding on a successful estimation event of probability at least 2/3; the knapsack statement requires rescaling its internal tolerance. These are not guarantees for ordinary greedy under arbitrary con-straints, or for noisy empirical value oracles. The structural theorem and the unit-cost bound above are formalized in Lean; these cited algorithmic guarantees and their applica-bility remain external. The gain of one more round at node i factors as (1 − λi)λki 
+
+> i
+
+·
+
+Ii · (x⋆i − yi), with yi the node’s pre-loop accuracy. The first factor falls with ki, the importance Ii falls with rounds downstream (Proposition 5), and the gap x⋆i − yi falls with rounds upstream; the hypothesis keeps the gap nonnegative. To check the hypothesis once before any search, write βv := 
+
+hv (0) for the affine intercept and set u1 = x1 and uv = βv +
+
+sv max( uv−1, x ⋆v−1), using the maximum only at looped nodes. Then uv bounds node v’s pre-loop accuracy over all round vectors, so uv ≤ x⋆v suffices. For pipelines of up to five nodes, all 2n placements can simply be enumerated. 
+
+Relation to prior work. Inspection allocation in produc-tion lines (Raz, 1986) provides historical context, while the pipeline studied by Singh & Pawar (2026) benefits from 12 Verification Loops in Agentic Workflows 
+
+checks at intermediate boundaries rather than only at the end. Neither comparison supplies a universal early-placement rule. Here an early loop’s gain is scaled by downstream slopes and by every later loop, and a repair can also break correct work. 
+
+6.3. Verifier-quality requirements 
+
+After comparing loop placements, we ask what verifier qual-ity makes a chosen loop non-harmful and how its threshold can be set over rounds. Section 6.4 then accounts for un-certainty when the required rates are estimated from finite data. The single-loop baseline non-harm condition uses the homogeneous fixed-round model with valid rates, with-out A3. The decreasing-increment cost calculations retain A3; the distinct acceptance-stopping conditions are given in Proposition 2 and Corollary 2. Holding the refiner’s fix and break rates fixed turns the fixed-point comparison into a requirement on verifier quality. We use logit( v) := ln( v/ (1 − v)) and σ(t) := 1 /(1 + e−t) for the log-odds and logistic functions, respectively. 
+
+Theorem 7 (Verifier requirement) . Under Assumption A2, let p, q, a, b ∈ (0 , 1] and x0 ∈ (0 , 1) .(a) x0 ≤ x⋆ iff x0 qb ≤ (1 − x0) pa iff ba ≤ pq · 1 − x0
+
+x0
+
+.(b) For a symmetric verifier ( a = v, b = 1 − v), the loop helps for all k iff logit( v) ≥ logit( x0) + ln( q/p ), so the minimum verifier accuracy is v⋆ = σ(︁ logit( x0) + ln( q/p ))︁ with σ the logistic function. (c) v⋆ is strictly increasing in x0 and in q/p .
+
+The theorem turns verifier selection into a comparison with the refiner’s repair and damage rates. Part (a) applies to general verifier rates; part (b) gives the required quality for a symmetric verifier. Both use the loop-rate definitions and assumptions of the model, so applying the comparison to estimated rates also requires the uncertainty checks in Section 6.4. The quantities p(1 − x0) : qx 0 are the prior odds that a proposed change is a fix rather than a break, and a : b is the verifier’s likelihood ratio, so (a) says the posterior odds that an accepted change is a fix must be at least one. With 
+
+ECR = pa and EIR = qb this is the diagnostic condition of Liu & Meng (2026), following algebraically from the earlier correctness decomposition of Yang et al. (2024). The factored form separates what the refiner must achieve from what the verifier must achieve, and (c) predicts that a loop that helped a weak base system can stop helping after the base system improves, because the required verifier accu-racy rises with x0 (Table 2). The Lean statements are in odds form; the log-odds form follows because log is strictly increasing.                                       
+
+> Table 2. Minimum symmetric-verifier accuracy v⋆for non-harm. For p=q > 0, the break-even point is v⋆=x0.Base accuracy x0
+> Strong
+> p=.30
+> q=.05
+> Medium
+> p=.20
+> q=.10
+> Weak
+> p=.10
+> q=.10
+> 50% 14.3% 33.3% 50.0% 60% 20.0% 42.9% 60.0% 70% 28.0% 53.8% 70.0% 80% 40.0% 66.7% 80.0% 90% 60.0% 81.8% 90.0%
+
+A threshold schedule. Appendix A establishes when choosing the best verifier threshold each round is optimal over a fixed horizon. Under its monotonicity condition, maximizing next-round accuracy also maximizes accuracy at every later horizon. With a consistent optimizer choice, thresholds tighten as accuracy rises. The evaluated settings show gains below one percentage point over the best fixed threshold. 
+
+Per-node requirements. In a pipeline a loop’s effect on final accuracy is scaled by its node’s importance Ii (Propo-sition 5), which matters once rounds cost something. 
+
+Proposition 7 (Per-node requirement) . Under Assump-tions A1 and A2, let node i have importance Ii > 0,accuracy xi entering its loop, refiner rates pi, q i, and a cost c per round in units of final accuracy. Assume 
+
+(1 − xi)pi + xiqi > 0. With a symmetric verifier of ac-curacy v (a = v, b = 1 − v), the first round at node i pays for itself if and only if 
+
+v ≥ xiqi + c/I i
+
+(1 − xi)pi + xiqi
+
+.
+
+If (1 −xi)pi +xiqi = 0 , every verifier gives zero first-round accuracy gain, so no positive-cost round pays for itself; the displayed ratio is not used. With c = 0 this is Theorem 7(b) and does not depend on Ii. With a cost, nodes whose errors matter less downstream need better verifiers, and no verifier suffices once the right-hand side exceeds one. For a fixed-round loop with the decreasing gains of Proposition 1, a first round that does not pay for itself cannot be rescued by later rounds under that objective. This argument does not apply to acceptance-stopping loops, whose increments can change sign as Proposition 2 shows. A tunable verifier can be built from M votes per round by varying how many must accept, as in Wu et al. (2026). 
+
+6.4. Finite-data certification and estimation Certifying from estimates. The preceding results give conditions on the true rates. To use them with labeled cali-13 Verification Loops in Agentic Workflows 
+
+bration data, we ask whether non-harm holds even at con-servative confidence bounds: lower bounds on repair and upper bounds on damage. Rare breaks make this uncertainty important. Let ∆( p, q, a, b, x 0) = (1 − x0)pa − x0qb , so the loop helps iff ∆ ≥ 0. This certification uses the homo-geneous fixed-round baseline non-harm condition for valid rates, without requiring A3. It does not certify the assump-tions of the model itself; applying composition guarantees still requires their stated hypotheses. 
+
+Theorem 8 (Robust certificate) . Under Assumption A2, let 
+
+p, q, a, b, x 0 ∈ [0 , 1] . Suppose there are random intervals with P (p ≥ plo ), P (a ≥ alo ), P (q ≤ qhi ), P (b ≤ bhi ) and 
+
+P (x0 ≤ x0,hi ) each at least 1 − δ′, with all endpoints in 
+
+[0 , 1] . With probability at least 1 − 5δ′, passing the endpoint check ∆( plo , q hi , a lo , b hi , x 0,hi ) ≥ 0 implies that the loop does not lower accuracy at any k.
+
+The proof uses that ∆ is nondecreasing in p, a and nonin-creasing in q, b, x 0 on the unit cube, plus a union bound over the five intervals; both steps are proved in Lean. In practice, estimate the rates on a separate calibration set, form simul-taneous bounds for all rates being checked, and evaluate the non-harm condition at their conservative endpoints. The same argument certifies the conditions of Theorems 2 and 3, with one interval per estimated rate. The probability bound controls a false certificate over calibration samples; it is not a posterior probability conditional on passing. If several nodes or input configurations are screened, simultaneous coverage must include every interval used in that selection. 
+
+Quantities. For candidate gating, let N (E) count calibra-tion rounds satisfying event E. Using the correctness and decision indicators of Section 3, estimate 
+
+ˆp = N (C = 0 ,ˆ︁ C = 1) 
+
+N (C = 0) ,
+
+ˆq = N (C = 1 ,ˆ︁ C = 0) 
+
+N (C = 1) ,
+
+ˆa = N (C = 0 ,ˆ︁ C = 1 , V = 1) 
+
+N (C = 0 ,ˆ︁ C = 1) ,
+
+ˆb = N (C = 1 ,ˆ︁ C = 0 , V = 1) 
+
+N (C = 1 ,ˆ︁ C = 0) .
+
+The denominators include unchanged outcomes and rejected candidates wherever eligible; sampling only observed cor-rectness changes selects on the outcome. For verify-then-regenerate loops, estimate a, b as rejection fractions among wrong and correct starts, respectively. Estimate p, q among regenerated answers conditional on rejection and the cor-responding starting correctness. An empty denominator means the rate is unestimated, not zero. Use the uninforma-tive interval [0 , 1] for that rate or withhold certification; do not discard eligible unchanged outcomes or substitute a zero estimate. Measure slopes sm by injecting known-correct and known-wrong inputs at a node, not by conditioning on the plain run’s correctness (Theorem 5(b)). Stratify all esti-mates by task type, use only a calibration split, and measure each loop in isolation. 
+
+Label requirements. Estimating the four rates separately requires starting-state and candidate correctness labels, in-cluding candidates rejected by the verifier. If only the ef-fective flows pa and qb are needed, they can instead be estimated from wrong-to-correct and correct-to-wrong re-tained transitions, divided by all wrong and correct starts, respectively. Known planted starting states and exactly unchanged retained answers can reduce annotation, but a change in text is not a correctness label and a retained an-swer alone does not label a rejected candidate. Injected known-wrong candidates following correct starts provide probes of b. Synthetic breaks may be easier to catch than nat-ural ones, so this probe can underestimate the deployment false-accept rate. Injecting errors at an intermediate node measures downstream slopes without full gold traces. When gold labels are unavailable, no validated fallback estimator is supplied here. A latent-class approach would need ex-plicit identifiability assumptions; conditional independence of same-family verifiers is not established. Such estimates should not be substituted for independently labeled calibra-tion. 
+
+Statistics. For independent binary observations, ±5% at 95% needs 738 events by Hoeffding’s inequality (Hoeffding, 1963), versus 385 by the worst-case normal approximation. Breaks are rare, so b needs the most data. Clopper–Pearson intervals (Clopper & Pearson, 1934) give conservative bino-mial coverage; Wilson score intervals (Wilson, 1927) are an approximate alternative. Apply the non-harm test to lower bounds on a, p and upper bounds on b, q . For bootstrap un-certainty (Efron, 1979), resample independent tasks with all their rounds kept together, not individual dependent rounds. The reported task-resampling intervals are descriptive, not a coverage theorem for dependent tasks or rare-event ratios such as x⋆, λ, K and Ii.
+
+# 7. Experiments 
+
+Experimental overview. We use six exploratory studies to measure repair and damage, compare placement and cost, and test specified fault mechanisms. The same-start stud-ies give each policy the same saved answers, separating changes caused by checking from differences in the starting work. Generated multi-step tasks with exact keys com-pare single-pass, end-validation, and every-step policies; the 17-step study examines single-pass and end validation with consensus as a reference. A three-step placement pilot freezes predictions before testing all eight placements on 14 Verification Loops in Agentic Workflows 
+
+fresh tasks. Reserved GSM8K questions compare one pass, sampling, refinement, and validation on a public benchmark without policy tuning on those questions. Finally, synthetic tool-call workflows with injected faults test specified gen-eration, checking, and revision mechanisms. Matched loop and unrolled-DAG implementations provide a semantic con-sistency check, not independent evidence about topology. None of these tests the mixture or verifier-threshold results directly; those rest on the theory and the numerical checks. All results are exploratory, and costs are measured, not matched. 
+
+Setup. A work node is one generation step. Terminal correctness scores the final answer; all-node correctness requires every retained work output to be correct. Single-pass execution generates each node once without validation. End validation checks the finished trajectory, and every-step validation checks after each node. Independently gener-ated policy runs share tasks but not starting answers; saved same-start comparisons are labeled as such. The controlled tool-call study instead reuses identical cached model re-quests across policies and perturbation conditions. Gold keys are not included in model prompts or used by the poli-cies to choose retries, stopping, routing or votes. They are used for offline grading and synthetic fault construction; the perturbation wrapper also uses correctness to flip checker decisions. A checker accepting an answer is not a correct-ness label. Model settings are in Appendix D. GSM8K is Grade School Math 8K. The controlled tool-call study uses synthetic tasks inspired by the Berkeley Function Calling Leaderboard (BFCL); it does not report an official BFCL score. 
+
+Does checking repair or damage the same starting an-swer? Different runs start from different generations, so a gap between policies can just be luck in the first draw. Here we save one answer sequence per task and give that same work to keep-as-is, validation/repair, and a three-sample consensus reference. Natural errors and deliberately edited errors are kept separate. In same-start V1, all eight held-out natural tasks started correct, so there was nothing to repair: keep and validation finished 8/8 and consensus 7/8. Table 11 gives the recorded study cost. Same-start V2 adds three cohorts in which we corrupt seven saved intermediate outputs each. Descendants are not regenerated, so an edited intermediate can sit beside a correct final answer. One shared execution failure affects every policy, so natural tasks score 7/8 throughout and still give no natural repair rate. Table 3 and Figure 2 report repair and damage separately from final accuracy. Validation repaired every edited output, but in the units-sign cohort it also broke 9 of 112 correct ones and lost a final answer, which is why we count damage as well as repair. These are interventions, not natural errors, and they do not show a terminal gain.                      
+
+> Table 3. Same-start V2 interventions. Final correctness is task-level; repair and damage count edited and initially correct interme-diate outputs, respectively. Cohort Keep final Validation final Repair Damage Cash-plus-one 7/8 7/8 7/7 0/112 Units-sign 7/8 6/8 7/7 9/112 Malformed 7/8 7/8 7/7 0/112
+> 0246810
+> Cash-plus-one Units-sign Malformed
+> 090
+> Correct outputs broken by validation (of 112)
+> Figure 2. Correct intermediate outputs damaged by validation in the same-start V2 interventions. Each cohort has 112 initially correct outputs.
+
+Same-start V2 used 1,429 calls and 903,679 recorded tokens, though usage is incomplete, and interventions are never pooled with natural errors. 
+
+Where to check in generated multi-step tasks. Next we ask what end checking and every-step checking buy over single-pass execution, and what they cost. Each policy generates its own trajectory on the same task, so this is a paired-task comparison, not a repair of identical starting answers. End validation recomputes the trajectory from the original inputs and can rerun a suffix; every-step validation checks each node against its parents’ outputs and the top-level inputs and can rerun that node. The two are not cost-equivalent. The suite has 29 tasks: 15 ledger chains, eight two-stage document tasks, and six keyed chains. All 87 scheduled ex-ecutions completed, and every policy got every final answer and every retained node right (Table 4).                 
+
+> Table 4. Three policies on 29 generated tasks. Costs are realized totals; workflow seconds sum workflow durations. Measurement Single pass End validation Every-step validation Final correct 29/29 29/29 29/29 All-node correct 29/29 29/29 29/29 Calls 162 205 326 Tokens 50,014 83,511 182,202 Workflow seconds 356.055 493.246 884.654
+
+Both validation policies repaired one trajectory on the same ledger chain: end validation caught an error at node 3 and 15 Verification Loops in Agentic Workflows     
+
+> 050 100 150 200
+> Single pass End validation Every-step validation
+> 50 83 .5182 .2
+> Recorded tokens (thousands)
+
+Figure 3. Recorded tokens on 29 generated tasks; all three policies scored 29/29. 
+
+reran the 13-node suffix, and every-step validation caught one at node 8 and reran that node. Single-pass execution was already correct on that chain, so this is repair within each validation run, not a win over the single-pass baseline. End validation made 30 checks (29 ACCEPT, one REVISE) and every-step validation 163 (162 ACCEPT, one REVISE), with nothing left unresolved. Scores are at the ceiling, so what differs is cost (Figure 3). Two earlier single-pass/end-validation repetitions on the same suite are kept as separate runs, not pooled with the new one, and every scheduled task stays in the denominator (Table 5, Figure 4). 
+
+Table 5. Two repetitions on the same 29 generated tasks, retaining every scheduled task in each denominator. “End” denotes end validation. Repetition 1 Repetition 2 Measurement Single pass End Single pass End Completed 29/29 29/29 28/29 29/29 Correct 29/29 29/29 27/29 29/29 Calls 162 202 148 191 Tokens 49,866 81,986 46,408 79,052        
+
+> 0510 15 20 25 30 35
+> Rep. 1 single pass Rep. 1 End Rep. 2 single pass Rep. 2 End
+> 29 29 27 29
+> Correct tasks (of 29 scheduled)
+
+Figure 4. Correct answers out of 29 scheduled tasks per repetition. Repetition 2 single-pass execution had one incomplete and one wrong result. 
+
+17-step tasks. The 17-step tasks test whether errors prop-agate and whether checking is worth its cost. Single-pass execution and end validation are the main comparison, with three-sample consensus as a reference. The policies start from independent generations, so a score difference does not show that the checker repaired the single-pass answer. Twelve generated tasks have 17 work nodes arranged as chains and serial diamonds, two repeats each. Each policy reserves up to 52 calls, though realized calls and tokens differ. All 72 retained trials completed. These scores de-scribe the retained evaluation trials rather than success over all initial attempts. Archived infrastructure attempts are excluded from this evaluation set; their unknown request usage is also excluded from measured cost totals. Table 6 reports accuracy and cost; Figure 5 compares call counts. 
+
+Table 6. 17-step tasks: 12 tasks, two repeats per policy. Costs exclude judging and archived failures. Measurement Single pass End validation Three-trajectory consensus Terminal correct 23/24 24/24 24/24 All-node correct 23/24 24/24 24/24 Calls 408 443 1,224 Tokens 201,849 335,891 605,421        
+
+> 0200 400 600 800 1,000 1,200 1,400
+> Single pass End validation Consensus
+> 408 443 1,224
+> Calls (24 runs per policy)
+
+Figure 5. Calls over 24 runs on 17-step tasks. Final correctness: single pass 23/24; end validation and consensus 24/24. 
+
+End validation had one per-repeat win over single-pass ex-ecution, no losses, and 23 ties. Averaged within tasks, the task-cluster bootstrap 95% interval for the accuracy dif-ference is [0 , 12 .5] percentage points and the exploratory two-sided task sign-flip p-value is 1.0; only one task con-tributes. All 24 initial trajectories in the end-validation arm were already correct, so there was no repair opportunity, and one correct trajectory was falsely rejected. With a small synthetic sample this is neither evidence of a general winner nor of natural-error repair, and it cannot rule out harm on unseen task types. 
+
+Predicting the effect of where checks are placed. Before running anything, we want to know whether measurements on a few development tasks can predict how each check placement will do. A three-step chain has eight placements: 000 is no checks, 001 is the last step only, and 111 is every step. Four development tasks calibrate the chain. We predict every placement from isolated measurements, freeze the predictions, then run all eight placements on eight fresh tasks. This tests prediction and placement, not whether an ACCEPT verdict alone establishes correctness. All 64 task-placement executions had correct final and inter-mediate outputs, and every placement had been predicted to 16 Verification Loops in Agentic Workflows 
+
+reach 100%. This ceiling result does not show the predic-tions are precise away from the ceiling, that any placement improves accuracy, or that per-type prediction beats pooled prediction. Table 7 and Figure 6 give the recorded costs.     
+
+> 0510 15
+> 000 none 001 last step 111 every step
+> 5.38.714 .6
+> Recorded tokens on 8 evaluation tasks (thousands)
+> Figure 6. Per-placement token costs, recorded for three of eight placements. Every placement scored 8/8.
+
+GSM8K evaluation. We want to see how the answer poli-cies compare on a public benchmark they were not tuned on. We sampled 100 of the 1,319 official GSM8K test ques-tions (Cobbe et al., 2021). None was used to pick prompts or settings, and none matches the 7,473-question training split after whitespace normalization. The task mapping and paired analysis were frozen before execution. Public pre-training exposure is unknown, and the sample is descriptive, not a power calculation. One pass generates once; sampling takes the plurality nu-meric answer of three generations; refinement revises its first answer once; validation checks it and may allow one repair and recheck. Each method makes its own first an-swer, so tasks are paired but starting answers are not shared. Official keys are used only for grading. All methods use 
+
+gpt-5.5-2026-04-24 at temperature 0.7 with a 4,096-output-token limit per call.      
+
+> 020 40 60 80
+> One pass Three samples One refinement Validation
+> 23 .768 .952 .346 .9
+> Recorded tokens on 100 questions (thousands)
+> Figure 7. Recorded tokens for four GSM8K policies; all scored 97/100 and missed the same three questions.
+
+All four policies scored 97/100 and missed the same three questions, so every paired difference is zero (Table 8). The bootstrap interval is [0 , 0] only because the correctness vec-tors are identical, which does not show equivalence. Valida-tion accepted all 100 answers and triggered no repair. Extra sampling, refinement and checking bought no accuracy here and cost more (Figure 7). We found after the fact that three reference answers look ambiguous or inconsistent, for example a travel total that could mean tickets alone or tickets plus supplies. This was not a prespecified scoring rule, so we left every key unchanged and report official accuracy; any adjudicated reanalysis would be reported separately. The placement pilot leaves predictions away from the ac-curacy ceiling untested. Testing them requires multi-node benchmark graphs with independently validated intermedi-ate answers and comparisons of per-type and pooled pre-dictions. The controlled tool-call study below instead tests feedback and checking under injected faults. 
+
+Controlled tool-call study. On natural runs every policy sits at the ceiling, so we injected faults to see where checking matters. We generated tool-call workflows with hidden gold calls and graded each response deterministically on function name, exact argument set, types, values and bindings to earlier steps. BFCL’s official metrics (Patil et al., 2025) allow normalized or alternative argument values and, in multi-turn tasks, check backend state; ours is stricter and is not a BFCL score. A bounded loop can be unrolled into a DAG by repre-senting its allowed iterations as forward steps. We com-pare five behaviors, each as a forward DAG and, where the semantics match, as a bounded loop: one-pass (gener-ate each node once, the low-cost baseline); blind redraw (check, then regenerate without feedback); local feedback (the checker’s problem goes to the reviser); pooled feedback (unused calls move to harder nodes); and end-to-end back-tracking (one workflow-level check, then revise the blamed node). Matched loops and DAGs share the same logic, re-quest identities and cached responses. Their equality checks implementation consistency; it is not an independent ran-domized comparison of cyclic and acyclic execution. The wrapper perturbs real model responses after they are returned. Blind redraw calls fresh generation again and receives its generation-fault overlay; a feedback revision uses a separate repair-failure overlay. These rates need not be equal. Checker misses and false alarms are imposed us-ing offline correctness labels. Thus the conditions compare feedback together with specified transition mechanisms, not feedback alone. Appendix D distinguishes cached logical calls from unique physical requests and documents the re-maining reproducibility limits. In a 576-cell simulation grid with 600 tasks per cell, equiva-lent loops and unrolled DAGs gave identical results in every cell, and feedback-guided revision beat blind redraw in 293 cells under the imposed repair and generation rates. These are properties of that simulator, not measured natural repair rates. In the live-response study on 60 held-out tasks, every policy reached 1.000 on the natural run. Under injected faults they separate (Table 9, Figure 8): at 30% fresh faults, local feedback and backtracking reach 1.000, pooled feed-17 Verification Loops in Agentic Workflows 
+
+Table 7. Three-step placement pilot with predictions frozen before evaluation. Costs are realized, not matched. Measurement Observed result Interpretation Development / evaluation tasks 4 / 8 Predictions frozen before fresh-task execution All eight placements 64/64 terminal and all-node correct Predicted 100% for every placement; ceiling No checks (000) 24 calls; 5,284 tokens Eight evaluation tasks Last step only (001) 32 calls; 8,718 tokens Eight evaluation tasks Every step (111) 48 calls; 14,559 tokens Eight evaluation tasks Calibration 624 calls; 204,287 tokens Development measurements All-placement evaluation 288 calls; 79,389 tokens Fresh-task execution Combined recorded cost 912 calls; 283,676 tokens Calibration plus evaluation, not equal spending       
+
+> Natural 30% fresh faults 30% fresh faults + weak checker 50% fresh faults + weak checker + failed repair
+> 00.51
+> Task success One-pass Blind redraw Local feedback Pooled feedback Backtracking
+
+Figure 8. Task success on 60 held-out tasks under synthetic fresh-generation faults. Matched loop curves are omitted because they share cached responses and coincide with DAG curves. Local feedback and backtracking overlap at 30% fresh faults. 
+
+Table 8. Reserved GSM8K results using official keys. Costs are realized totals; request seconds sum individual request durations, not batch makespan. Measurement One pass Three samples One refinement Validation Correct 97/100 97/100 97/100 97/100 Calls 100 300 200 200 Tokens 23,688 68,941 52,344 46,870 Request seconds 271.1 773.2 534.9 475.9 
+
+back 0.950, blind redraw 0.633 and one-pass 0.233, and a weak checker lowers the policies that use one. Matched loops and DAGs had identical accuracy and logi-cal call counts by their shared semantics and response bank. The other score differences depend jointly on feedback, fault overlays, checker quality, placement and budget allocation. Task-level discordance counts and a prespecified paired-inference protocol are needed to quantify uncertainty. The observed gaps alone do not establish a general feedback ad-vantage, and sample size alone supplies no fixed detectable effect threshold. 
+
+# 8. Limitations 
+
+The guarantees are conditional on the stated probabilistic as-sumptions. Binary correctness abstracts away error severity and answer content; shared difficulty, correlated checking and regeneration errors, and changing rates can violate the assumptions of particular results. Formal verification es-tablishes the mathematical claims under their hypotheses, not the applicability of those hypotheses to every agent workflow. The empirical results characterize the evaluated tasks, mod-els and policies. Accuracy ceilings and identical observed outcomes leave differences unresolved rather than establish-ing equivalence, and repair performance requires sufficient incorrect starting answers to measure. Synthetic pertur-bations characterize specified error mechanisms and need not represent natural mistakes. Public benchmark exposure is unknown, and single-task policy results do not directly validate multi-step composition predictions. Policy comparisons also depend on how trajectories and compute are matched. Task pairing does not imply shared starting answers, and equal call-budget caps do not imply equal realized compute. Shared cached responses make matched arms dependent, while separate generation and re-vision fault rates prevent attributing their differences to feed-back alone. Equality of matched loop and unrolled-DAG implementations applies to their shared execution semantics, not to arbitrary state or context choices. Further evaluation should test predictions away from accuracy ceilings, match realized compute, and assess transfer across domains. 18 Verification Loops in Agentic Workflows                                       
+
+> Table 9. Controlled tool-call stress test on 60 held-out tasks. Cells report task success / node accuracy. Fault percentages apply to fresh generations; revisions have separate faults, and identical requests share cached responses. Policy Natural 30% fresh faults 30% fresh faults + weak checker 50% fresh faults + weak checker + failed repair Mean logical calls (natural) DAG one-pass 1.000 / 1.000 0.233 / 0.744 0.233 / 0.744 0.017 / 0.537 5.33 DAG blind redraw 1.000 / 1.000 0.633 / 0.912 0.350 / 0.812 0.050 / 0.644 10.67 DAG local feedback 1.000 / 1.000 1.000 / 1.000 0.500 / 0.894 0.150 / 0.725 10.67 DAG pooled feedback 1.000 / 1.000 0.950 / 0.991 0.467 / 0.875 0.133 / 0.706 10.67 Loop pooled feedback 1.000 / 1.000 0.950 / 0.991 0.467 / 0.875 0.133 / 0.706 10.67 DAG end-to-end backtracking 1.000 / 1.000 1.000 / 1.000 0.450 / 0.834 0.183 / 0.647 6.33 Loop end-to-end backtracking 1.000 / 1.000 1.000 / 1.000 0.450 / 0.834 0.183 / 0.647 6.33
+
+Broader impacts. Measuring when checks help can re-duce unnecessary model calls and improve the reliability and accessibility of multi-step systems. Added checking also consumes compute, can corrupt correct work, and can create false confidence when an incorrect answer is accepted; a deployment that treats acceptance as assurance may amplify downstream harm. Repeated prompts and retained traces can expose sensitive inputs. Appropriate mitigations include independent outcome audits, cost and failure monitoring, data minimization and redaction, restricted trace retention, and human oversight for consequential decisions. These ex-periments do not demonstrate safety, fairness, or reliability in high-stakes deployment. 
+
+# 9. Conclusion 
+
+Local loop quality alone does not determine workflow qual-ity: dependencies and task heterogeneity determine whether repair gains survive to the final answer. Under the stated assumptions, we prove when isolated local checks jointly preserve baseline accuracy in chains and give conditional guarantees for general DAGs. Counterexamples show why marginal and pooled checks can fail. The same analysis connects local gains to loop placement and verifier require-ments, with certificates for uncertainty in estimated rates. Lean checks the mathematical results within the scope de-scribed in Appendix E. The same-start interventions document both repair and dam-age on edited intermediate outputs, while several generated-task comparisons reach accuracy ceilings at higher realized costs for checking. On the reserved GSM8K sample, all four policies had the same observed official-key accuracy; validation triggered no repairs, and one-pass generation had the lowest realized cost. In the controlled tool-call study, policy scores separate under synthetic faults applied to shared model responses, characterizing their responses to separately specified generation and revision faults. Matched loop and unrolled-DAG policies give identical results un-der equivalent execution semantics. These designs assess specified fault mechanisms and implementation consistency; isolating feedback’s benefit or a topology advantage requires separate comparisons. Smaller differences between check-ing strategies remain uncertain at this sample size. Our practical recommendation is to start from a low-cost single-pass baseline and add validation only when measured repairs, damage, and realized cost justify it: choose the ac-curacy measure and acceptable cost before evaluation, then test whether checking improves that measure on held-out tasks while monitoring damage. This treats loop placement and verifier quality as measurable design choices rather than assuming that repetition itself improves a workflow. 
+
+# References 
+
+Barlow, R. E. and Proschan, F. Statistical Theory of Reliabil-ity and Life Testing: Probability Models . Holt, Rinehart and Winston, 1975. Bhardwaj, V. P., Singh, G., and Bhardwaj, A. P. Bounded loops: Pre-run spend bounds, proved termination, and ver-ified completion for agent harnesses. arXiv:2609.27871, 2026. Bilal, A., Mohsin, M. A., Umer, M., Mohsin, A., Bilal, S., and Hougen, D. F. Adaptive replay refinement: Allocat-ing test-time compute between revision and resampling. arXiv:2610.28294, 2026. Cemri, M., Pan, M. Z., Yang, S., Agrawal, L. A., Chopra, B., Tiwari, R., Keutzer, K., Parameswaran, A., Klein, D., Ramchandran, K., Zaharia, M., Gonzalez, J. E., and Stoica, I. Why do multi-agent LLM systems fail? arXiv:2503.13657, 2025. Chen, L., Davis, J. Q., Hanin, B., Bailis, P., Stoica, I., Za-haria, M., and Zou, J. Are more LLM calls all you need? Towards scaling laws of compound inference systems. arXiv:2403.02419v2, 2024. URL https: //arxiv.org/abs/2403.02419v2 .19 Verification Loops in Agentic Workflows 
+
+Choi, H. K., Zhu, X., and Li, S. Debate or vote: Which yields better decisions in multi-agent large language mod-els? In Advances in Neural Information Processing Systems (NeurIPS) , 2025. arXiv:2508.17536. Clopper, C. J. and Pearson, E. S. The use of confidence or fiducial limits illustrated in the case of the binomial. 
+
+Biometrika , 26(4):404–413, 1934. doi: 10.1093/biomet/2 6.4.404. Cobbe, K., Kosaraju, V., Bavarian, M., Chen, M., Jun, H., Kaiser, L., Plappert, M., Tworek, J., Hilton, J., Nakano, R., Hesse, C., and Schulman, J. Training verifiers to solve math word problems. arXiv:2110.14168, 2021. URL https://arxiv.org/abs/2110.14168 .Dantas, P., Cordeiro, L., Sun, Y., and Junior, W. The 4/δ 
+
+bound: Designing predictable LLM-verifier systems for formal method guarantee. arXiv:2512.02080, 2025. de Moura, L. and Ullrich, S. The Lean 4 theorem prover and programming language. In Automated Deduction – CADE 28 , Lecture Notes in Computer Science, pp. 625–635. Springer, 2021. doi: 10.1007/978-3-030-79876-5_37. Dorner, F. E., Chen, Y., Cruz, A. F., and Yang, F. ROC-n-reroll: How verifier imperfection affects test-time scaling. arXiv:2507.12399, 2025. Efron, B. Bootstrap methods: Another look at the jackknife. 
+
+Annals of Statistics , 7(1):1–26, 1979. doi: 10.1214/aos/ 1176344552. Eppen, G. D. and Hurst, Jr., E. G. Optimal location of inspection stations in a multistage production process. 
+
+Management Science , 20(8):1194–1200, 1974. doi: 10 .1287/mnsc.20.8.1194. URL https://doi.org/10 .1287/mnsc.20.8.1194 .Esary, J. D., Proschan, F., and Walkup, D. W. Associa-tion of random variables, with applications. Annals of Mathematical Statistics , 38(5):1466–1474, 1967. doi: 10.1214/aoms/1177698701. Gema, A. P., Hägele, A., Chen, R., Arditi, A., Goldman-Wetzler, J., Fraser-Taliente, K., Sleight, H., Petrini, L., Michael, J., Alex, B., Minervini, P., Chen, Y., Benton, J., and Perez, E. Inverse scaling in test-time compute. arXiv:2507.14417, 2025. Hoeffding, W. Probability inequalities for sums of bounded random variables. Journal of the American Statistical Association , 58(301):13–30, 1963. doi: 10.1080/016214 59.1963.10500830. Hong, S., Zhuge, M., Chen, J., Zheng, X., Cheng, Y., Zhang, C., Wang, J., Wang, Z., Yau, S. K. S., Lin, Z., Zhou, L., Ran, C., Xiao, L., Wu, C., and Schmidhuber, J. MetaGPT: Meta programming for a multi-agent collaborative frame-work, 2023. arXiv:2308.00352. Huang, J., Chen, X., Mishra, S., Zheng, H. S., Yu, A. W., Song, X., and Zhou, D. Large language mod-els cannot self-correct reasoning yet. In International Conference on Learning Representations (ICLR) , 2024. arXiv:2310.01798. Khalaf, H., Verdun, C. M., Oesterling, A., Lakkaraju, H., and Calmon, F. d. P. Inference-time reward hacking in large language models. In Advances in Neural Informa-tion Processing Systems (NeurIPS) , 2025. URL https: //openreview.net/forum?id=hSX7Dd8dxy .arXiv:2506.19248. Koohestani, R. AgentGuard: Runtime verification of AI agents, 2025. arXiv:2509.23864. Koohestani, R., Görpelio˘ glu, A., Klimov, E., Kulah-cioglu Ozkan, B., and Izadi, M. TriCEGAR: A trace-driven abstraction mechanism for agentic AI, 2026. arXiv:2601.22997. Koomullil, G. Proof-carrying certificates for LLM pipelines: A trust-boundary architecture, 2026. arXiv:2605.16407. Kotte, V. PASC: Pipeline-aware conformal prediction with joint coverage guarantees for multi-stage NLP and LLM pipelines. arXiv:2605.18812, 2026. Liu, A. and Meng, J. Self-correction as feedback control: Error dynamics, stability thresholds, and prompt inter-ventions in LLMs. arXiv:2604.22273v2, 2026. URL 
+
+https://arxiv.org/abs/2604.22273v2 .Liu, Z., Zheng, S., Wen, X., Wang, Y., Bian, J., and Yang, M. Deep self-evolving reasoning. arXiv:2510.17498v1, 2025. URL https://arxiv.org/abs/2510.1 7498v1 .Patil, S. G., Mao, H., Yan, F., Ji, C. C.-J., Suresh, V., Stoica, I., and Gonzalez, J. E. The berkeley function calling leaderboard (BFCL): From tool use to agentic evaluation of large language models. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pp. 48371–48392, 2025. URL https://proceedings. mlr.press/v267/patil25a.html .Pólya, G. and Szeg˝ o, G. Problems and Theorems in Analysis II . Springer, 1976. doi: 10.1007/978-1-4757-6292-1. Part V. Qian, J., Zhang, Y., Yang, H., Tao, C., Kundu, S., Wan, Z., and Krishna, T. Serving agentic workflows with a physical-plan compiler and adaptive runtime, 2026. arXiv:2607.02942. 20 Verification Loops in Agentic Workflows 
+
+Raz, T. A survey of models for allocating inspection effort in multistage production systems. Journal of Quality Technology , 18(4):239–247, 1986. doi: 10.1080/002240 65.1986.11979018. Reitich, F. Correction and corruption: A two-rate view of error flow in LLM protocols. arXiv:2604.18245, 2026. Ro, Y., Qiu, H., Goiri, Í., Fonseca, R., Bianchini, R., Akella, A., Wang, Z., Erez, M., and Choukse, E. Sherlock: Re-liable and efficient agentic workflow execution, 2025. arXiv:2511.00330. Singh, P. and Pawar, B. The hallucination snowball: Model-ing error propagation as state transitions in multi-agent LLM pipelines. arXiv:2608.14588, 2026. Singhvi, A., Shetty, M., Tan, S., Potts, C., Sen, K., Zaharia, M., and Khattab, O. DSPy assertions: Computational constraints for self-refining language model pipelines, 2023. arXiv:2312.13382. Snell, C., Lee, J., Xu, K., and Kumar, A. Scaling LLM test-time compute optimally can be more effective than scaling model parameters. arXiv:2408.03314, 2024. Soma, T. and Yoshida, Y. Maximizing monotone submodu-lar functions over the integer lattice. Mathematical Pro-gramming , 172(1–2):539–563, 2018. doi: 10.1007/s1 0107-018-1324-y. URL https://arxiv.org/ab s/1503.01218v2 . Revised full text also available as arXiv:1503.01218v2. Song, Y., Zhang, H., Eisenach, C., Kakade, S., Foster, D., and Ghai, U. Mind the gap: Examining the self-improvement capabilities of large language models. In 
+
+International Conference on Learning Representations (ICLR) , 2025. arXiv:2412.02674. Stechly, K., Valmeekam, K., and Kambhampati, S. On the self-verification limitations of large language models on reasoning and planning tasks. arXiv:2402.08115, 2024. Stroebl, B., Kapoor, S., and Narayanan, A. The limits of in-ference scaling through resampling. arXiv:2411.17501v3, 2026. URL https://arxiv.org/abs/2411.1 7501v3 .The mathlib Community. The Lean mathematical library. In Certified Programs and Proofs (CPP) , pp. 367–381. ACM, 2020. doi: 10.1145/3372885.3373824. Topkis, D. M. Minimizing a submodular function on a lattice. Operations Research , 26(2):305–321, 1978. doi: 10.1287/opre.26.2.305. Tran-Truong, P. T. and Le, X.-B. Measuring the un-measurable: Markov chain reliability for LLM agents. arXiv:2604.24579, 2026. Wang, R., Huang, J., Wang, P., Liu, X., Kong, L., and Zhang, T. Lean4Agent: Formal modeling and verification for agent workflow and trajectory. arXiv:2606.06523, 2026a. Wang, Y., Wang, J., Chen, R., Zeng, T., Wei, X.-Y., and Li, Q. MarkovScale: Towards optimal sequential scaling at inference time. arXiv:2602.01120, 2026b. Wei, H. From agent loops to structured graphs: Ascheduler-theoretic framework for LLM agent execution. arXiv:2604.11378, 2026. Wellman, M. P. Graphical inference in qualitative proba-bilistic networks. Networks , 20(5):687–701, 1990. doi: 10.1002/net.3230200511. URL https://doi.org/ 10.1002/net.3230200511 .Wilson, E. B. Probable inference, the law of succession, and statistical inference. Journal of the American Statistical Association , 22(158):209–212, 1927. doi: 10.1080/0162 1459.1927.10502953. Wu, Y., Shen, S., Yang, R., Peng, H., and Hu, B. Verify, repair, repeat, or stop? Robust stopping for noisy verify-repair loops in LLM agents. arXiv:2607.17641, 2026. Xie, Y., Zhu, C., Zhang, X., Zhu, T., Ye, D., Qi, M., Chen, H., and Zhou, W. From spark to fire: Modeling and mitigating error cascades in LLM-based multi-agent col-laboration. arXiv:2603.04474, 2026. Yang, Z., Zhang, Y., Wang, Y., Xu, Z., Lin, J., and Sui, Z. Confidence v.s. critique: A decomposition of self-correction capability for LLMs. arXiv:2412.19513v1, 2024. URL https://arxiv.org/abs/2412.1 9513v1 .Yang, Z., Zhang, Y., Wang, Y., Xu, Z., Lin, J., and Sui, Z. A probabilistic inference scaling theory for LLM self-correction. In Empirical Methods in Natural Language Processing (EMNLP) , 2025. arXiv:2508.16456. Yu, Y., Di, Q., Gu, Q., and Zhou, D. On the limits of test-time compute: Sequential reward filtering for better inference. arXiv:2512.04558, 2025. Zhang, J., Xiang, J., Yu, Z., et al. AFlow: Automating agentic workflow generation. arXiv:2410.10762, 2024a. URL https://arxiv.org/abs/2410.10762 .Zhang, S., Yin, M., Zhang, J., Liu, J., Han, Z., Zhang, J., Li, B., Wang, C., Wang, H., Chen, Y., and Wu, Q. Which agent causes task failures and when? On auto-mated failure attribution of LLM multi-agent systems. arXiv:2505.00212, 2025. Zhang, Y., Khalifa, M., Logeswaran, L., Kim, J., Lee, M., Lee, H., and Wang, L. Small language models need strong 21 Verification Loops in Agentic Workflows 
+
+verifiers to self-correct reasoning. In Findings of the Association for Computational Linguistics: ACL 2024 , pp. 15637–15653. Association for Computational Linguistics, 2024b. doi: 10.18653/v1/2024.findings-acl.924. URL 
+
+https://aclanthology.org/2024.findin gs-acl.924/ .Zhuge, M., Wang, W., Kirsch, L., Faccio, F., Khizbullin, D., and Schmidhuber, J. GPTSwarm: Language agents as optimizable graphs. In International Conference on Machine Learning (ICML) , volume 235 of Proceedings of Machine Learning Research , pp. 62743–62767, 2024. URL https://proceedings.mlr.press/v2 35/zhuge24a.html . arXiv:2402.16823. 22 Verification Loops in Agentic Workflows 
+
+# Appendix A. A per-round threshold schedule 
+
+Most verifiers (reward models, LLM judges, test suites with a tolerance) output a score that a threshold turns into accept or reject, usually fixed once by hand. Let the operating points b ∈ [0 , 1] form a ROC curve a = R(b) with R continuous and nondecreasing, so one round maps F (x, b ) = x + (1 − x)pR (b) − xqb . A schedule is a sequence (b0, b 1, . . . ); the greedy schedule picks bk ∈ arg max b F (xk, b ).We consider a fixed horizon in which every answer undergoes every round, rather than stopping at acceptance. The next theorem asks whether maximizing the next round’s accuracy can sacrifice accuracy at a later horizon; its monotonicity condition rules out that possibility. 
+
+Theorem 9 (Per-round schedule) . Under Assumption A2 at each fixed operating point, let p, q ∈ [0 , 1] and let R : [0 , 1] →
+
+[0 , 1] be continuous and nondecreasing. (a) Greedy is optimal. If pR (b) + qb ≤ 1 for all b ∈ [0 , 1] , then for every horizon and every schedule, the greedy schedule reaches at least the same accuracy. (b) Threshold tightening. F has decreasing differences in (x, b ), so the greedy operating point can be chosen nonincreasing in x; along any increasing accuracy path the greedy thresholds tighten. If R is differentiable and strictly concave with an interior optimum and (1 − x)p > 0, it satisfies R′(b⋆) = xq/ [(1 − x)p].
+
+Early on most changes are fixes, so the gate should accept liberally; later most answers are already correct, so changes are more often breaks and the gate should tighten. Part (a) guarantees that tuning round by round is not myopic: being ahead now cannot make the loop fall behind later. We currently assess the gain over the best single threshold numerically (Table 10); a bound in terms of the curvature of R remains open. After five rounds the gain is below one point and is largest at low starting accuracy because both accuracy and the best threshold change most across rounds. Operating-point analyses include parallel selection and sequential rejection sampling (Khalaf et al., 2025; Dorner et al., 2025), while Yu et al. (2025) use a fixed threshold across filtering rounds. Our result gives a fixed-horizon guarantee for repair-in-place dynamics under the stated monotonicity condition. Thresholds may stay unchanged as accuracy rises; the tightening result requires a consistent optimizer selection and does not hold for arbitrary tie-breaking.                                
+
+> Table 10. Gain in percentage points of the greedy threshold schedule over the best single threshold after five rounds ( p= 0 .3,q= 0 .1,ROC curve a=bγ, thresholds on a grid of 2,001 points). ROC curve x0= 50% x0= 70% x0= 90%
+> a=b0.25 (strong verifier) 0.57 0.16 0.01
+> a=b0.50.87 0.16 0.00
+> a=b0.75 (weak verifier) 0.18 0.18 0.00
+
+# B. Proofs 
+
+We give the written arguments in the order of the mathematical results, making the intermediate calculations explicit where they explain how a hypothesis is used. Table 12 records the scope of Lean verification; a written derivation here does not extend that verification to the components marked as written consequences or externally cited results. 
+
+Proof of Lemma 1. By the law of total probability, P (Y = 1) = αx + β(1 − x) = β + ( α − β)x. For the composition, apply the lemma twice; the second application uses only P (Y = 1) and the kernel of Z given Y , which is valid because 
+
+Z ⊥ X | Y .
+
+Proof of Theorem 1. (a) Let C+ denote the retained answer’s correctness after one round. The binary kernel has 
+
+P (C+ = 1 | C = 1) = 1 − qb , since a correct output becomes wrong only if a break is proposed and accepted, and 
+
+P (C+ = 1 | C = 0) = pa . By A2 the kernel is the same every round, and Lemma 1 gives 
+
+xk+1 = (1 − qb )xk + pa (1 − xk) = λx k + pa. (4) 23 Verification Loops in Agentic Workflows 
+
+(b) To solve (4), use the fixed point from (2). Since x⋆(pa + qb ) = pa , we have x⋆ = λx ⋆ + pa , and subtraction removes the constant term: 
+
+xk+1 − x⋆ = λ(xk − x⋆).
+
+Iterating this equality from k = 0 yields xk − x⋆ = λk(x0 − x⋆), which is the claimed closed form. (c) Subtracting consecutive closed-form values gives 
+
+xk+1 − xk = (1 − λ)( x⋆ − xk) = (1 − λ)λk(x⋆ − x0). (5) Under A3, 1 − λ and every power λk are nonnegative. With λ ∈ [0 , 1] , every increment has the sign of x⋆ − x0 or is zero, so the sequence is monotone; if λ < 1, λk → 0.(d) Subtract the initial accuracy from the closed form: 
+
+xk − x0 = ( x⋆ − x0)(1 − λk).
+
+Since pa, qb ∈ [0 , 1] and pa + qb > 0, we have −1 ≤ λ < 1 and λk ≤ | λ|k ≤ 1 for every k ≥ 0. If x0 ≤ x⋆, both factors in the displayed difference are nonnegative, so xk ≥ x0 at every budget, without A3. Conversely, if x0 > x ⋆, then 
+
+x1 − x0 = (1 − λ)( x⋆ − x0) < 0 because 1 − λ = pa + qb > 0.
+
+Proof of Lemma 2. By Remark 3, L(y) = λky + (1 − λk)x⋆ with λk ∈ [0 , 1] , a convex combination of two numbers that are both at least z.
+
+Proof of Proposition 1. The net value VK = xK − cK has increments ∆K − c, which decrease in K because ∆K =(x⋆ − x0)(1 − λ)λK with x⋆ − x0 ≥ 0 and λ ∈ [0 , 1] . With decreasing increments, V increases up to the first index whose increment is nonpositive and does not increase afterwards, so that index maximizes V . Solving (x⋆ − x0)(1 − λ)λk ≤ c
+
+and dividing by ln λ < 0 gives the formula. 
+
+Proof of Proposition 2. We track the running correct and wrong masses as uk and wk and write sk for the mass that has already stopped with a correct answer. A running correct answer remains active and correct only when it is rejected and regenerated correctly; a running wrong answer becomes active and correct when rejection is followed by a fix. Consequently, 
+
+uk+1 = b(1 − q)uk + pa w k,wk+1 = bq u k + a(1 − p)wk,sk+1 = sk + (1 − b)uk,
+
+(6) with s0 = 0 and returned accuracy AK = sK + uK .(a) Applying (6) to consecutive budgets gives 
+
+AK+1 − A K = ( sK+1 − sK ) + ( uK+1 − uK )= (1 − b)uK + b(1 − q)uK + pa w K − uK
+
+= pa w K − qb u K .
+
+The increment therefore depends on the masses still running, rather than on the correctness distribution of answers that have already stopped. (b) Let Pc = (1 − b)(1 − a + ap )/D and Pw = (1 − b)ap/D . These are the probabilities of eventually stopping with a correct answer from a running correct and from a running wrong answer: they solve Pc = (1 − b) + b[︁ (1 − q)Pc + qP w]︁ 
+
+and Pw = a[︁ pP c + (1 − p)Pw]︁ . Hence sk + ukPc + wkPw does not depend on k, and at k = 0 it equals A∞. So 
+
+AK − A ∞ = uK (1 − Pc) − wK Pw, which lies in [−wK , u K ] because Pc, P w ∈ [0 , 1] . Finally uk+1 + wk+1 =
+
+bu k + aw k ≤ max( a, b )( uk + wk).(c) The active masses in (6) evolve under the matrix 
+
+M =(︃ b(1 − q) pa bq a(1 − p))︃ .
+
+24 Verification Loops in Agentic Workflows 
+
+Its trace is τ and its determinant is δ, while the invariant in (b) expresses eK as a linear function of (uK , w K ). By the Cayley–Hamilton theorem the matrix satisfies M 2 = τ M − δI , which gives the recurrence. The discriminant is 
+
+τ 2 − 4δ =[︁ b(1 − q) − a(1 − p)]︁ 2 + 4 abpq ≥ 0, and a two-term linear recurrence with distinct real roots is solved by a combination of rK 
+
+> 1
+
+, r K 
+
+> 2
+
+. Substituting K = 0 and K = 1 into eK = c1rK 
+
+> 1
+
++ c2rK 
+
+> 2
+
+gives c1 + c2 = e0 and c1r1 + c2r2 = e1.These are two equations for the two unknown coefficients. When r1̸ = r2, their unique solution is 
+
+c1 = e1 − r2e0
+
+r1 − r2
+
+, c2 = r1e0 − e1
+
+r1 − r2
+
+.
+
+Both powers rK 
+
+> 1
+
+and rK 
+
+> 2
+
+satisfy the characteristic recurrence. Their stated linear combination agrees with e0, e 1, so induction on consecutive values proves the formula for every K. Lean verifies this induction and real-root existence using 
+
+r1 = ( τ + √τ 2 − 4δ)/2 and r2 = ( τ − √τ 2 − 4δ)/2. The distinct-root formula is not applied when the roots coincide. (d) Subtracting x0 from the stated expression for A∞ gives A∞ −x0 =[︁ (1 −x0)(1 −b)pa −x0 qb (1 −a)]︁ /D . Because D > 
+
+0, its numerator determines the break-even condition. If a ≥ b, then x0qb (1 − a) ≤ (1 − x0)pa (1 − a) ≤ (1 − x0)pa (1 − b)
+
+whenever x0qb ≤ (1 − x0)pa . (e) Let gK = pa w K − qb u K be the increment from part (a). Substituting (6) expresses the next increment in either of two forms: 
+
+gK+1 = gK[︁ a(1 − p) − bq ]︁ + bq (a − b) uK
+
+= gK[︁ b(1 − q) − pa ]︁ + pa (a − b) wK .
+
+If a ≥ b and p + q ≤ 1, then a(1 − p) − bq ≥ a(1 − p − q) ≥ 0, so by the first form gK ≥ 0 implies gK+1 ≥ 0. If a ≤ b,then b(1 − q) − pa ≥ b(1 − p − q) ≥ 0, and the second form gives that gK ≤ 0 implies gK+1 ≤ 0.
+
+Proof of Theorem 2. (a) Under A1 each node is a binary kernel on its parent’s post-loop correctness, and under A2 each loop is a binary kernel on its node’s correctness (Remark 3). We can therefore apply Lemma 1 successively along the chain without carrying the earlier outputs separately. If two maps have forms rx + t and ux + w, their composition is u(rx + t) + w = ( ur )x + ( ut + w), so its slope is the product of their slopes. Induction over the node and loop maps proves part (a). (b) To isolate one loop’s effect, keep the prefix through node v unchanged and write G for the composition of all subsequent node maps. By part (a), G has slope ∏︁ m>v sm, and hence 
+
+G(y) − G(x) = (︂∏︂ 
+
+> m>v
+
+sm)︂ (y − x). (7) Substituting y = Lv (x∅ 
+
+> v
+
+) and x = x∅ 
+
+> v
+
+gives exactly the gain in part (b). This calculation also explains why the sign of a local improvement need not be preserved by the rest of the chain. (c) Let yj and ˜yj be node j’s pre- and post-loop accuracies in the looped chain. Our induction compares each node with its plain-DAG accuracy, not with the accuracy before adding another loop: we show ˜yj ≥ x∅ 
+
+> j
+
+. Before the first loop the two chains coincide. At a loop node j, yj ≥ x∅ 
+
+> j
+
+by induction and x⋆j ≥ x∅ 
+
+> j
+
+by hypothesis, so ˜yj = Lj (yj ) ≥ x∅ 
+
+> j
+
+by Lemma 2. At a node j after the first loop, sj ≥ 0, so gj is nondecreasing and yj = gj (˜ yj−1) ≥ gj (x∅
+
+> j−1
+
+) = x∅ 
+
+> j
+
+. At j = n, AS ≥ A ∅. (d) By (b), the gain has the sign of ∏︁ m>v sm. (e) Example 2. 
+
+Lemma 3 (Looped node kernel) . Under Assumptions A1 and A2, placing a loop on node v replaces hv by ˜hv = Lv ◦ hv ,and the looped system is again a Bayesian network on G.Proof. Conditioning on the parents’ configuration c, pre-loop correctness is Bernoulli (hv (c)) . By A2 the loop acts as one binary kernel independent of everything else given the pre-loop state, so by Lemma 1 post-loop correctness given c is Bernoulli (Lv (hv (c))) . By A1 downstream nodes depend on v only through post-loop correctness, so the factorisation along 
+
+G is preserved. 
+
+Proof of Theorem 3. Let ˜hv = Lv ◦ hv for v ∈ S and ˜hv = hv otherwise; by Lemma 3 the looped system is the Bayesian network with kernels ˜h. For a configuration c of nodes 1, . . . , v , let Vv (c) be the expectation of f (C) given C1..v = c under the plain law, and ˜Vv (c) the same under the looped law. By the chain rule, Vn = f and 
+
+Vv−1(c) = (︁ 1 − hv (c))︁ Vv (c, 0) + hv (c) Vv (c, 1) ,
+
+25 Verification Loops in Agentic Workflows 
+
+where hv (c) reads only the parents of v; likewise for ˜V with ˜hv . Monotonicity. If Vv is nondecreasing, so is Vv−1: for 
+
+c ≤ c′,
+
+Vv−1(c) ≤(︁ 1 − hv (c))︁ Vv (c′, 0) + hv (c)Vv (c′, 1) 
+
+≤(︁ 1 − hv (c′))︁ Vv (c′, 0) + hv (c′)Vv (c′, 1) = Vv−1(c′),
+
+using hv (c) ≤ hv (c′) (A4) and Vv (c′, 1) ≥ Vv (c′, 0) . The same holds for ˜V when the looped kernels are monotone, but that property is not needed for the comparison below. Domination. If Vv ≤ ˜Vv , then 
+
+Vv−1(c) ≤(︁ 1 − ˜hv (c))︁ Vv (c, 0) + ˜hv (c)Vv (c, 1) 
+
+≤(︁ 1 − ˜hv (c))︁ ˜Vv (c, 0) + ˜hv (c) ˜Vv (c, 1) = ˜Vv−1(c).
+
+The first step uses Vv (c, 1) ≥ Vv (c, 0) and ˜hv (c) ≥ hv (c). The second uses the induction hypothesis and ˜hv (c) ∈ [0 , 1] .Kernel non-harm is trivial for v / ∈ S; for v ∈ S, it follows from Lemma 2 with y = z = hv (c) because x⋆v ≥ hv (c).At v = 0 , Ef (C∅) = V0 ≤ ˜V0 = Ef (CS ). This holds for every nondecreasing f , which is stochastic dominance; take 
+
+f (C) = Cn for accuracy. The Lean proof defines the law by the same chain rule. Because the comparison uses only plain continuations, it also applies to input-dependent looped kernels that are pointwise no smaller but need not be monotone. 
+
+Proof of Corollary 1. Retain the vertices outside i, . . . , j and represent the whole segment by j. External edges are unchanged; edges into any segment vertex are redirected to j; only j can have edges out of the segment. An entering edge starts at a vertex earlier than its original target, which is at most j, and an exiting edge ends after j. Thus the retained numbering is topological and the contracted graph is acyclic. By A1 the segment’s terminal correctness depends only on its external parent inputs after its internal vertices are summed out. Define its kernel as the conditional expectation of 1{Cj = 1 }. Downstream kernels and the metric are invariant to the deleted internal outputs when the retained outputs agree. Summing the segment’s law therefore replaces its execution by a single Bernoulli draw with parameter hij (c), preserving the entire retained-output law. The monotonicity step of Theorem 3 shows that hij is nondecreasing in its inputs and lies in [0 , 1] .A2–A3 apply to the contracted loop at each fixed input configuration. By Lemma 2, hij (c) ≤ x⋆ij (c) makes the looped kernel at least the plain one. The corrected dominance argument above then applies without requiring input-dependent looped kernels to be monotone. In a chain, the segment is a composition of affine maps. The Lean construction checks both the retained graph and the equality of its output law with the original execution. 
+
+Proof of Corollary 2. (a) The recurrences in the proof of Proposition 2 are linear in the start (u0, w 0, s 0) = ( y, 1 − y, 0) ,so every quantity at input y is y times its value at y = 1 plus 1 − y times its value at y = 0 ; in particular so is AK = LK (y).(b) Order the states from best to worst: stopped correct, running correct, running wrong, stopped wrong, and track the cumulative masses F1 = sk, F2 = sk + uk and F3 = sk + uk + wk. One round gives 
+
+F ′ 
+
+> 1
+
+= bF 1 + (1 − b)F2, F ′ 
+
+> 2
+
+= bqF 1 + (1 − bq − ap )F2 + apF 3, F ′ 
+
+> 3
+
+= (1 − a)F2 + aF 3,
+
+with nonnegative coefficients when ap + bq ≤ 1. Starting from y ≤ y′ gives (0 , y, 1) ≤ (0 , y ′, 1) coordinatewise, the order is kept every round, and AK = F2. The same recursion keeps F1 ≥ 0 and F3 ≤ 1, so AK ∈ [0 , 1] . (c) The induction in the proof of Theorem 2(c) uses only that each loop map is nondecreasing and does not lower the plain accuracy: if y ≥ x∅ 
+
+> v
+
+,then L(y) ≥ L(x∅ 
+
+> v
+
+) ≥ x∅ 
+
+> v
+
+. (d) The proof of Theorem 3 needs only that each looped kernel lies in [0 , 1] and is at least the plain kernel at every configuration. (e) A1 − A 0 = ap (1 − y) − bqy , which is nonnegative iff y bq ≤ (1 − y)ap . When 
+
+ap + bq > 0 this is equivalent to y ≤ ap/ (ap + bq ). If it is, then by Proposition 2(e) every later round also helps, so 
+
+AK ≥ A 0 = y for all K; conversely take K = 1 .
+
+Proof of Theorem 4. (a) Each xk,j is nondecreasing by Theorem 1(c, d), and a nonnegative combination of nondecreasing sequences is nondecreasing. (b), two types. ∆Xk = λk 
+
+> 2
+
+(c1rk + c2) with r = λ1/λ 2 > 0; the positive factor λk 
+
+> 2
+
+does not affect signs, and c1rk + c2 is monotone in k, so it changes sign at most once. (b), general m. Say that a sequence d
+
+changes sign r times if there are k0 < · · · < k r with d(ki−1)d(ki) < 0. The argument uses two observations: dividing by a positive sequence preserves sign changes, and if e changes sign r + 1 times, its differences ek+1 − ek change sign at least 
+
+r times: between ki−1 and ki the total change e(ki) − e(ki−1) has the sign of e(ki), so some single step in between has 26 Verification Loops in Agentic Workflows 
+
+that sign, and these signs alternate. Now let λ1 be the smallest base and ek = ∆ Xk/λ k 
+
+> 1
+
+=∑︁ j cj (λj /λ 1)k. Its differences are ∑︁ j≥2 cj (λj /λ 1 − 1)( λj /λ 1)k, an exponential sum with positive bases and one term fewer. One term never changes sign, so by induction on m the differences change sign at most m − 2 times, and ∆X at most m − 1 times. For the sharper bound, first ignore zero coefficients and group equal bases by summing their coefficients. Grouping cannot increase sign variation in the original ordered coefficient list. If all remaining coefficients have one sign, the sum has no sign changes. Otherwise choose ρ > 0 strictly between the bases of the first two sign blocks. Differencing the sum divided by ρk
+
+replaces each coefficient by cj (λj /ρ − 1) and each base by λj /ρ . Only the first sign block flips, so the first two blocks merge and coefficient variation decreases by one. The discrete Rolle step transfers any excessive variation of the original sum to its differences. Induction on coefficient variation proves the bound. Lean verifies the grouping inequality and the induction, including zero coefficients and equal bases. (c) Example 4; the realising rates are pa = 0 .63 , qb = 0 .07 and 
+
+pa = qb = 0 .025 . (d) Aggregate accuracy ∑︁ j wj xKj ,j is a sum of terms each depending on one Kj , so it is maximized term by term; by Theorem 1, xK,j is nonincreasing in K if x0,j > x ⋆j and nondecreasing otherwise. 
+
+Derivation of Remark 5. For a positive per-round cost, x0,j ≥ x⋆j makes every net increment negative, so zero rounds are optimal. If x0,j < x ⋆j and 0 < λ j < 1, net increments decrease to a negative limit. The first nonpositive one identifies the peak of net value. A cap before that peak selects the cap; a cap after it selects the peak, giving min( ¯K, K ⋆j ). If λj = 0 , the only possibly beneficial increment is the first, of size x⋆j − x0,j − c. This gives the stated zero-or-one-round rule and also covers ¯K = 0 . The clipping and boundary-case argument is written; the underlying decreasing-increment optimality is verified in Lean. 
+
+Proof of Corollary 3. Assume the prediction depends on the task only through its type, so it is independent of the loop’s outcome given the type. A task of true type j is predicted as t with probability πjt , then gets Kt rounds and is correct with probability xKt,j . Aggregate accuracy is therefore ∑︁ j wj∑︁ t πjt xKt,j . Exchanging the sums gives ∑︁ t Vt(Kt) with 
+
+Vt(K) = ∑︁ j wj πjt xK,j . Each term depends on one Kt, so the sum is maximized term by term, as in (d). The per-round change of Vt is ∑︁ j wj πjt (1 − λj )( x⋆j − x0,j )λKj by Theorem 1, an exponential sum with at most m terms and positive bases, so by (b) it changes sign at most m − 1 times. 
+
+Proof of Proposition 3. (a) Apply Theorem 2(c) to each type and sum with the nonnegative weights. (b) Three rounds per loop. Type 1: x1 = 0 .2, node 2 maps y to 0.35 + 0 .5y, loop at node 1 with x⋆ = 0 .8, λ = 0 .45 , loop at node 2 with 
+
+x⋆ = 0 .65 , λ = 0 .4. Type 2: x1 = 0 .95 , node 2 maps y to 0.05 + 0 .85 y, loops with x⋆ = 0 .7, λ = 0 .5 and x⋆ = 0 .55 ,
+
+λ = 0 .8. Final accuracy for no loop, loop 1, loop 2 and both is 0.45 , 0.7227 , 0.6372 , 0.6547 for type 1 and 0.8575 , 0.6716 ,
+
+0.7074 , 0.6122 for type 2; the averages are 0.65375 , 0.69711 , 0.67232 , 0.63345 . Type 1 passes both checks ( 0.2 ≤ 0.8,
+
+0.45 ≤ 0.65 ) and its loops interfere as in Example 2; type 2 fails both ( 0.95 > 0.7, 0.8575 > 0.55 ), and both loops together hurt it more than either alone. The Lean proof evaluates all four pooled accuracies exactly. 
+
+Proof of Theorem 5. (a) By Theorem 2(b) type j’s final gain is Ij ∆j ; expand ∑︁ j wj (Ij − ¯I)(∆ j − ¯∆) using ∑︁ j wj = 1 .(b) The assumption 0 < ¯z < 1 makes both conditioning events positive. By Bayes’ rule over types, P (Cn = 1 | Cv = 1) = ∑︁  
+
+> j
+
+wj zj (cj + Ij )/¯z and P (Cn = 1 | Cv = 0) = ∑︁ j wj (1 − zj )cj /(1 − ¯z). Write ∑︁ j wj zj cj = ¯ z¯c + Cov w(z, c ) and ∑︁  
+
+> j
+
+wj zj Ij = ¯ z ¯I +Cov w(z, I ) and simplify. (c) Weighted Chebyshev: for similarly ordered a and b, 2(︁∑︁ j wj aj bj − ¯a¯b)︁ =∑︁ 
+
+> i
+
+∑︁ j wiwj (ai − aj )( bi − bj ) ≥ 0. Applied to I and −∆ it gives Cov w(I, ∆) ≤ 0, the first inequality. Applied to (z, c )
+
+and (z, I ) it makes both covariances in (b) nonnegative, so ˆI ≥ ¯I; multiply by ¯∆ ≥ 0.
+
+Proof of Proposition 4. Let Hv−1 be the real history before node v, including hidden information, and let Fv−1 be generated by the preceding correctness indicators. Then Fv−1 ⊆ H v−1. The assumption bounds P (Cv = 1 | H v−1) within 
+
+εv of the model kernel hv (c). Since hv (c) is measurable in Fv−1, the tower property and monotonicity of conditional expectation give 
+
+|P (Cv = 1 | F v−1) − hv (c)| ≤ εv almost surely .
+
+The kernels on null correctness prefixes can be assigned the model values without changing the real law. The chain rule therefore represents the actual observable law using kernels h′ 
+
+> v
+
+that may read every earlier correctness indicator, without a Markov assumption on the real process. Build the conditional expectations V (model) and V ′ (real) backwards as in the proof of Theorem 3. Writing superscripts 27 Verification Loops in Agentic Workflows 
+
+for the value of Cv ,
+
+Vv−1 − V ′ 
+
+> v−1
+
+= (1 − hv )(︁ V 0 
+
+> v
+
+− V ′0
+
+> v
+
+)︁ + hv(︁ V 1 
+
+> v
+
+− V ′1
+
+> v
+
+)︁ + ( hv − h′ 
+
+> v
+
+)(︁ V ′1 
+
+> v
+
+− V ′0
+
+> v
+
+)︁ .
+
+The first two terms are a convex combination of differences bounded by induction, and the last is at most εv in absolute value because V ′ takes values in [0 , 1] . More explicitly, the induction hypothesis bounds either continuation error by the sum of the remaining node errors, while |V ′1 
+
+> v
+
+−V ′0 
+
+> v
+
+| ≤ 1 bounds the contribution from changing the current kernel. Thus each backward step adds at most εv , and at the initial state the bound is ∑︁ v εv . The measure-backed Lean proof constructs the actual observable law on an arbitrary probability sample space and verifies the conditional-averaging and backward-induction steps, including null prefixes. For the second claim, apply the bound to each real system and its model. The real looped expectation is at least the looped model expectation minus ∑︁ v ˜εv ; Theorem 3 orders the two model expectations, and the plain model expectation is at least the real plain expectation minus ∑︁ v εv . Combining these inequalities gives the stated comparison. 
+
+Proof of Proposition 5. Downstream of v the chain is a composition of the node maps (slopes sm) and loop maps (slopes 
+
+λkm 
+
+> m
+
+for m ∈ S); the slope of the composition is the product. The absolute value of this product weakly decreases when downstream loop factors in [0 , 1] are added or reduced; its signed value also weakly decreases when it is nonnegative. If an upstream loop increases its post-loop accuracy at the current configuration, nonnegative intervening node and loop slopes propagate a nonnegative change to the downstream starting accuracy y. Under A3, the local gain (x⋆v − y)(1 − λkv 
+
+> v
+
+)
+
+is nonincreasing in y because its slope is −(1 − λkv 
+
+> v
+
+) ≤ 0. This argument does not assert that an upstream loop always improves its output when other loops are already present. 
+
+Proof of Proposition 6. With three rounds at node 1, node 1’s accuracy is 0.95 − 0.25 · 0.73 = 0 .86425 , so node 2’s pre-loop accuracy is y2 = 0 .1 + 0 .85 · 0.86425 = 0 .8346125 , above its limit x⋆ 
+
+> 2
+
+= 0 .8. By Theorem 1, the k-th round at node 2 changes final accuracy by −(y2 − x⋆
+
+> 2
+
+)(1 − λ2)λk−12 = −0.0103838 · 0.7k−1: the first two gains are −0.0104 and 
+
+−0.0073 . The gains are negative and shrink in size, so the marginal gain increases. 
+
+Proof of Theorem 6. Write yv (k) and zv (k) for node v’s pre- and post-loop accuracy, so zv = x⋆v − (x⋆v − yv )λkv 
+
+> v
+
+and 
+
+yv+1 = βv+1 + sv+1 zv . By induction on v, zv is nondecreasing and DR-submodular in k and does not depend on ku for 
+
+u > v . An affine map with slope s ≥ 0 preserves the first two properties. At the loop of node v, monotonicity holds because both x⋆v − yv ≥ 0 and λkv 
+
+> v
+
+shrink as k grows. One more round at v gains (x⋆v − yv (k))(1 − λv )λkv 
+
+> v
+
+, and both factors are nonnegative and nonincreasing in k because yv does not depend on kv and is nondecreasing. One more round at an upstream node i < v gains λkv 
+
+> v
+
+times the gain in yv , again a product of two nonnegative nonincreasing factors, the second by induction. Rounds after v do not change zv . The approximation guarantee applies to F (k) − F (0) , which is nonnegative, nondecreasing and DR-submodular under the separately stated algorithmic assumptions (Soma & Yoshida, 2018). At unlooped nodes one may set λv = 1 and x⋆v = 1 : the artificial limit has no effect and bounds every probability-valued input. 
+
+Proof of Corollary 5. Theorem 6 and normalization make G nonnegative, nondecreasing, and DR-submodular. Amaximizing marginal exists because the set of nodes is finite. Write ∆v (z) = G(z+ev )−G(z) and ∆max (z) = max v ∆v (z).Adding the units of a feasible comparator k one at a time and using diminishing returns gives 
+
+G(k) − G(z) ≤ G(z + k) − G(z) ≤∑︂ 
+
+> v
+
+kv ∆v (z) ≤ B∆max (z).
+
+The first inequality uses monotonicity, and the last uses ∆max (z) ≥ 0. If zt is the greedy vector after t rounds, this implies 
+
+G(k) − G(zt+1 ) ≤ (1 − 1/B )(︁ G(k) − G(zt))︁ .
+
+Induction from z0 = 0 yields the finite-budget bound. Finally, 1 − 1/B ≤ e−1/B gives (1 − 1/B )B ≤ e−1 and hence the constant bound. Each iteration adds exactly one unit, so zB is feasible. Lean verifies the telescope, greedy selection, feasibility, induction, and exponential inequality. This proves the exact unit-cost result, not the externally cited algorithms. 
+
+Proof of Theorem 7. (a) x0 ≤ pa/ (pa + qb ) ⇐⇒ x0(pa + qb ) ≤ pa ⇐⇒ x0qb ≤ (1 − x0)pa ; divide by a q x 0 > 0.(b) Substitute a = v, b = 1 − v and take reciprocals of positive numbers: v 
+
+> 1−v
+
+≥ qp · x0 
+
+> 1−x0
+
+; take logarithms, and invert the logit with σ. (c) v⋆ is σ applied to a function strictly increasing in x0 and in ln( q/p ).28 Verification Loops in Agentic Workflows 
+
+Proof of Proposition 7. The first round changes node i’s accuracy by (1 −xi)piv−xiqi(1 −v) = v[︁ (1 −xi)pi+xiqi]︁ −xiqi,and final accuracy by Ii times that (Proposition 5). Requiring this to be at least c and dividing by Ii > 0 and by 
+
+(1 − xi)pi + xiqi > 0 gives the bound. 
+
+Proof of Theorem 8. ∆ is multilinear with ∂p∆ = (1 − x0)a ≥ 0, ∂a∆ = (1 − x0)p ≥ 0, ∂q ∆ = −x0b ≤ 0,
+
+∂b∆ = −x0q ≤ 0 and ∂x0 ∆ = −(pa + qb ) ≤ 0 on the unit cube. On the event that all five interval statements hold, moving one coordinate at a time from the true value to the interval endpoint does not increase ∆, so ∆( true ) ≥
+
+∆( plo , q hi , a lo , b hi , x 0,hi ) ≥ 0, and Theorem 1(d) applies when pa + qb > 0, without requiring A3. If pa + qb = 0 ,nonnegative rates force pa = qb = 0 , so the recurrence is the identity and every budget returns the baseline accuracy. Each of the five interval statements fails with probability at most δ′, so the union bound gives a simultaneous coverage probability of at least 1 − 5δ′, without requiring independence between the intervals. On this coverage event, a nonnegative endpoint margin therefore certifies the true non-harm condition. 
+
+Proof of Theorem 9. (a) The maximum exists because F is continuous on the compact set [0 , 1] . Under the hypothesis, 
+
+F (·, b ) is nondecreasing for every b. If xgk ≥ xπk , then xgk+1 = max b F (xgk, b ) ≥ F (xgk, b πk ) ≥ F (xπk , b πk ) = xπk+1 . (b) For 
+
+b′ > b and x′ > x , [F (x′, b ′) − F (x′, b )] − [F (x, b ′) − F (x, b )] = −(x′ − x)[ p(R(b′) − R(b)) + q(b′ − b)] ≤ 0, so F has decreasing differences, the structure underlying monotone optimization (Topkis, 1978). To see the selection directly, let 
+
+b and b′ be the smallest maximizers at x and x′. They exist since each argmax set is nonempty and compact. If b < b ′,decreasing differences and optimality at x give F (x′, b ′) − F (x′, b ) ≤ F (x, b ′) − F (x, b ) ≤ 0. Thus b is also optimal at x′,contradicting the minimality of b′. Hence b′ ≤ b and this selection is nonincreasing; arbitrary tie-breaking need not be. Lean verifies compact-interval existence, smallest-optimizer selection, and its antitonicity. In the differentiable, strictly concave, interior case with (1 − x)p > 0, the first-order condition (1 − x)pR ′(b) − xq = 0 gives the formula; its right-hand side increases in x while R′ decreases, so b⋆ decreases in x. The verified interior derivative identity uses only differentiability and local optimality; strict concavity is not needed for that necessary condition. 
+
+# C. Error injection and mutation 
+
+The arithmetic fixtures use integer states with exactly units, cash, and revenue. Offline keys are computed by deterministic operations rather than by a model judge. Booleans, extra/missing fields, and malformed JSON are not valid states under the scoring schema. Amounts are abstract integer units, not an independently reviewed accounting standard. Same-start V2 retains an initial generated trajectory and creates edited copies under three named interventions: cash-plus-one, units-sign, and malformed output. Edits are deterministic and do not consult private keys during branching, and the same edited trajectory starts keep, validation, and consensus. Because only a saved intermediate is edited, later saved states need not reflect that edit; an intermediate error can coexist with a correct terminal answer. We report repair of edited nodes separately from terminal improvement and from damage to other initially correct nodes. The placement pilot calibrates on controlled correct and perturbed parent configurations, with fixed right/wrong candidate probes and repeated checks. Natural trajectories, forced regeneration diagnostics, and planted probes have different sampling distributions, so we distinguish them in the analysis. Fit and prediction depend on transporting these measured kernels to held-out generations; the pilot’s perfect accuracy leaves that transport assumption untested. 
+
+# D. Pipelines, prompts, and compute 
+
+Controlled tool-call inputs and compute. Each task contained a chain, parallel, or diamond graph of 3–6 tool-call nodes, twelve function schemas, natural-language arguments, hidden gold calls, and references such as $n0.result . The live model received the available schemas, a step-specific instruction, and the task request, and returned JSON for generation, checking, revision, or end-to-end blame. Across the controlled study, 2,438 calls completed without failure: 987,924 prompt tokens and 91,346 completion tokens were recorded, with 2.1 seconds mean latency and 24.7 seconds maximum latency. The held-out sample contained 60 tasks and used paired policy comparisons; mean logical calls per task ranged from 5.33 for one-pass to 14.08 for the most heavily checked scenario. 
+
+Shared responses and perturbations. The implementation caches requests by stage, task, node and sample or candidate identity, not by policy or perturbation condition. Identical requests therefore reuse the same response. A policy still spends one logical call whenever it generates, checks or revises; the shared executor makes a physical request only on a cache miss. 29 Verification Loops in Agentic Workflows 
+
+The aggregate request/token accounting is not the sum of the policy logical-call counts and does not establish independently sampled arms. Faults are applied deterministically after the model replies. Fresh generations use a generation-error probability, feedback revisions a separate repair-failure probability, and checker verdicts separate miss and false-alarm probabilities. Offline gold labels construct wrong calls and identify which verdicts to flip; the underlying generation, checker and revision prompts do not receive the gold calls. Generation and repair faults are separate interventions, so these comparisons characterize the specified mechanisms rather than isolating the causal effect of feedback. Matched loop and unrolled-DAG policies use equivalent logic and shared responses; their equality is an implementation consistency check. The recorded generator/checker model identifier is gpt-5.5-2026-04-24 . In the three-policy generated-task run, runtime request traces record a 32,768-output-token cap in every arm, overriding definition-level values of 3,000 or 4,096. The settings below describe the executed requests. Arithmetic tasks use temperature 0, while document and keyed-chain tasks use 0.7. The 17-step and same-start V2 studies use temperature 0.7 and a 32,768-output-token cap; the three-step placement pilot uses 1,024. GSM8K uses temperature 0.7 and a 4,096-output-token cap per invocation. Caps are not realized tokens or matched compute, and recording a model identifier does not guarantee immutable provider behavior or sampling independence.                                                 
+
+> Table 11. Recorded execution costs, not total billing. Policy subtotals overlap; some judging, development probes and failed-request usage are excluded. Workflow seconds and request seconds measure different quantities. Study / policy Calls Recorded tokens Usage qualification Generated tasks: single pass 162 50,014 34,100 input + 15,914 output; 356.055 workflow s Generated tasks: end validation 205 83,511 59,842 input + 23,669 output; 493.246 workflow s Generated tasks: every-step validation 326 182,202 137,483 input + 44,719 output; 884.654 workflow s Generated tasks: earlier repetition 1 single pass / end 162 / 202 49,866 / 81,986 Recorded totals; separate two-policy run Generated tasks: earlier repetition 2 single pass / end 148 / 191 46,408 / 79,052 Scheduled-task failures retained in denominators 17-step tasks: all three policies 2,075 1,143,161 Retained trials only; archived attempts incomplete Same-start V1 evaluation 416 242,038 Reported complete Same-start V2 evaluation 1,429 903,679 Known usage incomplete; not a full cost total Placement calibration 624 204,287 Reported complete Placement evaluation 288 79,389 Reported complete GSM8K one pass 100 23,688 11,370 input + 12,318 output GSM8K sampling 300 68,941 34,110 input + 34,831 output GSM8K refinement 200 52,344 26,164 input + 26,180 output GSM8K validation 200 46,870 25,788 input + 21,082 output GSM8K total 800 191,843 97,432 input + 94,411 output; all requests have usage Controlled tool-call study: shared-request total 2,438 1,079,270 987,924 input + 91,346 output; unique physical requests, not a sum of logical policy calls
+
+Statistics and denominators. Uncertainty for the 17-step tasks resamples the 12 tasks, keeping their two repeats together, using 20,000 bootstrap draws; the descriptive 95% interval is 0 to 12.5 percentage points and the exploratory sign-flip p-value is 1.0. GSM8K uses 2,000 paired-task bootstrap draws on 100 questions; identical correctness vectors produce a [0 , 0] 
+
+empirical difference interval, not an equivalence finding. Generated-task ceilings and the placement pilot are descriptive; intermediate repair/damage counts are not independent task samples. Official GSM8K keys remain unchanged after post-hoc reference inspection. The simulation’s power heuristic uses 2.8√︁ d/N for task-level discordance fraction d, approximating a two-sided 5% test with 80% power. It is not a sample-size-only threshold or a multiplicity-adjusted guarantee for the live comparisons. We report the controlled live comparisons descriptively, without a fixed detectability threshold or a significance claim. 
+
+LLM usage. Language models generate workflow outputs, check candidates, and produce sampling and refinement 30 Verification Loops in Agentic Workflows 
+
+baselines. We also used LLM assistance for drafting, editing, and code. 
+
+Study accounting. Archived infrastructure attempts have incomplete usage and are excluded from the retained accuracy trials. Earlier two-policy repetitions, the three-policy generated-task run, and the 17-step evaluation are distinct studies and are not pooled. The 17-step task accuracy estimates describe the retained trials, not success over all initial attempts. Excluding unknown request usage from measured cost does not by itself justify excluding an attempt from an accuracy denominator. 
+
+Reproduction commands. The Lean artifact can be checked without model calls using lake -d paper/lean_theory build . The controlled-study report command python -m factcheck.bfcl_live report STUDY reads saved evaluation records and computes policy summaries without new model calls. The study configuration, calibration and frozen predictions determine the evaluation; request identities preserve shared-response pairing across policies. 
+
+# E. Detailed Lean verification coverage 
+
+Lean checks that the encoded conclusions follow from their hypotheses. Their applicability to real workflows depends on empirical assessment of those hypotheses; Section 6.4 explains how to estimate the relevant rates. 
+
+Artifact. The proofs are a Lake project on Lean 4.35.0 (de Moura & Ullrich, 2021) and mathlib4 at tag v4.35.0 ,with manifest commit 56a005855ea17e0b0958f73ec801ae140b0a1679 . The library citation (The mathlib Community, 2020) describes its Lean 3 predecessor. The artifact covers single-loop dynamics, stopping at acceptance, verifier requirements, certificates, chains, placement, DAGs, hidden histories, mixtures, and sign changes. Algebraic results are proved over ordered fields; real-root, calculus, probability-measure, and exponential-bound extensions use the reals. The worked algebraic counterexamples are checked by exact rational arithmetic. The project contains no admitted proofs or custom axiom declarations. Its axiom audit reports only Lean’s standard foundations for extensionality, classical choice, and quotients. These foundational axioms are distinct from A1–A4. The encoded model uses specified conditional kernels, homogeneous loop transitions, and explicit nonnegativity and monotonicity hypotheses. Proving a theorem about that model does not prove conditional independence, kernel stability, or constant rates in a real workflow. 
+
+Verification scope. Most results reduce to statements about affine maps on [0 , 1] once the law of total probability for binary variables (Lemma 1) is applied; those are fully formalized. The single-loop baseline non-harm criterion is verified for all valid binary transition rates with positive total flow, including oscillating loops; A3 is retained for round-to-round monotonicity and the monotone-map composition results. Theorem 3 is formalized for binary correctness, with the law of the network defined by the chain rule in topological order; its graded-outcome version is future work. Verified extensions now include real-root existence and the distinct-root formula in Proposition 2(c), the coefficient-sign bound in Theorem 4(b) with zero coefficients and equal bases, and optimizer existence, consistent smallest-optimizer selection, and the interior derivative identity in Theorem 9. Corollary 1 is checked through an explicit retained-vertex DAG: contraction preserves acyclicity, parent dependence, and the retained-output law under the stated contiguous-segment and single-exit conditions. Proposition 4 is verified for arbitrary probability sample spaces under measurable binary decisions and uniform full-history conditional error bounds. Applying either result requires empirical assessment of its conditions. Corollary 5 verifies exact unit-cost greedy allocation on a finite set of nodes without coordinate caps. The decreasing-threshold, knapsack, and polymatroid guarantees cited from Soma & Yoshida (2018) remain external. The convergence consequence of the single-loop closed form, the logarithmic round-count expression, and the capped cost-routing selection have written derivations rather than separate Lean proofs. Table 12 gives the detailed result-to-theorem mapping and coverage status. 31 Verification Loops in Agentic Workflows 
+
+Table 12. Lean verification coverage. “Full” means the indicated statement is verified in Lean within the stated scope. Entries distinguish machine-checked statements, written consequences, and externally cited algorithmic guarantees. Result Lean theorem Status Lemma 1 binary_update Full (affine identity) Theorem 1 iter_closed , iter_increment , iter_mono_of_le ,
+
+iter_baseline_gain ,
+
+helps_all_rounds_iff_valid_rates 
+
+Closed form and valid-rate baseline criterion verified; monotonicity under A3; convergence written Lemma 2 loopMap_ge Full Proposition 1 rounds_under_cost , first_nonpositive_is_optimal Discrete optimum verified; log formula written Proposition 2 and its example 
+
+stopAcc_eq , stopAcc_dist_le , stopAcc_two_term ,
+
+roots_real , stopAcc_closed_form , stop_break_even ,
+
+stop_helps_persist , stop_hurts_persist ,
+
+stop_example 
+
+Full (distinct-root formula) Theorem 2(a)–(d) run_affine , single_loop_gain , chain_composition ,
+
+downstream_reversal 
+
+Full Examples 1, 2, 4; Proposition 6 exact checks over Q Full Theorem 3 dag_discrete , dag_discrete_accuracy , expect_le ,
+
+looped_kernel_ge 
+
+Full (binary outcomes) Example 3 marginal_condition_insufficient Full Corollary 1 acyclic , kernelOn_readsOnly_incoming ,
+
+retained_outputs_law ,
+
+contiguous_segment_loop_nonharm 
+
+Full (contiguous, single exit) Corollary 2 stopAcc_affine , stopAcc_mono , stopAcc_mem ,
+
+chain_composition_affine ,
+
+dag_stop_on_accept_budgets ,
+
+stop_helps_all_budgets_iff 
+
+Full (node-specific budgets) Theorem 4(a), (c), (d) mixture_of_loops_monotone , routing_per_type ,
+
+routing_separable 
+
+Full Theorem 4(b), general m mixture_sign_changes ,
+
+sharp_expsum_sign_changes_nondecreasing 
+
+Full (zeros and equal bases) Remark 5 rounds_under_cost Discrete core verified; clipping and boundary cases written Corollary 3 noisy_routing , noisy_routing_optimal Full Proposition 3 per_type_chain_safe , pooled_check_fails Full Theorem 5 weighted_cov_identity , pooled_slope_eq ,
+
+weighted_chebyshev , pooled_slope_ge ,
+
+pooled_optimistic 
+
+Full Proposition 4 expect_perturb , actual_expect_perturb ,
+
+actual_nonharm 
+
+Full (uniform history bounds) Proposition 5 run_affine Full (formula) Theorem 6 chain_rounds_dr , normalizedGain_properties Full (structural result) Corollary 5 greedy_guarantee ,
+
+chain_greedy_constant_guarantee 
+
+Full (exact, unit cost, no caps) Other allocation algorithms Soma & Yoshida (2018) External citation Theorem 7 (odds form) le_xstar_iff_flow , verifier_break_even ,
+
+verifier_min_accuracy , required_odds_mono 
+
+Full Proposition 7 node_requirement Full Theorem 8 certificate , certificate_union_bound Full Theorem 9 exists_smallest_maximizer ,
+
+smallestThreshold_antitone ,
+
+smallestThreshold_greedy_optimal ,
+
+interior_optimizer_derivative 
+
+Full (consistent selection) 
+
+32 Verification Loops in Agentic Workflows 
+
+# F. Assessing the assumptions 
+
+Table 13 summarizes practical limitations of the assumptions in Section 3 and the checks needed before applying the guarantees. 
+
+Table 13. Practical limitations of the model assumptions. Assumption How it fails Response Every node is correct or wrong “Correct” is unclear for a plan, a re-trieved document or a draft Define correct as sufficient for downstream success, judged against gold intermediate answers or a rubric; this labeling is the main practical cost A1, correctness sufficiency and stable mechanisms Shared difficulty couples failures; ver-ifier selection can change the kinds of wrong outputs seen downstream State results per task type; compare down-stream behavior on baseline and post-loop errors, and estimate kernels with indepen-dently labeled inputs (Section 5) A2, constant loop rates Unfixable tasks make a pooled fix rate fall over rounds; growing context can degrade later rounds Per-type estimates; round-dependent rates (Theorem 2 still holds if every round passes its own check) A3, no oscillation pa + qb > 1 gives λ < 0, allowing accuracy to oscillate Check pa + qb ≤ 1; do not apply results requiring A3 when it fails A4, monotone nodes Fallback designs: a wrong-looking in-put triggers re-solving or escalation, so a wrong input can give better output Measure the slope; do not place loops up-stream of a negative-slope node (Theo-rem 2(d)) 
+
+33

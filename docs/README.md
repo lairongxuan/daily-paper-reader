@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-25</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-26</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 14 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>3</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-26 00:04:40 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-26 22:58:06 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日更新19篇论文，其中精读7篇、速读12篇，重点关注智能体基准与自我改进。最值得看的是《BenchSage》如何从纯自然语言请求构建可执行智能体基准（10.0分），以及智能体记忆研究中的关键提醒：“有用经验”可能在环境变化中静默失效，因此需要判断其适用边界并有选择地采用。建议普通读者先读这两篇精读，再挑一篇智能体记忆方向的速读（如《Memory as Program》），思考如何让自己的智能体工作流把经验变成可运行的程序，而不是反复重读。</p>
+<p>今日共处理 14 篇论文，其中精读 3 篇、速读 11 篇，重点涵盖智能体轨迹合成与验证、自编程智能体框架等前沿方向。最值得关注的是，TraceCraft 与 Lambda Meta Genesis 两篇均获 9.0 分，前者强调在可执行环境中合成并验证智能体轨迹，后者探索带作用域过程记忆的自编程智能体，两者都指向让智能体的行为可验证、可积累。普通读者可以先看精读的两篇，把握“可执行环境与记忆机制”这条主线，再按兴趣选读速读中的工具共演化与多智能体发现方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">7 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="BenchSage: Building Executable Agent Benchmarks from Plain-Language Requests">BenchSage: Building Executable Agent Benchmarks from Plain-Language Requests</span></li><li><span class="dpr-home-dashboard-paper-title" title="A Recursive Self-Improving Harness for Training-Free Generalist Navigation">A Recursive Self-Improving Harness for Training-Free Generalist Navigation</span></li><li><span class="dpr-home-dashboard-paper-title" title="A Lesson Is a Hypothesis: Gated Counterfactual Memory for Co-Evolving LLM Game Agents">A Lesson Is a Hypothesis: Gated Counterfactual Memory for Co-Evolving LLM Game Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="TraceCraft: Synthesizing and Verifying Agent Trajectories in Executable Environments">TraceCraft: Synthesizing and Verifying Agent Trajectories in Executable Environments</span></li><li><span class="dpr-home-dashboard-paper-title" title="Lambda Meta Genesis: A Self-Programming Agent Framework with Scoped Procedural Memory">Lambda Meta Genesis: A Self-Programming Agent Framework with Scoped Procedural Memory</span></li><li><span class="dpr-home-dashboard-paper-title" title="Benchmarking and Developing Optimized Agentic AI Workflows for Enterprise Customer Service in Dual-Control Environments">Benchmarking and Developing Optimized Agentic AI Workflows for Enterprise Customer Service in Dual-Control Environments</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>6</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span><span class="dpr-home-dashboard-tag">rsi <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">12 篇</strong>
+    <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="EvolveSPI: A Self-Recursive Multi-Agent Framework for Social Proactive Intelligence in Embodied Agents">EvolveSPI: A Self-Recursive Multi-Agent Framework for Social Proactive Intelligence in Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="When Useful Experience Fails Silently: Applicability Boundaries and Selective Adaptation of Agent Memory in Evolving Environments">When Useful Experience Fails Silently: Applicability Boundaries and Selective Adaptation of Agent Memory in Evolving Environments</span></li><li><span class="dpr-home-dashboard-paper-title" title="Memory as Program: Should Agents Run Their Experience Instead of Rereading It?">Memory as Program: Should Agents Run Their Experience Instead of Rereading It?</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Agent-Guided Reinforcement Learning for Robot Policy Improvement">Agent-Guided Reinforcement Learning for Robot Policy Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Obs2Act: Co-Evolving Reusable Tools and Task Experience from Structured Execution Feedback">Obs2Act: Co-Evolving Reusable Tools and Task Experience from Structured Execution Feedback</span></li><li><span class="dpr-home-dashboard-paper-title" title="Polyphonic Agents: Scaling Multi-Agent Automated Discovery with Directive Divergence and Selective Convergence">Polyphonic Agents: Scaling Multi-Agent Automated Discovery with Directive Divergence and Selective Convergence</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>8</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>8</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>3</strong></span></div>
 </section>
 </div>
 
