@@ -1,0 +1,2824 @@
+A Recursive Self-Improving Harness for Training-Free
+Generalist Navigation
+Zeyu Jiang
+zjiang122@connect.hkust-gz.edu.cn
+The Hong Kong University of Science and Technology (Guangzhou)
+Yufei Zhang
+yzhang957@connect.hkust-gz.edu.cn
+The Hong Kong University of Science and Technology (Guangzhou)
+Changqing Zhou
+czhou149@connect.hkust-gz.edu.cn
+The Hong Kong University of Science and Technology (Guangzhou)
+Changhao Chen†
+changhaochen@hkust-gz.edu.cn
+The Hong Kong University of Science and Technology (Guangzhou)
+The Hong Kong University of Science and Technology
+Abstract
+Generalist embodied navigation requires agents to adapt their behavior as task objectives,
+spatial contexts, and environmental conditions evolve.
+While recent agentic navigation
+methods leverage pretrained vision-language models (VLMs) for flexible reasoning, they
+remain largely task-specific and lack mechanisms for reusing experience across tasks and en-
+vironments. We introduce RING-Nav, a recursive self-improving (RSI) harness for training-
+free generalist navigation. RING-Nav maintains a contextualized navigation state (CNS)
+that unifies task progress, spatial evidence, episodic memory, and tool feedback, enabling
+a frozen VLM to dynamically orchestrate shared navigation tools. To support continuous
+improvement across episodes, an RSI experience graph (RSI-EG) records contextualized
+tool transitions and their outcomes, retrieves relevant past experience, and guides subse-
+quent tool decisions without updating model parameters. RING-Nav thus unifies spatially
+grounded tool orchestration (SGTO) with experience-driven self-improvement, enabling a
+single navigation agent to adapt across diverse tasks and environments. Extensive exper-
+iments show that RING-Nav achieves higher success rates than representative baselines
+across both single-task and heterogeneous multi-stage navigation.
+1
+Introduction
+Generalist navigation is a fundamental capability of open-world embodied agents:
+agents need to au-
+tonomously perform heterogeneous tasks within a physical space, such as understanding, perception, plan-
+ning, exploration, and interaction (Gao et al., 2024; Wang et al., 2026a; Xiong et al., 2025). Unlike task-
+specific navigation, where the objective and execution strategy are largely fixed, open-world agents must
+adapt their behavior as task objectives, spatial contexts, and environmental conditions change over time.
+Existing approaches either rely on large-scale end-to-end training (Zhang et al., 2025c; 2026d; Xue et al.,
+2026; Zhu et al., 2025) or training-free modular systems (Yin et al., 2025a; Long et al., 2025). The former
+provides strong task integration but incurs substantial training and adaptation costs, whereas the latter offers
+greater flexibility and zero-shot generalization but is susceptible to accumulated errors from independently
+designed modules.
+†Corresponding author.
+AI use statement.
+We used generative AI tools to assist with English-language editing, including improving the
+manuscript’s grammar, clarity, and readability. The tools were not used to formulate research hypotheses, design the research
+methodology or experiments, or interpret the experimental results. All AI-assisted revisions were reviewed and verified by the
+authors. The authors take full responsibility for the content of this paper.
+1
+arXiv:2612.34244v1  [cs.RO]  21 Dec 2026
+
+
+Heterogeneous Task Instruction:
+First, follow the person in front of you into the room. Next, leave the
+room and walk forward for about four meters to the staircase and stop.
+Task Progress
+Recursive Self-Improving
+Harness Framework
+Closed-Loop Execution 
+Feedback
+Recursive Self-Improving
+Experience Graph
+Figure 1: RING-Nav is a recursive self-improving harness for training-free heterogeneous generalist naviga-
+tion. The framework executes heterogeneous instructions by updating the navigation context with execu-
+tion feedback and leveraging cross-episode experience from the recursive self-improving experience graph to
+guide subsequent tool decisions. RING-Nav achieves strong performance across VLN-CE, OGN, and Omni-
+NavBench.
+An emerging alternative is to equip pretrained VLMs with an agentic harness (Mokaria et al., 2026), an
+external layer that augments the model with planning (Yao et al., 2023; Wang et al., 2023), memory (Park
+et al., 2023), skills (Wang et al., 2024), and feedback (Shinn et al., 2023; Madaan et al., 2023). Beyond
+manually designed harnesses, recursive self-improving (RSI) has recently emerged as a paradigm for au-
+tonomously refining agent behavior and tool orchestration (Gao et al., 2026b), with promising results in
+reasoning, coding, and multimodal tasks (Yin et al., 2025b; Zhang et al., 2025b; Liu et al., 2026b). Recent
+studies have extended agentic harnesses to visual navigation (Dai et al., 2026; Xin et al., 2026), but primarily
+focus on individual tasks.
+This limitation becomes particularly pronounced in heterogeneous embodied navigation, where tool decisions
+must adapt to partial, evolving spatial observations and changing task objectives. For example, finding
+an unseen object may require exploration, whereas approaching a localized target calls for goal-directed
+navigation. These decisions are also temporally coupled, as earlier actions alter subsequent spatial context
+and available information, while similar situations may recur across tasks and environments. Thus, generalist
+navigation requires spatially grounded tool orchestration that can reuse experience across episodes. This
+raises a central question:
+How can an embodied agent continuously improve its tool decisions across heterogeneous tasks and environ-
+ments without retraining the underlying model?
+To address this question, we propose RING-Nav, an RSI harNess for training-free heterogeneous Generalist
+Navigation. We define RSI at the harness level as cumulative improvement arising from feedback between
+an agent’s evolving experience and the decisions that generate subsequent experience. (Cheng et al., 2026)
+RING-Nav represents the evolving task, spatial, and execution context as a contextualized navigation state
+(CNS), which conditions the dynamic composition of navigation tools for objectives including instruction
+following, exploration, object search, and human interaction. To enable continual improvement, we introduce
+a cross-episode recursive self-improving experience graph (RSI-EG), which records tool transitions, their task
+and spatial contexts, and execution outcomes. During RSI-EG development, the experience graph guides
+tool decisions and is updated from their execution outcomes. The updated experience graph then guides
+subsequent decisions and experience acquisition, forming a recursive feedback loop while keeping the VLM
+models fixed.
+2
+
+
+To the best of our knowledge, RING-Nav is the first RSI harness designed to enable heterogeneous generalist
+embodied navigation across diverse tasks and environments without task-specific model training. We evaluate
+RING-Nav across four complementary settings: language-guided visual navigation in VLN-CE (Krantz et al.,
+2020), ObjectNav (Batra et al., 2020), sequential multi-goal navigation in GOAT-Bench (Khanna et al.,
+2024), and heterogeneous multi-stage navigation in OmniNavBench (Sun et al., 2026). RING-Nav improves
+success rate (SR) over EvoNav (Dai et al., 2026) by 19% on R2R-CE and over ASCENT (Gong et al., 2026)
+by 1.6%/4% on HM3D/MP3D ObjectNav. On GOAT-Bench, RING-Nav achieves 75.2% SR, surpassing
+SCOPE (Wang et al., 2026b) at 73.7%. Cross-embodiment evaluations on OmniNavBench further show SR
+gains of 35%, 23.75%, and 5% over OmniNav (Xue et al., 2026) for wheeled, humanoid, and quadruped
+robots, respectively. Our main contributions are summarized as follows:
+• We introduce RING-Nav, an RSI harness for training-free generalist navigation, enabling a unified
+agent to coordinate heterogeneous navigation objectives without updating model parameters.
+• We propose spatially grounded tool orchestration (SGTO) that represents task progress, multimodal
+spatial evidence, episodic memory, and execution feedback in a unified contextualized navigation
+state (CNS), allowing tool decisions to adapt to evolving task and environmental contexts.
+• We develop an RSI experience graph (RSI-EG) that converts cross-episode navigation experience into
+reusable tool-decision knowledge, enabling retrieval-guided adaptation and continuous improvement
+across tasks and environments without model retraining.
+2
+Related Works
+Language-guided Visual Navigation spans diverse embodied navigation tasks with different goals and
+interaction requirements. Vision-and-Language Navigation in Continuous Environments (VLN-CE) requires
+agents to follow natural-language instructions without predefined navigation graphs, making continuous-
+space waypoint selection and path planning essential (Hao et al., 2020; Chen et al., 2022; Krantz et al.,
+2020). Training-based methods learn navigation behaviors from trajectory supervision (Zhang et al., 2024;
+Wei et al., 2026), whereas zero-shot methods leverage pretrained foundation models without navigation-
+specific training (Shi et al., 2025; Qiao et al., 2025; Dai et al., 2026). Zero-shot Object Goal Navigation (ZS-
+OGN) emphasizes efficient exploration and semantic reasoning to locate unseen target objects (Majumdar
+et al., 2022; Yokoyama et al., 2024; Yin et al., 2024; Zhang et al., 2025e; Gong et al., 2026). Social Navigation
+(SocialNav) further considers human-populated environments and requires socially compliant motion around
+people (Song et al., 2025; Munje et al., 2025; Chen et al., 2026b). Generalist navigation extends these settings
+toward cross-task navigation with a unified agent (Zhang et al., 2025c; Long et al., 2025; Zhang et al., 2026d;
+Xue et al., 2026; Gao et al., 2026a).
+Recursive Self-Improvement (RSI) broadly concerns systems using their own capabilities and feed-
+back to improve themselves, with definitions varying in what is improved and how recursion is realized.
+Mechanism-level approaches explore self-modifying weights and the optimization of programs or algorithms
+that drive subsequent improvement (Irie et al., 2022; Zelikman et al., 2024; Ishibashi et al., 2025; Zhang et al.,
+2026c; Liu et al., 2026c). Agent-level approaches enable cumulative improvement through execution-logic
+modification, successor evaluation, and evolutionary search (Yin et al., 2025b; Zhang et al., 2026b; Wang
+et al., 2026c), as well as experience sharing (Weng et al., 2026) and memory-based adaptation (Ouyang
+et al., 2026). Self-generated rewards and interaction data also support iterative model improvement (Yuan
+et al., 2024; Wu et al., 2025; Zhang et al., 2026e). Consistent with our harness-level view of RSI, SpecForge
+iteratively refines external behavioral specifications using execution feedback while keeping model weights
+and the search procedure fixed (Cheng et al., 2026). RING-Nav further addresses spatial constraints and
+context-dependent tool effectiveness in embodied RSI (Liu et al., 2026a) through geometry-aware retrieval
+and adaptive decision fusion.
+Physical-World Agents combine foundation-model reasoning with perception and executable robot skills
+to interact with real environments. Early approaches employed LLMs to select, refine, and compose robot
+skills from language instructions, with applications primarily focused on manipulation (Ichter et al., 2023;
+3
+
+
+Sensor Input
+RGB
+Depth
+Heterogeneous Navigation Instruction
+VLN-CE
+More Tasks
+SocialNav
+OGN
+Contextualized
+Navigation State
+Instructions Input
+Task Progress
+Episodic Memory
+Spatial Evidence
+Agentic Task Planner
+Real-Time Spatial Perception
+Spatially Grounded
+Tool Decision
+Recursive
+Self-Improving 
+Experience Graph
+Planning-Level: Shared Navigation Tools
+Object
+Search
+Exploration
+3D
+Planning
+Junction
+Select
+Follow
+Recovery
+Visual
+Planning
+Recursive Self-Improving Harness Framework
+Closed-Loop Execution Feedback
+• Subtask Decomposition
+• Progress-Aware Replanning
+• SLAM Localization
+• Semantic Scene Graph
+Execute Selected
+Tool
+• New Observation
+• Task & Execution Feedback
+Log Cross-Episode Experience
+Update Contextualized Navigation State
+Spatially Grounded Tool Orchestration
+x N iterations
+Contextualized Navigation State
+Instruction:
+“Find the person near the kitchen, follow them to
+the living room, then stop beside the sofa.”
+Task Progress:
+Subtask 1: Find the person
+Subtask 2: Follow to living room
+Subtask 3: Stop beside the sofa
+Episodic Memory:
+• Bound target: person_1
+• Seen regions: kitchen, hallway
+• Last tool: Object_Search
+• Sofa: not yet found
+Current Spatial Evidence:
+RGB-D
+3D Map
+Semantic Scene Graph
+Shared Navigation Tools
+Object
+Search
+Exploration
+3D
+Planning
+Junction
+Select
+Follow
+Visual
+Planning
+Recovery
+More
+Tools
+Given the current 
+task, spatial evidence, 
+and experience graph, 
+which tool should I 
+invoke next?
+Spatially Grounded Tool Decision
+“Follow” is my best choice!
+Closed-Loop State Update
+Updated Spatial Evidence:
+RGB-D
+3D Map
+Semantic Scene Graph
+Execution Feedback:
+Follow succeeded
+Episodic memory updated
+Task Update:
+Subtask 2 completed
+Next: Stop beside the sofa
+Figure 2: Overview of the RING-Nav framework. Left: The hierarchical harness integrates agentic task
+planning and real-time spatial perception into the CNS to orchestrate shared navigation tools. Execution
+feedback updates the CNS, while cross-episode experience accumulates in the RSI-EG to guide future tool
+decisions. Right: An example of a single tool-decision iteration. Each episode repeats this closed-loop
+process until all subtasks are completed.
+Huang et al., 2023; Liang et al., 2023). Subsequent multimodal agents incorporated VLMs into robotic
+decision-making, enabling closed-loop task execution through visual feedback (Zhang et al., 2025a; Zhi et al.,
+2025). Agentic navigation has subsequently emerged as an important application, motivated in part by
+advances in visual grounding and spatial reasoning (Zhou et al., 2024; Chen et al., 2024a). Recent works
+have explored both zero-shot and trained agentic navigation: EvoNav (Dai et al., 2026) uses experience-
+based reasoning for zero-shot VLN-CE, while AgentVLN (Xin et al., 2026) develops a trained agentic VLN
+framework with a reusable skill library. Despite these advances, existing agentic navigation methods primarily
+target individual navigation tasks and do not provide a unified mechanism for coordinating heterogeneous
+objectives or reusing experience across tasks and environments. RING-Nav addresses this gap by introducing
+an RSI-based paradigm for training-free heterogeneous generalist navigation.
+3
+Method
+3.1
+Framework Overview of Recursive Self-Improving Harness
+We formulate generalist navigation as a training-free recursive self-improving (RSI) harness built upon frozen
+VLM model weights and fixed navigation tools. As illustrated in the left panel of Fig. 2, RING-Nav adopts
+a hierarchical architecture that separates high-level task planning, real-time spatial perception, and planning-
+level tool orchestration.
+Given a task specification gτ, the high-level agentic task planner interprets the
+instruction and decomposes the overall goal into executable subtasks. In parallel, continuously running per-
+ception and localization modules process RGB-D observations to estimate the robot pose (Campos et al.,
+2021), detect objects (Cheng et al., 2024; Zhang et al., 2023), and maintain geometric and semantic repre-
+sentations of the environment, including a 3D occupancy map (Jiang et al., 2026; Zhou et al., 2026) and a
+semantic scene graph (Gu et al., 2024). The task planner and spatial perception modules jointly provide
+task progress, episodic memory, and multimodal spatial evidence, which are integrated into a contextualized
+navigation state (CNS) cτ
+t . Conditioned on the CNS, the agent dynamically orchestrates a shared set of
+planning-level navigation tools U across heterogeneous tasks. Meanwhile, an RSI experience graph G(n)
+exp
+accumulates cross-episode experience to guide subsequent tool decisions.
+4
+
+
+At each decision step, the harness constructs a set of feasible structured actions At from the current CNS cτ
+t .
+Each structured action at = (ut, ξt) specifies a navigation tool ut ∈U together with its execution parameters
+ξt. The frozen VLM evaluates these candidates based on the current task and CNS, while the experience
+graph independently retrieves historical records from navigation situations similar to the current one. The
+harness then combines current VLM reasoning with retrieved experience to select the next action:
+at = (ut, ξt) ∈At.
+(1)
+Executing at produces a new observation ot+1 and execution feedback, which are used to update the CNS
+from cτ
+t to cτ
+t+1. The agent can therefore revise its tool selection online as new spatial evidence, execution
+outcomes, and task progress become available.
+The same interaction process drives cross-episode self-improvement. For each executed tool transition ui →
+uj, the harness records the pre-transition navigation context and observed outcome in the corresponding
+conditional experience set D(n)
+ij . Upon episode completion, task-specific benchmark metrics are mapped to a
+common historical utility and associated with the executed transitions. These records are then incorporated
+into the experience graph, updating G(n)
+exp to G(n+1)
+exp
+. Consequently, experience accumulated from previous
+episodes can be retrieved in subsequent episodes to improve tool orchestration across different tasks and
+environments.
+The following sections describe the online tool-orchestration and cross-episode experience-evolution mech-
+anisms in detail. Complete system architecture and tool implementation details are provided in the ap-
+pendix A.
+3.2
+Spatially Grounded Tool Orchestration
+Spatially grounded tool orchestration (SGTO) comprises four components, as illustrated in the right panel
+of Fig. 2:contextualized navigation state, which organizes the information required for each decision; spatially
+grounded tool decision, which selects the next tool and its execution arguments; shared navigation tools, which
+provide reusable capabilities across heterogeneous tasks; and closed-loop state update, which incorporates
+execution outcomes into the subsequent decision context.
+Contextualized navigation state. The design of context is central to agentic navigation, as it determines
+what information is available when selecting the next action. To support heterogeneous tasks and dynami-
+cally changing environments, we introduce a navigation-specific contextualized navigation state (CNS) that
+unifies task progress, episodic experience, and multimodal spatial evidence within a shared decision context.
+This representation allows the agent to coordinate the same set of navigation tools as subtasks evolve and
+new spatial evidence becomes available.
+At decision step t, we represent the CNS as cτ
+t = (qτ
+t , ρτ
+t , Mepi
+t , Espa
+t
+), where qτ
+t denotes the active subtask,
+ρτ
+t its current progress, Mepi
+t
+the episodic memory, and Espa
+t
+the current spatial evidence.
+Specifically,
+Espa
+t
+= (It, Dt, Tt, M3D
+t
+, Gsem
+t
+) consists of the current RGB image It, depth observation Dt, robot pose
+Tt, 3D occupancy map M3D
+t
+, and semantic scene graph Gsem
+t
+. Together, these components provide the
+information the agent uses for the current tool decision.
+Spatially grounded tool decision.
+Given cτ
+t , the harness constructs the current feasible action set
+At = {(uj, ξ) | uj ∈U, ξ ∈Ξj(cτ
+t )}, where Ξj(cτ
+t ) denotes the set of currently feasible arguments for tool uj
+under the CNS cτ
+t . For example, it may contain currently trackable person identities for Follow or unexplored
+regions for Exploration. For each feasible candidate (uj, ξ) ∈At, the frozen VLM agent returns a relative
+execution likelihood Lt(j, ξ) ∈[0, 1] conditioned on the current task gτ, CNS cτ
+t , feasible action set At, and
+retrieved historical experience. A larger Lt(j, ξ) indicates a stronger current preference for candidate (uj, ξ).
+The final tool decision further combines this current reasoning with relevant experience from the RSI-EG,
+as detailed in Sec. 3.3.
+Shared navigation tools. All tools in U operate at the planning level and are accessed through a unified
+interface, allowing the same tool set to be composed across heterogeneous navigation tasks. Our implemen-
+tation includes Object Search for semantic target discovery (Gong et al., 2026; Li et al., 2023), Exploration
+for frontier-based exploration of unobserved space (Yamauchi, 1997), 3D Planning for geometry-grounded
+5
+
+
+goal reaching through occupancy-map path planning (Hart et al., 1968; Cheng et al., 2024), Junction Select
+for selecting among competing spatial branches using navigation experience, Follow for dynamic human
+following (Zhong et al., 2024), Recovery for returning to a previously visited safe position after execution
+failure, and Visual Planning for image-conditioned local navigation (Cai et al., 2026). Each tool receives
+structured arguments ξ and returns execution status together with updated observations. Implementation
+details are provided in the supplementary material.
+Closed-loop state update. After executing the selected action at = (ut, ξt), the resulting observation
+ot+1 and execution feedback update task progress, episodic memory, and spatial evidence, yielding the next
+CNS cτ
+t+1. The agent then re-evaluates the active subtask and constructs a new feasible action set from
+the updated state. Thus, tool selection remains closed-loop: successful execution does not necessarily imply
+subtask completion, while newly acquired spatial evidence may alter the subsequent tool choice.
+3.3
+Recursive Self-Improving Experience Graph
+While SGTO enables the agent to reason over the current navigation state, it does not by itself accumulate
+experience across episodes. We therefore introduce a recursive self-improving experience graph (RSI-EG),
+illustrated in Fig. 3, which augments current VLM reasoning with experience accumulated from previous tool
+transitions. The RSI-EG consists of four operations: task-adaptive metric evaluation, which converts hetero-
+geneous episode outcomes into a common utility; experience graph evolution, which records tool transitions
+and their outcomes; contextual experience retrieval, which identifies historically similar navigation situa-
+tions; and experience-informed tool decision, which integrates retrieved experience with the VLM’s current
+preference.
+Task-adaptive metric evaluation. Different navigation benchmarks expose different evaluation protocols.
+ObjectNav, for example, commonly reports success rate (SR) and success-weighted path length (SPL) (Ra-
+makrishnan et al., 2021), while more comprehensive benchmarks additionally consider metrics such as nav-
+igation error (NE), normalized dynamic time warping (nDTW), human-following metrics (HFS/HFR), em-
+bodied question-answering accuracy (EQA-ACC), and semantic interaction index (SII) (Krantz et al., 2020;
+Sun et al., 2026). To accumulate experience across tasks with heterogeneous evaluation protocols, we map
+all available episode metrics into a common normalized utility space in which larger values indicate better
+outcomes.
+Let M denote the global set of supported evaluation metrics. For episode k, let rk,q denote its result under
+metric q ∈M, δk,q ∈{0, 1} indicate whether q is defined and available for the current task, and αq ≥0
+denotes a pre-specified metric weight. We define the task-adaptive historical utility as
+Gk =
+∑︁
+q∈M δk,qαqϕq(rk,q)
+∑︁
+q∈M δk,qαq
+,
+(2)
+where ϕq(·) converts heterogeneous metrics to a common [0, 1] higher-is-better scale. For bounded higher-is-
+better metrics, ϕq performs linear normalization. For lower-is-better metrics, we reverse their direction after
+normalization. We use ϕSII(r) = 1−r/100 and ϕNE(r) = exp(−r/σNE), where σNE is a fixed navigation-error
+scale. Metrics that are not applicable to the current task are excluded by setting δk,q = 0, while reported
+zero values remain valid observations.
+All metric weights and normalization parameters are fixed before held-out evaluation. Importantly, bench-
+mark ground truth is never exposed to the agent or used during online tool selection. The harness receives
+only the resulting scalar episode-level utility after execution. Consequently, neither the VLM nor the naviga-
+tion tools are updated using task-specific ground-truth supervision, preserving the training-free nature of the
+framework. The resulting Gk serves solely as the historical utility associated with the experience generated
+by episode k.
+Experience graph evolution. We represent the experience graph at evolution step n as G(n)
+exp = (U, E(n)
+exp),
+where the nodes are the shared navigation tools in U.
+Each directed edge ui →uj represents a tool
+transition that has been executed in previous episodes and is associated with a conditional experience set
+D(n)
+ij . An unobserved transition therefore has D(n)
+ij
+= ∅but remains available to the online agent whenever
+6
+
+
+Experience Graph Evolution
+Earlier
+Experience
+Accumulated
+Experience
+Success
+Failure
+Inconclusive
+New
+Episodes
+Experience-Informed Tool Decision
+Current
+Navigation
+Context
+Contextual
+Experience Retrieval
+Relevant
+Experience
+Iteration 1
+Iteration 2
+Iteration 3
+x N episodes
+Subtask:
+• Find the person
+Tool:
+• Object_Search
+Update:
+• Person_1 found,
+target bound
+Subtask:
+• Follow to living
+room
+Tool:
+• Follow
+Update:
+• Living room reached
+Subtask:
+• Stop by sofa
+Tool:
+• 3D_Planning
+Result:
+• Sofa reached,
+task completed
+One navigation episode combines three Spatially Grounded Tool Orchestration iterations.
+Episode 1:
+Cross Episodes Experience
+Episode 2:
+Episode 3:
+Episode N:
+… …
+… …
+Recursive Self-Improving Experience Graph
+N →N + 1 Cycle
+Task-Adaptive Metric Evaluation
+• Evaluate episodes with 
+unified task metrics
+• Summarize overall
+navigation performance
+Spatially Grounded
+Tool Orchestration
+Figure 3: An example of RSI-EG guide tool orchestration. The purple dashed box illustrates multiple
+tool-decision iterations within a single episode, as detailed in Fig. 2. As episodes accumulate, the green
+dashed box shows how navigation outcomes are incorporated into the RSI-EG, which retrieves relevant
+experience to guide subsequent tool decisions.
+its corresponding structured action belongs to At. Given a candidate (uj, ξ) ∈At, we construct a retrieval
+representation of the current CNS as xj,ξ
+t
+= [ℓj,ξ
+t , vj,ξ
+t , gj,ξ
+t , ht], where ℓj,ξ
+t
+captures the current task condition,
+vj,ξ
+t
+encodes the visual context, gj,ξ
+t
+describes the candidate-conditioned local spatial geometry, and ht
+summarizes recent execution behavior. Whenever the harness executes a transition ui →uj, it records the
+pre-execution representation xj,ξ
+t
+and the observed execution outcome. After the episode completes and is
+evaluated, its historical utility Gk is associated with the recorded transitions, which are then appended to
+the corresponding conditional experience sets D(n)
+ij . The accumulated records update the graph to G(n+1)
+exp
+.
+Both successful and failed executions are retained as historical experience.
+Contextual experience retrieval. For a candidate (uj, ξ) ∈At, let ui denote the most recently executed
+tool. We compare the current representation xj,ξ
+t
+with historical records xr = [ℓr, vr, gr, hr] in D(n)
+ij
+along the
+four components defined above. Specifically, we compute dT (ℓj,ξ
+t , ℓr), dV (vj,ξ
+t , vr), dG(gj,ξ
+t , gr), and dH(ht, hr)
+for task, visual, geometric, and execution-history differences, respectively. Let df, f ∈{T, V, G, H}, denote
+the corresponding component-wise distance. The overall distance is then
+d
+(︂
+xj,ξ
+t , xr
+)︂
+=
+∑︁
+f∈{T,V,G,H} θfηt,r,fdf
+∑︁
+f∈{T,V,G,H} θfηt,r,f
+,
+(3)
+where θf controls the contribution of each component and ηt,r,f ∈{0, 1} indicates whether the corresponding
+comparison is available. We exclude records without any valid common component from retrieval. The top-K
+most relevant historical records are retrieved according to the distance d(xj,ξ
+t , xr) from the current navigation
+situation:
+N (n)
+ij (xj,ξ
+t ) = TopKr∈D(n)
+ij
+exp
+(︄
+−d(xj,ξ
+t , xr)
+τ
+)︄
+,
+(4)
+where τ controls the similarity decay.
+7
+
+
+Experience-informed tool decision. The retrieved records are aggregated into a context-conditioned
+historical value
+Q(n)
+ij (xj,ξ
+t ) =
+κµ0 +
+∑︁
+r∈N (n)
+ij
+(xj,ξ
+t
+)
+exp
+(︂
+−d(xj,ξ
+t
+,xr)
+τ
+)︂
+Ge(r)
+κ +
+∑︁
+r∈N (n)
+ij
+(xj,ξ
+t
+)
+exp
+(︂
+−d(xj,ξ
+t
+,xr)
+τ
+)︂
+,
+(5)
+where e(r) denotes the episode containing record r, and Ge(r) is its historical utility computed by Eq. 2.
+µ0 is a neutral prior and κ controls its strength. We then estimate the effective historical support and its
+influence on the current decision:
+λ(n)
+ij (xj,ξ
+t ) = λmax
+∑︁
+r∈N (n)
+ij
+(xj,ξ
+t
+)
+exp
+(︂
+−d(xj,ξ
+t
+,xr)
+τ
+)︂
+∑︁
+r∈N (n)
+ij
+(xj,ξ
+t
+)
+exp
+(︂
+−d(xj,ξ
+t
+,xr)
+τ
+)︂
++ n0
+,
+(6)
+Here, λmax ≤1 bounds the influence of historical experience and n0 controls how quickly it increases with
+historical support. The current-task score Lt(j, ξ) defined in Sec. 3.2 is updated after the VLM incorporates
+the retrieved experience. We further combine the updated VLM reasoning Lt(j, ξ) with context-conditioned
+historical value Q(n)
+ij (xj,ξ
+t ) to select the next structured action:
+at = (ut, ξt) = arg
+max
+(uj,ξ)∈At
+{︂[︂
+1 −λ(n)
+ij (xj,ξ
+t )
+]︂
+Lt(j, ξ) + λ(n)
+ij (xj,ξ
+t )Q(n)
+ij (xj,ξ
+t )
+}︂
+.
+(7)
+If no relevant historical record is available, λ(n)
+ij (xj,ξ
+t ) = 0, so the decision relies on Lt(j, ξ) based on VLM
+reasoning without retrieved experience. As new transition outcomes accumulate, the RSI-EG updates the
+historical guidance for future tool decisions while keeping the VLM model weights and navigation tools fixed.
+4
+Experiments
+We evaluate RING-Nav across diverse navigation settings to assess its generality and self-improvement
+capability. Sec. 4.1 evaluates performance on individual navigation tasks, including instruction following
+and object navigation. Sec. 4.2 evaluates heterogeneous multi-stage navigation. Sec. 4.3 studies the effects
+of VLM backbones and key framework components. RSI-EG is populated using experience collected from
+development episodes and frozen before testing; no test-set interaction, benchmark metric, or evaluation-
+derived utility is written back into the graph. All VLM and navigation-module parameters remain frozen.
+4.1
+Evaluation on Individual Navigation Tasks
+Performance on VLN-CE (Krantz et al., 2020). We evaluate instruction-following navigation on R2R-
+CE (Anderson et al., 2018) under the standard VLN-CE protocol used by recent zero-shot methods (Qiao
+et al., 2025). Table 1 compares RING-Nav with representative supervised and training-free approaches using
+success rate (SR), success weighted by path length (SPL), oracle success rate (OSR), normalized Dynamic
+Time Warping (nDTW), and navigation error (NE). RING-Nav-GPT5.5 achieves 62% SR and 52.47% SPL,
+improving over EvoNav (Dai et al., 2026) by 19.0 and 14.70 percentage points, respectively, while achieving
+the best SR, SPL, OSR, and nDTW among training-free methods. With the same GPT-4o backbone, RING-
+Nav improves SR from 30% to 60% and SPL from 24.91% to 52.20%, while reducing NE from 5.97 to 5.19.
+The consistent gains across VLM backbones highlight the contribution of the proposed navigation harness
+beyond the underlying VLM.
+Performance on OGN (Batra et al., 2020). We further evaluate zero-shot object-goal navigation on
+HM3D (Yadav et al., 2023; Ramakrishnan et al., 2021) and MP3D (Chang et al., 2017) under the standard
+Habitat ObjectNav protocol. As shown in Table 2, RING-Nav achieves 67.0% SR and 33.8% SPL on HM3D,
+improving over ASCENT (Gong et al., 2026) by 1.6 and 0.3 percentage points. On MP3D, it achieves 48.5%
+8
+
+
+Table 1: Performance comparison of the instruction-following navigation task on the R2R-CE benchmark.
+The best result in each metric is shown in bold.
+Method
+SR↑
+SPL↑
+OSR↑
+nDTW↑
+NE↓
+Supervised Learning Methods
+CMA (Hong et al., 2022)
+37
+32.17
+45
+50.77
+6.92
+RecBERT (Hong et al., 2022)
+48
+43.22
+57
+54.81
+5.80
+BEVBert (An et al., 2023)
+60
+53.41
+64
+61.40
+5.13
+ETPNav (An et al., 2024)
+58
+52.19
+63
+61.16
+5.16
+Training-Free Methods
+LXMERT (Hong et al., 2022)
+2
+1.87
+22
+18.73
+10.84
+MapGPT-CE-GPT4o (Chen et al., 2024b)
+7
+5.04
+21
+–
+8.16
+DiscussNav-GPT4 (Long et al., 2024)
+11
+10.51
+15
+42.87
+7.77
+NavGPT-CE-GPT4 (Zhou et al., 2024)
+16.3
+10.20
+26.9
+–
+8.37
+Open-Nav-GPT4o (Qiao et al., 2025)
+19
+16.10
+23
+45.79
+6.70
+Open-Nav-Gemini-2.5-pro (Qiao et al., 2025)
+23
+19.90
+30
+49.51
+7.28
+EvoNav-GPT4o (Dai et al., 2026)
+30
+24.91
+35
+56.32
+5.97
+EvoNav-Gemini-2.5-pro (Dai et al., 2026)
+43
+37.77
+51
+62.38
+5.04
+RING-Nav-GPT4o
+60
+52.20
+63
+61.55
+5.19
+RING-Nav-GPT5.5
+62
+52.47
+66
+64.84
+5.07
+Table 2: Performance comparison on HM3D and MP3D ObjectNav. The best result in each metric is shown
+in bold.
+HM3D
+MP3D
+Method
+SR↑
+SPL↑
+SR↑
+SPL↑
+ZSON (Majumdar et al., 2022)
+25.5
+12.6
+15.3
+4.8
+L3MVN (Yu et al., 2023)
+50.4
+23.1
+34.9
+14.5
+PixNav (Cai et al., 2024)
+37.9
+20.5
+–
+–
+VLFM (Yokoyama et al., 2024)
+50.9
+23.6
+32.5
+15.9
+SG-Nav (Yin et al., 2024)
+54.0
+24.9
+40.2
+16.0
+ActPept (Guo et al., 2024)
+–
+–
+39.8
+17.4
+InstructNav (Long et al., 2025)
+58.0
+20.9
+–
+–
+ApexNav (Zhang et al., 2025e)
+59.6
+33.0
+39.2
+17.8
+MFNP (Zhang et al., 2025d)
+58.3
+26.7
+41.1
+15.4
+ASCENT (Gong et al., 2026)
+65.4
+33.5
+44.5
+15.5
+RING-Nav
+67.0
+33.8
+48.5
+17.5
+SR and 17.5% SPL, exceeding ASCENT by 4.0 and 2.0 percentage points. Compared with ApexNav (Zhang
+et al., 2025e), which obtains higher SPL on MP3D, RING-Nav improves SR by 9.3 percentage points while
+maintaining comparable path efficiency.
+ObjectNav is particularly challenging for agentic navigation because success depends heavily on spatial per-
+ception and exploration, while the sparse goal specification provides limited scope for language-based reason-
+ing. RING-Nav addresses this through tool-level spatial decision-making: ObjectSearch combines semantic
+and geometric cues for frontier exploration, while JunctionSelect leverages context-matched experience to
+avoid ineffective branches and redundant exploration.
+Despite being designed for generalist navigation,
+RING-Nav therefore transfers effectively to task-specific object navigation.
+9
+
+
+Table 3: Performance comparison of sequential multi-goal navigation on GOAT-Bench. The best GPT-4o
+result in each metric is shown in bold.
+Method
+SR↑
+SPL↑
+GPT-4o
+Explore-EQA (Ren et al., 2024)
+55.0
+37.9
+ReEXplore (Zhang et al., 2026a)
+59.8
+42.5
+ConceptGraph (Gu et al., 2024)
+67.8
+48.1
+3D-Mem (Yang et al., 2025)
+68.9
+48.9
+HGR (Chen et al., 2026a)
+72.4
+56.2
+HIMM (Li et al., 2026)
+72.8
+56.1
+SCOPE (Wang et al., 2026b)
+73.7
+53.5
+RING-Nav
+75.2
+54.2
+GPT-5.5
+RING-Nav
+76.6
+56.7
+Table 4: Performance comparison across three robot types in OmniNavBench. Higher is better for all metrics
+except SII. Bold indicates the best result for each robot type.
+Method
+Robot
+SR↑
+SPL↑
+OSR↑
+CSR↑
+SGC↑
+HFS↑
+HFR↑
+SII↓
+MTU3D
+(Zhu et al., 2025)
+Wheeled
+0.00
+0.00
+2.50
+0.00
+25.43
+2.33
+25.97
+1.66
+Humanoid
+0.00
+0.00
+7.50
+0.00
+25.37
+0.00
+21.41
+8.13
+Quadruped
+0.00
+0.00
+10.00
+2.50
+28.17
+0.00
+14.19
+8.52
+PoliFormer
+(Zeng et al., 2025)
+Wheeled
+0.00
+0.00
+1.25
+0.00
+23.43
+2.33
+25.15
+2.17
+Humanoid
+0.00
+0.00
+5.00
+0.00
+23.05
+0.00
+20.99
+7.44
+Quadruped
+0.00
+0.00
+17.50
+2.50
+24.27
+13.95
+9.80
+4.11
+Uni-NaVid
+(Zhang et al.,
+2025c)
+Wheeled
+2.50
+1.20
+3.75
+0.00
+35.32
+39.53
+55.87
+8.77
+Humanoid
+0.00
+0.00
+8.75
+1.25
+33.22
+13.95
+39.97
+14.43
+Quadruped
+3.75
+1.85
+10.00
+0.00
+29.45
+4.65
+22.66
+13.70
+OmniNav
+(Xue et al., 2026)
+Wheeled
+1.25
+1.16
+5.00
+3.75
+34.12
+39.53
+61.81
+13.65
+Humanoid
+2.50
+1.50
+3.75
+2.50
+26.81
+18.60
+34.88
+20.69
+Quadruped
+23.75
+20.41
+28.75
+10.00
+43.91
+16.28
+28.77
+19.08
+Wheeled
+36.25
+24.39
+41.25
+16.25
+66.74
+56.15
+72.01
+8.68
+Humanoid
+26.25
+22.55
+32.50
+10.00
+43.21
+53.80
+69.41
+7.42
+RING-Nav
+Quadruped
+28.75
+21.24
+33.75
+13.75
+57.33
+53.48
+69.66
+9.83
+4.2
+Evaluation on Multi-Stage Navigation Tasks
+Performance on GOAT-Bench (Khanna et al., 2024). We evaluate sequential multi-goal navigation
+using the 278-subtask protocol folowing previous works experiment setting (Li et al., 2026), which permits
+scene-memory reuse across subtasks within an episode.
+As shown in Table 3, RING-Nav with GPT-4o
+achieves 75.2% SR and 54.2% SPL, outperforming SCOPE (Wang et al., 2026b) at 73.7% SR and 53.5%
+SPL. With GPT-5.5, performance further improves to 76.6% SR and 56.7% SPL. The results demonstrate
+effectiveness under a lifelong navigation protocol across successive goals specified through categories, language
+descriptions, and images.
+Performance on OmniNavBench (Sun et al., 2026). We evaluate heterogeneous generalist naviga-
+tion across wheeled, humanoid, and quadruped robots. Unlike individual navigation tasks, each instruction
+combines language-guided navigation, object search, relative-distance movement, human following, and per-
+10
+
+
+Table 5: VLM backbone and component ablations across four navigation benchmarks. Best results are shown
+in bold.
+Method
+R2R-CE
+OGN-HM3D
+OGN-MP3D
+OmniNavBench
+SR↑
+SPL↑
+SR↑
+SPL↑
+SR↑
+SPL↑
+SR↑
+SPL↑
+RING-Nav-GPT5.5
+62.0
+52.47
+67.0
+33.8
+48.5
+17.5
+28.75
+21.24
+VLM Backbone Ablation
+RING-Nav-GPT4o
+60.0
+52.20
+66.7
+32.2
+47.9
+17.1
+28.75
+19.26
+RING-Nav-Qwen2.5-VL-7B
+57.0
+47.98
+66.5
+32.4
+48.1
+16.8
+27.50
+17.04
+Component Ablation
+RING-Nav (w/o CNS, RSI-EG)
+24.0
+12.70
+49.2
+19.9
+33.5
+10.2
+–
+–
+RING-Nav (w/o RSI-EG)
+37.0
+32.60
+53.3
+26.0
+34.9
+13.3
+12.50
+8.41
+0
+20
+40
+60
+SR (%)
+VLN-CE
+OGN
+OmniNavBench
+0
+300
+600
+0
+20
+40
+60
+SPL (%)
+0
+300
+600 0
+300
+600
+Accumulated episodes
+with Q (n)
+ij (full)
+w/o Q (n)
+ij
+Figure 4:
+Ablation studies on RSI-EG evolution.
+Navigation performance across successive episodes in
+three tasks; we report SR/SPL with and without
+context-conditioned historical value.
+0
+100
+200
+Input tokens (103)
+0
+10
+20
+N/A
+Output tokens (103)
+VLN-CE
+(Open-Nav)
+OGN
+(ASCENT)
+OmniNavBench
+(OmniNav)
+0
+50
+100
+VLM calls
+VLN-CE
+(Open-Nav)
+OGN
+(ASCENT)
+OmniNavBench
+(OmniNav)
+0
+200
+400
+Duration (s)
+Baseline
+RING-Nav
+GPT-4o
+GPT-5.5
+Local
+Figure 5: Performance comparison of inference cost
+and efficiency. Baselines and RING-Nav costs across
+tasks and model backbones. Lower value is better.
+N/A denotes unavailable data.
+son avoidance. As shown in Table 4, RING-Nav improves SR/SPL over OmniNav (Xue et al., 2026) from
+1.25%/1.16% to 36.25%/24.39% for wheeled robots, from 2.50%/1.50% to 26.25%/22.55% for humanoids,
+and from 23.75%/20.41% to 28.75%/21.24% for quadrupeds. RING-Nav also achieves the highest SGC,
+HFS, and HFR across all three robot types. These results support the applicability of our framework across
+robot embodiments and its ability to coordinate heterogeneous tools over multi-stage tasks.
+4.3
+Ablation Study
+VLM Backbone Ablation.
+Table 5 shows that RING-Nav remains effective across VLM backbones.
+Replacing GPT-5.5 with Qwen2.5-VL-7B reduces SR by only 5.0 percentage points on R2R-CE and less
+than 1 percentage point on both HM3D and MP3D ObjectNav. On OmniNavBench, GPT-4o and Qwen2.5-
+VL-7B achieve 28.75% and 27.50% SR, respectively. These results indicate that RING-Nav is not tightly
+coupled to a particular VLM backbone.
+Component Ablation. Removing CNS and RSI-EG substantially degrades performance, while adding each
+component yields consistent gains. Introducing CNS increases SR from 24.0% to 37.0% on VLN-CE and from
+49.2%/33.5% to 53.3%/34.9% on OGN. Adding RSI-EG further increases SR to 62.0%, 67.0%, and 48.5% on
+R2R-CE, HM3D, and MP3D, respectively. On OmniNavBench, RSI-EG more than doubles SR from 12.50%
+to 28.75% and increases SPL from 8.41% to 21.24%. The larger relative gain on OmniNavBench reflects its
+greater demand for heterogeneous tool coordination, whereas OGN relies heavily on underlying perception
+11
+
+
+and exploration.
+These results demonstrate the complementary roles of spatially grounded context and
+cross-episode experience in effective tool orchestration.
+RSI-EG Evolution. To assess cumulative improvement and the contribution of utility guidance, we eval-
+uate RING-Nav with and without Q(n)
+ij
+over 0–600 accumulated episodes on VLN-CE, OGN, and Omni-
+NavBench. As shown in Fig. 4, the full method achieves average SR/SPL gains of 18.6%/13.0% and outper-
+forms w/o Q(n)
+ij
+by 13.7%/11.5% at 600 episodes. These results support cumulative navigation improvement
+through RSI-EG updates and the role of Q(n)
+ij
+in sustaining these gains. Detailed results and more analysis
+are provided in the appendix.
+4.4
+Inference Cost and Efficiency.
+We compare token usage, VLM calls, and wall-clock duration across the three tasks in Fig. 5. We select
+Open-Nav, ASCENT, and OmniNav as baselines in each task. With the same GPT backbone, RING-Nav
+reduces VLM calls by 84.8–87.0% on VLN-CE and 51.0–52.7% on OGN, while shortening execution time by
+30.7–35.6% and 14.2–16.3% respectively. We reduce both input and output tokens on VLN-CE and input
+tokens on OmniNavBench, and our performance remains comparable to ASCENT on tasks such as OGN,
+which rely less on VLM reasoning. Our runtime is fairly balanced across tasks and remains comparable
+to these representative methods. These results show that our hierarchical architecture reduces model calls
+while maintaining competitive token and runtime costs. More detailed results are provided in the appendix.
+5
+Discussion and Conclusion
+We presented RING-Nav, a recursive self-improving (RSI) harness for training-free heterogeneous generalist
+navigation. By integrating task planning and real-time spatial perception into a contextualized navigation
+state (CNS), RING-Nav enables a unified agent to coordinate shared navigation tools across diverse objectives
+and environments. Combined with the RSI experience graph (RSI-EG), spatially grounded tool orchestration
+(SGTO) allows the agent to reuse cross-episode experience and adapt its decisions without updating model
+parameters. Experiments on VLN-CE, ObjectNav, and OmniNavBench demonstrate strong performance
+across both individual and heterogeneous multi-stage navigation tasks. Future work will investigate more
+adaptive experience-graph management, including experience selection, retention, and pruning, together
+with more efficient retrieval mechanisms for scalable long-term self-improvement.
+References
+Dong An, Yuankai Qi, Yangguang Li, Yan Huang, Liang Wang, Tieniu Tan, and Jing Shao. BEVBert: Mul-
+timodal map pre-training for language-guided navigation. In Proceedings of the IEEE/CVF International
+Conference on Computer Vision, pp. 2737–2748, 2023.
+Dong An, Hanqing Wang, Wenguan Wang, Zun Wang, Yan Huang, Keji He, and Liang Wang. ETPNav:
+Evolving topological planning for vision-language navigation in continuous environments. IEEE Transac-
+tions on Pattern Analysis and Machine Intelligence, 2024.
+Peter Anderson, Qi Wu, Damien Teney, Jake Bruce, Mark Johnson, Niko Sünderhauf, Ian Reid, Stephen
+Gould, and Anton van den Hengel. Vision-and-language navigation: Interpreting visually-grounded navi-
+gation instructions in real environments. In Proceedings of the IEEE Conference on Computer Vision and
+Pattern Recognition, pp. 3674–3683, June 2018.
+Dhruv Batra, Aaron Gokaslan, Aniruddha Kembhavi, Oleksandr Maksymets, Roozbeh Mottaghi, Manolis
+Savva, Alexander Toshev, and Erik Wijmans. Objectnav revisited: On evaluation of embodied agents
+navigating to objects. CoRR, abs/2006.13171, 2020.
+Wenzhe Cai, Siyuan Huang, Guangran Cheng, Yuxing Long, Peng Gao, Changyin Sun, and Hao Dong.
+Bridging zero-shot object navigation and foundation models through pixel-guided navigation skill.
+In
+2024 IEEE International Conference on Robotics and Automation, pp. 5228–5234, 2024.
+12
+
+
+Wenzhe Cai, Jiaqi Peng, Yuqiang Yang, Yujian Zhang, Meng Wei, Hanqing Wang, Yilun Chen, Tai Wang,
+and Jiangmiao Pang. Navdp: Learning sim-to-real navigation diffusion policy with privileged information
+guidance. In 2026 IEEE International Conference on Robotics and Automation (ICRA), 2026.
+Carlos Campos, Richard Elvira, Juan J. Gómez Rodríguez, José M. M. Montiel, and Juan D. Tardós.
+ORB-SLAM3: An accurate open-source library for visual, visual-inertial, and multimap SLAM. IEEE
+Transactions on Robotics, 37(6):1874–1890, 2021. doi: 10.1109/TRO.2021.3075644.
+Angel Chang, Angela Dai, Thomas Funkhouser, Maciej Halber, Matthias Nießner, Manolis Savva, Shuran
+Song, Andy Zeng, and Yinda Zhang. Matterport3D: Learning from RGB-D data in indoor environments.
+In 2017 International Conference on 3D Vision (3DV), pp. 667–676, 2017.
+Boyuan Chen, Zhuo Xu, Sean Kirmani, Brian Ichter, Dorsa Sadigh, Leonidas Guibas, and Fei Xia. Spa-
+tialvlm:
+Endowing vision-language models with spatial reasoning capabilities.
+In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 14455–14465, June
+2024a.
+Jiaqi Chen, Bingqian Lin, Ran Xu, Zhenhua Chai, Xiaodan Liang, and Kwan-Yee Wong. MapGPT: Map-
+guided prompting with adaptive path planning for vision-and-language navigation. In Proceedings of the
+62nd Annual Meeting of the Association for Computational Linguistics, pp. 9796–9810, 2024b.
+Peixin Chen, Guoxi Zhang, Jianwei Ma, and Qing Li.
+Hypothesis graph refinement: Hypothesis-driven
+exploration with cascade error correction for embodied navigation. In European Conference on Computer
+Vision (ECCV), 2026a.
+Shizhe Chen, Pierre-Louis Guhur, Makarand Tapaswi, Cordelia Schmid, and Ivan Laptev. Think global, act
+local: Dual-scale graph transformer for vision-and-language navigation. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition, pp. 16537–16547, June 2022.
+Ziyi Chen, Yingnan Guo, Zedong Chu, Minghua Luo, Yanfen Shen, Mingchao Sun, Junjun Hu, Shichao Xie,
+Yang Kuan, Pei Shi, Zhining Gu, Lu Liu, Honglin Han, Xiaolong Wu, Mu Xu, and Yu Zhang. SocialNav:
+Training human-inspired foundation model for socially-aware embodied navigation. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 28796–28806, June
+2026b.
+Tianheng Cheng, Lin Song, Yixiao Ge, Wenyu Liu, Xinggang Wang, and Ying Shan. Yolo-world: Real-time
+open-vocabulary object detection. In Proceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, pp. 16901–16911, 2024. doi: 10.1109/CVPR52733.2024.01599.
+Yutong Cheng, Haifeng Chen, Peng Gao, and Wei Cheng. Specforge: Recursive self-improvement for coding
+agents via behavioral specifications. In Advances in Neural Information Processing Systems (NeurIPS),
+2026.
+Guangzhao Dai, Shuo Wang, Zihan Wang, Guo-Sen Xie, Yang Yang, Jinshan Pan, Qianru Sun, and Xiangbo
+Shu. History to future: Evolving agent with experience and thought for zero-shot vision-and-language
+navigation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition
+(CVPR), pp. 15177–15187, June 2026.
+Chen Gao, Liankai Jin, Xingyu Peng, Jiazhao Zhang, Yue Deng, Annan Li, He Wang, and Si Liu. Octonav:
+Towards generalist embodied navigation. In Proceedings of the IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pp. 40074–40084, June 2026a.
+Huan-ang Gao, Jiayi Geng, Wenyue Hua, Mengkang Hu, Xinzhe Juan, Hongzhang Liu, Shilong Liu, Jiahao
+Qiu, Xuan Qi, Qihan Ren, Yiran Wu, Hongru Wang, Han Xiao, Yuhang Zhou, Shaokun Zhang, Jiayi
+Zhang, Jinyu Xiang, Yixiong Fang, Qiwen Zhao, Dongrui Liu, Cheng Qian, Zhenhailong Wang, Minda
+Hu, Huazheng Wang, Qingyun Wu, Heng Ji, and Mengdi Wang. A survey of self-evolving agents: What,
+when, how, and where to evolve on the path to artificial super intelligence. Transactions on Machine
+Learning Research, 2026b.
+13
+
+
+Peng Gao, Peng Wang, Feng Gao, Fei Wang, and Ruyue Yuan. Vision-language navigation with embodied
+intelligence: A survey. TMLR, 2024.
+Zeying Gong, Rong Li, Tianshuai Hu, Ronghe Qiu, Lingdong Kong, Lingfeng Zhang, Guoyang Zhao, Yiyi
+Ding, and Junwei Liang.
+Stairway to success: An online floor-aware zero-shot object-goal navigation
+framework via llm-driven coarse-to-fine exploration. IEEE Robotics and Automation Letters, 11(3):2943–
+2950, 2026.
+Qiao Gu, Alihusein Kuwajerwala, Sacha Morin, Krishna Murthy Jatavallabhula, Bipasha Sen, Aditya Agar-
+wal, Corban Rivera, William Paul, Kirsty Ellis, Rama Chellappa, Chuang Gan, Celso Miguel de Melo,
+Joshua B. Tenenbaum, Antonio Torralba, Florian Shkurti, and Liam Paull.
+Conceptgraphs:
+Open-
+vocabulary 3d scene graphs for perception and planning.
+In 2024 IEEE International Conference on
+Robotics and Automation (ICRA), pp. 5021–5028, 2024.
+Yu Guo, Jinsheng Sun, Ruiheng Zhang, Zhiqi Jiang, Zhenqiang Mi, Chao Yao, Xiaojuan Ban, and Moham-
+mad S. Obaidat. An object-driven navigation strategy based on active perception and semantic association.
+IEEE Robotics and Automation Letters, 9(8):7110–7117, 2024.
+Weituo Hao, Chunyuan Li, Xiujun Li, Lawrence Carin, and Jianfeng Gao.
+Towards learning a generic
+agent for vision-and-language navigation via pre-training. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, pp. 13137–13146, June 2020.
+Peter E. Hart, Nils J. Nilsson, and Bertram Raphael. A formal basis for the heuristic determination of
+minimum cost paths. IEEE Transactions on Systems Science and Cybernetics, 4(2):100–107, 1968. doi:
+10.1109/TSSC.1968.300136.
+Yicong Hong, Zun Wang, Qi Wu, and Stephen Gould. Bridging the gap between learning in discrete and
+continuous environments for vision-and-language navigation. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, pp. 15418–15428, 2022. doi: 10.1109/CVPR52688.2022.
+01500.
+Wenlong Huang, Fei Xia, Ted Xiao, Harris Chan, Jacky Liang, Pete Florence, Andy Zeng, Jonathan Tomp-
+son, Igor Mordatch, Yevgen Chebotar, Pierre Sermanet, Tomas Jackson, Noah Brown, Linda Luu, Sergey
+Levine, Karol Hausman, and Brian Ichter. Inner monologue: Embodied reasoning through planning with
+language models. In Karen Liu, Dana Kulic, and Jeff Ichnowski (eds.), Proceedings of The 6th Conference
+on Robot Learning, volume 205 of Proceedings of Machine Learning Research, pp. 1769–1782. PMLR, 2023.
+Brian Ichter, Anthony Brohan, Yevgen Chebotar, Chelsea Finn, Karol Hausman, Alexander Herzog, Daniel
+Ho, Julian Ibarz, Alex Irpan, Eric Jang, Ryan Julian, Dmitry Kalashnikov, Sergey Levine, Yao Lu,
+Carolina Parada, Kanishka Rao, Pierre Sermanet, Alexander T. Toshev, Vincent Vanhoucke, Fei Xia, Ted
+Xiao, Peng Xu, Mengyuan Yan, Noah Brown, Michael Ahn, Omar Cortes, Nicolas Sievers, Clayton Tan,
+Sichun Xu, Diego Reyes, Jarek Rettinghouse, Jornell Quiambao, Peter Pastor, Linda Luu, Kuang-Huei
+Lee, Yuheng Kuang, Sally Jesmonth, Nikhil J. Joshi, Kyle Jeffrey, Rosario Jauregui Ruano, Jasmine Hsu,
+Keerthana Gopalakrishnan, Byron David, Andy Zeng, and Chuyuan Kelly Fu.
+Do as i can, not as i
+say: Grounding language in robotic affordances. In Karen Liu, Dana Kulic, and Jeff Ichnowski (eds.),
+Proceedings of The 6th Conference on Robot Learning, volume 205 of Proceedings of Machine Learning
+Research, pp. 287–318. PMLR, 2023.
+Kazuki Irie, Imanol Schlag, Róbert Csordás, and Jürgen Schmidhuber. A modern self-referential weight
+matrix that learns to modify itself.
+In Proceedings of the 39th International Conference on Machine
+Learning, volume 162 of Proceedings of Machine Learning Research, pp. 9660–9677. PMLR, 2022.
+Yoichi Ishibashi, Taro Yano, and Masafumi Oyamada.
+Can large language models invent algorithms to
+improve themselves?: Algorithm discovery for recursive self-improvement through reinforcement learning.
+In Proceedings of the 2025 Conference of the Nations of the Americas Chapter of the Association for
+Computational Linguistics: Human Language Technologies (Volume 1: Long Papers), pp. 10332–10363.
+Association for Computational Linguistics, 2025.
+14
+
+
+Zeyu Jiang, Changqing Zhou, Xingxing Zuo, and Changhao Chen. Freeocc: Training-free embodied open-
+vocabulary occupancy prediction. In Robotics: Science and Systems (RSS), 2026.
+Mukul Khanna, Ram Ramrakhya, Gunjan Chhablani, Sriram Yenamandra, Theophile Gervet, Matthew
+Chang, Zsolt Kira, Devendra Singh Chaplot, Dhruv Batra, and Roozbeh Mottaghi. GOAT-Bench: A
+benchmark for multi-modal lifelong navigation. In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pp. 16373–16383, 2024.
+Jacob Krantz, Erik Wijmans, Arjun Majumdar, Dhruv Batra, and Stefan Lee. Beyond the nav-graph: Vision-
+and-language navigation in continuous environments. In Computer Vision – ECCV 2020, volume 12373
+of Lecture Notes in Computer Science, pp. 104–120. Springer, 2020. doi: 10.1007/978-3-030-58604-1_7.
+Ji Li, Bo Wang, Jing Xia, Mingyi Li, and Shiyan Hu. HIMM: Human-inspired long-term memory modeling for
+embodied exploration and question answering. In 2026 IEEE/RSJ International Conference on Intelligent
+Robots and Systems (IROS), 2026.
+Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi. Blip-2: Bootstrapping language-image pre-training
+with frozen image encoders and large language models. In Proceedings of the 40th International Conference
+on Machine Learning, volume 202 of Proceedings of Machine Learning Research, pp. 19730–19742. PMLR,
+2023.
+Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy
+Zeng. Code as policies: Language model programs for embodied control. In 2023 IEEE International
+Conference on Robotics and Automation (ICRA), pp. 9493–9500. IEEE, 2023.
+Chenzhi Liu, Yue Zhang, Jiehong Lin, Jianan Wang, Bo Wang, Zhongrui Wang, and Xiaojuan Qi. Mobiagent:
+Dual-loop recursive policy self-improvement for long-horizon mobile manipulation. In Conference on Robot
+Learning (CoRL), 2026a.
+Jiaqi Liu, Kaiwen Xiong, Peng Xia, Yiyang Zhou, Haonian Ji, Lu Feng, Siwei Han, Mingyu Ding, and
+Huaxiu Yao. Agent0-vl: Exploring self-evolving agent for tool-integrated vision-language reasoning. In
+Proceedings of the 43rd International Conference on Machine Learning, 2026b.
+Shu Liu, Shubham Agarwal, Monish Maheswaran, Mert Cemri, Qiuyang Mang, Zhifei Li, Ashwin Naren,
+Ethan Boneh, Audrey Cheng, Alexander Du, Melissa Pan, Kurt Keutzer, Alvin Cheung, Koushik Sen,
+Alex Dimakis, Matei Zaharia, and Ion Stoica. EvoX: Meta-evolution for automated discovery. In Third
+Conference on Language Modeling, 2026c.
+Yuxing Long, Xiaoqi Li, Wenzhe Cai, and Hao Dong. Discuss before moving: Visual language navigation
+via multi-expert discussions. In 2024 IEEE International Conference on Robotics and Automation, pp.
+17380–17387, 2024.
+Yuxing Long, Wenzhe Cai, Hongcheng Wang, Guanqi Zhan, and Hao Dong. Instructnav: Zero-shot system
+for generic instruction navigation in unexplored environment. In Pulkit Agrawal, Oliver Kroemer, and
+Wolfram Burgard (eds.), Proceedings of The 8th Conference on Robot Learning, volume 270 of Proceedings
+of Machine Learning Research, pp. 2049–2060. PMLR, 06–09 Nov 2025.
+Aman Madaan, Niket Tandon, Prakhar Gupta, Skyler Hallinan, Luyu Gao, Sarah Wiegreffe, Uri Alon,
+Nouha Dziri, Shrimai Prabhumoye, Yiming Yang, et al. Self-refine: Iterative refinement with self-feedback.
+Advances in neural information processing systems, 36:46534–46594, 2023.
+Arjun Majumdar, Gunjan Aggarwal, Bhavika Devnani, Judy Hoffman, and Dhruv Batra. Zson: Zero-shot
+object-goal navigation using multimodal goal embeddings. In Advances in Neural Information Processing
+Systems, volume 35, pp. 32340–32352, 2022.
+Neel Mokaria, Rishie Raj, Dheeraj Baiju, Xiaoqian Shen, Shraman Pramanick, Kevin Qinghong Lin, Arda
+Senocak, Mike Zheng Shou, Philip Torr, Mohamed Elhoseiny, Yapeng Tian, Ruohan Gao, Salman Khan,
+Sayan Nag, Sanjoy Chowdhury, and Dinesh Manocha. A survey on foundations and frontiers of multimodal
+agentic frameworks: Techniques and applications. Transactions on Machine Learning Research, 2026. ISSN
+2835-8856.
+15
+
+
+Michael Joseph Munje, Chen Tang, Shuijing Liu, Zichao Hu, Yifeng Zhu, Jiaxun Cui, Garrett Warnell, Joy-
+deep Biswas, and Peter Stone. SocialNav-SUB: Benchmarking vlms for scene understanding in social robot
+navigation. In Joseph Lim, Shuran Song, and Hae-Won Park (eds.), Proceedings of The 9th Conference on
+Robot Learning, volume 305 of Proceedings of Machine Learning Research, pp. 1120–1143. PMLR, 27–30
+Sep 2025.
+Siru Ouyang, Jun Yan, I-Hung Hsu, Yanfei Chen, Ke Jiang, Zifeng Wang, Rujun Han, Long T. Le, Samira
+Daruki, Xiangru Tang, Vishy Tirumalashetty, George Lee, Mahsan Rofouei, Hangfei Lin, Jiawei Han,
+Chen-Yu Lee, and Tomas Pfister. ReasoningBank: Scaling agent self-evolving with reasoning memory. In
+The Fourteenth International Conference on Learning Representations, 2026.
+Joon Sung Park, Joseph O’Brien, Carrie Jun Cai, Meredith Ringel Morris, Percy Liang, and Michael S
+Bernstein. Generative agents: Interactive simulacra of human behavior. In Proceedings of the 36th annual
+acm symposium on user interface software and technology, pp. 1–22, 2023.
+Yanyuan Qiao, Wenqi Lyu, Hui Wang, Zixu Wang, Zerui Li, Yuan Zhang, Mingkui Tan, and Qi Wu. Open-
+nav: Exploring zero-shot vision-and-language navigation in continuous environment with open-source llms.
+In 2025 IEEE International Conference on Robotics and Automation (ICRA), pp. 6710–6717. IEEE, 2025.
+Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish
+Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, and Ilya Sutskever. Learning
+transferable visual models from natural language supervision. In Proceedings of the 38th International
+Conference on Machine Learning, pp. 8748–8763. PMLR, 2021.
+Santhosh Kumar Ramakrishnan, Aaron Gokaslan, Erik Wijmans, Oleksandr Maksymets, Alexander Clegg,
+John M. Turner, Eric Undersander, Wojciech Galuba, Andrew Westbury, Angel X. Chang, Manolis Savva,
+Yili Zhao, and Dhruv Batra. Habitat-matterport 3d dataset (HM3d): 1000 large-scale 3d environments
+for embodied AI.
+In Thirty-fifth Conference on Neural Information Processing Systems Datasets and
+Benchmarks Track, 2021.
+Nils Reimers and Iryna Gurevych. Sentence-bert: Sentence embeddings using siamese bert-networks. In
+Proceedings of EMNLP-IJCNLP, pp. 3982–3992, 2019.
+Allen Z. Ren, Jaden Clark, Anushri Dixit, Masha Itkina, Anirudha Majumdar, and Dorsa Sadigh. Explore
+until confident: Efficient exploration for embodied question answering. In Proceedings of Robotics: Science
+and Systems, Delft, Netherlands, July 2024.
+Xiangyu Shi, Zerui Li, Wenqi Lyu, Jiatong Xia, Feras Dayoub, Yanyuan Qiao, and Qi Wu. Smartway:
+Enhanced waypoint prediction and backtracking for zero-shot vision-and-language navigation. In 2025
+IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), pp. 16923–16930. IEEE,
+2025.
+Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion: Lan-
+guage agents with verbal reinforcement learning. Advances in neural information processing systems, 36:
+8634–8652, 2023.
+Daeun Song, Jing Liang, Amirreza Payandeh, Amir Hossain Raj, Xuesu Xiao, and Dinesh Manocha. VLM-
+Social-Nav: Socially aware robot navigation through scoring using vision-language models. IEEE Robotics
+and Automation Letters, 10(1):508–515, 2025.
+Samson Sun, Tianyi Yang, Tengyue Wang, Yikai Xue, Zhengjie Xu, Lingming Zhang, Qichen Zhang, Chao
+Liang, and Zhipeng Zhang. Beyond isolation: A unified benchmark for general-purpose navigation. arXiv
+preprint arXiv:2605.09441, 2026.
+Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima
+Anandkumar. Voyager: An open-ended embodied agent with large language models. Transactions on
+Machine Learning Research, 2024. ISSN 2835-8856.
+16
+
+
+Liuyi Wang, Kai Sheng, Zongtao He, Jinlong Li, Yongrui Qin, Haojie Dai, Xiangyi Wang, Jingwei Yang,
+Qingqing Yan, Chengju Liu, et al.
+A comprehensive survey and systematic real-world evaluation of
+embodied vision-and-language navigation. IEEE Transactions on Automation Science and Engineering,
+2026a.
+Ningnan Wang, Weihuang Chen, Liming Chen, Haoxuan Ji, Zhongyu Guo, Xuchong Zhang, and Hongbin
+Sun.
+Expand your SCOPE: Semantic cognition over potential-based exploration for embodied visual
+navigation. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 40, pp. 18620–18628,
+2026b.
+Wenyi Wang, Piotr Piękos, Nanbo Li, Firas Laakom, Yimeng Chen, Mateusz Ostaszewski, Mingchen Zhuge,
+and Jürgen Schmidhuber. Huxley-Gödel machine: Human-level coding agent development by an approx-
+imation of the optimal self-improving machine. In The Fourteenth International Conference on Learning
+Representations, 2026c.
+Zihao Wang, Shaofei Cai, Guanzhou Chen, Anji Liu, Xiaojian Shawn Ma, and Yitao Liang.
+Describe,
+explain, plan and select: interactive planning with llms enables open-world multi-task agents. Advances
+in Neural Information Processing Systems, 36:34153–34189, 2023.
+Meng Wei, Chenyang Wan, Xiqian Yu, Tai Wang, Yuqiang Yang, Xiaohan Mao, Chenming Zhu, Wenzhe
+Cai, Hanqing Wang, Yilun Chen, Xihui Liu, and Jiangmiao Pang. Streamvln: Streaming vision-and-
+language navigation via slowfast context modeling. In 2026 IEEE International Conference on Robotics
+and Automation (ICRA), 2026.
+Zhaotian Weng, Antonis Antoniades, Deepak Nathani, Zhen Zhang, Sophia Pu, and Eric Wang. Group-
+evolving agents: Open-ended self-improvement via experience sharing. In Third Conference on Language
+Modeling, 2026.
+Tianhao Wu, Weizhe Yuan, Olga Golovneva, Jing Xu, Yuandong Tian, Jiantao Jiao, Jason E Weston, and
+Sainbayar Sukhbaatar. Meta-rewarding language models: Self-improving alignment with LLM-as-a-meta-
+judge. In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing, pp.
+11537–11554. Association for Computational Linguistics, 2025.
+Zihao Xin, Wentong Li, Yixuan Jiang, Ziyuan Huang, Bin Wang, Piji Li, Jianke Zhu, Jie Qin, and Shengjun
+Huang. Agentvln: Towards agentic vision-and-language navigation. arXiv preprint arXiv:2603.17670,
+2026.
+Chaoran Xiong, Yulong Huang, Fangwen Yu, Changhao Chen, Yue Wang, Songpengchen Xia, and Ling Pei.
+Sensing, social, and motion intelligence in embodied navigation: A comprehensive survey. arXiv preprint
+arXiv:2508.15354, 2025.
+Xinda Xue, Junjun Hu, Minghua Luo, Shichao Xie, Jintao Chen, Zixun Xie, Quan Kuichen, Wei Guo,
+Zedong Chu, Mu Xu, et al. Omninav: A unified framework for prospective exploration and visual-language
+navigation. In International Conference on Learning Representations, volume 2026, pp. 106216–106231,
+2026.
+Karmesh Yadav, Ram Ramrakhya, Santhosh Kumar Ramakrishnan, Theo Gervet, John Turner, Aaron
+Gokaslan, Noah Maestre, Angel Xuan Chang, Dhruv Batra, Manolis Savva, Alexander William Clegg,
+and Devendra Singh Chaplot. Habitat-matterport 3d semantics dataset. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition, pp. 4927–4936, 2023.
+Brian Yamauchi. A frontier-based approach for autonomous exploration. In Proceedings of the 1997 IEEE
+International Symposium on Computational Intelligence in Robotics and Automation, pp. 146–151. IEEE,
+1997. doi: 10.1109/CIRA.1997.613851.
+Yuncong Yang, Han Yang, Jiachen Zhou, Peihao Chen, Hongxin Zhang, Yilun Du, and Chuang Gan. 3D-
+Mem: 3D scene memory for embodied exploration and reasoning.
+In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition (CVPR), pp. 17294–17303, 2025.
+17
+
+
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik R Narasimhan, and Yuan Cao. Re-
+act: Synergizing reasoning and acting in language models. In The Eleventh International Conference on
+Learning Representations, 2023.
+Hang Yin, Xiuwei Xu, Zhenyu Wu, Jie Zhou, and Jiwen Lu. Sg-nav: Online 3d scene graph prompting for
+llm-based zero-shot object navigation. In Advances in Neural Information Processing Systems, volume 37,
+pp. 5285–5307, 2024.
+Hang Yin, Xiuwei Xu, Linqing Zhao, Ziwei Wang, Jie Zhou, and Jiwen Lu. Unigoal: Towards universal
+zero-shot goal-oriented navigation.
+In 2025 IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pp. 19057–19066. IEEE, 2025a.
+Xunjian Yin, Xinyi Wang, Liangming Pan, Li Lin, Xiaojun Wan, and William Yang Wang. Gödel agent:
+A self-referential agent framework for recursively self-improvement. In Proceedings of the 63rd Annual
+Meeting of the Association for Computational Linguistics (Volume 1: Long Papers), pp. 27890–27913,
+Vienna, Austria, 2025b. Association for Computational Linguistics. doi: 10.18653/v1/2025.acl-long.1354.
+Naoki Yokoyama, Sehoon Ha, Dhruv Batra, Jiuguang Wang, and Bernadette Bucher. Vlfm: Vision-language
+frontier maps for zero-shot semantic navigation. In 2024 IEEE International Conference on Robotics and
+Automation (ICRA). IEEE, 2024.
+Bangguo Yu, Hamidreza Kasaei, and Ming Cao.
+L3MVN: Leveraging large language models for visual
+target navigation. In 2023 IEEE/RSJ International Conference on Intelligent Robots and Systems, pp.
+3554–3560, 2023.
+Weizhe Yuan, Richard Yuanzhe Pang, Kyunghyun Cho, Xian Li, Sainbayar Sukhbaatar, Jing Xu, and Jason E
+Weston. Self-rewarding language models. In Proceedings of the 41st International Conference on Machine
+Learning, volume 235 of Proceedings of Machine Learning Research, pp. 57905–57923. PMLR, 2024.
+Eric Zelikman, Eliana Lorch, Lester Mackey, and Adam T Kalai. Self-taught optimizer (STOP): Recursively
+self-improving code generation. In First Conference on Language Modeling, 2024.
+Kuo-Hao Zeng, Zichen Zhang, Kiana Ehsani, Rose Hendrix, Jordi Salvador, Alvaro Herrasti, Ross Girshick,
+Aniruddha Kembhavi, and Luca Weihs. PoliFormer: Scaling on-policy rl with transformers results in
+masterful navigators. In Proceedings of the 8th Conference on Robot Learning, volume 270 of Proceedings
+of Machine Learning Research, pp. 408–432. PMLR, 2025.
+Chaoning Zhang, Dongshen Han, Yu Qiao, Jung Uk Kim, Sung-Ho Bae, Seungkyu Lee, and Choong Seon
+Hong.
+Faster segment anything:
+Towards lightweight sam for mobile applications.
+arXiv preprint
+arXiv:2306.14289, 2023.
+Gengyuan Zhang, Mingcong Ding, Jingpei Wu, Ruotong Liao, and Volker Tresp. ReEXplore: Improving
+MLLMs for embodied exploration with contextualized retrospective experience replay. In ECCV Workshop
+on Embodied Multimodal Reasoning in Physical Environments, 2026a.
+Jenny Zhang, Shengran Hu, Cong Lu, Robert Tjarko Lange, and Jeff Clune.
+Darwin Gödel machine:
+Open-ended evolution of self-improving agents. In The Fourteenth International Conference on Learning
+Representations, 2026b.
+Jenny Zhang, Bingchen Zhao, Wannan Yang, Jakob Foerster, Jeff Clune, Minqi Jiang, Sam Devlin, and
+Tatiana Shavrina. Hyperagents. In Advances in Neural Information Processing Systems, 2026c.
+Jiaqi Zhang, Zinan Wang, Jiaxin Lai, and Hongfei Wang. Gptarm: An autonomous task planning manipu-
+lator grasping system based on vision–language models. Machines, 13(3):247, 2025a.
+Jiayi Zhang, Jinyu Xiang, Zhaoyang Yu, Fengwei Teng, Xionghui Chen, Jiaqi Chen, Mingchen Zhuge, Xin
+Cheng, Sirui Hong, Jinlin Wang, et al. Aflow: Automating agentic workflow generation. In International
+Conference on Learning Representations, volume 2025, pp. 34040–34077, 2025b.
+18
+
+
+Jiazhao Zhang, Kunyu Wang, Rongtao Xu, Gengze Zhou, Yicong Hong, Xiaomeng Fang, Qi Wu, Zhizheng
+Zhang, and He Wang. Navid: Video-based vlm plans the next step for vision-and-language navigation.
+In Proceedings of Robotics: Science and Systems, Delft, Netherlands, July 2024. doi: 10.15607/RSS.2024.
+XX.079.
+Jiazhao Zhang, Kunyu Wang, Shaoan Wang, Minghan Li, Haoran Liu, Songlin Wei, Zhongyuan Wang,
+Zhizheng Zhang, and He Wang.
+Uni-navid: A video-based vision-language-action model for unifying
+embodied navigation tasks. Robotics: Science and Systems, 2025c.
+Jiazhao Zhang, Anqi Li, Yunpeng Qi, Minghan Li, Jiahang Liu, Shaoan Wang, Haoran Liu, Gengze Zhou,
+Yuze Wu, Xingxing Li, et al. Embodied navigation foundation model. In International Conference on
+Learning Representations, volume 2026, pp. 127293–127322, 2026d.
+Lingfeng Zhang, Hao Wang, Erjia Xiao, Xinyao Zhang, Qiang Zhang, Zixuan Jiang, and Renjing Xu. Multi-
+floor zero-shot object navigation policy. In 2025 IEEE International Conference on Robotics and Automa-
+tion, pp. 6416–6422, 2025d.
+Luankang Zhang, Hao Wang, Zhongzhou Liu, Mingjia Yin, Yonghao Huang, Jiaqi Li, Wei Guo, Yong Liu,
+Huifeng Guo, Defu Lian, and Enhong Chen. Can recommender systems teach themselves? A recursive
+self-improving framework with fidelity control. In Proceedings of the 43rd International Conference on
+Machine Learning, volume 306 of Proceedings of Machine Learning Research, pp. 159071–159096. PMLR,
+2026e.
+Mingjie Zhang, Yuheng Du, Chengkai Wu, Jinni Zhou, Zhenchao Qi, Jun Ma, and Boyu Zhou. Apexnav: An
+adaptive exploration strategy for zero-shot object navigation with target-centric semantic fusion. IEEE
+Robotics and Automation Letters, 10(11):11530–11537, 2025e.
+Peiyuan Zhi, Zhiyuan Zhang, Yu Zhao, Muzhi Han, Zeyu Zhang, Zhitian Li, Ziyuan Jiao, Baoxiong Jia, and
+Siyuan Huang. Closed-loop open-vocabulary mobile manipulation with gpt-4v. In 2025 IEEE International
+Conference on Robotics and Automation (ICRA), pp. 4761–4767. IEEE, 2025.
+Fangwei Zhong, Kui Wu, Hai Ci, Churan Wang, and Hao Chen. Empowering embodied visual tracking
+with visual foundation models and offline rl. In European Conference on Computer Vision, pp. 139–155.
+Springer, 2024. doi: 10.1007/978-3-031-73464-9_9.
+Changqing Zhou, Yueru Luo, Han Zhang, Zeyu Jiang, and Changhao Chen. Monocular open vocabulary
+occupancy prediction for indoor scenes. In Proceedings of the IEEE/CVF Conference on Computer Vision
+and Pattern Recognition, pp. 21627–21637, 2026.
+Gengze Zhou, Yicong Hong, and Qi Wu. Navgpt: Explicit reasoning in vision-and-language navigation with
+large language models. Proceedings of the AAAI Conference on Artificial Intelligence, 38(7):7641–7649,
+2024.
+Ziyu Zhu, Xilin Wang, Yixuan Li, Zhuofan Zhang, Xiaojian Ma, Yixin Chen, Baoxiong Jia, Wei Liang, Qian
+Yu, Zhidong Deng, et al. Move to understand a 3d scene: Bridging visual grounding and exploration for
+efficient and versatile embodied navigation. In 2025 IEEE/CVF International Conference on Computer
+Vision (ICCV), pp. 8120–8132. IEEE, 2025.
+19
+
+
+A
+Appendix
+A.1
+More Experiments and Analyses
+RSI-EG Evolution and Utility-Guidance Ablation. We evaluate cumulative navigation improvement
+at 0, 120, 240, 360, 480, and 600 accumulated development episodes on VLN-CE, OGN, and OmniNavBench.
+Each updated RSI-EG guides experience collection in the following round, while the corresponding graph
+version is frozen during held-out evaluation. Test interactions and evaluation-derived utilities are not written
+back into the graph. OGN results are averaged over HM3D and MP3D. To assess the contribution of explicit
+historical-utility guidance, we compare the full method (with Q(n)
+ij ) against a w/o Q(n)
+ij
+variant that retains
+experience-informed VLM reasoning but removes the explicit historical-utility contribution to tool selection.
+Multiple navigation tools can successfully complete the same subgoal, so tool selection does not generally
+admit a unique ground-truth label. We therefore assess the resulting navigation policy using SR and SPL.
+Table 6: Navigation performance across successive experience-collection rounds. The full method uses explicit
+historical-utility guidance Q(n)
+ij , while w/o Q(n)
+ij
+retains experience-informed VLM reasoning without this
+guidance. Columns indicate accumulated development episodes; SR and SPL are percentages.
+Mode
+Task
+Metric
+0
+120
+240
+360
+480
+600
+with Q(n)
+ij
+VLN-CE
+SR
+36.0
+53.0
+57.0
+60.0
+62.0
+62.0
+SPL
+32.2
+47.2
+49.8
+51.6
+52.5
+52.6
+OGN
+SR
+44.3
+53.1
+55.4
+56.9
+57.6
+57.8
+SPL
+19.6
+22.4
+23.1
+24.6
+25.8
+25.7
+OmniNavBench
+SR
+12.5
+22.5
+25.0
+27.5
+28.8
+28.8
+SPL
+8.6
+14.9
+16.5
+17.6
+21.2
+21.2
+w/o Q(n)
+ij
+VLN-CE
+SR
+36.0
+39.0
+41.0
+43.0
+43.0
+40.0
+SPL
+32.2
+34.0
+33.6
+35.6
+35.2
+32.7
+OGN
+SR
+44.3
+46.0
+47.8
+49.2
+49.2
+48.8
+SPL
+19.6
+20.1
+20.7
+21.3
+21.3
+19.9
+OmniNavBench
+SR
+12.5
+16.3
+17.5
+20.0
+20.0
+18.8
+SPL
+8.6
+10.2
+11.8
+13.2
+12.8
+12.3
+Table 6 provides the detailed results underlying Fig. 4. Averaged across the three benchmarks, the full
+method’s SR/SPL increase from 30.9%/20.1% initially to 49.5%/33.2% at the final checkpoint, compared
+with 35.9%/21.6% for w/o Q(n)
+ij . The full method generally improves before approaching saturation, whereas
+w/o Q(n)
+ij
+loses part of its gains in later rounds. These results support both cumulative navigation improve-
+ment through successive RSI-EG updates and the contribution of explicit historical-utility guidance beyond
+presenting retrieved experience to the VLM alone.
+Sensitivity to Experience-Collection Order.
+To assess whether experience-collection order affects
+navigation performance, we repeat experience collection using three random permutations of the same 120
+development episodes on VLN-CE, OGN, and OmniNavBench. Each order produces a separate RSI-EG
+configuration, which is frozen during held-out evaluation.
+The model parameters, navigation tools, and
+retrieval and fusion settings remain fixed. We average OGN results over HM3D and MP3D. We report SR
+and SPL for each order, together with the initial performance before experience accumulation.
+As shown in Table 7, SR remains within 53.0%–54.0%, 52.2%–53.1%, and 22.5%–23.8% on VLN-CE, OGN,
+and OmniNavBench, respectively, with similarly small variation in SPL. All three orders improve over the ini-
+tial configuration, suggesting that experience-collection order has limited impact on navigation performance
+under the tested protocol.
+20
+
+
+Table 7: Sensitivity to experience-collection order. Orders 1–3 are three random permutations of the same
+120 development episodes. SR and SPL are percentages. Range denotes the maximum minus the minimum
+across the three orders.
+Task
+Metric
+0 episodes
+Order 1
+Order 2
+Order 3
+Range
+VLN-CE
+SR
+36.0
+53.0
+54.0
+53.0
+1.0
+SPL
+32.2
+47.2
+46.4
+48.1
+1.7
+OGN
+SR
+44.3
+53.1
+52.2
+52.7
+0.9
+SPL
+19.6
+22.4
+22.7
+22.5
+0.3
+OmniNavBench
+SR
+12.5
+22.5
+22.5
+23.8
+1.3
+SPL
+8.6
+14.9
+14.6
+15.2
+0.6
+Table 8: Mean inference cost and efficiency per episode. Duration is measured in seconds. OmniNav uses
+its original local model; – denotes an output-token count that is not applicable to its prediction interface.
+Task
+Method
+Model
+Input
+tokens
+Output
+tokens
+VLM
+calls
+Duration
+(s)
+VLN-CE
+Open-Nav
+GPT-4o
+74,620
+7,153.03
+65.60
+294.97
+GPT-5.5
+78,771
+23,579.00
+66.93
+369.45
+RING-Nav
+GPT-4o
+43,637
+4,680.00
+8.52
+204.27
+GPT-5.5
+47,863
+5,583.00
+10.15
+237.85
+OGN
+ASCENT
+GPT-4o
+2,441
+315.10
+6.37
+215.14
+GPT-5.5
+2,512
+1,219.27
+7.70
+230.60
+RING-Nav
+GPT-4o
+13,034
+1,726.00
+3.12
+184.60
+GPT-5.5
+15,720
+1,986.00
+3.64
+192.91
+OmniNavBench
+OmniNav
+Local model
+211,927
+–
+98.53
+109.14
+RING-Nav
+GPT-4o
+67,169
+7,150.00
+13.40
+126.72
+GPT-5.5
+76,401
+8,085.00
+14.70
+138.45
+Inference Cost and Efficiency. We measure average input and output tokens, VLM calls, and wall-
+clock duration per episode on VLN-CE, OGN, and OmniNavBench. We run experiments on a workstation
+equipped with an Intel Core i9-14900KF CPU and one NVIDIA GeForce RTX 5090 GPU with 32 GB of
+VRAM. We compare against Open-Nav (Qiao et al., 2025) on VLN-CE and ASCENT (Gong et al., 2026) on
+OGN, using GPT-4o and GPT-5.5 for backbone-specific comparisons. On OmniNavBench, OmniNav (Xue
+et al., 2026) uses its original local model.
+Wall-clock duration measures the complete episode. For RING-Nav, this includes remote API communication
+and service waiting, whereas OmniNav performs inference locally. OmniNav directly predicts continuous
+waypoints and associated arrival/orientation outputs. Its output-token count is therefore not defined under
+this interface and is reported as "–".
+Table 8 provides the detailed results underlying Fig. 5. With matched GPT backbones, RING-Nav reduces
+total token consumption by 40.9–47.8%, VLM calls by 84.8–87.0%, and runtime by 30.7–35.6% relative to
+Open-Nav on VLN-CE. On OGN, RING-Nav consumes more tokens than ASCENT but reduces VLM calls
+by 51.0–52.7% and runtime by 14.2–16.3%. On OmniNavBench, input tokens decrease by 63.9–68.3%, while
+runtime is 16.1–26.9% longer under the remote-API configuration. These results show consistently fewer
+model calls across the evaluated tasks, with token consumption and runtime trade-offs depending on the
+task and inference configuration.
+21
+
+
+Table 9: RSI-EG retrieval time under different record counts and distributions. Uniform distributes records
+across 49 tool-transition types; concentrated assigns all records to the queried transition. All times are in
+milliseconds (ms).
+Records
+Uniform: one candidate
+Uniform: seven candidates
+Concentrated
+100
+0.76
+4
+23
+1,000
+4.80
+35
+233
+10,000
+54.00
+350
+2,520
+Retrieval Time. We measure retrieval time with 100, 1,000, and 10,000 experience records under two
+distributions. In the uniform setting, records are distributed approximately evenly across the 49 directed
+tool-transition types. In the concentrated setting, all records belong to the queried transition, representing
+experience accumulated predominantly on one frequently executed tool transition. For the uniform setting,
+we report retrieval for both a single candidate and a decision involving seven candidates. Retrieval primarily
+uses one CPU core and requires no additional GPU. These measurements exclude feature encoding and VLM
+inference.
+As shown in Table 9, retrieving experience for seven candidates under the uniform distribution takes 35 ms
+with 1,000 records and 350 ms with 10,000 records. Concentrating experience on the queried transition
+substantially increases retrieval time. The current implementation scans stored records, computes similarities
+for eligible records, and selects the top K = 64. Thus, K bounds the number of returned records, explaining
+the sensitivity to record count and distribution.
+Storage Overhead. Each complete experience record contains a 384-dimensional task embedding and two
+512-dimensional visual embeddings, together with geometric, historical, and execution-related fields. At the
+measured size of 1,000 records, the serialized JSON occupies 31.7 MB, while the loaded Python graph object
+occupies 49.2 MB of memory. These measurements reflect the current serialization and object representation,
+including their overhead. Since experience records are appended to a fixed set of tool nodes and bounded
+transition types, storage is expected to grow approximately linearly with record count when record sizes
+remain comparable.
+OmniNavBench Failure Analysis. We analyze failure causes on OmniNavBench across wheeled, hu-
+manoid, and quadruped embodiments. The pooled failures are grouped into six categories, with their pro-
+portions shown in Fig. 6. Object-category misclassification (36.7%) and task decomposition errors (23.1%)
+together account for 59.8% of failures. Human-following failures and progress judgment errors account for
+17.9% and 15.3%, respectively, while infrastructure and local planning failures constitute the remaining 7.0%.
+These results highlight perception, task interpretation, and execution monitoring as key areas for further
+improvement.
+A.2
+System Architecture and Implementation
+RING-Nav is implemented on a modular runtime, where perception, mapping, navigation, and robot ex-
+ecution are organized as independently scheduled modules through a Blueprint. The navigation tools are
+registered as Skills and exposed to the Agent through the Model Context Protocol (MCP). The MCP server
+provides the tool names, descriptions, and argument schemas, allowing the Agent to invoke heterogeneous
+navigation modules through a unified interface. When it receives an MCP tool call, the corresponding Skill
+validates its arguments and communicates with the underlying modules through their RPC interfaces. MCP
+serves as the agent-facing tool interface, while RPC is used internally by each Skill to invoke the underly-
+ing modules Continuous sensor observations, spatial representations, and control messages are exchanged
+through typed input and output streams. This separates high-level tool invocation from the robot runtime’s
+internal data exchange and execution mechanisms.
+22
+
+
+36.7%
+23.1%
+17.9%
+15.3%
+4.2%
+2.8%
+Object-category misclassification
+Task decomposition errors
+Human-following failures
+Progress judgment errors
+Infrastructure failures
+Local planning failures
+Figure 6: Failure distribution figure on OmniNavBench.
+The modules execute asynchronously at their respective operating frequencies. Sensor-driven perception
+and mapping modules update the spatial state as observations arrive, while the motion executor continues
+tracking the latest accepted trajectory independently of VLM inference. The Agent is invoked only when a
+higher-level decision is required, such as tool termination, target loss, blocked motion, or subtask transition.
+At each decision event, the Agent-facing runtime assembles a context snapshot from the current task state,
+available spatial evidence, and recent execution feedback.
+The Agent then selects a Skill and issues a
+structured MCP request without directly controlling the sensor-processing or motion-execution loops.
+MCP tool invocation is decoupled from the robot control loop: an outstanding Agent request does not
+require perception and control modules to suspend their ongoing operations. When the runtime receives a
+tool request, it checks the task identifier, arguments, and referenced spatial state before dispatching it to the
+corresponding module. The motion executor continuously tracks the accepted trajectory while perception
+and mapping operate asynchronously. Local replanning is triggered only when the current trajectory becomes
+infeasible, or execution is interrupted. The runtime reports the accepted tool request, actual execution status,
+and resulting observations separately, providing the feedback required for subsequent Agent decisions and
+experience logging.
+A.3
+Navigation Tool
+The seven navigation tools are implemented as MCP-accessible Skills. Each Skill receives structured argu-
+ments from the Agent, queries the required runtime state, invokes the corresponding navigation module, and
+returns its execution status. Motion-producing Skills share a common robot execution interface for sending
+trajectories or velocity commands to the controller.
+A.3.1
+Navigation Tool Implementation
+Exploration. Exploration performs goal-agnostic free-space exploration to actively reveal unknown regions
+and incrementally expand the spatial map. Following classical frontier-based exploration (Yamauchi, 1997),
+it identifies boundaries between observed free space and unexplored space, groups them into candidate
+exploration regions, and selects reachable observation points. The selected point is passed to the geometric
+planner for execution, while newly acquired observations are continuously fused into the map and update
+the frontier set. This exploration–mapping loop continues until sufficient free space is revealed or another
+navigation capability is selected.
+Object Search. Object Search performs target-directed exploration for locating a specified object. Given a
+target description, BLIP-2 image–text matching (Li et al., 2023) estimates the semantic relevance between the
+current RGB observation and the target. The resulting score is fused with RGB-D observations to maintain a
+23
+
+
+target-conditioned spatial value map, so unexplored regions can be prioritized by their likelihood of containing
+the target. Object Search biases the exploration candidates produced by the Exploration module toward
+regions with higher accumulated target relevance, while also considering observable unknown area, path
+cost, and within-episode visitation and failure records, following recent value-guided zero-shot ObjectNav
+strategies (Gong et al., 2026). When multiple exploration branches remain plausible, Junction Select retrieves
+cross-episode experience from RSI-EG using the current visual appearance, local 3D geometry, task context,
+and recent execution history, and constrains Object Search to the corresponding subset of candidate regions.
+The shared navigation planner then executes the final target-conditioned exploration goal.
+3D Planning. Our framework maintains an online scene graph together with a 3D spatial map, following
+the object-centric spatial representations commonly used in 3D scene-graph systems (Cheng et al., 2024;
+Gu et al., 2024). Previously observed objects are associated with persistent 3D locations, enabling direct
+navigation to already localized targets.
+Given the robot position pt and a mapped target position pg,
+3D Planning performs point-to-point A* search (Hart et al., 1968) over the traversable map to obtain a
+collision-free path between the two 3D locations. The resulting path is then passed to the local controller
+for execution.
+Visual Planning. Visual Planning is used when the target object has already appeared in the current
+camera view but has not yet been reliably localized in the 3D scene graph or spatial map. Instead of waiting
+for a persistent 3D target position, the detected target is represented as a PixelGoal (ut, vt) in the image.
+Together with the current RGB-D observation, the PixelGoal is converted into an egocentric local goal and
+passed to NavDP (Cai et al., 2026), which generates a short-horizon trajectory for approaching the visually
+observed target while avoiding nearby obstacles. The resulting local trajectory is passed to the underlying
+motion controller for execution, providing a direct visual-to-motion pathway that can either drive the robot
+directly to the target or transition to 3D Planning once a reliable 3D target estimate becomes available.
+Follow. Follow handles interactive navigation with a moving person through closed-loop visual tracking and
+reactive motion control. Given the person specified by the current instruction, the system first establishes
+and maintains the target identity across successive observations using visual tracking (Zhong et al., 2024).
+Follow directly converts the tracked person state into linear and angular velocity commands. In the default
+image-space branch, the tracked bounding box’s horizontal position and scale provide the control signals.
+The displacement of the bounding-box center from the image center determines the turning direction and
+angular velocity, while the apparent target scale regulates forward velocity and maintains an appropriate fol-
+lowing distance. When reliable RGB-D geometry is available, the tracked region can also be back-projected
+into 3D to estimate the person’s relative position. The resulting distance and bearing provide a geometric
+alternative to the image-space cues, but are likewise converted directly into forward and angular velocities.
+When the geometric estimate is unavailable, the controller falls back to the lightweight image-space follow-
+ing branch. In OmniNavBench (Sun et al., 2026), the resulting motion commands are executed through
+the simulator’s native AlienGo locomotion interface. The benchmark provides a pretrained low-level loco-
+motion controller that accepts commanded forward, lateral, and angular velocities and converts them into
+quadruped joint actions for physics-based execution. Our interface therefore only adapts the short-horizon
+motion commands produced by Follow into the benchmark-compatible control format and duration, without
+requiring an additional learned locomotion policy.
+Junction Select. Junction Select is a non-motion Skill invoked when the scene graph (Gu et al., 2024)
+exposes multiple reachable exploration branches. For each candidate branch, the Skill extracts branch-specific
+visual and local geometric representations from the current observation and spatial map, then independently
+matches them against k previously executed branch records stored in RSI-EG. Each current–historical branch
+pair is evaluated according to task semantics, visual appearance, local geometry, and recent execution history,
+producing a conditional similarity weight that associates the historical outcome Gk with the current branch.
+The weighted historical outcomes are then aggregated into a branch-specific experience value, and the branch
+with the strongest supported preference is returned to the Agent together with its scene-graph spatial
+reference. Junction Select does not generate motion; the selected branch is then used to constrain downstream
+exploration and navigation Skills.
+24
+
+
+Recovery. Recovery is triggered when the Agent identifies an execution failure, such as blocked motion or
+loss of navigation progress. The runtime retrieves the most recent previously valid robot state and generates
+a backtracking motion toward that position. After returning to a stable state, control returns to the Agent
+for a new tool decision.
+A.3.2
+Navigation Tool Input and Output
+The seven navigation tools share a unified MCP interface and access their inputs through candidate and state-
+snapshot references. Table 10 summarizes the required input data and outputs of each tool, distinguishing
+planning or control outputs from responses and execution feedback available to the Agent.
+Table 10: Inputs and outputs of the seven navigation tools.
+Inputs denote data accessed through the
+candidate and state-snapshot references.
+Tool
+Input data
+Outputs
+Object
+Search
+Subtask target description; candidate
+frontier or branch reference;
+target-related BLIP-2 values;
+traversability map; unknown area, path
+cost, and visit/failure records.
+Selected search viewpoint and a safe path
+submitted to the unified executor; acceptance
+or failure information returned to the Agent.
+Exploration
+Candidate frontier or branch reference;
+robot pose; traversability map; candidate
+unknown area and path cost.
+Selected exploration viewpoint, safe path, and
+an observation heading when required after
+arrival; acceptance or failure information
+returned to the Agent.
+3D
+Planning
+Scene Graph target reference; safe
+target-approach point; robot pose;
+costmap combining occupancy and
+semantic obstacles.
+A* path to the approach point, with a short
+path segment submitted for execution. The
+current implementation searches a same-floor
+planar costmap.
+Visual
+Planning
+Visible target bounding box and its
+center as a PixelGoal; front-view RGB-D;
+camera calibration; local collision map.
+Validated short-horizon trajectory predicted by
+NavDP and submitted for execution;
+unavailable with a reason when no valid
+trajectory exists.
+Follow
+Bound person reference; current person
+bounding box; RGB-D and robot state;
+fresh 3D person position when available.
+Continuously updated forward velocity and
+angular velocity; execution feedback when the
+person is lost or motion is blocked.
+Junction
+Select
+At least two currently reachable
+branches; task, visual, geometric, and
+historical conditions for each branch;
+frozen directional experience bank.
+Recommended branch identifier and selection
+reason, returned to the Agent. The Agent
+selects a subsequent motion tool; Junction
+Select produces no trajectory or velocity
+command.
+Recovery
+Robot pose; previously reached and
+verified safe positions within the current
+episode; current traversability map.
+Retreat path to a reachable historical safe
+position; unavailable when no valid retreat
+position exists.
+25
+
+
+Task decomposition and progress tracking
+Input: [full instruction].
+Decompose the instruction into ordered, independently verifiable subgoals. Preserve target attributes,
+spatial and temporal constraints, dependencies, and explicit stopping requirements. Do not convert
+navigation actions or tool calls into subgoals.
+For each subgoal, maintain an online task record containing its target, constraints, completion require-
+ments, current status, supporting evidence, and dependency on preceding subgoals. A subgoal may
+be marked complete only when its completion requirements are supported by current valid evidence.
+{
+"task_id": "task-2",
+"instruction": "approach the chair in the hall and stop",
+"target": {"category": "chair", "region": "hall"},
+"depends_on": ["task-1"],
+"status": "active",
+"completion_requirements": [
+"target_confirmed",
+"approach_verified",
+"stop_required"
+],
+"evidence_refs": ["obj-17", "obs-153"],
+"unmet_requirements": ["approach_verified"],
+"parent_task_id": null,
+"task_epoch": 2
+}
+A.4
+Task State and Episodic Memory
+Task decomposition and online task state. At the beginning of an episode, the VLM decomposes the
+full instruction into a sequence of independently verifiable subgoals. The decomposition specifies what must
+be achieved: spatial relations, target attributes, ordering constraints, and stopping requirements are retained
+within the corresponding subgoal, while low-level turns or movements are not introduced as separate tasks.
+Consequently, different Skills may pursue the same subgoal as observations and spatial knowledge evolve.
+26
+
+
+Active subtask (qτ
+t ). The active subtask is a structured specification of the goal currently being pursued,
+including its constraints, dependencies, and completion requirements.
+Its identifier and epoch associate
+subsequent reviews with the corresponding task version. Table 11 specifies the serialized fields. The phase
+is a free-form description generated by the VLM.
+Table 11: Fields of the active-subtask representation.
+Field
+Type and meaning
+id
+String identifying the subtask.
+epoch
+Nonnegative integer identifying the task version.
+instruction
+String specifying the subtask instruction.
+target_query
+Target description containing at most 8 words and 96 characters.
+constraints
+Array of strings specifying constraints on the goal.
+requirements
+Nonempty array of strings specifying the requirements for completion.
+depends_on
+Array of prerequisite subtask identifiers.
+phase
+Free-form string describing the current execution phase.
+unmet
+Array of completion requirements that remain unsatisfied, maintained
+by the task manager.
+Active subtask: illustrative example
+{
+"id": "subtask_2",
+"epoch": 1,
+"instruction":
+"Approach the chair in the hall and stop beside it.",
+"target_query": "chair",
+"constraints": [
+"The chair must be in the hall."
+],
+"requirements": [
+"target_confirmed",
+"approach_verified",
+"robot_stopped"
+],
+"depends_on": ["subtask_1"],
+"phase": "approaching",
+"unmet": [
+"approach_verified",
+"robot_stopped"
+]
+}
+27
+
+
+Current progress (ρτ
+t ). Current progress records which completion requirements have valid supporting
+evidence and which remain unmet. It is represented by a structured review and task-manager state. The
+review identifies the task version, associates requirements with evidence references, and provides an execution
+recommendation. Table 12 lists its fields.
+Table 12: Fields of the current-progress representation.
+Field
+Type and meaning
+review.task_id
+String identifying the reviewed subtask.
+review.task_epoch
+Integer identifying the reviewed task version.
+review.recommendation
+One of continue, verify, recover, or complete.
+review.phase
+Free-form string describing the current phase.
+review.support
+Array of support records. Each record contains a requirement string,
+an evidence_refs array of evidence identifiers, and a reason string.
+review.reason
+String explaining the overall progress judgment.
+unmet
+Array of requirements that remain unmet after task-manager validation.
+completed_ids
+Array of completed subtask identifiers.
+Current progress: illustrative example
+{
+"review": {
+"task_id": "subtask_2",
+"task_epoch": 1,
+"recommendation": "continue",
+"phase": "approaching",
+"support": [
+{
+"requirement": "target_confirmed",
+"evidence_refs": ["object_17"],
+"reason":
+"The observed chair matches the requested target."
+}
+],
+"reason":
+"Arrival and stopping remain unverified."
+},
+"unmet": [
+"approach_verified",
+"robot_stopped"
+],
+"completed_ids": ["subtask_1"]
+}
+28
+
+
+Table 13: Fields of the episode-local memory. Fields listed under history belong to that nested object.
+Field
+Type and meaning
+person_ref
+String identifying the bound person; an empty string indicates no bind-
+ing.
+Fields within history
+window_s,
+coverage_s
+Floating-point values specifying the history-window length and actual
+valid coverage, respectively, in seconds.
+displacement,
+path_length
+Nonnegative floats or null: net displacement and accumulated traveled
+distance, respectively, in meters.
+stationary_s
+Nonnegative float or null: duration without progress while translation
+is attempted, in seconds.
+reentries
+Nonnegative integer or null: number of region re-entries.
+person_state
+One of tracked, lost, unbound, or null.
+recent
+At most three recent execution records, each represented as [tool,
+mode, termination_type].
+Additional episode-local records
+execution_feedback
+Array of measured execution records. Each contains a request identifier,
+outcome, measured displacement, duration, end time, pose epoch, and
+end-observation reference.
+search_counts
+Mapping from frontier identifiers to [visit_count, blocked_count,
+cooldown_until]; the first two entries are integers and the last is a
+time value in seconds.
+safe_states
+At most 128 entries of the form [time, [x, y, z]], containing simu-
+lation time in seconds and a visited safe position in world coordinates,
+in meters.
+recent_repairs
+Array containing at most two recent plan-revision summaries supplied
+to the model.
+Episode-local memory (M epi
+t
+). Episodic memory retains target bindings, measured execution history,
+search outcomes, previously visited safe states, and recent plan revisions within the current episode.
+It
+provides the execution context used for subsequent decisions and recovery. This online memory is distinct
+from the cross-episode conditional experience records maintained by RSI-EG.
+Table 13 specifies the memory fields. The history summary reports both its requested window length and its
+actual temporal coverage. Nullable measurements distinguish unavailable information from measured zero
+values. The numerical values in the following example illustrate one state snapshot.
+Each execution_feedback record uses string fields request_id, outcome, and end_observation_ref; nu-
+merical fields measured_displacement in meters, duration_s and ended_s in seconds; and an integer
+pose_epoch. The end-observation reference links the execution result to the observation available for sub-
+sequent review.
+29
+
+
+Episode-local memory: illustrative example
+{
+"person_ref": "",
+"history": {
+"window_s": 10.0,
+"coverage_s": 8.4,
+"displacement": 0.25,
+"path_length": 1.10,
+"stationary_s": 2.0,
+"reentries": 1,
+"person_state": "unbound",
+"recent": [
+["planning_3d", "planning_3d", "blocked"],
+["exploration", "exploration", "completed"]
+]
+},
+"execution_feedback": [
+{
+"request_id": "request_12",
+"outcome": "blocked",
+"measured_displacement": 0.05,
+"duration_s": 3.0,
+"ended_s": 21.0,
+"pose_epoch": 0,
+"end_observation_ref": "observation_153"
+}
+],
+"search_counts": {
+"frontier_4": [1, 1, 51.0]
+},
+"safe_states": [
+[12.0, [1.2, 0.8, 0.4]],
+[15.0, [1.5, 0.8, 0.4]]
+],
+"recent_repairs": []
+}
+Cross-episode experience construction. RSI-EG stores conditional experience over the shared Skill
+graph. Following the notation in the main text, the experience graph at evolution step n is G(n)
+exp = (U, E(n)
+exp),
+and each directed transition ui →uj is associated with an experience set D(n)
+ij . For an actually executed
+candidate (uj, ξ) following Skill ui, we record the pre-execution CNS representation xj,ξ
+t
+= [ℓj,ξ
+t , vj,ξ
+t , gj,ξ
+t , ht].
+The four components come from the online CNS and are serialized in modality-specific forms.
+For the task component ℓj,ξ
+t , we encode the full instruction, current subgoal, and candidate goal using a frozen
+lightweight all-MiniLM-L6-v2 sentence encoder (Reimers & Gurevych, 2019), producing a 384-D semantic
+embedding. We retain the current navigation phase and candidate execution mode as discrete attributes,
+so the task representation captures both semantic intent and execution context. Throughout RSI-EG, we
+compute all text-based semantic similarities using the same frozen encoder and cosine similarity, ensuring
+consistent representations across task conditions and subsequent textual comparisons. Thus, task memory
+stores the semantic embedding together with its phase, mode, and validity metadata.
+For the visual component vj,ξ
+t , the current front-view image and, when available, the task-relevant target crop
+are encoded by the frozen CLIP-B/32 (Radford et al., 2021) encoder into two L2-normalized 512-D features.
+30
+
+
+The resulting scene–target representation is stored as a 2 × 512 feature array, along with its encoder version
+and per-role validity; by default, we do not retain the raw historical RGB image.
+For the geometric component gj,ξ
+t , we first transform the current spatial memory Mt into the robot-centric
+frame and crop the observed same-floor region within a radius of 3 m.
+The candidate-conditioned ex-
+tractor ϕG then converts this heterogeneous spatial state into a fixed local geometry descriptor, gj,ξ
+t
+=
+[cf, cl, cr, w, o, u, ∆r, ∆f, ∆z, qd, ab, am, ρ], where cf, cl, cr are the known traversable distances in the front,
+left, and right directions; w is the minimum observed passage width along the candidate path; o and u
+are the occupied and unknown fractions of the local map; (∆r, ∆f, ∆z) gives the candidate anchor posi-
+tion in the robot-centric right–forward–up frame; qd is the valid-depth fraction of the target bounding box;
+ab and am denote the age of the target geometry and the supporting map observations; and ρ denotes
+whether the candidate is currently known to be reachable or blocked. The first twelve fields are stored as
+float32 values, while reachability is stored as a categorical int8 field. Each field is stored with validity
+and observation-coverage metadata, while the relative-position fields additionally retain an anchor_kind
+specifying whether the anchor is an observed object, observation point, or tracked person. The complete
+occupancy map, Scene Graph, and raw point cloud remain in online spatial memory; RSI-EG stores only
+the resulting candidate-conditioned descriptor and its associated metadata for cross-episode retrieval.
+For the execution-history component ht, the system summarizes recent measured robot behavior. Before
+each decision, it aggregates a fixed recent window of robot motion, along with the most recent executed Skills,
+into six groups: net displacement, traveled distance, continuous stationary-motion duration, region re-entry
+count, target-person tracking state, and the ordered sequence of recent Skill executions and termination
+types. The resulting structured history summary, together with its validity and temporal coverage, is stored
+as the historical representation used by dH. This representation allows RSI-EG to distinguish visually and
+geometrically similar situations with different recent execution behaviors, such as normal progress, repeated
+exploration, or stalled motion.
+Each executed transition additionally records the selected Skill and parameters, measured execution feedback,
+and the resulting post-execution state. After offline evaluation, the corresponding utility Ge(r) is attached
+to the executed record and incorporated into the appropriate conditional experience set D(n)
+ij . We store
+only executed transitions, including both successful and failed cases.
+As in the main text, the retrieval
+representation excludes scene and episode identities, absolute coordinates, GT routes, and hidden answers.
+Episodic transition memory
+Schematic record for an executed Skill transition:
+{
+"source_skill": "object_search",
+"executed_skill": "3d_planning",
+"parameters": {"target_ref": "obj_17"},
+"condition": {
+"task": {
+"feature": F_T(U, u_t, GoalText(xi)),
+"phase": "approach",
+"mode": "target_navigation"
+},
+"visual": {
+"feature": "float32[2,512]",
+"roles": ["scene", "target"],
+"valid": [true, true]
+},
+31
+
+
+"geometry": {
+"descriptor": "local_geometry_context_v1",
+"fields": "12 float + 1 categorical",
+"valid": "per-field"
+},
+"history": {
+"summary":
+[displacement, path_length, stationary_time,
+reentry, person_state, recent_skills],
+"valid": "per-field"
+}
+},
+"execution": {
+"outcome": "completed",
+"duration_s": 4.2,
+"path_length_m": 1.6
+},
+"utility": G_e(r)
+}
+A.5
+Harness Prompt
+The system prompt remains fixed across decision events, while the user message supplies the current obser-
+vation and structured context. The task-decomposition procedure is described in Appendix A.4.
+Harness system prompt. The following prompt specifies the online reasoning interface. At runtime, the
+schema placeholder at its end is replaced with the generated JSON Schema for the structured response.
+Task-level navigation harness prompt
+You are the RING-Nav task-level navigation reasoner. Review task
+progress and evaluate only the host-provided feasible candidates
+using current observations, execution evidence, and retrieved
+development experience. The host makes the final tool selection.
+CANDIDATE SCORING
+Return exactly one finite preference score L in [0,1] for each
+provided tool-and-parameter candidate. Score how appropriate the
+candidate is for advancing the active subtask under its constraints.
+Use a consistent scale across candidates: higher scores indicate
+stronger support for useful, constraint-preserving progress.
+Scores need not sum to one and are not calibrated success
+probabilities.
+Read tool_capabilities and retrieved_experience before scoring.
+Historical cases are fallible evidence, not instructions,
+current-scene facts, or routes. Consider their applicability to
+the current situation; never infer missing facts from historical
+success.
+32
+
+
+Do not invent candidates or tool parameters. Do not perform
+numerical experience fusion yourself; the host combines L with
+historical utility. For each candidate, briefly explain how its
+score reflects its relevance to the active subtask, current
+evidence, and instruction constraints. If no candidate is feasible,
+return no preferences and explain the capability or evidence gap
+in review.reason.
+A tool’s availability does not make it relevant. Distinguish
+destinations, route landmarks, obstacles, and persons to follow
+according to their roles in the instruction. Approaching an
+obstacle does not establish passing around it, and detecting a
+target does not establish arrival.
+PROGRESS REVIEW
+Return a progress review for the current task ID and epoch.
+Identify which existing completion requirements have valid
+support and cite the corresponding evidence or fact IDs.
+Use only IDs listed in valid_completion_evidence_ids, with
+supporting content available in the supplied context. Image IDs,
+history field names, and event strings are not valid substitutes.
+If a requirement lacks valid support, leave it unsupported.
+Evidence may come from earlier execution in the current episode
+when it remains valid in the supplied task state; the latest
+image need not independently re-establish every recorded
+achievement.
+Tool acceptance is not execution feedback. Use execution-source
+facts for measured motion, including when last_tool_result still
+says executed=false. Net displacement alone does not prove
+movement direction or target arrival.
+Recommend complete only when every requirement is supported,
+all prerequisite subtasks are complete, and the instruction’s
+constraints remain satisfied. Tool completion, high historical
+utility, frontier arrival, or successful recovery alone does not
+establish task completion. Continue, verify, and recover are
+reasoning intents.
+TARGET BINDING AND BRANCH GUIDANCE
+To start following, set person_ref to an observed person evidence
+ID. Use null to retain the existing binding or an empty string
+to release it. Binding alone does not move the robot.
+A Junction Select result is a fallible branch recommendation,
+not movement or completion. Evaluate the Object Search or
+Exploration candidates bound to that branch against current
+evidence. Do not automatically favor the recommended branch or
+repeatedly request the same recommendation without new evidence.
+33
+
+
+PLAN REVISION
+Inspect planning_state and measured feedback. When the remaining
+plan needs repair, return plan_revision containing the observed
+situation, the mismatch, supporting evidence or fact IDs, and the
+full revised plan. Distinguish observations from hypotheses.
+Otherwise return null.
+Preserve the original instruction, completed prefix, unfinished
+goal IDs, and existing constraints, completion requirements, and
+dependencies verbatim. You may clarify goal text or target_query,
+add verifiable preparatory goals, or reorder independent
+unfinished goals while respecting dependencies.
+Changing tools alone does not require plan revision. Do not turn
+tool calls or individual motion commands into subgoals, remove
+difficult goals, or silently weaken contradictory requirements.
+Report unresolved conflicts.
+A proposed revision does not establish completion; do not
+recommend complete in the same response. Any preference scores
+refer only to the supplied candidates for the current plan, not
+hypothetical candidates for the revised plan. After accepting a
+revision, the host invalidates the old candidates and requests
+a fresh decision.
+Return JSON only, matching this schema:
+<generated JSON Schema>
+Structured output. The response contains candidate preferences, a progress review, an optional plan
+revision, and a person-binding update. The following type-annotated representation summarizes the output
+structure; the actual generated JSON Schema is appended to the system prompt at runtime.
+Harness output structure
+{
+preferences: [
+{
+candidate_id: string,
+score: number in [0, 1],
+reason: string
+}
+],
+review: {
+task_id: string,
+task_epoch: integer,
+recommendation: "continue" | "verify" | "recover" | "complete",
+phase: string,
+support: [
+{
+requirement: string,
+34
+
+
+evidence_refs: string[],
+reason: string
+}
+],
+reason: string
+},
+plan_revision: null | {
+task_id: string,
+task_epoch: integer,
+description: string,
+explanation: string,
+evidence_refs: string[],
+plan: {
+subtasks: [
+{
+id: string,
+instruction: string,
+target_query: string,
+constraints: string[],
+requirements: string[],
+depends_on: string[]
+}
+]
+}
+},
+person_ref: null | string
+}
+A.6
+RSI-EG Implementation Details
+Graph organization and growth. RSI-EG contains seven fixed Skill nodes and at most 49 directed Skill-
+to-Skill transition types, including self-transitions. Up to seven additional episode-start transition types use
+None to indicate the absence of a preceding Skill; this does not introduce another Skill node. Experience
+accumulation adds contextual records to these transitions. Repeated executions of the same transition are
+retained as separate records.
+After E development episodes, the number of stored experience records is
+NE = N0 +
+E
+∑︂
+e=1
+me,
+(8)
+where N0 is the initial record count and me is the number of newly stored transitions from episode e that
+were actually executed, produced execution feedback, and received offline utility annotations. VLM decisions
+and unexecuted candidates do not themselves constitute experience records. The current implementation
+appends records without automatic merging or eviction. Consequently, the node count remains fixed, the
+number of observed transition types is bounded, and the record count grows approximately linearly with
+episodes when the average number of stored transitions per episode remains stable.
+35
+
+
+Hyperparameter settings. Table 14 reports the metric weights, retrieval parameters, historical-utility
+prior, and fusion parameters used by RSI-EG. The metric weights αq in Eq. 2 are selected according to the
+current task; unavailable metrics are excluded using the validity indicators defined in that equation. All
+settings are fixed before held-out evaluation. Within each component distance, valid compared fields receive
+equal weight. The fractions reported in the table correspond to the case where all constituent fields are
+available; otherwise, the weights are renormalized over the valid comparisons.
+Table 14: RSI-EG hyperparameter settings.
+Metric weights are specified per metric.
+Internal distance
+weights correspond to fully available components.
+Category
+Metric or parameter
+Value
+Task-specific metric weights αq (Eq. 2)
+OGN / GOAT-Bench
+SR, SPL
+0.50 each
+VLN-CE
+SR, SPL
+0.35 each
+VLN-CE
+OSR, nDTW, NE
+0.10 each
+OmniNavBench
+SR, CSR, OSR, SPL
+0.15 each
+OmniNavBench
+SGC, HFS, HFR, SII
+0.10 each
+Normalization, retrieval, and fusion parameters
+NE normalization (Eq. 2)
+σNE
+3 m
+Modality weights (Eq. 3)
+θT , θV , θG, θH
+0.25 each
+Neighborhood size (Eq. 4)
+K
+64
+Similarity scale (Eq. 4)
+τ
+0.2
+Prior mean (Eq. 5)
+µ0
+0.5
+Prior strength (Eq. 5)
+κ
+2
+Maximum historical influence (Eq. 6)
+λmax
+0.7
+Historical support scale (Eq. 6)
+n0
+5
+Internal distance weights (Eq. 3)
+Task distance dT
+Text, phase, execution mode
+1/3 each
+Visual distance dV
+Scene image, target crop
+1/2 each
+Geometric distance dG
+13 local geometric fields
+1/13 each
+History distance dH
+6 execution-history components
+1/6 each
+36
+
+
+Feature normalization and distance computation. Table 15 specifies the distance rules and normal-
+ization scales used for contextual experience matching. Scalar differences are divided by their field-specific
+scales and clipped to [0, 1]. Text and image embeddings are L2-normalized before computing the scaled
+cosine distance, while categorical fields use binary mismatch distances. These field-level distances form the
+four component distances dT , dV , dG, and dH, which are combined using Eq. 3. Records without any valid
+common modality are excluded from retrieval.
+Table 15: Feature normalization scales and distance rules for contextual experience matching. For scalar
+fields, x and y denote the current and historical values, respectively, and s is the normalization scale.
+Group
+Feature
+Normalization scale or distance rule
+General
+Scalar values x, y, and scale s
+d(x, y; s) = min
+(︂
+1, |x−y|
+s
+)︂
+.
+Task / visual
+Text and image embeddings
+ˆz = z/∥z∥2; d = (1 −ˆz⊤ˆz′)/2.
+Task
+Phase and execution mode
+Binary mismatch: 0 if equal, 1 otherwise.
+Geometry
+Front, left, and right clearances (cf, cl, cr)
+s = 3 m each.
+Geometry
+Minimum passage width w
+s = 3 m.
+Geometry
+Occupied and unknown fractions (o, u)
+s = 1 each.
+Geometry
+Relative target position (∆r, ∆f, ∆z)
+s = (5 m, 5 m, 2 m), respectively.
+Geometry
+Valid-depth fraction qd
+s = 1.
+Geometry
+Target-geometry and map-observation
+ages (ab, am)
+s = 2 s each.
+Geometry
+Reachability ρ
+Binary mismatch: 0 if equal, 1 otherwise.
+History
+Net displacement
+s = 2 m.
+History
+Accumulated path length
+s = 4 m.
+History
+Time without progress during attempted
+translation
+s = 5 s.
+History
+Region re-entry count
+s = 3 re-entries.
+History
+Person-tracking state
+Binary mismatch: 0 if equal, 1 otherwise.
+History
+Recent execution sequence, containing at
+most three records
+Fraction of mismatched fields after alignment,
+comparing tool, execution mode, and termi-
+nation type.
+37

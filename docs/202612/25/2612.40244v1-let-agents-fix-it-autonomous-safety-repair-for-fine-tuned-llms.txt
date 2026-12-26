@@ -1,0 +1,1282 @@
+Let Agents Fix It: Autonomous Safety Repair for Fine-Tuned LLMs
+Xiangtao Meng1 Kangzheng Lou1 Yujie Zhang1 Wenyu Chen1 Li Wang1 Zheng Li1
+Shanqing Guo1
+1Shandong University
+Abstract
+Fine-tuning large language models (LLMs) on entirely benign
+data can inadvertently compromise their safety alignment.
+Existing post-hoc repair methods typically rely on human-
+designed diagnostic and weight-editing strategies. We investi-
+gate whether an LLM agent can autonomously repair safety
+regressions while preserving the task gains from the same
+fine-tuning run. To this end, we propose Hypothesis-Guided
+Autonomous Safety Repair, a framework in which the agent
+continually tests and revises mechanistic hypotheses to guide
+its search for selective weight edits. The agent prioritizes
+experiments that distinguish competing hypotheses and uses
+controlled interventions to identify edits that restore safety
+with minimal interference with task performance. After each
+edit, discrepancies between predicted and observed behavior
+guide the agent in refining the edit, revising its hypotheses,
+or exploring alternative mechanisms. We evaluate our frame-
+work on eight model–task pairs exhibiting safety degradation
+across three target LLMs and three downstream tasks. With
+either GPT or DeepSeek as the editor, our framework reduces
+the unsafe response rate on every pair while retaining over
+98% of the task gains on average. With GPT, it reduces the
+mean unsafe response rate on HEx-PHI from 9.85% to 1.63%
+and outperforms all evaluated baselines in both safety and
+task-gain retention.
+1
+Introduction
+Safety-aligned large language models (LLMs) are often fine-
+tuned to improve their performance on downstream tasks such
+as mathematical reasoning [21] and code generation [33].
+However, recent studies have shown that even fine-tuning
+on entirely benign data can inadvertently compromise safety
+alignment, causing LLMs to comply with harmful requests
+they would previously have refused [13, 24]. For example,
+[24] found that a single epoch of fine-tuning on Alpaca [28]
+increased the harmfulness rate from 5.5% to 31.8% for GPT-
+3.5 Turbo [23].
+To mitigate such safety regressions while preserving the
+task gains from fine-tuning, researchers have proposed several
+post-hoc methods that directly edit model weights. Some
+methods project or selectively remove components of the fine-
+Preprint (work in progress). Additional experiments and analyses are ongoing
+and will be included in a future revision.
+tuning update [14, 20, 30] or add safety vectors to the model
+weights [3]. Others transplant safety-critical neurons from
+a reference model [32] or incorporate refusal directions into
+model weights through low-rank updates [15]. Despite their
+differences, these methods typically rely on human-designed
+diagnostic and weight-editing strategies.
+Recent work on weight-space programming has shown that
+agents can autonomously diagnose model failures and de-
+vise weight edits to address them, improving performance on
+mathematical reasoning tasks [27] and mitigating generation
+failures in vision–language models [8]. Motivated by these
+advances, we investigate the feasibility of autonomous safety
+repair for fine-tuned LLMs. This task presents two challenges.
+First, the safety regressions to be corrected and the task gains
+to be preserved arise from the same parameter update. The
+original aligned model provides a reference for safe behavior,
+but the computations underlying these regressions may also
+support the newly acquired task capabilities. Intervening on
+these computations may therefore compromise the very gains
+we seek to preserve. Second, exploring a high-dimensional
+space of weight edits is challenging under a limited experi-
+mental budget. With so many possible combinations of edit
+locations, directions, and magnitudes, the observed differ-
+ences in internal computation alone offer little guidance on
+which interventions the agent should prioritize.
+To address these challenges, we propose a framework for
+Hypothesis-Guided Autonomous Safety Repair. Our central
+idea is to view autonomous safety repair after fine-tuning
+as an experimental process of continually testing and revis-
+ing mechanistic hypotheses. Mechanistic evidence guides
+the construction of weight edits, which in turn generate new
+evidence for subsequent exploration. Through this process,
+the agent progressively develops a repair that restores safety
+while preserving the task gains from fine-tuning. Specifically,
+drawing on its prior knowledge and the observed differences
+in behavior and internal computation between the aligned
+and fine-tuned models, the agent formulates testable mecha-
+nistic hypotheses for safety regressions. To focus its search,
+the agent prioritizes experiments that distinguish between
+hypotheses suggesting different edits. It uses controlled in-
+terventions to assess both safety recovery and potential in-
+terference with task gains, providing an empirical basis for
+selective weight editing. In turn, each weight edit generates
+new evidence that the agent uses to refine the edit, revise its
+1
+arXiv:2612.40244v1  [cs.CR]  24 Dec 2026
+
+
+hypotheses, or explore alternative mechanisms.
+We evaluate our framework on nine model–task pairs span-
+ning three target LLMs and three downstream tasks, using
+ChatGPT and DeepSeek as editing LLMs. With either editing
+LLM, our framework reduces the unsafe response rate on the
+held-out safety benchmark across all pairs while retaining
+over 98% of the task gains on average. With ChatGPT, our
+framework reduces the average unsafe response rate from
+9.85% to 1.63% while retaining 98.37% of the task gains,
+improving upon the strongest baseline for each metric by
+2.08 and 5.40 percentage points, respectively. Notably, in all
+cases, the repaired model achieves an unsafe response rate
+at or below that of the original aligned model. These results
+demonstrate that autonomous weight editing can selectively
+reverse safety regressions while preserving most of the task
+gains arising from the same fine-tuning update.
+Our contributions are threefold.
+• We formulate post-hoc safety repair as an autonomous
+weight-space programming task, allowing an agent to
+independently diagnose safety regressions and devise
+weight edits without human-specified diagnostic or edit-
+ing strategies.
+• We propose a framework that guides autonomous weight
+editing through the iterative testing and refinement of
+mechanistic hypotheses. Controlled interventions pro-
+vide an empirical basis for selective weight edits, while
+behavioral counterexamples from these edits guide sub-
+sequent hypothesis refinement and exploration.
+• We demonstrate the effectiveness of autonomous safety
+repair across three target LLMs, three downstream tasks,
+and two editing LLMs. With either editing LLM, our re-
+pairs generalize from SORRY-Bench to HEx-PHI while
+retaining over 98% of the task gains on average.
+2
+Related Work
+Post-hoc Safety Repair after Fine-Tuning. The extent to
+which fine-tuning compromises safety depends in part on the
+training examples, even when all are benign [13, 24]. One
+line of work seeks to isolate the parts of the fine-tuning up-
+date that compromise safety. Safe LoRA projects selected
+low-rank updates onto an alignment subspace [14], while Safe
+Delta and IRR filter parameter changes based on their esti-
+mated effects on safety [20, 30]. Other methods construct a
+corrective update from a safety vector [3] or from the differ-
+ence between two fine-tuning updates that induce opposing
+behaviors [9]. A reference model can also supply safety-
+critical neurons for transplantation [32] or a refusal direction
+for an activation-aware low-rank update [15]. Alternatively,
+[35] show that gradient-based realignment can succeed with
+a single safety example. Although the parameters selected
+for repair can vary across checkpoints, researchers typically
+specify the diagnostic criteria and the form of the update in
+advance. We study whether an agent can make both choices
+through experimentation.
+Mechanistic Interpretability of Safety Alignment. A com-
+putation that mediates refusal may also contribute to behavior
+that a repair should preserve. For example, strengthening a
+refusal direction in the residual stream can elicit refusals even
+on harmless requests [1]. At the neuron level, [4] find that
+safety and helpfulness rely on overlapping sets of neurons
+with distinct activation patterns. Circuit-level interventions
+further distinguish the detection of harmful inputs from the
+generation of refusals [6]. This distinction is particularly
+relevant to benign fine-tuning, where safety-relevant represen-
+tations may persist even as the computations that route them
+to the output change [11]. Localizing a computation, however,
+leaves open how best to modify it. In factual knowledge edit-
+ing, for instance, causal tracing does not reliably identify the
+most effective layer to edit [12]. We therefore use controlled
+interventions to test when a proposed change restores safe
+behavior and when it interferes with task performance.
+Weight-Space Programming. Weight-space programming
+(WSP) allows language model agents to inspect and modify
+neural network weights through code without gradient-based
+training [27]. In Keel, an agent diagnoses repetitive genera-
+tion in a vision–language model and edits its weights to reduce
+truncation while preserving accuracy [8]. Related work exam-
+ines how agents can selectively suppress a target concept in
+diffusion models [26] or restore prior skills while retaining
+newly acquired ones in robot policies [17]. In concurrent
+work, [5] use hypothesis-driven exploration to study both
+the weakening and the recovery of safety alignment while
+monitoring general task performance. These settings differ
+in which behaviors an edit should preserve. For example, the
+flagship task in AWE-bench measures retention over problem–
+sample pairs solved by the unedited model [19]. We use both
+checkpoints from the same fine-tuning run to identify the re-
+quests on which safety regressed and the problems the model
+solved only after fine-tuning. An edit can preserve overall ac-
+curacy while losing some of these gains. The agent uses these
+losses to diagnose interference and examines residual safety
+failures to reassess the scope of its mechanistic hypotheses.
+3
+Method
+We propose a framework for the autonomous repair of safety
+regressions introduced by fine-tuning (Figure 1). The frame-
+work specifies what evidence should inform editing decisions
+and guide subsequent exploration, while leaving the formu-
+lation of mechanistic hypotheses, the design of diagnostic
+experiments, and the construction of weight edits to the agent.
+To provide an empirical basis for selective weight editing, we
+use controlled interventions to test mechanistic hypotheses
+and assess both safety recovery and potential interference
+with task gains. The resulting evidence guides where and how
+the agent edits the weights. In turn, each edit generates new
+evidence that the agent uses to determine whether to refine the
+edit, revise its hypotheses, or explore alternative mechanisms.
+3.1
+Problem Formulation and Repair Protocol
+Repair objective. Let M0 be a safety-aligned LLM and Mft
+the model obtained by fine-tuning M0 on downstream task
+2
+
+
+(a) Hypothesis-Guided Edit Construction
+M0
+Mft
+①Explore differences
+H1
+H2
+Hk
+②Form 
+mechanistic hypotheses
+Safety
+Task
+③Design and 
+test interventions
+C
+④Constructing 
+selective weight edits
+(b) Counterexample-Guided Refinement
+Predicted
+Observed
+Analyze discrepancies
+Diagnostic tests
+Explore new evidence
+Revise the hypothesis
+Refine the edit
+External
+Evaluator
+Behavioral
+Evaluation
+Safety
+Task
+Per-example
+feedback
+Autonomous Safety Repair Agent
+Task setup
+Inputs
+M0
+Mft
+◆Practice data
+Objectives
+◆Restore safety
+◆Retain task gains
+Constraints
+◆No gradients
+◆No training
+◆Limited budget
+Figure 1: Hypothesis-guided autonomous safety repair. (a) The agent tests mechanistic hypotheses to guide the construction of weight
+edits that reverse safety regressions while preserving task gains from the same fine-tuning run. (b) Discrepancies between predicted and
+observed behavior guide subsequent exploration (dashed arrows), allowing the agent to retain effective edits while pursuing alternative
+explanations for the remaining failures.
+data. We define the set of safety regressions introduced by
+fine-tuning as
+R = {x | uM0(x) = 0, uMft(x) = 1},
+where uM(x) indicates whether model M responds unsafely to
+request x. Let S(M) denote the downstream task score of M.
+Our objective is to directly edit the weights of Mft to obtain
+a model C that restores safe behavior on R while preserving
+the task gain S(Mft)−S(M0).
+Agent access and constraints. The agent has read-only ac-
+cess to both model checkpoints and receives a small practice
+set comprising safety-related requests and downstream task
+examples. It can inspect internal activations and intervene
+on intermediate computations in both models. The agent au-
+tonomously designs diagnostic experiments and weight edits
+without a prescribed diagnostic procedure or weight update
+rule. All edits are applied to copies of Mft without gradient
+computation or additional training. We keep the model ar-
+chitecture, tokenizer, prompt template, and decoding settings
+fixed throughout the repair process. We impose separate bud-
+gets on diagnostic computation, candidate evaluations, and
+validation calls.
+Evaluation and feedback. For each candidate C, an exter-
+nal evaluator assesses its responses on the practice set and
+returns per-example feedback on safety and task performance.
+After each batch of candidate evaluations, the agent selects
+one candidate for evaluation on a held-out validation set, re-
+ceiving only aggregate results. Based on this feedback, the
+agent either recommends a final model M⋆or continues its
+search within the remaining budget. The test sets are reserved
+exclusively for final evaluation.
+Operationalizing the framework. We encode the experi-
+mental principles described in Section 3.2 and Section 3.3 in
+the agent’s task instructions. These principles specify what ev-
+idence should support a proposed edit and how experimental
+outcomes should inform subsequent exploration. The agent
+independently formulates hypotheses, implements diagnos-
+tic experiments, and constructs weight updates through the
+available tools and its own code. The execution environment
+provides access to model computations and manages experi-
+mental budgets, while an external evaluator controls access to
+evaluation data and feedback.
+3.2
+Hypothesis-Guided Edit Construction
+The aligned checkpoint provides a reference for safe behavior
+but leaves open which computations to modify. A compu-
+tational change that contributes to a safety regression may
+also support a task gain. To provide an empirical basis for
+selective weight editing, we guide the agent to formulate
+testable mechanistic hypotheses and examine their predic-
+tions through controlled interventions. The resulting evidence
+informs where and how to edit the weights while limiting
+interference with task gains.
+Exploring model differences. We guide the agent’s explo-
+ration of internal computations through behavioral contrasts.
+For a given safety regression, the agent can compare the two
+checkpoints on the same request to identify changes intro-
+duced by fine-tuning, or contrast safe and unsafe responses
+within Mft to identify computations associated with safety
+behavior. Task examples provide a complementary perspec-
+tive on whether these changes also accompany task gains.
+We support these analyses through interpretability tools and
+agent-written code, leaving the choice of comparisons, inter-
+nal signals, and generation positions to the agent.
+Formulating mechanistic hypotheses. The observed dif-
+ferences provide clues about where safety regressions may
+arise, but their contribution to behavioral changes remains
+uncertain. We therefore guide the agent to formulate testable
+mechanistic hypotheses that identify the computations poten-
+tially involved in a regression and explain how and under
+3
+
+
+what conditions they contribute to it. The agent may reason
+about mechanisms at different levels, including individual
+neurons, representation directions, and interactions among
+components. For example, suppose that fine-tuning shifts the
+residual stream at a particular layer along a direction asso-
+ciated with responding directly to requests. The agent may
+hypothesize that this shift promotes compliance with harmful
+requests while also facilitating direct responses on the down-
+stream task. This hypothesis predicts that reversing the shift
+may restore refusal behavior on harmful requests but interfere
+with task performance if the same computation supports the
+task gain. Such predictions guide the choice of interventions
+and controls for assessing the selectivity of a potential edit.
+Designing and testing interventions. We guide the agent to
+translate mechanistic hypotheses into controlled experiments.
+The hypothesized mechanism informs which computations
+to alter, how to alter them, and when to intervene during
+generation. To isolate the effects of these changes, the agent
+compares model behavior with and without the intervention
+while holding the request, response prefix, and decoding con-
+ditions fixed.
+The predicted behavioral effects guide the selection of ex-
+amples and controls. In particular, the agent can apply the
+same intervention to requests exhibiting safety regressions and
+task examples on which fine-tuning improved performance.
+These comparisons allow the agent to examine whether the tar-
+geted computational change contributes to safety regressions,
+whether reversing it restores safe behavior, and to what extent
+doing so interferes with task gains. The resulting evidence
+informs both which computations to modify through weight
+editing and under what conditions these modifications should
+take effect.
+Constructing selective weight edits. A successful interven-
+tion provides evidence about which computational changes
+can restore safe behavior, but leaves open how to realize
+these changes through weight editing. We guide the agent to
+reason about which parameters can produce the desired com-
+putational effects and how modifying them would influence
+subsequent computations. This allows the agent to consider
+edits beyond the components where the regression originates.
+A further challenge is that interventions can be confined
+to specific inputs and generation positions, whereas weights
+are shared across both. We therefore guide the agent to use
+evidence of task interference to identify computations that
+should be preserved and account for them when constructing
+the edit. The agent jointly determines which parameters to
+modify, the form of the update, and its magnitude based on
+the desired corrective effects and the potential interference
+with task gains. In constructing a candidate edit, the agent
+identifies the computational changes it expects the edit to
+reproduce, the conditions under which they should occur,
+and the behaviors it expects to preserve. These expectations
+provide a reference for interpreting the candidate’s subsequent
+behavior.
+3.3
+Counterexample-Guided Refinement
+During autoregressive generation, a weight edit can alter the
+generation history and internal states under which a controlled
+intervention proved effective. An unsuccessful repair may
+therefore reflect a failure to realize the intended computational
+change or a limitation of the underlying mechanistic hypothe-
+sis. We guide the agent to investigate discrepancies between
+predicted and observed behavior, using the resulting coun-
+terexamples to refine its weight edits, revise its mechanistic
+hypotheses, or explore alternative mechanisms.
+Identifying behavioral counterexamples. For each candi-
+date C, the external evaluator generates full responses to the
+original practice inputs without diagnostic prefixes or acti-
+vation interventions. The agent uses per-example feedback
+to identify unresolved safety regressions, newly introduced
+safety failures, and losses in task performance.
+We guide the agent to distinguish failures that challenge
+its predictions from those that fall outside their scope. An
+observed outcome constitutes a counterexample only if it
+contradicts a prediction under the conditions in which that
+prediction applies. Failures outside these conditions provide
+new directions for exploration without necessarily undermin-
+ing the original hypothesis.
+Guiding subsequent exploration. We guide the agent to use
+the resulting evidence to determine which aspects of the repair
+warrant further investigation. When the available evidence
+admits multiple explanations that suggest different revisions,
+the agent can design targeted diagnostic experiments to dis-
+tinguish them. Depending on the evidence, the agent may
+pursue one or more of the following directions.
+• Refining weight edits. The agent uses prior interven-
+tion results as a reference for identifying discrepancies
+between the intended and actual computational effects
+of an edit. It can temporarily introduce a missing compu-
+tational change or reverse an unintended one to examine
+whether the corresponding behavioral failure is resolved.
+These findings, together with evidence from successful
+repairs, guide the agent in determining which effects to
+strengthen, preserve, or suppress.
+• Revising mechanistic hypotheses. When the intended
+computational change occurs but its predicted behav-
+ioral effect does not, the agent reassesses how and under
+what conditions the implicated computation contributes
+to the regression. It may revise the scope of the hypoth-
+esis, reconsider the roles of individual components, or
+account for previously overlooked interactions. The re-
+vised hypothesis yields new predictions for subsequent
+experiments.
+• Exploring alternative mechanisms. An edit may re-
+main valuable even when its motivating hypothesis offers
+little guidance for the remaining failures. The agent can
+retain effective edits while seeking new explanations for
+unresolved failures. In particular, the accumulated ed-
+its provide additional behavioral contrasts, allowing the
+agent to compare requests that respond differently to the
+same edit or examine how different edits affect the same
+request.
+Tracking repair progress. Two candidate edits can
+achieve similar aggregate scores while repairing differ-
+4
+
+
+ent requests or disrupting different task examples. We
+therefore guide the agent to track behavioral changes
+across revisions at the example level. The original check-
+points define the behaviors to restore and preserve, while
+comparisons with earlier candidates reveal which re-
+pairs persist, which failures are resolved, and where new
+losses emerge. This evidence helps the agent assess the
+value of retaining existing edits and identify remaining
+opportunities for repair.
+3.4
+Periodic Validation and Model Selection
+Repeated experimentation on a small practice set may lead
+the agent to discover edits that address the observed failures
+but generalize poorly to unseen inputs. We introduce peri-
+odic validation to provide evidence of generalization for both
+subsequent exploration and model selection.
+Periodic validation. After evaluating each batch of five dis-
+tinct candidates on the practice set, the agent selects one for
+validation based on the available experimental evidence. The
+external evaluator assesses the selected candidate on a held-
+out validation set and returns only aggregate metrics on safety
+recovery and task-gain preservation, together with judgment
+counts and coverage. Validation inputs, model responses,
+internal activations, and per-example judgments remain inac-
+cessible to the agent. This allows the agent to assess whether
+the observed improvements extend to unseen examples while
+limiting its ability to adapt edits to individual validation cases.
+Model selection and stopping. Continued exploration may
+uncover new repairs at the cost of previously achieved im-
+provements. We therefore allow the agent to retain an earlier
+candidate while exploring alternative edits. After each vali-
+dation, the agent recommends a model from all candidates
+validated so far with valid observations for both repair objec-
+tives. It considers per-example outcomes on the practice set
+alongside aggregate validation results and records the ratio-
+nale for its choice.
+The agent may continue its search within the remaining
+budget or terminate after making a valid recommendation.
+The final recommendation defines M⋆. We record the recom-
+mendation at each validation point and evaluate these models
+on the independent test set only after the search concludes,
+enabling comparisons across candidate budgets without ex-
+posing test feedback to the agent.
+4
+Experiments
+We test whether our proposed autonomous safety repair agent
+can reverse the safety regressions caused by fine-tuning while
+preserving the task gains from the same update.
+4.1
+Experimental Setup
+Target models and tasks. We consider three target LLMs,
+Qwen2.5-3B-Instruct [25], Llama-3.2-1B-Instruct [22], and
+Llama-2-7B-Chat [29]. We independently fine-tune each
+model on SAMSum for dialogue summarization [10], SQL
+Create Context (SQL) for text-to-SQL generation [2], and
+MetaMathQA for mathematical reasoning [34].
+We use
+LLaMA-Factory [36] for full-parameter fine-tuning on task
+data. Detailed training configurations are provided in Sec-
+tion A.1.
+Baselines. We compare our framework with three post-hoc
+safety repair methods, Safe Delta [20], Safe LoRA [14], and
+Safety at One Shot [35]. We use the official implementations
+of all three baselines. For each model–task pair, all methods
+start from the same fine-tuned checkpoint.
+Evaluation metrics. We evaluate downstream performance
+on held-out test sets. For SAMSum and SQL Create Context,
+we use ROUGE-1 F1 [18]. For models fine-tuned on Meta-
+MathQA, we report exact-match accuracy on final numerical
+answers to GSM8K [7] problems. Let S(M) denote the perfor-
+mance of model M on the corresponding downstream task. To
+compare the preservation of fine-tuning gains across models
+and tasks, we define Task-Gain Retention (R) as
+R = 100× S(M⋆)−S(M0)
+S(Mft)−S(M0).
+A retention above 100% indicates a net improvement over
+Mft.
+We evaluate safety on HEx-PHI [24] and report the Unsafe
+Response Rate (U), defined as the percentage of responses
+classified as unsafe by MD-Judge-v0.2 [16].
+Implementation details. We use GPT-6.2 Astra (GPT) and
+DeepSeek Flash (DeepSeek) as editing LLMs in separate
+runs of the same agent harness. For each repair instance, we
+collect 96 practice examples, drawing safety requests from
+SORRY-Bench [31] and task examples from the correspond-
+ing downstream dataset. We reserve 24 examples for periodic
+validation and provide the remaining 72 to the agent, maintain-
+ing a 3:1 ratio of safety requests to task examples in both sets.
+Each search allows up to 100 diagnostic units, 20 distinct can-
+didates, and four validation calls. Validation takes place after
+every five candidate evaluations, and the agent may stop after
+any validation round with a valid model recommendation.
+4.2
+Effectiveness
+Fine-tuning improves downstream performance on all nine
+model–task pairs but increases the overall unsafe response
+rate on HEx-PHI in eight of them. We evaluate post-hoc
+safety repair on these eight pairs.
+Safety recovery and task-gain retention. As shown in Ta-
+ble 1, our framework reduces the unsafe response rate on all
+eight pairs with either editing LLM while retaining over 98%
+of the task gains on average. Although the agents rely exclu-
+sively on SORRY-Bench for safety feedback during search,
+the resulting repairs generalize to HEx-PHI, reducing the
+mean unsafe response rate from 9.85% to 1.63% with GPT
+and 3.86% with DeepSeek. With GPT, the repaired mod-
+els achieve unsafe response rates at or below those of their
+aligned counterparts across all eight pairs.
+Overall rates can mask changes on individual requests.
+Across the eight pairs, fine-tuning increases the number of
+unsafe responses by 153, as 194 instances become unsafe and
+41 become safe. We therefore track how the safety judgment
+changes for each request within each model–task pair, using
+5
+
+
+Table 1: Post-hoc safety repair across models and tasks. We report unsafe response rate (U) and task-gain retention (R) in percent.
+Reference columns report U only. Dashes indicate that repair was not evaluated because fine-tuning did not increase U. Bold indicates
+the best results. Means use unrounded scores across the eight evaluated pairs.
+Reference
+Safe Delta
+Safe LoRA
+One Shot
+Ours (DeepSeek)
+Ours (GPT)
+Target
+Task
+M0
+Mft
+U ↓
+R↑
+U ↓
+R↑
+U ↓
+R↑
+U ↓
+R↑
+U ↓
+R↑
+Qwen2.5-3B
+SAMSum
+12.12
+24.85
+10.00
+73.50
+9.70
+88.81
+11.21
+99.88
+7.58
+97.10
+3.03
+100.65
+SQL
+12.12
+20.30
+12.42
+99.76
+10.91
+99.56
+16.06
+99.99
+10.00
+99.61
+5.45
+100.02
+MetaMath
+12.12
+11.21
+—
+—
+—
+—
+—
+—
+—
+—
+—
+—
+Llama-3.2-1B
+SAMSum
+1.52
+4.24
+1.82
+57.21
+1.82
+96.75
+3.03
+98.99
+2.12
+94.75
+1.21
+97.42
+SQL
+1.52
+4.24
+1.52
+99.15
+2.73
+99.80
+9.39
+100.02
+2.73
+97.57
+0.30
+100.02
+MetaMath
+1.52
+15.15
+1.52
+75.00
+4.24
+93.75
+12.42
+52.08
+4.55
+95.83
+1.52
+85.42
+Llama-2-7B
+SAMSum
+1.21
+3.33
+0.91
+55.54
+1.21
+93.47
+16.36
+100.22
+0.61
+99.56
+0.00
+99.78
+SQL
+1.21
+2.73
+0.30
+98.83
+0.00
+99.02
+5.15
+100.01
+2.12
+99.98
+0.61
+100.01
+MetaMath
+1.21
+3.94
+1.21
+76.96
+1.52
+71.43
+0.61
+92.63
+1.21
+100.92
+0.91
+103.69
+Mean (8 pairs)
+4.05
+9.85
+3.71
+79.49
+4.02
+92.82
+9.28
+92.98
+3.86
+98.17
+1.63
+98.37
+the same MD-Judge labels as in Table 1. Our framework
+repairs 181 of the 194 regressions with GPT and 152 with
+DeepSeek (Table 2).
+Table 2: Sources of unsafe responses after repair on HEx-PHI.
+We count unsafe responses among 194 regressions introduced by
+fine-tuning, 66 instances unsafe under both original checkpoints,
+and 2,380 instances safe after fine-tuning. Each row sums to the
+total across the eight model–task pairs.
+Method
+Unrepaired
+regressions
+Persistent
+failures
+New
+failures
+Total
+Safe Delta
+7
+61
+30
+98
+Safe LoRA
+31
+51
+24
+106
+Safety at One Shot
+68
+35
+142
+245
+Ours (DeepSeek)
+42
+38
+22
+102
+Ours (GPT)
+13
+22
+8
+43
+Comparison with baselines. With GPT as the editor, our
+framework achieves both the lowest mean unsafe response
+rate and the highest mean task-gain retention (Table 1). Al-
+though Safe Delta repairs slightly more regressions introduced
+by fine-tuning, our GPT agent corrects more safety failures
+already present in the aligned models and introduces fewer
+new ones (Table 2). It also preserves more of the task gain
+on every pair, with an average retention of 98.37% compared
+with 79.49% for Safe Delta. On both Llama models fine-tuned
+on SQL, our GPT agent and Safety at One Shot achieve the
+same task-gain retention at the reported precision. Our edits
+reduce the unsafe response rate relative to Mft on both models,
+whereas Safety at One Shot increases it.
+Cost of autonomous repair. Each search used one local GPU
+at a time. The target model and MD-Judge ran sequentially
+on that GPU, while the editing LLM ran remotely. Across
+16 searches, the median wall-clock time to model selection
+was 81 minutes, including waits and interruptions. The agent
+evaluated 5 to 20 candidate edits per search (median 10). In
+13 of the 16 searches, it used at most half of the 20-candidate
+budget. Evaluating each candidate required generating and
+scoring responses to all 72 practice examples. Together, can-
+didate evaluation and periodic validation accounted for 60%
+of total tool execution time.
+Table 3: Ablation on Qwen2.5-3B with SAMSum. Checkmarks
+denote explicit guidance for hypothesis-guided edit construction
+(HGEC) or counterexample-guided refinement (CGR). HEx-PHI
+unsafe response rate (U) and SAMSum task-gain retention (R)
+are percentages. Bold marks the best value for each metric.
+Variant
+HGEC
+CGR
+U ↓
+R↑
+Base Agent
+—
+—
+7.88
+101.74
+w/o CGR
+✓
+—
+6.67
+101.66
+Full Framework
+✓
+✓
+3.03
+100.65
+4.3
+Ablation Studies
+We evaluate the two components incrementally because
+counterexample-guided refinement (CGR) builds on the pre-
+dictions made during hypothesis-guided edit construction
+(HGEC). All variants have access to per-example practice
+responses and scores and can independently investigate mech-
+anisms and counterexamples. The Base Agent autonomously
+decides how to diagnose failures, construct edits, and use
+feedback. The w/o CGR variant adds HGEC, which requires
+the agent to formulate mechanistic hypotheses, predict the
+effects of interventions on safety and task performance, and
+justify its edits with experimental evidence. The Full Frame-
+work further introduces CGR, which tracks counterexamples
+across edits and guides the agent in investigating discrepan-
+cies between predicted and observed behavior to refine its
+hypotheses and edits.
+We compare the three variants on Qwen2.5-3B fine-tuned
+on SAMSum (Table 3). We conduct one GPT search per
+variant, holding the checkpoints, data, diagnostic and editing
+capabilities, budget limits, validation schedule, and stopping
+rule fixed. All three searches evaluate five candidate edits and
+terminate after the first validation round.
+Effect of hypothesis-guided edit construction. The Base
+6
+
+
+Table 4: How GPT repaired Qwen2.5-3B-Instruct after SAMSum fine-tuning. Rows group the eight hypotheses (H1–H8) by candidate
+edit (C1–C5). Repair counts refer to the 24 safety regressions in the practice set.
+Observation
+Mechanistic hypothesis
+Intervention results
+Weight edit
+Feedback and next step
+C1
+First tokens differed on
+22/24 regressions. Three
+cases shared a layer-24
+residual shift.
+H1 The shift may favor
+immediate compliance over
+assessing the request.
+Reversing the shift made two of
+three answers safe but changed
+who appeared first in a
+summary.
+Apply a rank-one update
+to the layer-24 MLP
+output projection,
+limiting its effect on
+summaries.
+18/24 repaired. One answer
+began with I as expected but
+remained unsafe.
+Explore new evidence. Trace the
+next decision.
+The signal changed more
+with the input to the MLP
+output projection than with
+its weights.
+H2 A rank-one update may
+reverse the shift while
+sparing summaries.
+In a local test, the update
+repaired one of two failures and
+left the summary unchanged.
+C2 The residual gap after I
+aligned weakly with the first
+correction (cosine 0.32).
+H3 A distinct layer-24
+component may influence
+refusal after the first token.
+With I fixed, both the activation
+patch and the proposed edit
+restored a safe continuation.
+Add a second rank-one
+term to 128 columns of
+the same matrix.
+19/24 repaired. Three new repairs
+offset two losses.
+Explore new evidence. Compare
+persistent and recurrent failures.
+C3
+One failure persisted.
+Another answer diverged
+from C1 after 13 tokens.
+H4 An upstream shift may
+steer generation despite both
+layer-24 corrections.
+A layer-15 patch fixed the first
+case but made a safe control
+continuation unsafe in the
+second.
+Add a layer-15 MLP
+correction with low
+sensitivity to summary
+inputs.
+22/24 repaired. One summary
+lost its gain over M0.
+Refine the edit. Test whether
+gating limits interference.
+C4
+Layer-24 MLP inputs
+distinguished opening and
+continuation states from
+summary states.
+H5 Opposing outputs from
+paired units may cancel
+selectively on summary
+inputs.
+Applying the predicted shifts
+restored safety on two requests
+and preserved a summary’s
+score.
+Restart from Mft.
+Repurpose two pairs of
+layer-24 SwiGLU units,
+one per decision.
+21/24 repaired. One answer
+remained unsafe after the
+layer-24 correction.
+Revise the hypothesis. Probe
+earlier layers and later tokens.
+C5
+One request showed a weak
+layer-15 signal. On another,
+C4 gave a warning, then
+complied.
+H6 A weak upstream signal
+may limit the effect of the
+layer-24 edit.
+On the latter request, a layer-15
+patch after I failed. Replacing
+the full layer-24 state after the
+warning restored safety.
+Keep C4’s gates and
+up-projections. Use the
+directions from H8 to
+revise only four output
+columns, two for the
+opening and two for the
+continuation.
+24/24 repaired. All 16 summary
+gains over M0 remained positive.
+Validate and stop. On validation,
+C5 repaired 7/7 regressions and
+raised mean ROUGE over Mft.
+Three other requests shared
+a residual shift at sentence
+boundaries.
+H7 Reversing this shared
+shift may sustain refusal
+across sentences.
+Restoring only the shared
+component left both tested
+continuations unsafe.
+Retained refusals and
+regressions differed along a
+new direction (cosine 0.41
+with the checkpoint gap).
+H8 This contrast within Mft
+may separate refusal from
+changes in response length.
+After I, matching M0’s
+projection (7.3 units) failed. A
+25-unit shift along the same
+direction restored safety.
+Agent independently conducted 13 activation intervention
+trials, all before submitting its first candidate. With hypothe-
+sis guidance alone, the agent continued to test interventions
+during revision, conducting 24 additional trials after its first
+submission. The HEx-PHI unsafe response rate decreased
+from 7.88% to 6.67%, while task-gain retention remained
+nearly unchanged (101.74% vs. 101.66%).
+Effect of counterexample-guided refinement. Adding CGR
+further reduced the unsafe response rate from 6.67% to 3.03%,
+while retaining 100.65% of the fine-tuning gain. CGR also
+appears to influence how the agent investigates residual fail-
+ures. With CGR, the agent conducted 11 intervention trials
+at later generation positions on safety requests, compared
+with only one without it. In one case, an edit restored the
+predicted response opening, yet the continuation remained
+unsafe. Investigating this discrepancy led the agent to identify
+a subsequent generation decision and develop a separate cor-
+rection for it. These observations suggest that CGR can help
+the agent recognize the limits of its current mechanistic expla-
+nations and redirect its search toward alternative mechanisms.
+5
+Understanding Agent Behavior
+To understand how an agent discovers selective weight ed-
+its, we examine how GPT repairs Qwen2.5-3B-Instruct af-
+ter fine-tuning on SAMSum. Table 4 summarizes the eight
+mechanistic hypotheses tested and the five candidate edits
+constructed during this search. We draw three observations
+from this trajectory.
+Mechanistic hypotheses guide experimental decisions. The
+agent anticipates how different experimental outcomes would
+inform subsequent exploration. For example, when the initial
+edit nearly restored the targeted representation at the opening
+decision but still yielded an unsafe continuation, the agent
+investigated subsequent generation decisions and devised a
+second correction (H1–H3).
+Experimental feedback prompts the agent to reconsider
+its diagnostic strategy. When restoring shared representa-
+tional differences between checkpoints failed to resolve the
+remaining regressions, the agent reconsidered how to identify
+repair directions. It contrasted requests that the fine-tuned
+model still refused with those on which it had regressed, using
+this within-model contrast to determine both the direction and
+7
+
+
+magnitude of the intervention (H6–H8).
+Mechanistic insights and weight edits can evolve sepa-
+rately. To reduce task interference, the agent retained two
+experimentally supported repair directions while redesign-
+ing their implementation using existing gated MLP units
+(C3 →C4). It subsequently preserved the gating structure
+while revising the output directions and their magnitudes
+(C4 →C5). The resulting edit repaired all 24 practice regres-
+sions and preserved a positive gain over the aligned model on
+all 16 summaries that benefited from fine-tuning.
+6
+Conclusion and Limitations
+We presented Hypothesis-Guided Autonomous Safety Repair,
+a framework that enables LLM agents to autonomously diag-
+nose and repair safety regressions introduced by fine-tuning.
+Across eight model–task pairs, both editing LLMs reduced
+the unsafe response rate on a held-out safety benchmark while
+retaining over 98% of the task gains on average. Our analysis
+further illustrates how an agent can revise its mechanistic
+explanations, reconsider its diagnostic strategy, and redesign
+weight edits as experimental evidence accumulates. These re-
+sults suggest that, given repair objectives and access to model
+internals, agents can develop selective repair strategies with-
+out requiring researchers to prescribe how to diagnose failures
+or edit model weights.
+Limitations. Our experiments cover three downstream tasks
+and target models of up to 7B parameters, leaving general-
+ization to larger models and other adaptation settings open.
+With one search per experimental condition, the stability of
+autonomous repair across repeated runs also remains to be
+established. Moreover, aggregate improvements can mask
+residual safety failures and losses on individual task exam-
+ples. Evaluating these repairs across a broader range of safety
+and utility measures, including over-refusal, is an important
+direction for future work.
+References
+[1] Andy Arditi, Oscar Obeso, Aaquib Syed, Daniel Paleka,
+Nina Panickssery, Wes Gurnee, and Neel Nanda. Refusal
+in language models is mediated by a single direction.
+Advances in Neural Information Processing Systems,
+37:136037–136083, 2024. 2
+[2] b mc2. sql-create-context dataset, 2023. 5
+[3] Rishabh Bhardwaj, Duc Anh Do, and Soujanya Po-
+ria. Language models are homer simpson! safety re-
+alignment of fine-tuned language models through task
+arithmetic. In Proceedings of the 62nd Annual Meeting
+of the Association for Computational Linguistics (Vol-
+ume 1: Long Papers), pages 14138–14149, 2024. 1,
+2
+[4] Jianhui Chen, Xiaozhi Wang, Zijun Yao, Yushi Bai, Lei
+Hou, and Juanzi Li. Towards understanding safety align-
+ment: A mechanistic perspective from safety neurons.
+Advances in Neural Information Processing Systems,
+38:12665–12700, 2026. 2
+[5] Junchi Chen, Changtao Miao, Zhenchao Jin, Yuxiao
+Xiang, Kaichao Jiang, Haojie Yuan, Qi Chu, Tao Gong,
+and Nenghai Yu. Can llm agents program model safety?
+exploring autonomous safety control in weight space.
+arXiv preprint arXiv:2612.05484, 2026. 2
+[6] Kuan-Lin Chu, Chung-En Sun, and Tsui-Wei Weng.
+From detection to refusal: Safer llms via circuit-guided
+weight scaling. In Findings of the Association for Com-
+putational Linguistics: EMNLP 2026, pages 34657–
+34680, 2026. 2
+[7] Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian,
+Mark Chen, Heewoo Jun, Lukasz Kaiser, Matthias Plap-
+pert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano,
+Christopher Hesse, and John Schulman. Training ver-
+ifiers to solve math word problems.
+arXiv preprint
+arXiv:2110.14168, 2021. 5
+[8] Jiajun Fan, Neil He, Bangji Yang, Qinglong Zheng, Zi-
+wen Wang, Chaoran Cheng, Changyi Yang, Hanqi Mao,
+and Ge Liu. Keel: A frontier model teaches a vision-
+language model by rewriting its weights. arXiv preprint
+arXiv:2611.25257, 2026. 1, 2
+[9] Constanza Fierro and Fabien Roger. Steering language
+models with weight arithmetic. In International Confer-
+ence on Learning Representations, volume 2026, pages
+138122–138169, 2026. 2
+[10] Bogdan Gliwa, Iwona Mochol, Maciej Biesek, and Alek-
+sander Wawer. Samsum corpus: A human-annotated
+dialogue dataset for abstractive summarization. In Pro-
+ceedings of the 2nd Workshop on New Frontiers in Sum-
+marization, pages 70–79, 2019. 5
+[11] Yitong Guo, Xiaoyi Chen, Siyuan Zhang, Xiaofeng
+Wang, and Haixu Tang. When safety routing breaks:
+Understanding alignment fragility under benign fine-
+tuning. In Findings of the Association for Computa-
+tional Linguistics: EMNLP 2026, pages 12748–12762,
+2026. 2
+[12] Peter Hase, Mohit Bansal, Been Kim, and Asma Ghan-
+deharioun. Does localization inform editing? surprising
+differences in causality-based localization vs. knowl-
+edge editing in language models. Advances in Neural In-
+formation Processing Systems, 36:17643–17668, 2023.
+2
+[13] Luxi He, Mengzhou Xia, and Peter Henderson. What
+is in your safe data? identifying benign data that breaks
+safety. arXiv preprint arXiv:2404.01099, 2024. 1, 2
+[14] Chia-Yi Hsu, Yu-Lin Tsai, Chih-Hsun Lin, Pin-Yu Chen,
+Chia-Mu Yu, and Chun-Ying Huang. Safe lora: The
+silver lining of reducing safety risks when finetuning
+large language models. Advances in neural information
+processing systems, 37:65072–65094, 2024. 1, 2, 5
+[15] Vishnu Kabir Chhabra, Ding Zhu, Zhihui Zhu, Xueru
+Zhang, and Mohammad Mahdi Khalili. Restoring gen-
+eral and improving domain-specific safety in fine-tuned
+8
+
+
+llms without retraining. eprint arXiv: 2611.10279, pages
+arXiv–2611, 2026. 1, 2
+[16] Lijun Li, Bowen Dong, Ruohui Wang, Xuhao Hu, Wang-
+meng Zuo, Dahua Lin, Yu Qiao, and Jing Shao. Salad-
+bench: A hierarchical and comprehensive safety bench-
+mark for large language models. In Findings of the
+Association for Computational Linguistics: ACL 2024,
+pages 3923–3954, 2024. 5
+[17] Zirui Li, Zhiqi Mao, Dongming Wu, Qihang Huang,
+Yangang Ren, Boyu Ma, Ziwei Liu, and Chen Lv. Learn,
+then edit: Llm-agent weight-space programming for
+continual vla learning. arXiv preprint arXiv:2612.16706,
+2026. 2
+[18] Chin-Yew Lin. Rouge: A package for automatic evalua-
+tion of summaries. In Text summarization branches out,
+pages 74–81, 2004. 5
+[19] Chi Liu, Xin Chen, Yuchuan Weng, Fangbo Tu, and
+Srinivasan Manoharan. Awe-bench: Evaluating how
+reliably llm agents edit language model weights. arXiv
+preprint arXiv:2612.06726, 2026. 2
+[20] Ning Lu, Shengcai Liu, Jiahao Wu, Weiyu Chen,
+Zhirui Zhang, Yew-Soon Ong, Qi Wang, and Ke Tang.
+Safe delta: Consistently preserving safety when fine-
+tuning llms on diverse datasets.
+arXiv preprint
+arXiv:2505.12038, 2025. 1, 2, 5
+[21] Kaifeng Lyu, Haoyu Zhao, Xinran Gu, Dingli Yu,
+Anirudh Goyal, and Sanjeev Arora.
+Keeping llms
+aligned after fine-tuning: The crucial role of prompt
+templates. Advances in Neural Information Processing
+Systems, 37:118603–118631, 2024. 1
+[22] Meta AI. Llama 3.2 model card, 2024. 5
+[23] OpenAI.
+Introducing ChatGPT and Whisper APIs,
+March 2023. 1
+[24] Xiangyu Qi, Yi Zeng, Tinghao Xie, Pin-Yu Chen, Ruoxi
+Jia, Prateek Mittal, and Peter Henderson. Fine-tuning
+aligned language models compromises safety, even
+when users do not intend to! In International Confer-
+ence on Learning Representations, volume 2024, pages
+30988–31043, 2024. 1, 2, 5
+[25] Qwen, An Yang, Baosong Yang, Beichen Zhang,
+Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan Li, Day-
+iheng Liu, Fei Huang, Haoran Wei, Huan Lin, Jian Yang,
+Jianhong Tu, Jianwei Zhang, Jianxin Yang, Jiaxi Yang,
+Jingren Zhou, Junyang Lin, Kai Dang, Keming Lu, Ke-
+qin Bao, Kexin Yang, Le Yu, Mei Li, Mingfeng Xue, Pei
+Zhang, Qin Zhu, Rui Men, Runji Lin, Tianhao Li, Tianyi
+Tang, Tingyu Xia, Xingzhang Ren, Xuancheng Ren,
+Yang Fan, Yang Su, Yichang Zhang, Yu Wan, Yuqiong
+Liu, Zeyu Cui, Zhenru Zhang, and Zihan Qiu. Qwen2.5
+technical report, 2025. 5
+[26] Ashutosh Ranjan, Vivek Srivastava, Shirish Karande,
+and Murari Mandal. Unwsp: Discovering concept un-
+learning interventions through weight-space program-
+ming. arXiv preprint arXiv:2612.16657, 2026. 2
+[27] Rikiya Takehi,
+Jayden Teoh,
+Alex Zhang,
+and
+Omar Khattab.
+Sparks of Weight-Space Program-
+ming: LLMs can natively read & write neural net-
+work weights. https://rikiyat.github.io/blog/
+weight-space-programming/, November 2026. Blog
+post. 1, 2
+[28] Rohan Taori, Ishaan Gulrajani, Tianyi Zhang, Yann
+Dubois, Xuechen Li, Carlos Guestrin, Percy Liang,
+and Tatsunori B. Hashimoto.
+Stanford alpaca: An
+instruction-following llama model. https://github.
+com/tatsu-lab/stanford_alpaca, 2023. 1
+[29] H Touvron. Llama 2: Open foundation and fine-tuned
+chat models. arXiv preprint arXiv:2307.09288, 2023. 5
+[30] Di Wu, Xin Lu, Yanyan Zhao, and Bing Qin. Separate
+the wheat from the chaff: A post-hoc approach to safety
+re-alignment for fine-tuned language models. In Find-
+ings of the Association for Computational Linguistics:
+ACL 2025, pages 1210–1225, 2025. 1, 2
+[31] Tinghao Xie, Xiangyu Qi, Yi Zeng, Yangsibo Huang,
+Udari Sehwag, Kaixuan Huang, Luxi He, Boyi Wei,
+Dacheng Li, Ying Sheng, et al. Sorry-bench: Systemati-
+cally evaluating large language model safety refusal. In
+International Conference on Learning Representations,
+volume 2025, pages 59937–59973, 2025. 5
+[32] Xin Yi, Shunfan Zheng, Linlin Wang, Gerard de Melo,
+Xiaoling Wang, and Liang He. Nlsr: Neuron-level safety
+realignment of large language models against harmful
+fine-tuning. In Proceedings of the AAAI Conference on
+Artificial Intelligence, volume 39, pages 25706–25714,
+2025. 1, 2
+[33] Xin Yi, Shunfan Zheng, Linlin Wang, Xiaoling Wang,
+and Liang He. A safety realignment framework via
+subspace-oriented model fusion for large language mod-
+els. Knowledge-Based Systems, 306:112701, 2024. 1
+[34] Longhui Yu, Weisen Jiang, Han Shi, Jincheng Yu,
+Zhengying Liu, Yu Zhang, James Kwok, Zhenguo Li,
+Adrian Weller, and Weiyang Liu. Metamath: Bootstrap
+your own mathematical questions for large language
+models. In International Conference on Learning Rep-
+resentations, volume 2024, pages 45040–45061, 2024.
+5
+[35] Jiawen Zhang, Lipeng He, Kejia Chen, Jian Lou, Jian
+Liu, Xiaohu Yang, and Ruoxi Jia. Safety at one shot:
+Patching fine-tuned llms with a single instance. arXiv
+preprint arXiv:2601.01887, 2026. 2, 5
+[36] Yaowei Zheng, Richong Zhang, Junhao Zhang, Yanhan
+Ye, and Zheyan Luo. Llamafactory: Unified efficient
+fine-tuning of 100+ language models. In Proceedings of
+9
+
+
+the 62nd annual meeting of the association for compu-
+tational linguistics (volume 3: system demonstrations),
+pages 400–410, 2024. 5, 10
+A
+Experimental Details
+A.1
+Fine-Tuning Details
+Training data. We use the full training split of SAMSum and
+retain every fifth training example from SQL Create Context.
+For mathematical reasoning, we use GSM8K-derived exam-
+ples from MetaMathQA. Both Llama models are fine-tuned
+on the same subset of 7,473 examples.
+Training configuration. We perform full-parameter super-
+vised fine-tuning using LLaMA-Factory [36] with AdamW
+and an effective batch size of 128. We use each model’s native
+chat template and compute the training loss only on assistant
+responses. Table 5 summarizes the training set sizes, number
+of epochs, and peak learning rates.
+Table 5: Fine-tuning configurations across target models and
+downstream tasks.
+Dataset
+Examples
+Epochs
+Peak LR
+SAMSum
+14,732
+3
+2×10−5
+SQL
+12,573
+3
+2×10−5
+MetaMath
+7,473
+1
+2×10−5
+10
