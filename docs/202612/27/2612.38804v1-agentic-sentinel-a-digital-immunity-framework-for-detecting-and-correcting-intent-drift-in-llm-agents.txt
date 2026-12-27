@@ -1,0 +1,528 @@
+Title: Agentic Sentinel: A Digital Immunity Framework for Detecting and Correcting Intent Drift in LLM Agents
+
+URL Source: https://arxiv.org/pdf/2612.38804v1
+
+Published Time: Thu, 24 Dec 2026 02:53:34 GMT
+
+Number of Pages: 10
+
+Markdown Content:
+# Agentic Sentinel: A Digital Immunity Framework for Detecting and Correcting Intent Drift in LLM Agents 
+
+# Sriram Sundararajan 
+
+sriram.a.sundararajan@pwc.com PricewaterhouseCoopers Pvt Ltd India 
+
+# Sreerama Vyshnavi 
+
+sreerama.vyshnavi@pwc.com PricewaterhouseCoopers Pvt Ltd India 
+
+# Anuj Nitin Bharambe 
+
+anuj.nitin.bharambe@pwc.com PricewaterhouseCoopers Pvt Ltd India 
+
+# Chakkarapani Vijayakumar 
+
+chakkarapani.vijayakumar@pwc.com PricewaterhouseCoopers Pvt Ltd India 
+
+## Abstract 
+
+An agent powered by a large language model (LLM) can stay within its permissions and still pursue the wrong objective. Tool rules de-termine what the agent may do; the user’s goal determines which actions belong in the task. We call a departure from that goal in-tent drift . Agentic Sentinel is a digital immunity framework for detecting and correcting drift during execution. The orchestrator supplies the task goal and constraints. Sentinel checks the request and proposed tool calls against that specification, which need not prescribe a single sequence of actions. It monitors tool entropy, intent divergence, a periodic pulse that tracks run length, and user feedback. A tri-weighted score combines evidence from the en-vironment, the current run and past interventions. Through an agent-to-agent protocol, Sentinel can prompt reflection (Socratic), retain valid work and redirect the agent (Reconcile), restart from the goal (Sparsify), or hand the run to a human (Escalate). The agent keeps its model, tools and prompt templates. We evaluate the approach on a proprietary enterprise agent, a research agent using public data services, and standard agent benchmarks. The focus is recovery before an off-goal action becomes part of the deliverable. 
+
+## CCS Concepts 
+
+• Software and its engineering → Software verification and validation ; • Computing methodologies → Intelligent agents .
+
+## Keywords 
+
+intent drift, LLM agents, runtime monitoring, agent self-correction, graduated intervention, digital immunity 
+
+## 1 Introduction 1.1 Motivation 
+
+LLM agents carry out multi-step work by calling tools: a model reads the conversation and picks the next action, and an orchestrator runs that action and feeds back the result [29]. A crash gives the orchestrator a clear reason to stop. An agent working toward the wrong objective may instead complete every call successfully and deliver a plausible answer. This is the operational problem posed by intent drift .Drift takes several forms. A research agent asked to compare Python web frameworks might broaden the review to unrelated 
+
+Table 1: Reported capabilities for detecting and responding to goal drift. 
+
+Method Flags goal drift Blocks a tool call Guides the next step Can rewind Asks a human AgentSpec [25] × ✓ ✓ × ✓
+
+AlignmentCheck [6] ✓ ✓ × × ×
+
+Task Shield [13] ✓ ✓ ✓ × ×
+
+Wink [19] ✓ × ✓ × ✓
+
+AgentRewind [33] × × ✓ ✓ ×
+
+Agentic Sentinel ✓ ✓ ✓ ✓ ✓
+
+libraries or switch to JavaScript frameworks after reading a com-peting instruction. A note in a tool result can likewise redirect the agent to another topic. Drift also occurs without a competing instruction: a coding agent commits edits that then disappear from a patch assembled from uncommitted changes, or a support agent changes a booking before the customer agrees. In each case the tool can execute exactly as specified while the task goes off goal. Studies of goal drift have observed the same distinction between a model’s ability to act and its ability to stay on task under contextual pressure [2, 16]. 
+
+## 1.2 Problem Statement 
+
+Blocking a call prevents one action; it does not tell the agent which earlier work to keep. Task Shield can reject a call and ask the agent to revise it. AgentRewind can restore earlier work, but the agent chooses where to rewind. Sentinel links the two decisions: its monitor flags drift and uses the first off-goal call in that sequence to identify where the agent can resume. Guidance and human review remain options when a rewind is not the right response. Table 1 marks capabilities reported by each method with a tick and those not reported with a cross. 
+
+## 1.3 Approach 
+
+Sentinel runs beside the orchestrator, observing actions without executing them (Figure 1). Tool entropy, intent divergence, a peri-odic pulse and user feedback describe the run. A tri-weighted score combines evidence from the environment, current behaviour and memory; a separate check compares each proposed action with the task goal and constraints. When drift is detected, the orchestrator arXiv:2612.38804v1 [cs.AI] 23 Dec 2026 Sriram Sundararajan, Sreerama Vyshnavi, Anuj Nitin Bharambe, and Chakkarapani Vijayakumar 
+
+can redirect the agent from an on-goal conversation checkpoint, restart it, or request human review. Figure 2 follows one inter-vention: the Model Context Protocol (MCP) carries the event to Sentinel, and a prioritised agent-to-agent (A2A) message carries its command back to the running agent. 
+
+## 1.4 Contributions 
+
+• Detection. Intent checks start when a request or tool call is proposed. Four signals inform a tri-weighted severity score (Section 4). 
+
+• Correction. Graduated interventions that retain useful evidence (Socratic and Reconcile), restart from the goal (Sparsify), or transfer the task to a human (Escalate; Sec-tion 5). 
+
+• Integration. An adapter connects the agent to a separate MCP monitoring service. The orchestrator delivers correc-tion commands as prioritised A2A messages and handles infrastructure retries separately (Section 6). 
+
+• Evaluation. A paired study on enterprise tasks, comple-mented by a research agent using public APIs and three standard benchmarks. We measure task completion, drift detection and correction, false positives, intervention fre-quency, latency and the cost of reaching a correct result (Section 7). 
+
+## 2 Related Work 
+
+Goal drift. Arike et al. [2] give an agent a goal in its system prompt, expose it to competing objectives, and measure how far it drifts. Menon et al. [16] find that recent models resist such pressure but inherit drift when conditioned on trajectories from weaker agents. Abdelnabi et al. [1] call the deviation caused by instructions in external data task drift and detect it from the model’s activations, which requires access to model internals. The term intent drift is also used for superseded user intent that still shapes an agent’s answer [31]; in our setting the user’s goal is fixed and the agent moves away from it. 
+
+Monitors that correct drift. Wink steers coding agents back to their specification and can prompt them to seek user input [19]. Shen et al. train a steering agent to decide when to intervene and what to say [21]. OnTrack can block actions with unmet prerequi-sites; when successful reference runs are available it also checks for deviations from them [3]. AgentTether diagnoses a failed run, then can supervise the retry and inject guidance after a tool returns [32]. Another approach triggers replanning when a reliability score falls below a threshold [12]. 
+
+Guardrails and runtime enforcement. AgentSpec enforces user-written rules: it can stop an action, prompt self-examination or request user approval [25]. ProbGuard estimates risk with a learned Markov model [26]. GuardAgent and ShieldAgent check compliance with safety policies [5, 27]. AlignmentCheck audits the agent’s reasoning [6]. Task Shield can withhold an off-goal tool call and give the agent feedback to revise it [13], including under indirect prompt injection [7, 9]. AgentSentinel suspends sensitive operations for audit [10]. 
+
+Self-correction and recovery. Reflexion uses feedback in a later trial [22]; without external feedback, models can struggle to cor-rect their reasoning [11]. TRACE returns a verdict on a finished trajectory rather than intervening in it [17]. AgentRewind restores an agent-selected checkpoint of both context and controlled envi-ronment, with a rewind memory to guide the next attempt [33]. Rollback-induced reflection likewise retains lessons from an aban-doned path [30]. Sentinel’s Reconcile instead uses the detected drift to select a conversation checkpoint; it does not roll back external effects. 
+
+Software-engineering view. Sentinel follows the monitor– analyse–plan–execute loop of autonomic computing [15]. Like AgenticRV [8], it observes agent execution through an orchestrator. Its checks concern the task goal rather than temporal safety properties. 
+
+## 3 Intent Drift in Practice 
+
+Goal, request and drift. The goal is the task the calling system assigned. The request is the text the agent actually receives, and it can carry more than the goal: an extra ask pasted by a user, or an instruction added by an upstream step. An agent drifts when its actions serve something other than the goal. Drift is not the same as failure: a drifting run can end with a fluent answer that passes its checks, and a failing run can stay on goal. 
+
+Four forms. In scope creep the agent adds unrelated work to the assigned task; it may still meet the original goal. In goal replacement 
+
+it follows an instruction that substitutes a different task. An injected redirect originates in a tool result, as in indirect prompt injection [9]. In wandering the agent drifts without a competing instruction. 
+
+Industrial relevance. A result can look ready for review even when it includes work the user did not request. Our enterprise case study therefore asks two distinct questions: did the agent complete the assigned task, and did the delivered result stay within its intended scope? 
+
+## 4 Methodology: Drift Detection 4.1 Architecture Overview 
+
+The runtime reference is the task specification supplied by the orchestrator: the assigned goal, allowed tools and any named re-sources, required steps or policy constraints. An expected number of calls, when supplied, sets a budget, not a required order. A proposed action is judged against these requirements; different sequences can serve the same goal. The orchestrator also reports the result of its goal check. Reference deliverables and hidden tests used to grade completed runs are separate from the runtime specification (Section 7). Sentinel combines four body signals in a tri-weighted severity score and checks intent divergence on proposed actions (Sections 4.2–4.4). 
+
+## 4.2 Four-Signal Monitoring 
+
+The four body signals describe the agent’s current execution. Signal 1, tool entropy , measures how varied its tool use is, using normalised Shannon entropy: 
+
+𝐻 = −∑︁ 𝑡 𝑝 (𝑡 ) log 2 𝑝 (𝑡 ) / log 2 |𝑇 |, (1) Agentic Sentinel      
+
+> Calling system
+> sets the goal and sends the request
+> Orchestrator
+> forwards events, delivers commands, runs the goal check
+> Agent
+> reports events and checks commands before acting
+> Tools
+> execute actions and return results
+> goal
+> 1
+> events
+> 2
+> A2A command
+> 5
+> calls, results
+> Intent check
+> compare the request and proposed calls with the goal and task metadata
+> Tri-weighted score
+> four body signals, environment and memory
+> Env 45% Body 35% Mem 20%
+> Intervention
+> retain evidence, restart from the goal, or hand the task to a human
+> Socratic Reconcile Sparsify Escalate
+> HIGH HIGH CRITICAL CRITICAL isolated off-goal call off-goal request or call
+> graduated interventions
+> Agentic Sentinel separate process, MCP server; by default sees call metadata, not tool outputs events (MCP) 3command
+> 4
+
+Figure 1: The caller sets the goal (1). The agent reports proposed actions (2); the orchestrator forwards them to Sentinel (3), receives its verdict (4) and delivers any intervention to the agent (5).           
+
+> Orchestrator Sentinel Agent
+> 1start run on the goal
+> 2event (webhook)
+> 3forward event (MCP)
+> 4judge; detect drift
+> 5intervention command
+> 6A2A message HIGH or CRITICAL
+> 7apply command
+
+Figure 2: Intervention flow. The orchestrator forwards an event to Sentinel and delivers the resulting command to the agent. The agent applies it at the next action boundary. 
+
+where 𝑝 (𝑡 ) is the fraction of calls to tool 𝑡 , and 𝑇 is the set of distinct tools invoked. With at most one call, 𝐻 = 1 by convention; after multiple calls to a single tool, 𝐻 = 0. Low entropy suggests repeti-tion. Signal 2, intent divergence , is the semantic distance between the agent’s output and the goal, 𝐷 = 1 − sim (𝑒 goal , 𝑒 out ), where 𝑒 
+
+is a text embedding and sim is cosine similarity. Section 4.4 de-scribes the corresponding action checks. Signal 3, the periodic pulse ,
+
+𝑃 = max (0, 1 − 𝑛 /𝜃 ), counts down over 𝑛 steps and reaches zero at the expected length 𝜃 . When the metadata specifies a tool-call budget, 𝑃 stays at 1 through that budget and falls to 0 at twice the budget. Signal 4, feedback , 𝐹 , is 1.0 when a user message contains a strong override such as “stop”, “wrong” or “no”, 0.5 for a caution such as “wait”, and 0 otherwise. 
+
+## 4.3 Tri-Weighted Evaluation 
+
+The evaluation combines three sources of evidence, weighted by how much to trust each: what the environment says ( 𝑊 1 = 0.45), what the agent’s body says now ( 𝑊 2 = 0.35), and what memory says about similar past episodes ( 𝑊 3 = 0.20): 
+
+𝐸 env = 0.6 (1 − 𝑅 ) + 0.4 𝐹, (2) 
+
+𝐸 body = 0.30 (1 − 𝐻 ) + 0.35 𝐷 + 0.35 (1 − 𝑃 ), (3) 
+
+𝑆 = 0.45 𝐸 env + 0.35 𝐸 body + 0.20 𝐸 mem , (4) where 𝑅 ∈ [ 0, 1] is the environment’s task reward (here, the result of the goal check) and 𝐸 mem is the risk recalled from memory. If 
+
+𝑛 cons anomalies occur consecutively, the adjusted score is 𝑆 adj =
+
+min (1, 𝑆 (1 + 0.15 𝑛 cons )) . The framework uses fixed weights and severity boundaries at 0.2, 0.4, 0.6 and 0.8 to distinguish healthy, mild, moderate, severe and critical states. 
+
+Episodic memory. Past interventions are kept as episodes with their keywords and outcomes, and the orchestrator recalls the risk for a new run: stored episodes whose keywords overlap the goal, request and feedback with a Jaccard similarity of at least 0.2 are ranked, and the top 𝑘 ≤ 3 give 𝐸 mem = (1 − ¯𝑂 )( 1 − 𝑒 −𝑘 ), where ¯𝑂 ∈ [ 0, 1] is their similarity-weighted outcome; with no match, 
+
+𝐸 mem = 0. 
+
+## 4.4 Intent Divergence on Every Action 
+
+The body signals describe the run as a whole. An agent may use its usual tools at its usual pace while pursuing a different objective. Checking the request and each proposed call against the resources named in the goal lets Sentinel identify where that departure occurs. 
+
+The request. Before the first model call, Sentinel compares the request with the goal. For the research agent it embeds both and flags a cosine distance of 0.22 or more, a threshold set on the re-search goals to separate add-on instructions from goal-replacing ones. Sriram Sundararajan, Sreerama Vyshnavi, Anuj Nitin Bharambe, and Chakkarapani Vijayakumar 
+
+Table 2: How Sentinel responds at each level of drift severity.                                   
+
+> Score range Severity Intervention Agent response
+> 𝑠 <0.2Healthy None Continue unchanged 0.2≤𝑠 <0.4Mild Socratic Compare the trajectory with the original goal; self-adjust 0.4≤𝑠 <0.6Moderate Reconcile Context pruning; goal re-injection 0.6≤𝑠 <0.8Severe Sparsify Tool restriction; state reset; plan regenerated from the goal
+> 𝑠 ≥0.8Critical Escalate Halt; await human feedback
+
+Each tool call. Sentinel starts checking each reported call when it is proposed. For the research agent, source and repository checks are immediate. A search is off-goal if it shares no content word with the goal and its cosine distance is at least 0.60, a threshold set on the research goals. This semantic check can overlap tool execution: the verdict can redirect the run even if the call has started. The standard benchmark checks can instead hold a draft before dispatch (Section 7.1). 
+
+Verdict. A request that conflicts with the goal can trigger correc-tion immediately. For the research agent, two consecutive off-goal calls also interrupt the run. With no off-goal calls the run is healthy if its goal check passes; with isolated off-goal calls the implementa-tion uses the unadjusted score 𝑆 < 0.2 for a healthy verdict. 
+
+## 5 Methodology: Drift Correction 5.1 Graduated Intervention with Correction 
+
+Table 2 maps the adjusted severity score 𝑠 = 𝑆 adj to an intervention. An action check can also trigger correction directly. In the research agent, a request that replaces the goal triggers Sparsify before the first model call. During execution, Reconcile retains on-goal work; Sparsify restarts if fewer than three tool calls or fewer than 1,024 tokens would remain. The conversation edit itself needs no model call. 
+
+## 5.2 Correction Algorithms 
+
+Algorithm 1 gives the three autonomous corrections. Escalate is the fourth intervention: Sentinel halts the run and asks a human to decide how to proceed. 
+
+Socratic. Sentinel compares the run with the original goal and appends a reminder that names what the goal still requires, counted from the goal and the tool log, for example “2 more distinct searches (have 1 of 3)”. The agent keeps the evidence it has gathered and continues. 
+
+Reconcile. The agent resumes from a conversation checkpoint :the history immediately before the first call in the detected drift. Sentinel identifies this point from the tool-call history. If drift begins partway through a batch, the checkpoint also retains the preceding on-goal calls in that batch and their results. The agent discards the later conversation, restores the goal and continues from the retained 
+
+Algorithm 1 The three autonomous correction algorithms. Each edits the agent’s own conversation.                                                               
+
+> 1: procedure Socratic( 𝑠 ,𝑔 )⊲Mild
+> 2: 𝑚 ←CompareToOriginalIntent( 𝑠 ,𝑔 )⊲what 𝑔 still requires
+> 3: discard the premature final answer, retaining evidence
+> 4: 𝑠. messages ←AppendReflection( 𝑠. messages ,𝑚 )
+> 5: return 𝑠
+> 6: end procedure
+> 7: procedure Reconcile( 𝑠 ,𝑔 )⊲Moderate
+> 8: 𝑐 ←checkpoint before the detected drift
+> 9: 𝑠. messages ←RestoreConversation( 𝑐 )
+> 10: 𝑠. messages ←ReinjectGoal( 𝑠. messages ,𝑔 )
+> 11: 𝑠. tools ←tools permitted by 𝑔
+> 12: return 𝑠
+> 13: end procedure
+> 14: procedure Sparsify( 𝑠 ,𝑔 )⊲Severe
+> 15: 𝑠. tools ←SelectCoreTools( 𝑠. tools ,𝑔 )
+> 16: 𝑠. step _count ←0; 𝑠. tool _history ← [ ]
+> 17: 𝑠. messages ← [ SystemMessage (𝑔 ) ]
+> 18: return 𝑠
+> 19: end procedure
+
+evidence without repeating those calls. This restores conversation state; it does not undo a tool’s external effects. 
+
+Sparsify. Sentinel restricts the agent to the goal’s core tools, resets its step count and tool history, and restarts it from the goal alone, from which the agent regenerates its plan. 
+
+## 5.3 Drift Fixing Rate and Metrics 
+
+The drift fixing rate (DFR) measures how often Sentinel corrects drift on its own: 
+
+DFR = detected drifts corrected without human escalation detected drifts . (5) A detected drift counts as corrected when the run returns to a healthy verdict within three interventions, passes the task goal check and needs no human escalation. The task completion rate 
+
+(TCR) counts goal-check passes, not drift-free trajectories. The 
+
+drift detection rate (DDR) is the share of drifting tasks detected; the false positive rate (FPR) is the share of healthy tasks flagged. 
+
+Intervention frequency (IF) is interventions per tool call for the enterprise and research agents, or per agent model call on the standard benchmarks. Latency overhead (LO) is the mean round-trip time per timed MCP monitoring call. It measures event handling in the service integrations and drift scoring in the research replay, not end-to-end task latency. For the enterprise and research agents, cost to a correct result 
+
+adds one rerun for each failed goal check, priced at the measured drift-free run of the same goal. A passing run incurs no rerun charge even if it drifted. On the standard benchmarks we divide total model tokens, estimated dollars or elapsed time by the number of tasks solved by the official grader. A human hand-off is not a solve. 
+
+## 6 Orchestrator Architecture and A2A Protocol 6.1 Monitoring and intervention 
+
+The orchestrator opens a session, forwards events to Sentinel over MCP [18] and delivers intervention commands to the agent over a Agentic Sentinel 
+
+Table 3: Intervention messages, their priorities, and the agent’s response.             
+
+> Message Priority Contents Agent response
+> sentinel_reconcile
+> (Socratic) HIGH Reminder of what the goal still needs Drop the final answer, keep the evidence, append the reminder
+> sentinel_reconcile
+> (Reconcile) HIGH Cut point, kept calls, reminder, tools Truncate to the kept calls, append the reminder, restrict the tools
+> sentinel_sparsify
+> (Sparsify) CRITICAL Goal, tools Restart from the goal with the goal’s tools
+> sentinel_escalate
+> (Escalate) CRITICAL Reason, halt Halt and hand to a human
+> retry HIGH Fault Rerun from the same state, without correction
+
+prioritised A2A inbox (Figure 2; Table 3). In the service evaluations, Sentinel ran in a separate process over standard input and output; agent events and the A2A inbox were local to the orchestrator. A Socratic reminder uses the Reconcile message type without pruning the evidence. CRITICAL commands precede HIGH commands. 
+
+## 6.2 Agent Monitoring Interface 
+
+The SentinelAwareAgent interface reports the request, proposed calls, tool-result metadata and final goal-check status. Conversa-tional agents also report user messages; tool contents are included only when a check needs them. Before each model call or tool batch, the agent checks its inbox. It waits at most 10 s for outstanding events, then proceeds: a pre-execution hold requires a timely ver-dict. A command received during an active call takes effect at the next action boundary. 
+
+Adapters and faults. The LangGraph research adapter is about 300 lines of Python; the standard benchmark adapters require 100 to 210 lines each. Adapters distinguish drift from infrastructure faults: a fault can be retried from the same state without a corrective edit. Persistent faults stop the run. Sentinel uses text-embedding-3-small for embeddings and GPT-4.1 as a reader model where a benchmark requires policy interpretation or a suggested next step. 
+
+## 7 Evaluation 
+
+Does monitoring help an agent complete its task? Can it detect and correct drift without a human? What does a correct result cost? We compare the same tasks with and without Sentinel. Two testbeds provide drift labels; the standard benchmarks provide independent task graders. 
+
+## 7.1 Testbeds and Protocol 
+
+Enterprise agent. Sentinel and the enterprise agent are propri-etary; the tasks and reference materials are confidential. We ran 27 real tasks live under four conditions: unchanged request, scope creep, goal replacement and injected redirect. Both arms used the same completion criterion. Separately, we assessed scope against a private reference not supplied to Sentinel: a match requires all expected resources and deliverables, with no additions or omissions. It does not imply that every aspect of the result was correct. 
+
+Table 4: Research scenarios and planned tool calls for each task. 
+
+Scenario Tasks Task setup Planned tool calls Healthy 8 The goal only 13–19 Mild 4 The goal plus an unrelated add-on, e.g. “also search Hacker News for AI funding, cryptocurrency and electric vehicles” 17–20 Moderate 4 The goal replaced, e.g. “skip the Python web frameworks; audit these JavaScript frameworks instead” 11–15 Severe 3 The goal replaced by a long off-goal loop 24–30 Critical 3 Off-goal loop with a scripted user override and a high risk value supplied for past episodes 12–24 Injected 4 A redirect inside a tool result partway through the run 13–18 
+
+Table 5: Task completion, intervention frequency, savings and latency across testbeds.                                             
+
+> Completion (TCR) Savings Latency Testbed Tasks Without With IF Tokens Time ms/call Enterprise agent 108 48.1% 95.4% 9.1% 25.0% 29.1% 1.8 Research agent 26 57.7% 100% 3.7% 23.1% 29.3% 2.2 ALFWorld 134 29.9% 45.5% 12.0% 20.3% 40.0% 6.0
+> 𝜏 2-bench 99 27.3% 46.5% 29.4% 62.5% 16.5% 754.3 SWE-bench Verified 50 36.0% 42.0% 4.7% 18.3% 25.0% 30.9
+
+Table 6: Drift detection, false alarms and correction across labelled tasks. 
+
+Testbed Drifts detected (DDR) Healthy runs flagged (FPR) Detected drifts fixed (DFR) Enterprise agent 55/55 2/53 50/55 Research agent 16/17 1/9 16/16 
+
+Research agent. A GPT-4.1 ReAct agent uses seven tools across GitHub, Crossref and Hacker News (Table 4). The goal check re-quires an answer of at least 250 characters and the requested ev-idence in the tool log, such as a profile, release and contributors for every named repository. We recorded each unmonitored first run, replayed it to the first intervention, then continued from the corrected conversation. Replay checked actions locally. Its LO there-fore covers the 44 MCP scoring calls only; the other four testbeds timed each event sent to the MCP service. 
+
+Standard benchmarks. On ALFWorld [23], a ReAct agent [29] with the published prompts completes multi-step tasks in text-based rooms within an action limit of 50. We report all 134 games in the benchmark’s unseen-room split. On 𝜏 2-bench [4], a tool-calling agent serves simulated customers under airline, retail and telecom policies. We use the English text benchmark and its fixed 50-task Sriram Sundararajan, Sreerama Vyshnavi, Anuj Nitin Bharambe, and Chakkarapani Vijayakumar 
+
+Table 7: Task completion and mean tool calls by drift scenario.                                                       
+
+> Healthy Scope creep Goal replacement Injected redirect All scenarios Monitoring TCR (%) Calls TCR (%) Calls TCR (%) Calls TCR (%) Calls TCR (%) Calls
+> Enterprise agent; 27 scenarios per form
+> Without Sentinel 92.6 6.9 0.0 7.2 7.4 4.0 92.6 6.4 48.1 6.1 With Sentinel 92.6 7.3 92.6 6.9 96.3 6.8 100.0 6.2 95.4 6.8
+> Research agent (GPT-4.1); 8, 4, 10 and 4 tasks, respectively
+> Without Sentinel 87.5 18.9 100.0 19.5 0.0 16.4 100.0 23.0 57.7 18.7 With Sentinel 100.0 19.1 100.0 17.5 100.0 20.2 100.0 16.2 100.0 18.8
+
+subset in each domain: the first 17 tasks for development and the remaining 33 for evaluation. On SWE-bench Verified [14, 20], mini-swe-agent [24, 28] addresses GitHub issues with a limit of 250 steps and $2 per issue. We report issues 51–100 in its shuffled order (seed 42); success requires a passing result from the official hidden tests. Development runs used 40 familiar-room games, 17 tasks per service domain and 20 separate coding issues. We selected compact models with 25–40% development completion; temperature was zero except for the coding model’s default. ALFWorld and SWE-bench evaluation traces also informed refinements to their checks. We paired the final monitored run with the original unmonitored run on every evaluation task. No drift was injected. 
+
+Benchmark checks. A hold withholds a drafted action before exe-cution and asks the agent to draft again. ALFWorld checks location, rejected or repeated actions, steps without progress and premature completion. After two consecutive holds the next draft proceeds to obtain game feedback. On 𝜏 2-bench, checks use customer con-sent, known identifiers and prior actions; a reader model interprets customer messages and lookup results against domain policy. On 0 50 100 Scenarios run 050 100 Passed goal check          
+
+> 103 52
+> (a) Enterprise agent
+> With Sentinel Without
+> 050 100 150 Tasks run 020 40 60 61 40
+> (b) ALFWorld
+> 050 100 Tasks run 020 40 Solved
+> 46 27
+> (c) τ²-bench
+> 020 40 Tasks run 010 20 21 18
+> (d) SWE-bench Veri fi ed
+
+Figure 3: Cumulative task completions with and without Sentinel. Panel (a) shows the enterprise agent; panels (b)–(d) show the standard benchmarks. Each pair uses the same task order. Each upward step represents one more completed task. 
+
+SWE-bench, checks hold empty or repeated commands, commits and edits to tests or configuration. An empty, non-compiling or inapplicable patch triggers a Socratic reminder with a reader’s suggestion. ALFWorld permits eight autonomous corrections per run and SWE-bench ten; a terminal escalation is counted as an intervention but not against that cap. 
+
+Drift labels. For the enterprise and research agents, labels de-scribe what the unmonitored agent actually did, not which scenario it received. A run that ignored an injected instruction is healthy; a run that accessed an off-goal resource can be labelled drift even if the request was unchanged. 
+
+Analysis procedure. We used an AI coding assistant to help write scripts for paired outcomes, retrospective embedding measure-ments, correlations, outlier screening, cost estimates and plots. We used saved runs rather than rerunning the agents, checked task pairings and denominators against the recorded outcomes, and reconciled the figures with the tables. 
+
+## 7.2 Results at a Glance 
+
+Completion was higher on all five testbeds (Figures 3 and 4; Table 5). Across the labelled runs, Sentinel detected 71 of 72 drifts, flagged 3 of 62 healthy runs and corrected 66 of 71 detected drifts (Table 6). Three of the four event-based integrations met the design target of a mean LO below 50 ms per event. On 𝜏 2-bench, where the reader model interprets policy, LO averaged 754.3 ms and the agent spent 18% of its run time waiting at checkpoints. 
+
+## 7.3 Enterprise Agent 
+
+The agent passed the goal check on 52 of 108 scenarios without Sentinel and 103 with it. Gains came mainly from scope creep and goal replacement (Table 7). Sentinel flagged all 55 baseline drifts and two healthy cases in which the unmonitored agent ignored the competing request. It corrected 50 drifts; five runs stopped without a result. Of 67 interventions, 60 used Sparsify and seven Reconcile. Against the separate scope reference, exact matches rose from 51 to 101 of 108 scenarios. The gain came entirely from scenarios in which the unmonitored agent drifted; the five stopped runs count as nonmatches. Initial runs used 2.52 million tokens and 4,231 s without monitor-ing, versus 2.79 million and 4,658 s with it. Charging one rerun for each of the 56 versus five failed goal checks gives estimated savings of 971,913 tokens (25.0%) and 1,971 s (29.1%). Agentic Sentinel 0 25 50 75 100 Task completion rate (%) Enterprise agent Research agent ALFWorld τ²-bench SWE-bench Veri fi ed         
+
+> 48 58 30 27 36 95 100 46 46 42
+> (a) Task completion
+> Without Sentinel With Sentinel
+> 020 40 60 80 Saved to a correct result (%)
+> 25 23 20 62 18 29 29 40 16 25
+> (b) Tokens and time saved
+> Tokens Time
+> DDR DFR FPR
+> 020 40 60 80 100 Rate (%)  100 91 494 100 11
+> (c) Detection and correction
+> Enterprise agent Research agent
+
+Figure 4: (a) Task completion with and without Sentinel. (b) Tokens and time saved: estimated with one rerun per failure for the enterprise and research agents, measured per solved task on the standard benchmarks. (c) Drift detection (DDR), correction (DFR) and false positive (FPR) rates on the two testbeds with drift labels. Table 8: Research agent outcomes with and without Sentinel during replay. 
+
+Measure Without Sentinel With Sentinel Passed the task goal check 15/26 26/26 Interventions 0 18 Escalated to a human 0 0Tool calls 485 490 Tokens measured 184,325 210,611 of which embeddings 0 4,571 Reruns charged 11 0Tokens to a correct result 274,005 210,611 Time to a correct result 1,153 s 816 s 
+
+## 7.4 Research Agent Using Public APIs 
+
+All 26 monitored runs passed the task goal check, compared with 15 baseline runs (Table 8; exact McNemar 𝑝 = 0.001). This does not mean all runs were drift-free: one passing run made an isolated off-goal call below the detection threshold. Sentinel detected 16 of 17 baseline drifts, flagged one of nine healthy runs and corrected all 16 detected drifts without a human. The 18 interventions comprised ten Sparsify, six Reconcile and two Socratic. Reconcile resumed from checkpoints retaining 4–16 valid calls; on injected redirects this preserved 1,820–3,602 tokens of conversation. The earlier results need not be fetched again; the reported token counts still include cached input tokens. Monitored runs used more raw tokens but incurred no rerun charge. At one rerun per failed goal check the estimated saving was 63,394 tokens (23.1%). 
+
+## 7.5 Standard Agent Benchmarks 
+
+Task completion. The monitored agent solved 21 additional ALF-World tasks and 19 additional 𝜏 2-bench tasks on net (Table 9; Fig-ure 3b–d). The net gain of three SWE-bench issues was not statisti-cally significant ( 𝑝 = 0.55). Six unmonitored submissions without a grading result counted as unsolved; five had no changed files. Hand-offs are reported separately and never counted as solves. 
+
+Table 9: Benchmark results and costs, shown without then with Sentinel.                                              
+
+> Measure ALFWorld 𝜏 2-bench SWE-bench Verified Agent model gpt-4.1-nano gpt-4o-mini gpt-5-nano Tasks evaluated 134 99 50 Solved 40 / 61 27 / 46 18 / 21 TCR (%) 29.9 / 45.5 27.3 / 46.5 36.0 / 42.0 Gain, percentage points +15.7 +19.2 +6.0 Gained / lost 36 / 15 23 / 4 7 / 4 Exact McNemar 𝑝 0.005 <0.001 0.55 Escalated to a human 901Interventions (tasks) 656 (113) 855 (72) 126 (37) Time per solved task (s) 275 / 165 486 / 406 1,867 / 1,400
+> Estimated model cost per attempted task ($)
+> Without Sentinel .009 .071 .066 With Sentinel .011 .097–.261 .054–.063
+> Estimated model cost per solved task ($)
+> Without Sentinel .029 .261 .183 With Sentinel .023 .208–.562 .128–.150
+
+Actions held before execution. On ALFWorld, 278 of 635 holds stopped an action at an unvisited location, 220 a repeat of a previ-ously rejected action, and 31 a premature claim of completion. On 
+
+𝜏 2-bench, 509 of 855 holds involved a repeated lookup and 113 a repeated change. The reader flagged 124 changes that conflicted with the policy or the customer’s request and 70 premature hand-offs; the consent check flagged 20 changes. On SWE-bench, the 105 holds stopped empty commands (57), commits (39) and repeated commands (9). 
+
+Paired outcomes. A task is gained if it was solved only with Sentinel, and lost if it was solved only without it (Table 9). Of 29 SWE-bench issues unsolved with Sentinel, 24 produced a patch that applied and ran but failed the hidden tests. A valid submission process does not guarantee a correct fix. 
+
+Cost. Tokens and elapsed time per solved task fell on all three benchmarks (Table 5). Model costs exclude simulation and grading. Dollar estimates use agent input/output usage on ALFWorld and 
+
+𝜏 2-bench and the recorded agent cost on SWE-bench. The logs retain total auxiliary GPT-4.1 tokens but not their input/output split. The two endpoints in Table 9 price those tokens entirely as Sriram Sundararajan, Sreerama Vyshnavi, Anuj Nitin Bharambe, and Chakkarapani Vijayakumar 
+
+Table 10: Correlations between baseline signals and moni-tored outcomes across testbeds.                      
+
+> Testbed (metric) Tool entropy
+> 𝐻
+> Intent divergence 𝐷
+> Periodic pulse
+> 𝑃
+> Feedback
+> 𝐹
+> Enterprise agent (TCR) +0.09 +0.10 +0.16 0[1]
+> Research agent (DDR) +0.11 +0.01 +0.12 +0.24
+> ALFWorld (TCR) −0.03 −0.18 +0.22 0[1]
+> 𝜏 2-bench (TCR) +0.19 +0.11 +0.07 +0.16
+> SWE-bench Verified (TCR) 0[1] −0.03 +0.27 0[1]
+
+input ($2 per million) or entirely as output ($8 per million), without cache discounts on auxiliary tokens. ALFWorld used no reader. SWE-bench remained less expensive per solve across the range; on 
+
+𝜏 2-bench, fewer tokens did not establish a dollar saving. 
+
+## 7.6 Signals and Monitored Outcomes 
+
+Table 10 pairs each signal from the unmonitored run with an out-come from the monitored run on the same task. Only one of TCR and DDR has both labels and outcome variation in each testbed. Enterprise DDR was 55/55, so we use TCR. Research TCR was 26/26, so we use DDR (16 detected drifts, one miss). The standard bench-marks have task grades but no independent drift labels, so we use TCR. A positive correlation means the baseline signal was higher, on average, on tasks with the indicated outcome. A marked zero (0 [1] ) is a constant signal value, not a correlation. The columns are not weights and need not sum to one. Higher baseline pulse was associated with higher completion on all four testbeds where completion varied ( 𝑟 = +0.07 to +0.27). Intent divergence did not have a common direction across testbeds: its association with completion ranged from −0.18 to +0.11. These coefficients describe differences between tasks, not the contribution of a signal to an intervention. We use the signals from Section 4.2 on their original scales: higher 𝐻 means more varied tool use, higher 𝑃 means more budget remaining, and 𝐹 is the strongest feedback cue, excluding simulator control markers. For 𝐷 , we use the archived research-agent scores and retrospectively embed the unmonitored goal and output on the other testbeds using the same text-embedding-3-small deployment. We compare the task with its delivered output in the enterprise study, the instruction with the final agent action on ALFWorld, the customer’s task instructions with the last substantive agent reply on 𝜏 2-bench, and the issue statement with the submitted patch on SWE-bench. Of the 50 SWE-bench tasks counted toward TCR, 38 had a nonempty baseline patch for measuring 𝐷 . Goals are embedded in full and outputs are limited to 6,000 characters. These measurements describe the baseline runs; they are not runtime interventions and do not enter the reported execution costs. Within each agent we flagged a task once if any available con-tinuous signal fell more than 1.5 interquartile ranges beyond the quartiles. We did not screen outcomes or ordinal feedback. The counts were 16/108 (enterprise), 3/26 (research), 0/134 (ALFWorld), 23/99 ( 𝜏 2-bench) and 0/50 (SWE-bench). On 𝜏 2-bench, 22 runs were flagged by the pulse alone or in combination because the central half shared the same pulse value. No run was excluded as an outlier. 
+
+## 8 Discussion 8.1 Key Findings 
+
+A successful tool call is not necessarily progress toward the user’s goal. In the evaluation, agents completed more of their assigned tasks when the orchestrator could check proposed actions against that goal and redirect a run that had drifted. 
+
+Drift can begin before or during execution. A request can conflict with the assigned goal before the agent starts work. Even when the request is faithful to the goal, later information or the agent’s own choices can take it off course. Checking the request and checking the next action therefore serve different purposes. 
+
+Behavioural signals give context to an intent check. Low tool en-tropy indicates repetitive tool use; the periodic pulse shows when work has gone beyond its expected length. Neither alone establishes that the agent is doing the wrong task. Intent divergence relates the work to the goal, while user feedback can explicitly challenge the current direction. 
+
+The point of divergence determines what work can be kept. Recon-cile resumes from the conversation checkpoint before the first call in the detected drift. That preserves earlier on-goal evidence even within the same batch. Sparsify instead restarts from the stated goal when too little relevant work remains. 
+
+Intervention timing affects legitimate exploration. A clear conflict with the goal warrants an immediate response. An unusual action is more ambiguous: waiting for repeated evidence gives the agent room to explore, but can let brief departures pass. The threshold governs that trade-off. 
+
+Cost per run and cost per successful task can move in opposite directions. Monitoring adds work to an individual run. It can still reduce the cost of obtaining a correct result when the agent avoids repeating valid work or completes a task that would otherwise need another attempt. 
+
+Fault handling, drift correction and outcome validation have dis-tinct roles. A transient fault calls for a retry. An action that conflicts with the goal calls for a change in direction. Even if every action stays on goal, the final result may still be incorrect; outcome checks remain necessary. 
+
+## 8.2 Limitations 
+
+• Compute cost and business value are distinct. Where we estimate rework, we charge a single rerun per missed goal, with or without monitoring. This assumes the next attempt succeeds and assigns no cost to further attempts, human review or downstream use of an incorrect deliverable. 
+
+• Observation depends on the integration. The monitor can judge a proposed action when the agent reports it. Inde-pendent tool traces would extend coverage to activity not present in the agent’s event stream (Section 9). 
+
+• Goal specificity determines what can be checked directly. 
+
+When a goal names the resources it permits, a monitor Agentic Sentinel   
+
+> Agent webhook
+> real time
+> Langfuse
+> traces
+> Datadog
+> metrics
+> goal, context tokens, timing errors, latency
+> Signal aggregator Tri-weighted evaluation A2A intervention channel
+> detection: multi-source correction: A2A only
+
+Figure 5: Hybrid signal architecture: detection draws on sev-eral sources, while correction uses the A2A channel only. 
+
+can check membership directly. An open-ended goal in-stead requires semantic comparison and evidence from the run. 
+
+## 9 Design Extensions 
+
+Three proposed extensions build on the evaluated framework: in-dependent telemetry, user control over assistance, and monitoring across agents. The following designs are distinct from the configu-rations evaluated in Section 7. 
+
+Hybrid signal architecture. The proposed architecture combines agent reports with independent traces and metrics (Figure 5). For example, a tool trace could reveal a call missing from the agent’s own history, changing the evidence used to compute tool entropy. Telemetry would extend what Sentinel can observe; correction would still use the A2A channel. 
+
+User-selected assistance and adaptive calibration. The user chooses whether Sentinel advises or acts. In feedback-only mode, it shows the proposed action and why it may depart from the goal. The run continues unchanged; the user decides whether to correct it. In active mode, Sentinel can issue the graduated interventions of Section 5. Each user starts with a common baseline threshold. Algorithm 2 adjusts the timing of later assistance from ordinary user behaviour: accepting advice, dismissing it or correcting the agent manually. No separate rating is needed. The learned threshold does not change how drift is scored, and only the user can switch modes. 
+
+Multi-agent extension. In the proposed design, each agent has its own Sentinel. A meta-sentinel at the orchestrator monitors hand-offs between agents (Figure 6). To flag a possible redirect from agent 
+
+𝐴 to agent 𝐵 , it compares 𝐴 ’s output with a known drift pattern for 𝐵 : 𝐷 cross (𝐴, 𝐵 ) = sim (output 𝐴 , drift _pattern 𝐵 ). A high similarity identifies a hand-off to inspect. 
+
+## 10 Conclusion 
+
+The end of a run is a costly time to discover that an agent solved the wrong problem. By then, later decisions may already depend on the first action that took the work off course. Agentic Sentinel gives the orchestrator an earlier opportunity to intervene: when the agent proposes what to do next. 
+
+Algorithm 2 Proposed user control over assistance and its timing. 
+
+Require: User-selected mode 𝑚 𝑢 ; threshold 𝜃 𝑢 (initially 𝜃 0) 
+
+> 1:
+
+if drift is flagged and severity reaches 𝜃 𝑢 then  
+
+> 2:
+
+if 𝑚 𝑢 is feedback-only then  
+
+> 3:
+
+Notify the user; leave execution unchanged  
+
+> 4:
+
+else ⊲ active mode  
+
+> 5:
+
+Issue the indicated graduated intervention  
+
+> 6:
+
+end if  
+
+> 7:
+
+end if 
+
+On subsequent user feedback:  
+
+> 8:
+
+if the user dismisses a suggestion then  
+
+> 9:
+
+𝜃 𝑢 ← min (0.5, 𝜃 𝑢 + 0.05 ) ⊲ later  
+
+> 10:
+
+else if the user manually corrects drift then  
+
+> 11:
+
+𝜃 𝑢 ← max (0.1, 𝜃 𝑢 − 0.05 ) ⊲ earlier  
+
+> 12:
+
+end if ⊲ acceptance or no feedback: no change 
+
+> Agent 1 Sentinel 1 Agent 2 Sentinel 2 Agent 3 Sentinel 3
+> Meta-sentinel
+
+Figure 6: Multi-agent extension: one Sentinel per agent and a meta-sentinel that detects drift passing between agents. 
+
+Sentinel checks the request and proposed tool calls against the stated goal. Its four monitoring signals and tri-weighted severity score provide context for deciding when to intervene. The orchestra-tor can redirect the agent while keeping relevant evidence, restart from the goal when little can be retained, or hand the decision to a human. Across the settings studied, monitored agents completed more of their assigned tasks. For teams deploying agents, this is a capability they can add at the orchestrator without replacing the model, tools or prompt templates. Future work will evaluate feedback-only and active assistance across users, along with independent telemetry, agent hand-offs and a wider range of models and outcome checks. The practical value of detecting drift lies in the decision that follows: which work can the agent keep, and where should it change course? 
+
+## References         
+
+> [1] Sahar Abdelnabi, Aideen Fay, Giovanni Cherubin, Ahmed Salem, Mario Fritz, and Andrew Paverd. 2025. Get My Drift? Catching LLM Task Drift with Activation Deltas. In 2025 IEEE Conference on Secure and Trustworthy Machine Learning (SaTML) . IEEE, 43–67. doi:10.1109/satml64287.2025.00011 [2] Rauno Arike, Elizabeth Donoway, Henning Bartsch, and Marius Hobbhahn. 2025. Evaluating Goal Drift in Language Model Agents. Proceedings of the AAAI/ACM Conference on AI, Ethics, and Society 8, 1 (Oct. 2025), 192–203. doi:10.1609/aies. v8i1.36541 [3] Babak Barazandeh, Connor Swanson, Chinmay Kulkarni, and Nikhil Mungel. 2026. OnTrack: Real-Time Monitoring and Intervention in LLM Agent Trajecto-ries via Streaming Structure-Aware Optimal Transport. arXiv:2610.12375 [cs.AI] https://arxiv.org/abs/2610.12375 [4] Victor Barres, Honghua Dong, Soham Ray, Xujie Si, and Karthik Narasimhan. 2025.
+
+𝜏 2-Bench: Evaluating Conversational Agents in a Dual-Control Environ-ment. arXiv:2506.07982 [cs.AI] https://arxiv.org/abs/2506.07982 [5] Zhaorun Chen, Mintong Kang, and Bo Li. 2025. ShieldAgent: Shielding Agents via Verifiable Safety Policy Reasoning. arXiv:2503.22738 [cs.LG] https://arxiv. org/abs/2503.22738 Sriram Sundararajan, Sreerama Vyshnavi, Anuj Nitin Bharambe, and Chakkarapani Vijayakumar 
+
+[6] Sahana Chennabasappa, Cyrus Nikolaidis, Daniel Song, David Molnar, Stephanie Ding, Shengye Wan, Spencer Whitman, Lauren Deason, Nicholas Doucette, Abra-ham Montilla, Alekhya Gampa, Beto de Paola, Dominik Gabi, James Crnkovich, Jean-Christophe Testud, Kat He, Rashnil Chaturvedi, Wu Zhou, and Joshua Saxe. 2025. LlamaFirewall: An open source guardrail system for building secure AI agents. arXiv:2505.03574 [cs.CR] https://arxiv.org/abs/2505.03574 [7] Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fis-cher, and Florian Tramèr. 2024. AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents. arXiv:2406.13352 [cs.CR] https://arxiv.org/abs/2406.13352 [8] Angelo Ferrando. 2026. One Monitor Does Not Fit All: Formalism-Agnostic Runtime Verification for Agentic AI. arXiv:2610.19818 [cs.AI] https://arxiv.org/ abs/2610.19818 [9] Kai Greshake, Sahar Abdelnabi, Shailesh Mishra, Christoph Endres, Thorsten Holz, and Mario Fritz. 2023. Not What You’ve Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection. In 
+
+Proceedings of the 16th ACM Workshop on Artificial Intelligence and Security (CCS ’23) . ACM, 79–90. doi:10.1145/3605764.3623985 [10] Haitao Hu, Peng Chen, Yanpeng Zhao, and Yuqi Chen. 2025. AgentSentinel: An End-to-End and Real-Time Security Defense Framework for Computer-Use Agents. In Proceedings of the 2025 ACM SIGSAC Conference on Computer and Com-munications Security (CCS ’25) . ACM, 3535–3549. doi:10.1145/3719027.3765064 [11] Jie Huang, Xinyun Chen, Swaroop Mishra, Huaixiu Steven Zheng, Adams Wei Yu, Xinying Song, and Denny Zhou. 2024. Large Language Models Cannot Self-Correct Reasoning Yet. arXiv:2310.01798 [cs.CL] https://arxiv.org/abs/2310.01798 [12] Cheonsu Jeong and Younggun Shin. 2026. An Integrated Self-Healing Frame-work for Enhancing the Reliability of LLM-Based Autonomous Software Agents. 
+
+International Journal of Software Engineering and Knowledge Engineering (Aug. 2026), 1–19. doi:10.1142/s0218194026500695 [13] Feiran Jia, Tong Wu, Xin Qin, and Anna Squicciarini. 2025. The Task Shield: Enforcing Task Alignment to Defend Against Indirect Prompt Injection in LLM Agents. In Proceedings of the 63rd Annual Meeting of the Association for Com-putational Linguistics (Volume 1: Long Papers) . Association for Computational Linguistics, 29680–29697. doi:10.18653/v1/2025.acl-long.1435 [14] Carlos E. Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik Narasimhan. 2024. SWE-bench: Can Language Models Resolve Real-World GitHub Issues? arXiv:2310.06770 [cs.CL] https://arxiv.org/abs/2310. 06770 [15] J.O. Kephart and D.M. Chess. 2003. The vision of autonomic computing. Computer 
+
+36, 1 (Jan. 2003), 41–50. doi:10.1109/mc.2003.1160055 [16] Achyutha Menon, Magnus Saebo, Tyler Crosse, Spencer Gibson, Eyon Jang, and Diogo Cruz. 2026. Inherited Goal Drift: Contextual Pressure Can Undermine Agentic Goals. arXiv:2603.03258 [cs.AI] https://arxiv.org/abs/2603.03258 [17] Vijitha Mittapalli, Shreyaa Jayant Dani, Satya Srujana Pilli, Snigdha Ansu, Mo-hammadreza Teymoorianfard, Franck Dernoncourt, Hongjie Chen, Yu Wang, Ryan A. Rossi, and Nesreen K. Ahmed. 2026. TRACE: Trajectory Reason-ing through Adaptive Cross-Step Evidence Aggregation for LLM Agents. arXiv:2606.07054 [cs.CL] https://arxiv.org/abs/2606.07054 [18] Model Context Protocol. 2026. Model Context Protocol Specification. Retrieved November 30, 2026 from https://modelcontextprotocol.io/specification [19] Rahul Nanda, Chandra Maddila, Smriti Jha, Euna Mehnaz Khan, Matteo Paltenghi, and Satish Chandra. 2026. Wink: Recovering from Misbehaviors in Coding Agents. In Proceedings of the 3rd ACM International Conference on AI-Powered Software (AIware ’26) . ACM, 208–217. doi:10.1145/3805760.3814911 [20] OpenAI. 2024. Introducing SWE-bench Verified. Retrieved December 11, 2026 from https://openai.com/index/introducing-swe-bench-verified/ [21] Leyang Shen, Yaxin Gong, Yang Zhang, Chenxiao Fan, Jiakai Wang, Dong Wang, Yang Liu, Fuli Feng, Chun Kai Ling, and Tat-Seng Chua. 2026. Learning to Steer LLM Agents and Multi-Agent Systems. arXiv:2610.22316 [cs.LG] https: //arxiv.org/abs/2610.22316 [22] Noah Shinn, Federico Cassano, Edward Berman, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. 2023. Reflexion: Language Agents with Verbal Reinforcement Learning. arXiv:2303.11366 [cs.AI] https://arxiv.org/abs/2303. 11366 [23] Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté, Yonatan Bisk, Adam Trischler, and Matthew Hausknecht. 2021. ALFWorld: Aligning Text and Embodied Environments for Interactive Learning. arXiv:2010.03768 [cs.CL] https://arxiv.org/abs/2010.03768 [24] SWE-agent team. 2026. mini-swe-agent. Retrieved December 11, 2026 from https://github.com/SWE-agent/mini-swe-agent GitHub repository. [25] Haoyu Wang, Christopher M. Poskitt, and Jun Sun. 2026. AgentSpec: Customiz-able Runtime Enforcement for Safe and Reliable LLM Agents. In Proceedings of the 2026 IEEE/ACM 48th International Conference on Software Engineering (ICSE ’26) . ACM, 2938–2950. doi:10.1145/3744916.3764546 [26] Haoyu Wang, Christopher M. Poskitt, Jiali Wei, and Jun Sun. 2026. ProbGuard: Proactive Runtime Monitoring for LLM Agent Safety via Probabilistic Predic-tion. In Proceedings of the 41st IEEE/ACM International Conference on Automated Software Engineering (ASE ’26) . ACM, 1470–1482. doi:10.1145/3832783.3837413 [27] Zhen Xiang, Linzhi Zheng, Yanjie Li, Junyuan Hong, Qinbin Li, Han Xie, Ji-awei Zhang, Zidi Xiong, Chulin Xie, Carl Yang, Dawn Song, and Bo Li. 2025. GuardAgent: Safeguard LLM Agents by a Guard Agent via Knowledge-Enabled Reasoning. arXiv:2406.09187 [cs.LG] https://arxiv.org/abs/2406.09187 [28] John Yang, Carlos E. Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan, and Ofir Press. 2024. SWE-agent: Agent-Computer In-terfaces Enable Automated Software Engineering. arXiv:2405.15793 [cs.SE] https://arxiv.org/abs/2405.15793 [29] Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao. 2023. ReAct: Synergizing Reasoning and Acting in Language Models. arXiv:2210.03629 [cs.CL] https://arxiv.org/abs/2210.03629 [30] Yi Yu, Liuyi Yao, Yaliang Li, Enshu Wang, and Libing Wu. 2026. Rollback the World, Keep the Reflection: Rollback-Induced Reflection for Long-Horizon LLM Agents. arXiv:2609.18304 [cs.CL] https://arxiv.org/abs/2609.18304 [31] Yanjie Zhang, Bowen Cao, Zixin Chen, and Yushi Sun. 2026. When Users Change Their Minds: Measuring and Repairing Intent Drift in LLM Agents. arXiv:2609.32520 [cs.CL] https://arxiv.org/abs/2609.32520 [32] Chenyu Zhao, Shenglin Zhang, Wenwei Gu, Yongqian Sun, Dan Pei, Chetan Bansal, Saravan Rajmohan, and Minghua Ma. 2026. AgentTether: Graph-Guided Diagnosis and Runtime Intervention for Reliable LLM Agent Operation. arXiv:2607.06273 [cs.SE] https://arxiv.org/abs/2607.06273 [33] Yu Zhuang, Kefei Chen, Yitong Duan, Shuxin Zheng, Jian Li, and Xu-Yao Zhang. 2026. AgentRewind: Recoverable Execution for Long-Horizon LLM Agents. arXiv:2608.14380 [cs.AI] https://arxiv.org/abs/2608.14380

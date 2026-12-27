@@ -1,0 +1,974 @@
+Title: RSI-Scale: Evolving Agentic Data Synthesis Systems at Scale in Minutes
+
+URL Source: https://arxiv.org/pdf/2612.40527v1
+
+Published Time: Fri, 25 Dec 2026 02:27:41 GMT
+
+Number of Pages: 31
+
+Markdown Content:
+# RSI-Scale: Evolving Agentic Data Synthesis Systems at Scale in Minutes 
+
+## Tingfeng Lan 1,2,∗, Haoyu Zhao 1, Huaizheng Zhang 1, Qinlong Wang 1, Boshi Wang 1,
+
+## Xi Yang 1, Gaohong Liu 1, Chenhao Ye 1, Siyuan Chai 1, Kai Zhou 1, Chaolin Jin 1,
+
+## Yanbo Liang 1, Wencong Xiao 1, Xia Xiao 1, Yue Cheng 2
+
+> 1
+
+ByteDance Seed , 2University of Virginia 
+
+> ∗
+
+Work done during internship at ByteDance Seed 
+
+## Abstract 
+
+Agentic data synthesis for frontier models spans diverse tasks and continually evolving pipelines, creating shifting cluster workloads that static schedulers struggle to serve efficiently. Agent-driven recursive self-improvement (RSI) allows serving infrastructure to evolve alongside these workloads, yet scaling RSI to large clusters is bottlenecked by evaluation cost and speed: testing candidate policies on GPUs consumes thousands of GPU-hours per trial, while existing simulators are too slow for iterative search at scale. We present RSI-Scale, a serving orchestration framework re-architected for fast RSI on large-scale clusters. RSI-Scale combines two components: a programmable policy runtime that executes and updates cluster scheduling logic online as just-in-time (JIT) policies 
+
+without interrupting running jobs, and Sim-Scale , a fast, agent-calibrated CPU cluster simulator for off-path policy evolution. We evaluate our approach across six multi-turn agent workloads and scaling BoN rollouts, where DeepSeek-V4.1-Flash-1017 evolves scheduling policies for its own cluster. Across these settings, Sim-Scale predicts live throughput within 1.3% mean error and runs 45–200 × faster than Frontier at zero GPU cost. Powered by this fast feedback, RSI-Scale evolves policies in 1.5–2.2 minutes per iteration, scales throughput monotonically on every workload, and reaches 1.11–4.64 × the strongest baseline under heavy load. Furthermore, on large production clusters serving over 400K multi-turn agents, RSI-Scale reacts to traffic bursts and engine brownouts within 4–5 s and applies incremental live policy updates in 12–40 s with millisecond atomic switches and zero request errors. These online updates lift sustained throughput by up to 1.91 × over ThunderAgent (3.20 × across GPU models) under tight KV memory, and by up to 29.8% over llm-d (up to 49.5% more completed agents) even without KV pressure.  
+
+> Date:
+
+December 25, 2026 
+
+## 1 Introduction 
+
+Agentic data synthesis has become central to mid- and post-training frontier models [12, 28, 65, 75]. Large GPU clusters roll out thousands of concurrent multi-turn agents over massive task pools. Unlike interactive serving, offline synthesis optimizes aggregate batch throughput rather than per-request latency. Sustaining high throughput is challenging for two reasons. First, workloads span diverse task types, including coding repositories, GUI sandboxes, parallel search swarms, and long-horizon reasoning [8, 29, 61, 75]. Second, pipelines evolve continually during development as engineers add tool loops, subagent fan-out, or judge-and-1arXiv:2612.40527v1 [cs.DC] 24 Dec 2026 Dynamic workloads    
+
+> Coding Research Subagent Mixed
+> shape shifts over time
+> Admission
+> how many run
+> Routing
+> which replica
+> P/D plan
+> replica roles
+> Inference engines
+> replicas · roles · KV cache
+> P
+> KV
+> D
+> KV
+> D
+> KV
+> P
+> KV
+> D
+> KV
+> D
+> KV
+> Policy generator
+> writes new code
+> Sim-Scale
+> what-if analysis
+> candidate policy
+> diagnostics: speed · queues · KV
+> Throughput tokens/s
+> SMG 909
+
+4.9×   
+
+> llm-d 1,513
+
+3.0×                  
+
+> RSI-Scale 4,473
+> Programmable policy runtime
+> class JITPolicy: def admit(self, s): room = s.kv_free // s.ctx_per_agent return min(s.waiting, room -s.active) def route(self, call, s): score = s.prefix_hit(call) -W*s.load return argmax(score) def plan(self, s): if s.prefill_queue > s.decode_queue: return to_prefill(s.idlest_decode)
+> Execution path
+
+Cluster scheduler published state: load · queue · KV · role 
+
+> Evolution path
+> workload trace live update
+
+Figure 1 Overview of RSI-Scale and Mixed-workload throughput (§6.2). RSI-Scale splits cluster operation into two asynchronous paths: on the execution path , dynamic synthesis workloads are served through a programmable policy runtime whose scheduling logic is executable code (admission, routing, and P/D plan functions over published cluster state); off the execution path, the evolution path replays workload batches in Sim-Scale on CPUs and uses an agent-driven policy generator to rewrite candidate code from simulation diagnostics before switching to the winning policy online without interrupting the running job (§5). 
+
+retry branches. Such workload drift is widespread in real-world agent serving [38, 71, 82] and forces operators to hand-tune rollout limits mid-run [17, 64]. Because every new pipeline reshapes cluster demand, evolving data synthesis demands an evolving serving infrastructure .An industrial agentic data synthesis cluster spans three core aspects: the synthesis workload , the cluster 
+
+scheduler , and the underlying inference engine [30, 80]. Recent work uses agent-driven recursive self-improvement (RSI) to evolve inference engines and accelerate single-node execution [1, 40, 68]. However, even a fast engine can still be bottlenecked by a poor cluster scheduler. For example, admitting too many concurrent agents or migrating multi-turn sessions across replicas causes KV-cache thrashing and repeated prefill recomputation. Admitting too few agents leaves GPUs idle, and a mismatched prefill/decode split starves either prompt processing or token generation. Prior schedulers have explored many dimensions of this problem, including routing, concurrency control, and disaggregated serving [9, 26, 27, 33, 44, 50, 58, 83]. Yet they all rely on fixed heuristics that degrade as synthesis workloads shift: even re-tuning an industrial router’s knobs and concurrency cap for each workload still leaves a 1.3–3.7 × throughput gap to an evolved policy (§2.3). Agent-driven RSI enables coding agents to treat the cluster scheduler as white-box code and iteratively refine it from empirical feedback [10, 49, 57, 81]. Yet applying RSI to real-world cluster scheduling faces three practical bottlenecks. First, existing schedulers are static and lack live policy updates. Because scheduling logic is hardcoded in gateways and controllers, deploying new policies typically requires restarting services or draining active rollouts, which disrupts long-running synthesis jobs. Second, GPU evaluation does not scale in cost. Unlike engine-level RSI [1, 40, 68], which can test kernel or runtime edits on one or two nodes, cluster scheduling throughput emerges only across full multi-turn batches on hundreds to thousands of GPUs. Based on public cloud pricing, evaluating a single 1-hour policy trial on 2,048 GPUs takes 2,048 GPU-hours (an estimated $4.1K), pushing a 50-trial search past $205K (§2.3). Third, existing simulators are too slow for iterative evolution. Existing inference simulators [2, 11, 15] are built to profile fixed serving stacks rather than 2drive iterative code search: they lack a pluggable policy interface with structured diagnostics and slow down sharply at high replica counts (e.g., Frontier takes 29.4 min for a single SWE-bench replay at 64 replicas; §6.5). We present RSI-Scale (Figure 1), an RSI-native serving orchestration framework for large-scale agentic data synthesis clusters. Rather than relying on static schedulers, RSI-Scale turns cluster scheduling into executable code and separates cluster operation into two asynchronous paths: an execution path for serving traffic and an off-path evolution path for policy search. On the execution path, a programmable policy runtime runs an executable just-in-time (JIT) scheduling policy that jointly controls admission, routing, and P/D roles from published cluster state. Winning policies switch online in the runtime without restarting replicas or cancelling active agents, while two-timescale control absorbs sudden bursts in seconds and applies incremental policy updates in tens of seconds. On the evolution path, RSI-Scale replays rollout traces in Sim-Scale , a fast CPU discrete-event simulator. An agent-driven policy generator inspects simulation diagnostics and rewrites candidate policies on CPUs at zero GPU cost. To demonstrate recursive self-improvement end to end, we deploy the same model (DeepSeek-V4.1-Flash-1017 [13]) as both the serving model and the policy generator, enabling the model to optimize the infrastructure that accelerates its own trajectory synthesis. This paper makes three contributions: • Executable JIT scheduling policies and diagnostic-driven generation (§4.1, §4.2). We unify admission, routing, and P/D role planning into a single executable program over causal cluster observations and show how structured simulation diagnostics guide a policy agent to synthesize workload-specific scheduling logic. • Live policy updates across heterogeneous schedulers (§4.3). We build a programmable policy runtime that warms up heterogeneous candidate policies via observation replay and shadow execution, then commits coordinated atomic switches with instant rollback, updating scheduling logic online without restarting replicas, cancelling active agents, or losing KV-cache locality. • Fast cluster simulation and CPU-based policy evolution (§5). We build Sim-Scale, a Rust discrete-event simulator with source-faithful radix-tree KV modeling, an agent-calibrated single-replica execution model, and O(1) quiet-pass state maintenance, combined with a multi-island evolution loop. Together, they decouple policy search from GPU cluster scale and evolve scheduling policies in minutes on CPUs. We evaluate RSI-Scale with DeepSeek-V4.1-Flash-1017 evolving policies for its own cluster across six multi-turn agent workloads and scaling BoN rollouts (§6). RSI-Scale scales throughput monotonically on every workload, achieving 1.11–4.64 × the strongest baseline under heavy load (up to 10.2 × over Dynamo [50] and SMG [58]) while all baselines degrade by up to 88%. Sim-Scale matches live throughput within 1.3% mean error and runs 45–200 × faster than Frontier [15] on CPUs at zero GPU cost. On large multi-GPU production clusters serving over 400K agents and 3M calls (§6.6), RSI-Scale reacts to bursts and brownouts within 4–5 s and applies live policy updates in 12–40 s with millisecond atomic switches and zero request errors, lifting sustained throughput by up to 1.91 × over ThunderAgent (3.20 × across GPU models) under tight KV memory and up to +29.8% over llm-d ( +49.5% more completed agents) without KV pressure. 
+
+## 2 Background and Motivation 
+
+2.1 Agentic data synthesis 
+
+Large-scale synthetic trajectory generation across mid-training, supervised fine-tuning (SFT), and reinforcement learning (RL) rollouts has become a primary data source for advancing frontier reasoning and agentic models [12, 28, 65, 75]. Across model-development cycles, data pipelines programmatically construct or sample task pools, run massive rollouts to collect candidate trajectories (which are later filtered, scored, or verified), and train stronger models for the next iteration. For each task, a rollout executes a pipeline-defined workflow, ranging from long-horizon reasoning chains to multi-turn tool loops and parallel subagent graphs. It issues model calls to a shared inference cluster, waits on external tools or sandboxes when needed, and appends observations to a growing context until completion or a step budget is reached. In a cluster, each synthesis job executes one pipeline stage or task category across tens of thousands to millions of tasks. Whether the task pool is queued up front or fed continuously by upstream pipeline stages, the serving system, rather 3(a) Across pipelines (b) Within a pipeline                                  
+
+> Execution graph Cluster load Pipeline diff Execution graph Cluster load
+> Code
+> bug fixing
+> Research
+> deep search
+> Math
+> problem solving
+> v1 ctx =plan(task) out =llm(ctx)
+> v2 +while not done(ctx):
+> +ctx += tool(llm(ctx))
+> v3 +subs =fan_out(ctx)
+> +docs =parallel(search)
+> v4 +if not judge(docs):
+> +retry(ctx)
+> model call tool wait completed trajectory prefill decode KV held
+
+Figure 2 Cluster load in agentic data synthesis shifts along two axes. (a) Across pipelines : different synthesis tasks induce distinct execution graphs and resource profiles, such as prefill-heavy sequential tool loops (Code), KV-heavy parallel subagent searches (Research), and decode-heavy long reasoning chains (Math). (b) Within a pipeline : small code revisions ( v1 –v4 ) that add tool loops, parallel fan-out, and judge-and-retry branches alter the execution graph and reshape prefill, decode, and held-KV demand on the cluster. 
+
+than interactive user latency, controls active concurrency over backlogged tasks, often running thousands of concurrent rollouts that compete for compute and KV-cache capacity. With no human waiting on individual calls, batch output throughput (or rollout makespan) directly governs data-generation efficiency. 
+
+Workloads vary across synthesis pipelines. Modern data synthesis spans a broad spectrum of agentic pipelines whose execution graphs place very different demands on prefill compute, decode generation, and KV-cache capacity (illustrated by three representative examples in Figure 2a). For instance, coding and tool-use pipelines over containerized repositories and stateful APIs [6, 21, 23, 28, 43, 52, 75] execute many sequential turns over steadily growing prefixes punctuated by test and sandbox waits, creating prefill-heavy load. Deep-research, web, and GUI exploration pipelines [29, 35, 48, 51, 55, 59, 61, 63, 67] often fan out into parallel subagent swarms with long external waits that hold large KV caches idle in GPU memory. By contrast, math, long-horizon reasoning, and multi-agent filtering pipelines (including code-interleaved reasoning [14, 25], simulated-user or LLM-judge loops [54, 79], and periodic context compaction [8, 69]) shift demand toward decode-heavy generation or break prefix continuity altogether. In practice, large-scale synthesis clusters serve a wide range of such workflows and their mixtures, each stressing a different combination of compute, memory, and prefix reuse. 
+
+Workloads also shift within a single pipeline. Even for one task category, synthesis workloads do not stay fixed because the pipeline itself evolves continuously (Figure 2b). As data engineers iterate on a pipeline across revisions ( v1 –v4 ), adding a multi-turn tool loop ( v2 ), parallel subagent search ( v3 ), and a judge-and-retry branch ( v4 ) turns a single-call workflow into a branching, cyclic execution graph and repeatedly shifts the balance among prefill, decode, and held KV memory. Each revision is then rolled out unchanged over a large task pool, creating two implications for scheduling. First, policies tuned for an earlier revision degrade as soon as the pipeline changes. Second, because all agents within one rollout follow the same pipeline structure, each revision exhibits enough workload regularity for a specialized scheduling policy to exploit. Figure 3 shows how sharply these differences appear in real agent traces (§6): across five workloads, median prompt length varies by 7× (from 12K tokens in short tool dialogues to 89K in long-horizon coding), median calls per agent range from 15 to 70 with long tails reaching the thousands, and median tool wait spans 40 ×
+
+(from 0.35 s to 14 s in web research, holding cached prefixes in GPU memory far longer), with wide, often bimodal distributions even inside a single batch. 41K 10K 100K        
+
+> τ²-bench
+> customer service
+> BrowseComp+
+> deep research
+> SWE-bench
+> coding
+> AppWorld
+> multi-app tool use
+> AgentX
+> long coding sessions
+> (a) Prompt tokens per call
+> 12K 21K 25K 28K 89K
+> 110 100 1,000
+> (b) LLM calls per agent
+> 15 18 50 16 70
+> 0.1 s 1 s 10 s 100 s
+> (c) Tool wait between calls
+> 0.3 s 14 s 0.6 s 11 s 2.2 s Figure 3
+
+Five representative agent workloads differ sharply across key scheduling dimensions. Each row is the distribution over one batch, on a log axis; the line marks the median. (a) Prompt length of a call. (b) Number of LLM calls an agent makes. (c) Time an agent waits on a tool between two calls. 
+
+2.2 Existing scheduling for LLM inference 
+
+Three cluster-level policies govern how a synthesis batch uses a multi-replica serving cluster. Existing stacks implement and configure each independently with static heuristics.  
+
+> Admission: how many agents run.
+
+An admission controller bounds active concurrency to avoid both idle replicas and KV-cache thrashing. Request-level flow control meters only in-flight requests rather than active agents: agents paused on external tools appear idle even though their cached prefixes still occupy GPU memory, causing the gateway to over-admit new agents, evict waiting prefixes, and trigger repeated prefill recomputation. Recent agent-aware controllers (such as CONCUR [9], ThunderAgent [26], and Continuum [33]) instead regulate agents directly, but rely on fixed congestion feedback, memory watermarks, reactive pausing, or KV time-to-live rules whose optimal thresholds shift with context length and tool-wait duration.  
+
+> Routing: where each call goes.
+
+A router assigns ready calls to replicas by trading off queue load against prefix-cache affinity. Industrial gateways such as NVIDIA Dynamo [50], llm-d [44], and SGLang Model Gateway (SMG) [58] track cached prefixes across replicas and score candidates with a fixed cost function, exposing only a handful of tuning knobs or mode switches that easily misbalance load against cache reuse when prompt lengths and concurrency change.  
+
+> P/D plan: what each replica does.
+
+Disaggregated serving systems (such as DistServe [83], Splitwise [53], and Mooncake [56]) separate prefill and decode onto distinct pools, while dynamic planners (including NVIDIA Dynamo [50], Arrow [70], and Evolving Infra [27]) adjust the P/D ratio at runtime. Yet these planners still rely on fixed switching heuristics that cannot fit both prefill-heavy repository or web rollouts and decode-heavy reasoning workloads. In agentic data synthesis, these three decisions are tightly coupled: admission determines the KV footprint that routing must preserve, and both shift the cluster’s prefill/decode balance. Yet existing systems freeze them into separate, hand-coded heuristics. Sitting above the inference engine, these three policies form the control layer that RSI-Scale jointly evolves as executable code. 
+
+2.3 Why existing schedulers hit a low ceiling as workloads shift  
+
+> Fixed schedulers and knob tuning hit a low ceiling.
+
+Keeping hand-tuned schedulers aligned with diverse, shifting workloads does not scale: Microsoft AI reports multi-hour agentic rollouts stalling behind shorter tasks, requiring engineers to manually re-tune admission, concurrency, and prioritization mid-run to recover 9.9% in training compute [64]. Even exhaustive per-workload knob tuning hits a low ceiling because the 5τ²-bench AppWorld SWE-bench BrowseComp+ Mixed AgentX 
+
+300 1,000 3,000 10,000  
+
+> Output throughput (tok/s, log)
+> 1.3× 1.6× 3.3× 3.7× 2.1× 2.5×
+
+(a) Throughput across workloads    
+
+> Dynamo (default) + Tuned routing knobs + Tuned concurrency RSI-Scale
+> Tuning knobs Control logic (code) Throughput
+
+(b) Knob tuning vs. code search 
+
+> Knob tuning (local ceiling) Code-logic search (higher ceiling)
+
+Figure 4 (a) Full-batch throughput across six workloads on a 16-replica cluster (§6.1): tuning both NVIDIA Dynamo’s routing knobs and active-agent concurrency cap per workload still leaves a 1.3–3.7 × gap to RSI-Scale. (b) Scalar knob tuning searches a 1D slice and stops at a local ceiling, whereas evolving control logic in code reaches a higher optimum. 
+
+underlying control logic stays fixed. Using NVIDIA Dynamo’s KV-aware router on a 16-replica cluster across six workloads (§6.1; Figure 4a), tuning routing knobs alone improves short τ 2-bench dialogues by 63% but gains only 3–10% on the other five workloads, leaving prefix-cache reuse at 19–23% on long-context traces (1.3–8.4 × below RSI-Scale). Even adding a per-workload tuned active-agent concurrency cap still leaves a 
+
+1.3–3.7 × throughput gap across all six workloads (Figure 4a). Serving arbitrary workload mixtures compounds this problem: tuning scalar knobs inside rigid control logic lacks the expressiveness to co-adapt admission pacing, cache affinity, and migration rules (Figure 4b). One trial (1 policy) Policy search (50 trials) 10 −2
+
+> 10 0
+> 10 2
+> 10 4
+> 10 6
+> 10 8
+> Cost (USD, log)
+> $4.1K $205K $0.006 $0.29
+> ≈700,000× cheaper
+> Evaluation cost at 2,048 GPUs
+> GPU cluster (2,048 GPUs) Sim-Scale (1 CPU core)
+
+Figure 5 Evaluation cost for a 1-hour batch on 2,048 GPUs vs. Sim-Scale (7 min on 1 CPU core, §6.5), at conservative cloud rates from $2/GPU-h [31] and $0.05/CPU-core-h [4]. 
+
+Evolving JIT policy code raises the ceiling, but GPU evalua-tion is prohibitive. Raising this ceiling requires searching over scheduling logic itself as executable just-in-time (JIT) policies ,allowing hill-climbing along the control-logic axis to co-design admission and routing for each workload (Figure 4b). Exploring this larger code space, however, requires evaluating dozens of candidate policies per workload and repeating the search when-ever pipelines shift. While a policy agent proposes a candidate policy in under two minutes, evaluating a single 1-hour trial on a 2,048-GPU cluster consumes 2,048 GPU-hours (at least $4.1K at $2/GPU-hour 1), pushing a 50-trial search past $205K (Figure 5). Because GPU evaluation cost grows linearly with both cluster size and trial count, on-cluster policy evolution does not scale. By contrast, replaying that exact 1-hour, 2,048-GPU trial in a fast, rank-preserving CPU simulator (Sim-Scale) takes roughly 7 minutes on a single CPU core and costs less than a cent ($0.006, or $0.29 for 50 trials, roughly 700,000 × cheaper in candidate-evaluation cost), moving policy evolution off the GPU cluster so live GPU clusters are used only to serve traffic and deploy the winning policy online. 
+
+## 3 System Overview 
+
+Designing a self-improving stack for agentic data synthesis must address three key challenges (§2.3): • Static-scheduler ceiling: fixed heuristics and scalar knob tuning fail to adapt control logic as synthesis workloads shift. 
+
+> 1
+
+Cost estimates use conservative public on-demand cloud rates starting from $2/GPU-hour (e.g., Lambda Cloud, https: //lambda.com/pricing [31]; higher-end data-center GPUs cost substantially more) and $0.05/CPU-core-hour (e.g., Amazon EC2, 
+
+https://aws.amazon.com/ec2/pricing/on-demand/ [4]). 
+
+6Evolution path (CPUs) Workload Engines ×R Cluster scheduler          
+
+> JIT policy
+> candidates diagnostics calls outputs dispatch responses state live update trace
+> Policy archive Policy generator Sim-Scale
+> Task batch Agents Tools Batching P/D role KV cache
+> Gateway Admit Route P/D plan Policy runtime
+> 41253
+> Execution Evolution Observation
+
+Figure 6 System architecture of RSI-Scale. On the execution path, agents issue calls ❶ that the cluster scheduler dispatches across R inference engines ❷ by running an active JIT policy inside the policy runtime over live engine state. Off the execution path, workload traces ❸ feed the off-path CPU evolution path ❹, where a policy generator draws from the policy archive and it-erates with Sim-Scale via candidate policies and diagnostics before pushing the winning policy as a live update ❺.
+
+• Disruptive deployment: hardcoded serving gateways require restarting services or draining active rollouts to deploy new scheduling logic. • Prohibitive evaluation cost: benchmarking candidate policies on GPU clusters takes thousands of GPU-hours per trial, while existing simulators are too slow for iterative search at scale. RSI-Scale addresses these challenges by separating serving from search across two asynchronous paths: a fast 
+
+execution path backed by a programmable cluster scheduler, and an off-path CPU evolution path backed by Sim-Scale and an agent-driven policy generator (Figure 6). 
+
+3.1 Key design choices 
+
+• JIT scheduling policies (§4.1, §4.2). To break the static-scheduler ceiling, RSI-Scale unifies admission, routing, and P/D role planning into one stateful executable module over causal cluster observations, enabling the policy generator to rewrite scheduling logic directly instead of tuning scalar knobs. • Programmable policy runtime (§4.3). To avoid disruptive deployments, RSI-Scale separates long-lived session placement history from isolated policy instances so the runtime can warm up heterogeneous can-didate policies via input replay, switch traffic atomically between policy calls, and roll back immediately on runtime faults. • Sim-Scale and CPU evolution (§5). To eliminate GPU trial cost, RSI-Scale replays rollout traces in a fast, rank-preserving Rust discrete-event simulator, replacing thousands of GPU-hours of cluster benchmarking with minutes of single-core CPU runs combined with a multi-island evolutionary search. 
+
+3.2 End-to-end workflow 
+
+Execution path. Agents issue model calls ❶ to the cluster scheduler, where the policy runtime invokes the active JIT policy over live replica state (queues, KV caches, and P/D roles) to dispatch calls across inference engines ❷. No LLM sits on the execution path: every decision executes scheduling code directly in microseconds. 
+
+Evolution path. Off the execution path, the scheduler exports a rollout trace ❸ when a pipeline changes or load shifts. For a new workload, cold-start evolution runs multi-round search on CPUs ❹, where the agent draws seeds from the policy archive, evaluates candidate code in Sim-Scale, and refines it from simulation diagnostics before pushing the winning policy as a live update ❺. Once a policy is serving live traffic, subsequent shifts use incremental online updates that start from the active policy and apply targeted code rewrites from live telemetry in tens of seconds without repeating cold-start search, backed by verification and automatic rollback guardrails (§4.3). 74 Just-in-Time Policies and Live Updates 
+
+Building on the execution path in §3, this section details how RSI-Scale turns cluster scheduling into evolvable software. We define the unified JIT policy abstraction and its constraints (§4.1), explain diagnostic-driven policy generation (§4.2), and present the programmable policy runtime for live updates (§4.3). 
+
+4.1 Policy abstraction and constraints 
+
+A JIT policy is a self-contained executable program implementing three scheduling functions, each owning one cluster-level decision: • Admission. How many waiting agents to admit into the active pool, per-replica concurrency caps, and when to adjust them. • Routing. Which inference replica serves each ready model call. • P/D plan. Which replicas serve prefill versus decode, and when a replica transitions roles. Because all three functions live in one module, they observe the same cluster snapshot and share internal state. A policy can therefore coordinate decisions directly: for instance, tightening admission when its router detects rising KV pressure, preserving replica affinity for long-context agents, or shifting an idle decode replica to prefill when long-prompt queues build up.  
+
+> Causal observations.
+
+A policy inspects only signals that the online policy runtime can publish at decision time: waiting and active agent pools, in-flight calls, prompt block hashes for prefix matching, and per-replica throughput, latency, queue depths, roles, and KV-cache gauges. It never accesses future trajectory information such as upcoming output lengths, subsequent turns, or tool waits. Enforcing strict causality guarantees that any policy validated in simulation deploys directly to live GPU clusters.  
+
+> Semantic correctness.
+
+A policy may decide when and where work executes, never what work executes. Every call in the batch must complete with its exact prompt and output lengths while honoring all agent and subagent dependencies. Any candidate violating a dependency, dropping work, or exceeding its decision timeout is rejected rather than repaired. 
+
+4.2 Diagnostic-driven policy generation 
+
+Rather than hand-tuning heuristics or sweeping scalar knobs, RSI-Scale synthesizes executable scheduling policies with an agent-driven policy generator. Showing the generator both the policy code and its simulation diagnostics enables it to target concrete bottlenecks instead of making blind edits.  
+
+> Diagnostic-guided rewrites.
+
+A scalar throughput number gives an LLM little signal across program space. Each rewrite step therefore provides three structured inputs: the policy interface and constraints (§4.1), a concise workload and cluster profile, and prior candidate code alongside its simulation diagnostics (throughput, queueing delay, GPU/host prefix-cache reuse and eviction, turn migration, active-set occupancy, and load skew). Reading code beside its runtime symptoms links each bottleneck to a targeted rewrite: idle replicas with a small active set signal under-admission, rising evictions or migrations expose weak affinity across tool waits, and skewed queues or P/D imbalance call for congestion backoff or role shifts.  
+
+> Synthesizing stateful control logic.
+
+Because all three scheduling functions share one persistent module, the generator moves beyond knob tuning to maintain cross-turn state and conditional control flow absent from fixed routers, such as accounting for returning load from bound tool-waiting sessions, gating replicas by prefix-match tiers with congestion-adaptive slack, or flipping admission order under KV pressure (§5.2, Figure 11). As pipelines shift, changing diagnostics steer the generator to write new control logic rather than re-fitting one rigid rule.  
+
+> Failure-guided refinement and self-improvement.
+
+Every candidate runs in isolation under strict timeouts and constraint checks (§4.1), judged solely by deterministic simulation (§5). Timeouts, constraint violations, and regressed trials (e.g., balancing queues while collapsing cache reuse) feed back as negative evidence alongside top lineages, pruning ineffective candidates under a tight budget. Because generation reads only compact code 8and diagnostics without retraining a learned scheduler, the serving model itself acts as the policy generator, writing the scheduling code that accelerates its own synthesis. 
+
+4.3 Programmable policy runtime for live updates Programmable policy runtime                    
+
+> 1record 2replay
+> 3switch
+> Session placements s1 → R2 s2 → R1 s3 → R2
+> Active policy
+> serves traffic
+> Candidate policy
+> shadow run
+> One policy update
+> old policy new policy session s1 serving
+> 2replay shadow serving
+> R2 R2 R2
+> 3switch time in-flight finishes 4keeps replica
+
+Figure 7 Policy update in the programmable policy runtime. Recorded session placements ❶ are replayed through the candidate’s own route function ❷ before traffic switches in one step ❸; in-flight calls finish, and each session’s next call keeps its replica ❹.
+
+Runtime interface and session recording. Up-dating a scheduling policy mid-run is difficult for three reasons: policies build up internal state (ses-sion placements and prefix-cache views), newly evolved policies may use different data structures, and multi-router clusters must switch together so two policies never admit agents concurrently. The programmable policy runtime sits transparently between the gateway and isolated policy instances (Figure 6). It presents the standard JIT policy interface (§4.1) to the gateway while managing an 
+
+active policy serving live traffic, a candidate policy warming up off the execution path, and the pre-vious policy kept warm for fallback. As requests run, the runtime records a lightweight placement log of routing observations, actual session place-ments (e.g., s1 → R2 ), and session completions (Figure 7 ❶). 
+
+State handover across heterogeneous policies. 
+
+Because an evolved policy can differ completely in internal representation from its predecessor, RSI-Scale never serializes policy-internal state; instead, it reconstructs state through the policy’s standard input interface. Off the execution path, the runtime verifies the candidate artifact, launches an isolated instance, and replays the placement log through the candidate’s route function, feeding each recorded observation and actual placement while discarding the candidate’s own output ❷. Once caught up, the candidate enters shadow 
+
+mode on live observations under the same output-discard rule, keeping its native state synchronized and surfacing any crash, timeout, or invalid action before live traffic is touched. 
+
+Coordinated switching, continuity, and rollback. Each update runs as a coordinated epoch across runtime instances: once all instances report ready for the target policy, they commit and atomically switch the active policy between calls ❸, handing off admission control in one step. As shown by session s1 in Figure 7, in-flight calls finish untouched on their assigned replica ( R2 ), and each active session keeps its last replica on its first post-switch turn so a new policy does not abruptly migrate warm KV caches across the switch ❹. When the P/D plan changes, transitioning replicas drain in-flight calls before switching roles online. Finally, the previous policy stays warm for a grace period: if the new policy crashes, times out, or returns an invalid action, the runtime immediately reverts to the predecessor (or falls back to pausing new admissions while keeping active sessions pinned). 
+
+Sandboxed execution and two-timescale control. To run agent-generated policies safely on the live serving path without adding scheduling overhead, the programmable policy runtime executes verified policies inside a lightweight sandbox in single-digit microseconds. Before committing an update, the runtime enforces static safety checks, and during live serving it monitors execution for runtime faults or throughput drops to trigger automatic rollback. To handle both sudden traffic spikes and slower workload drift, the gateway combines this runtime with two-timescale control: a fast loop adjusts cluster admission and per-engine concurrency caps every 4–5 s to absorb bursts or localized slowdowns, while the asynchronous off-path evolution agent diagnoses recent cluster telemetry and emits targeted incremental policy updates in tens of seconds without repeating a full cold-start search, triggering a JIT Policy Action when an update is adopted or a JIT Policy Hold when retaining the active policy is preferable. 
+
+Example: live policy updates and fault tolerance (Figure 8). To illustrate zero-downtime policy updates and rollback under real multi-turn load, we examine a live serving trace on an 8-node multi-GPU cluster 90816 24                        
+
+> Generation (k tok/s)
+> Baseline 3 Heterogeneous Live Updates Verifier Runtime Fault Throttle Fault Auto-Recovery
+> Refill prefill
+> Update 1: 3.2 ms Update 2: 4.0 ms Update 3: 4.3 ms
+> Invalid policies rejected (0.1–0.7 ms) Runtime div/0 fault 155.7 ms rollback (0 user errors) Throttle fault (-35.1%)
+> 0.7 ms rollback → baseline recovered
+> 40 90 135 180 235 270 306 337 395 Elapsed time (s) 01.0k 2.0k
+> In-flight (k reqs)
+> 128
+> 0 user errors · 0 truncations · Policy runtime: 5.5 μs p50 / 9.1 μs p99 60% 75% 90%
+> Prefix hit
+> Generation rate (15s) In-flight requests Prefix hit rate (60s) Live update Fault injected Automatic rollback
+
+Figure 8 Example trace of zero-downtime live policy updates and fault tolerance on an 8-node multi-GPU cluster. Three heterogeneous live updates complete in 3.2–4.3 ms end-to-end without dropping in-flight work or prefix reuse; pre-commit fast-rejection (0.1–0.7 ms), runtime fault detection and rollback (155.7 ms), and throughput-guardrail rollback commit (0.7 ms) all complete with zero request errors .
+
+under continuous traffic, where the policy runtime executes at 5.5 μs median (9.1 μs p99) per decision. Three consecutive updates across structurally heterogeneous policies, spanning shortest-remaining-turn scheduling, bounded-load prefix affinity, and a full policy rewrite, complete in 3.2–4.3 ms end-to-end (including 0.8–1.8 ms atomic switch commits) while keeping in-flight requests and prefix-cache reuse intact without interrupting generation. We then inject three classes of faulty policies: (i) the pre-commit verifier fast-rejects disallowed imports, anti-starvation violations, and NaN outputs in 0.1–0.7 ms before deployment; (ii) a runtime execution fault triggers sandbox isolation and automatic rollback in 155.7 ms while preserving cache reuse; and (iii) an overly aggressive throttling policy that drops generation by 35% triggers the throughput guardrail and reverts cleanly in 0.7 ms, recovering to full baseline throughput. Clients observe zero request errors and zero truncations across all updates and faults. 
+
+## 5 Fast Simulation and Policy Evolution 
+
+Evolving scheduling policies at cluster scale requires two off-path components on CPUs: a fast, rank-preserving cluster simulator (§5.1) and a budget-bounded evolutionary search loop (§5.2). 
+
+5.1 Sim-Scale design 
+
+Sim-Scale is a cluster simulator in Rust built for JIT policy evolution. Unlike single-engine simulators that replay a fixed request trace, Sim-Scale runs each candidate policy’s own code across a full multi-replica cluster on CPUs. To support iterative search as workloads and serving stacks change, Sim-Scale is built around three requirements: isolating candidate policies behind the same interface used online, separating engine scheduling rules from the GPU execution model so new engines or hardware require only recalibration, and running fast enough on CPUs to replay full multi-replica batches in seconds. As shown in Figure 9, Sim-Scale structures evaluation as a matrix over a shared batch trace and cluster configuration: independent policy replicas evaluate candidate policies in parallel across CPU cores, and each policy replica drives a cluster of homogeneous engine replicas .• Policy replica. A policy replica isolates one candidate evaluation on a single CPU core so an entire generation of policies can run in parallel without cross-run interference. Inside each replica, the policy runtime separates simulator internals from the candidate JIT policy , which runs in an isolated worker over the causal policy interface (§4.1). This isolation prevents faulty or slow generated code from affecting the search loop and ensures validated policies transfer unchanged to the online policy runtime’s 10 Sim-Scale matrix                   
+
+> Policy replica ×M Policy runtime JIT policy
+> Engine replica ×R KV-cache manager Batch executor
+> state deltas
+> decisions calls responses, load
+> Policy 1 Policy 2 Policy M
+> Batch trace Cluster config Agent pool Event queue Diagnostics Admit Route P/D plan
+> Request queue Scheduler
+> Prefix cache LRU eviction Chunked prefill P/D roles
+> Execution model Forward-pass latency KV-pool capacity Host-offload bandwidth
+
+Figure 9 Architecture of Sim-Scale. Left: the Sim-Scale matrix evaluates candidate policies in parallel across CPU cores. Top right: each policy replica couples a cluster-wide policy runtime with a pluggable JIT policy via state deltas and decisions. Bottom right: each engine replica models a serving engine through modular scheduling, KV-cache, batch-execution, and GPU execution-model components. Dashed boxes denote supplied or evolved inputs. 
+
+lightweight sandbox (§4.3). The diagnostics tracker reports queueing delay, prefix eviction, cross-replica migration, and active-set pressure to guide subsequent rewrites. • Engine replica. Analytical performance models fall short on agentic workloads because prefix-cache hits, KV evictions, request retractions, and mixed prefill–decode batches interact across turns and directly change policy rankings. Each engine replica instead reproduces the serving engine’s continuous batching loop and radix-tree KV lifecycle: matching prefix blocks on arrival, pinning active blocks, evicting unpinned blocks across GPU and host tiers, and retracting preempted requests under memory exhaustion so cache thrashing follows directly from the policy’s decisions. Separating these execution rules from the GPU execution model enables Sim-Scale to adapt to new serving engines (e.g., SGLang and vLLM) or hardware by recalibrating only the affected component. 
+
+Simulation workflow. Each policy replica runs a discrete-event engine backed by a priority event queue that advances events in timestamp order. Root calls enter the queue at batch start, while each dependent turn is enqueued after its parent turns complete and its tool-execution delay elapses. When a ready event fires, the policy runtime publishes cluster-state deltas to the JIT policy, which returns admission, routing, and P/D plan decisions to dispatch calls onto target engine replicas. On each active replica, the scheduler forms the next continuous batch under the KV-cache manager’s block budget, the batch executor advances one 
+
+forward pass (chunked prefill or single-token decode) and updates prefix-cache state, and the execution model resolves the pass duration to post a pass-completion event back to the queue. When a call completes, the replica reports completion and load updates to the policy runtime, releasing dependent turns and updating the diagnostics tracker until the batch drains. 
+
+Agent-driven single-replica execution model. Only the execution model depends on GPU measurements, namely forward-pass latency, effective KV-pool capacity, and host-offload bandwidth, while all scheduling and KV-cache rules run deterministically on CPUs. Because pass latency shifts across models, GPU architectures, parallelism settings, and engine updates, hand-crafting one fixed formula quickly loses accuracy. Sim-Scale therefore uses an agent to build the single-replica execution model from measured forward passes collected either passively from online serving or via a targeted single-replica sweep. At each step, the agent inspects per-segment error diagnostics on a held-out development split and decides whether to propose a piecewise latency formula over batch size, uncached prompt tokens, and attended KV tokens, request targeted GPU samples where coverage is sparse or error is high, or freeze the model. To prevent overfitting, deterministic fitting code estimates parameters on the training split only, ranks candidates on the development split with ties broken toward simpler formulas, tracks the observed batch-shape envelope to flag extrapolation, and validates the frozen model on an unseen split before export. Where full-pass sweeps are unavailable for a new 11 0100 200 300 400 500  
+
+> Simulated throughput (tok/s)
+> (a) Policy search trajectory
+> Seeds Evolved candidates
+> best so far
+> best seed
+> Cache-regressed candidate
+> Winner: 455 tok/s
+> Winning lineage
+
+2.7×              
+
+> 0510 15 20 25 30 35
+> Search step
+> Reuse
+> 123
+> Order A ratio ( rA)
+> 123
+> Order B ratio ( rB)
+> 1.5 22.5 3
+> (b) Multi-order fitness F
+> Seeds Reference
+> Order-B peak
+> 2.63× A 3.15× B
+> Selected
+> 2.72× A 3.08× B
+> F=2.90×
+> Prefix reuse 12% 91%
+
+Figure 10 Policy search trajectory and multi-order fitness landscape. (a) One search run on AgentX (4 replicas), colored by prefix-cache reuse with the winning lineage in bold: throughput reaches 2.7 × the best seed as reuse rises to 91%, while regressed candidates still provide diagnostic feedback. (b) Equation 1 across two trace orderings of the same candidates: unlike single-order ranking (which would pick the orange Order-B peak), F balances both orderings and selects the blue candidate. 
+
+architecture or parallelism layout, the execution model can also compose operator-level attention, linear, and communication latencies. 
+
+Multi-replica simulation scalability. Iterative policy search requires replaying batches quickly across clusters scaling from tens to hundreds of replicas on CPUs, without simulation overhead growing super-linearly with replica count R or batch size. Two observations guide our design. First, for a fixed batch, adding replicas thins per-replica batches and increases the number of simulated timestamps, so any per-timestamp scan linear in R
+
+grows nearly quadratically; yet most forward passes affect only their own replica, leaving the vast majority of simulated timestamps quiet with no arrival, completion, dispatch, or policy call (e.g., 97% at 256 replicas). Second, between consecutive policy calls, only a few replicas and waiting-queue entries change; sending a full cluster snapshot on every call forces the runtime and policy process to serialize and parse the entire replica list and waiting queue repeatedly, causing serialization overhead to dominate policy-side CPU on large batches. Guided by these observations, Sim-Scale eliminates O(R) cluster scans ( O(1) quiet-pass state maintenance) and avoids full-snapshot serialization through three mechanisms: • One event per pass. Each forward pass executes as a single event covering the entire batch, avoiding separate per-request, per-stage, or per-scheduler-step events. • Incremental cluster state. Because a simulated engine separates pass completion from host-side result publication, scanning all R replicas at every timestamp incurs O(R) work per pass. Sim-Scale replaces full-cluster scans with small event-updated active sets (typically 1–2 replicas at 256 replicas) alongside incremental load and queue tracking, cutting 256-replica run time by 24%. • Delta observations. Rather than sending a full cluster snapshot to the isolated policy on every decision, Sim-Scale streams only changed replica metrics and waiting-queue diffs. A thin receiver merges each delta into the exact same observation snapshot, keeping policy code unchanged and outputs identical while reducing policy-side CPU to 54%. 
+
+5.2 Policy search design 
+
+Pluggable search over Sim-Scale. Sim-Scale exposes a clean evaluation interface that takes candidate policy code and returns throughput and structured diagnostics, decoupling policy search from the simulator. As a result, RSI-Scale works with a wide range of LLM-driven program and heuristic search methods, 12 Before: Initial Policy After: Evolved JIT Policy                                                                                                            
+
+> Static FIFO admission
+> def admit(waiting, active, cap): room =max (0, cap -active)
+> return waiting[:room]
+> Static linear weighted routing
+> def route(eligible, loads, match): # All replicas compete in one # fixed formula regardless of # pressure or returning load
+> return min (eligible, key= lambda w: loads[w] -cache_w *match[w] )
+> (1) Pressure-flipped admission order
+> if pressure >high_th :# short-first under load scored.sort(key= lambda x: (x.tokens, x.idx))
+> elif pressure <low_th :# long-first when ample scored.sort(key= lambda x: (-x.tokens, x.idx))
+> (2) Two-stage cache lock with pressure-adaptive slack
+> cands =eligible
+> if len (eligible) > 1 and best_cache >= lock_th :
+> slack =base_slack + (hi_s if high else 0)
+> if critical: slack += crit_s
+> locked = [i for iin eligible
+> if match[i] >= best_cache -min (max_s, slack )] cands =locked if locked else eligible best =min (cands, key= lambda i: (score[i], str (ids[i])))
+> (3) Latent load from tool-waiting sessions
+> h_load =loads[home] + latent_w *home_cnt [home] h_sc =h_load -cache_w *matches[home] best_alt, alt_sc =min (((w, loads[w] + latent_w * ( home_cnt [w] + 1) -cache_w *matches[w])
+> for win ids if w!= home), key= lambda x: x[1], )chosen =best_alt if h_sc >alt_sc +switch_gap else home
+
+Figure 11 Before vs. after evolution: an initial scheduling policy (left) and three adapted code snippets from evolved JIT policies across synthesis datasets (right), shown with symbolic thresholds: (1) flipping prompt-length admission order with cluster pressure, (2) two-stage prefix-cache candidate locking with congestion-adaptive slack, and (3) charging replicas for latent return load from bound tool-waiting sessions. 
+
+including evolutionary code search (FunSearch [57], AlphaEvolve [49], ShinkaEvolve [32]), heuristic co-evolution (EoH [39]), reflective Pareto optimization (GEPA [3]), and adaptive or meta-evolutionary frameworks (SkyDiscover [42], AdaEvolve [7], EvoX [41]). Rather than proposing a new general-purpose search algorithm, we instantiate an AdaEvolve-style multi-island search and focus on two scheduling-specific requirements that off-the-shelf code evolution does not address: preventing metric gaming or order overfitting before deployment, and converging within an online-scale budget under approximate simulation. 
+
+Deployment-safe fitness and promotion. Unlike deterministic algorithm benchmarks, optimizing raw simulated throughput on a single trace ordering fails in two ways on serving clusters: policies can overfit one arrival order, or exploit fixed-window scoring by starving the cluster of expensive work. We counter both with an asymmetric multi-order objective and a strict promotion gate. For each input ordering j ∈ J , let Tj (π) be candidate policy 
+
+π’s output throughput over a steady-state window after warm-up (counting only tokens emitted inside the window), normalized against a fixed reference policy πref as rj (π) = Tj (π)/T j (πref ). Defining the worst-case ratio m(π) = min j∈J rj (π) and geometric mean g(π) = ( ∏︁ j∈J rj (π)) 1/|J | , the candidate fitness is 
+
+F (π) = {︄ m(π), m(π) < 1,g(π), m(π) ≥ 1. (1) Any regression on a single ordering pulls the score down to the worst case, while policies that beat the reference on every ordering are ranked by balanced geometric gain (Figure 10b). To block starvation and invalid code, a candidate is scored only if it passes isolated execution, the constraints in §4.1, and a sustained-load check on every ordering (keeping runnable waiting calls at least equal to the replica count R across the steady-state window). Failed or ineligible trials receive no fallback score, yet diagnostics from both failures and regressed valid policies (such as the cache-regressed candidate in Figure 10a) still steer subsequent rewrites (§4.2). Finally, once search finishes, top candidates are frozen and re-evaluated over a longer steady-state window on 13 unseen orderings excluded from search; a generated policy replaces the best initial seed only if rj ≥ 1 on every test ordering and its aggregate score strictly beats the seed, guaranteeing safe fallback.  
+
+> Tight-budget search and rank preservation.
+
+Because synthesis workloads shift frequently, policy search must converge within tens of minutes rather than the hundreds of offline rounds assumed by general-purpose evolution. We adopt AdaEvolve’s [7] multi-island backbone (discounted-UCB island allocation, improvement-driven exploration intensity, and periodic elite migration), but replace dynamic island spawning with a fixed small island set warm-started from historical policies across prior workloads (Figure 10a). To avoid extra model calls when encouraging diversity, exploration sampling weights candidates by their code-similarity distance to nearest archive neighbors (used for selection and elite-preserving archive replacement only, never in 
+
+F (π)). Parent selection, island scheduling, and winner promotion depend only on relative candidate ordering rather than exact absolute throughput. Writing simulated throughput as T sim  
+
+> j
+
+(π) = αj T real  
+
+> j
+
+(π) (1 + εj (π)) 
+
+with a shared workload-level scale offset αj and policy-dependent residual error εj (π), the normalized ratio becomes 
+
+rsim  
+
+> j
+
+(π) = αj T real  
+
+> j
+
+(π) (1 + εj (π)) 
+
+αj T real  
+
+> j
+
+(πref ) (1 + εj (πref )) = rreal  
+
+> j
+
+(π) 1 + εj (π)1 + εj (πref ) . (2) Any systematic offset αj cancels identically in rj (π) and hence in F (π), so candidate rankings hold whenever the residual error εj (π) is small compared to throughput gaps between policies. This explains why Sim-Scale’s discrete-event approximations (1.0–1.3% mean error, §6.4) reliably evolve real-cluster winners while scaling across CPU hosts without reserving GPUs.  
+
+> Case study: evolved control logic beyond knob tuning.
+
+Figure 11 compares an initial policy (left) against three adapted code snippets from evolved JIT policies across synthesis datasets (right), showing scheduling rules that scalar knobs cannot express. First, rather than following a fixed FIFO or shortest-first rule, evolution 
+
+flips admission priority with cluster pressure : it starts long-prompt requests first while KV headroom is ample and reverses to short-prompt-first only when pressure rises. Second, instead of scoring all replicas inside one static weighted sum, evolution introduces a two-stage cache gate : strong prefix matches first restrict the candidate pool to preserve cache locality, while congestion progressively widens the slack so load balancing takes over before replicas saturate. Third, whereas conventional routers treat a replica with few active requests as idle, evolution accounts for latent load from tool-waiting sessions , penalizing replicas that already host many bound sessions likely to return after external tool calls while guarding switches with a hysteresis gap. These snippets illustrate how agent-driven search writes workload-specific control logic beyond knob tuning. 
+
+## 6 Experiments 
+
+We evaluate RSI-Scale along five questions: how much throughput evolved policies gain from light load to heavy load and what mechanisms drive those gains (§6.2), whether RSI-Scale can also evolve disaggregated P/D plans across role-switching costs (§6.3), how accurate Sim-Scale is (§6.4), how fast and cheap policy evolution is (§6.5), and how RSI-Scale performs when deployed live on large production clusters under shifting traffic (§6.6). 
+
+6.1 Experimental setup  
+
+> Workloads.
+
+To reflect the diverse scenarios of real-world agentic data synthesis, we evaluate six multi-turn agent workloads (Table 1): SWE-bench [24] (coding), BrowseComp+ (deep research), AppWorld (multi-application tool use), τ 2-bench (short tool-use dialogues), a Mixed batch drawing equally from the four, and AgentX, a batch of long-horizon coding agents with subagents (89K median context). For the first five workloads, we split each trace by content into disjoint 300-agent search and evaluation sets and report all results on the evaluation half; for AgentX, we evaluate the 393-agent trace. We scale batch concurrency via best-of-N (BoN) sampling across powers of two from BoN=1 to 32 on the five benchmarks and BoN=1 to 8 on AgentX; each parallel rollout preserves shared system and tool prefixes while differentiating per-agent trajectories, preventing artificial cross-agent prefix-cache hits.  
+
+> Deployment and metrics.
+
+We evaluate all systems on a cluster of 16 multi-GPU replicas running a standard SGLang deployment of DeepSeek-V4.1-Flash-1017, using native FP8 weights with MXFP4-quantized routed 14 Table 1 The six workloads differ in calls per agent, context length, and tool wait. Each row is a workload at BoN=1, scaled via parallel BoN rollouts in experiments. Lengths are in tokens per call. †Median. Workload Agents Calls per Prompt Output Tool wait agent (mean) (mean) (median) SWE-bench 300 54.7 31.0K 239 0.6 s BrowseComp+ 300 23.6 37.2K 167 14.2 s AppWorld 300 27.1 46.9K 521 10.7 s                 
+
+> τ2-bench 300 16.6 14.8K 191 0.35 s Mixed 300 31.3 33.2K 282 1.3 s AgentX 393 173.7 88.8K †376 †≤10 s
+
+MoE experts and an FP8 KV cache, and also evaluate a host-memory KV tier (HiCache, sized at 4 × GPU KV capacity per replica). Each setting averages two batch orderings and reports mean output throughput over the first 90% of output tokens (excluding the final idle drain tail), with every run completing identical calls and dependencies.  
+
+> Policy search.
+
+To study recursive self-improvement in this setting, we deploy DeepSeek-V4.1-Flash-1017 as both the inference model and the policy generator. For each workload, parallel CPU workers evolve candidate policies from the policy archive over up to 12 search rounds (counting all retries and failed generations toward the budget, stopping early on convergence), using disjoint training and evaluation datasets.  
+
+> Baselines.
+
+We compare RSI-Scale against four well-tuned baselines spanning industrial routers and agent-aware controllers: NVIDIA Dynamo [50] (configured with its KV-aware prefix router), SGLang Model Gateway (SMG [58], with prefix-aware cache routing), llm-d [44] (configured with its recommended KV-aware scorers and gateway flow control enabled), and ThunderAgent [26], an agent-aware controller that dynamically pauses and resumes agents under memory pressure. 
+
+6.2 End-to-end throughput  
+
+> Monotonic scaling via coupled admission and routing.
+
+Across all six workloads, RSI-Scale is the only system whose throughput increases smoothly with batch size and sustains peak performance under heavy load (Figure 12): from BoN=1 to 32 on the benchmarks it scales by 1.9–6.3 ×, and on long-context AgentX it continues rising monotonically through BoN=8, whereas all four baselines follow an inverted-U curve and drop from their peak (by up to 88% for SMG, 76% for llm-d, 62% for Dynamo, and 73% across five of six workloads for ThunderAgent). Figure 13 exposes why: for each workload, evolution synthesizes a JIT policy that balances admission and routing (Figure 11), adapting active concurrency to the workload’s shape and KV footprint while richer routing scoring keeps returning turns sticky to cached replicas and spreads new arrivals onto lightly loaded ones. Together, they eliminate cross-replica turn migration (0.0% across all five benchmarks, 1.5% on AgentX) and sustain 91–97% prefix-cache reuse on every workload.  
+
+> Parity under light load.
+
+At low concurrency, cluster KV memory is not yet saturated, so well-tuned routers and controllers all preserve high prefix reuse and track closely together. Under low pressure, RSI-Scale’s evolved JIT policies preserve low-load efficiency while protecting against overload, matching or slightly exceeding the strongest baseline across every workload (0.99–1.04 ×).  
+
+> Heavy-load gains and why static baselines collapse.
+
+Once batch size exceeds cluster KV capacity, the curves separate sharply (Figure 12): at the largest batch, RSI-Scale achieves 1.11–4.64 × the throughput of the strongest baseline across all six workloads (reaching 4.64 × on AgentX and 3.93 × on BrowseComp+), delivering 2.1–10.1 × over Dynamo, 2.2–10.2 × over SMG, and 1.5–5.5 × over llm-d. Under heavy load, each baseline fails from poor workload-aware state estimation for a distinct structural reason (Figure 13): unbounded routers (Dynamo, SMG) launch the entire batch at t = 0 and frequently overestimate transient load on warm replicas, driving 58–88% migration and collapsing long-context reuse to 14–22%; gateway flow control (llm-d) cuts migration but meters active requests rather than KV-holding agents , over-admitting by 2–4 × during tool waits (58–87% reuse); and reactive pausing (ThunderAgent) holds 85–93% reuse under moderate demand 15 1 2 4 8 16 32 0246
+
+> Output tokens/s (K)
+> 1.59×
+
+SWE-bench      
+
+> 124816 32 0123
+> 3.93×
+
+BrowseComp+      
+
+> 124816 32 01234
+> 1.98×
+
+AppWorld      
+
+> 124816 32
+
+Best-of-N (BoN) 
+
+> 02468
+> Output tokens/s (K)
+> 1.11×
+
+τ²-bench      
+
+> 124816 32
+
+Best-of-N (BoN)  
+
+> 0241.29×
+
+Mixed    
+
+> 1248
+
+Best-of-N (BoN) 
+
+> 01234
+> 4.64×
+
+AgentX      
+
+> Dynamo SMG llm-d ThunderAgent RSI-Scale Figure 12 Throughput scaling across BoN rollouts on 16 replicas (BoN=1 to 32 for benchmarks; BoN=1 to 8 for AgentX, mean of two batch orders). RSI-Scale is the only system whose throughput increases monotonically and never drops on any workload, matching well-tuned baselines under light load and outperforming every baseline on all six workloads at high concurrency. Arrows at the largest batch mark RSI-Scale’s speedup over the strongest baseline (1.11–4.64 ×).
+
+yet triggers too late as long contexts accumulate, dropping to 75% on BrowseComp+ and 27% reuse (66% migration) on AgentX.  
+
+> Beyond concurrency caps and larger KV pools.
+
+Neither a tuned concurrency cap nor larger cache capacity closes this gap. Sweeping both routing knobs and an external active-agent cap on Dynamo per workload still leaves a 1.3–3.7 × gap at heavy load (Figure 4a), showing that workload-specific control logic is essential beyond a fixed limit. Likewise, adding a 4 × GPU-capacity host-memory KV tier per replica (HiCache) improves every baseline yet leaves RSI-Scale 1.09–3.11 × ahead of the strongest baseline (1.9–8.0 × over Dynamo): extra memory softens evictions, whereas evolved scheduling code keeps working sets localized and cache-resident. 
+
+6.3 Evolving disaggregated P/D plans 
+
+Beyond admission and routing, RSI-Scale’s policy interface also governs disaggregated prefill/decode role planning (§4.1). To isolate P/D decision logic from engine-restart overhead, we evaluate planners in Sim-Scale under three role-switching cost settings based on Evolving Infra [27]: fast hot-switching (2 s), warm transitions (6.2 s), and cold restarts (700 s). We compare NVIDIA Dynamo’s load-based planner [50], Evolving Infra, and a JIT P/D planner evolved by RSI-Scale on training traces (Table 2). Across all three settings, RSI-Scale outperforms Dynamo by 1.12–1.16 ×, surpasses hand-crafted Evolving Infra under both warm transitions and cold restarts, and stays within 0.9% under 2 s hot switching, discovering competitive P/D switching logic automatically without hand-tuned windows or thresholds. Because transitions drain in-flight requests per replica (with at most two replicas switching concurrently across multi-hour batches), 2 s and 6.2 s switches are largely masked by drain time, whereas 700 s cold restarts mainly penalize slow convergence and repeated role switching: overall throughput degrades by only 2.8% for RSI-Scale versus 4.4% for Evolving Infra and 6.9% 16 SWE-bench Browse-Comp+ App-World 
+
+> τ²-bench Mixed AgentX
+
+020 40 60 80 100 Prefix reuse (%) 
+
+(a) Prefix-cache reuse (higher is better) 
+
+> SWE-bench Browse-Comp+ App-World
+> τ²-bench Mixed AgentX
+
+020 40 60 80 100 Turn migration (%) 
+
+(b) Cross-replica migration (lower is better)      
+
+> Dynamo SMG llm-d ThunderAgent RSI-Scale Figure 13
+
+Mechanism breakdown at the largest batch on 16 replicas (BoN=32 on benchmarks, BoN=8 on AgentX; mean of two batch orders). RSI-Scale sustains 91–97% prefix-cache reuse (a) while eliminating cross-replica migration (0.0% on benchmarks, 1.5% on AgentX) (b).  
+
+> Table 2
+
+Geometric-mean output throughput (tokens/s) of disaggregated P/D planners in Sim-Scale across three role-switching costs (16 replicas starting at 8P8D across the five benchmark workloads; highest throughput per row in bold). Switch cost Dynamo (tok/s) Evolving Infra (tok/s) RSI-Scale (tok/s) 2 s (hot switch) 765.8 862.0 854.4 6.2 s (warm switch) 763.4 852.3 852.8 
+
+700 s (cold restart) 713.0 824.2 830.4 
+
+(up to 16.0% on prefill-heavy traces) for Dynamo. 
+
+6.4 Simulator fidelity 
+
+We validate Sim-Scale’s agent-calibrated execution model (§5.1) against a live multi-GPU SGLang replica on replica throughput and prefix-cache reuse; because data-parallel replicas share no GPU state and interact only through the deterministic policy runtime, single-replica fidelity composes directly to multi-replica clusters.  
+
+> Accurate replica throughput prediction.
+
+We validate Sim-Scale against a live multi-GPU SGLang replica on end-to-end replays of all six agent workloads at varying concurrency (Figure 14). Across both low- and high-concurrency replays of SWE-bench, BrowseComp+, AppWorld, τ 2-bench, Mixed, and AgentX, simulated output throughput stays within 3.0% of live GPU execution on every replay ( 1.0% mean absolute error), with drain time and reused prefix tokens agreeing within 2.9% and 0.8%. Across an additional 18 synthetic stress tests spanning concurrencies 1–128 (covering short and long contexts, cold and warm prefix caches, and mixed traffic up to 700 tokens/s), Sim-Scale maintains a 1.3% mean absolute error.  
+
+> Near-exact prefix reuse and eviction tracking.
+
+Across tiered GPU/host KV-cache validation suites covering cold fills, device hits, and host-memory offloads, Sim-Scale reproduces exact hit counts at every tier, matching total reused prompt tokens to within 0.012% and host-tier reuse exactly. Under a continuous-eviction stress test at concurrency 40 filling 93% of the KV pool, simulated cumulative hit ratio tracks live GPU execution throughout (89.98% vs. 89.97%) and KV occupancy closely follows hardware occupancy (peaking at 93.6% vs. 93.2%, within 2.5 percentage points on average, comparable to 1.8 points between repeated GPU runs). 17 SWE-bench BrowseComp+ AppWorld 
+
+τ² -bench Mixed AgentX 020 40 60 80 100  
+
+> Output throughput (tokens/s)
+> +0.6% +0.6% +0.1% +0.7% +0.0% -0.6%
+
+(a) Low concurrency 
+
+SWE-bench BrowseComp+ AppWorld 
+
+τ² -bench Mixed AgentX 050 100 150 200 250 300 
+
+> +3.0% +1.5% +2.2% +2.8% +0.1% +0.1%
+
+(b) High concurrency 
+
+SGLang Sim-Scale Figure 14 Sim-Scale predicts end-to-end output throughput on unseen replays of every evaluation trace within 3% of a live multi-GPU SGLang replica (mean absolute error 1.0%). Each trace is replayed at (a) a low and (b) a high admitted agent concurrency; solid bars are measured, hatched bars simulated, and labels give the simulation error. 1 2 4 16 64 Number of replicas 0500 1,000 1,500 2,000 Simulation run time (s) 
+
+> 596
+> 13.2
+> 492
+> 6.9
+> 458
+> 4.0
+> 884
+> 5.2
+> 1,763
+> 8.8
+
+200× (a) Simulation time (SWE-bench)     
+
+> Frontier Sim-Scale
+> 010 min 20 min 30 min Wall-clock time per evolution iteration
+> Sim-Scale
+> Frontier
+> Sim-Scale
+> Frontier
+> 16 replicas 64 replicas
+
+(b) Single-iteration time breakdown    
+
+> 1.9 min (8% sim · 16.4× faster)
+> 94% 31.1 min
+> 1.8 min (5% sim · 9.0× faster)
+> 89% 16.5 min
+> Simulation LLM generation (~1.75 min)
+
+Figure 15 Comparison against Frontier on the SWE-bench trace (single CPU core, constant 1.1 s forward pass, prefix caching enabled). (a) Simulation run time across 1–64 replicas (45–200 × faster). (b) Wall-clock breakdown of one evolution iteration (LLM policy generation plus one simulation): Sim-Scale cuts simulation’s share from 89–94% to 5–8% (9.0–16.4 × faster per iteration). 
+
+6.5 Evolution speed and cost 
+
+Comparison against Frontier. We benchmark Sim-Scale against Frontier [15], a recent discrete-event LLM inference simulator, on the SWE-bench trace (Figure 15a). To isolate simulator overhead from timing-model differences, both simulators run on a single CPU core with an identical constant forward-pass time, prefix-block layout, tool waits, and session-sticky routing. Across 1 to 64 replicas, Sim-Scale runs 45–200 × faster (13.2 to 8.8 s vs. 595.9 to 1,763.2 s), with the speedup widening steadily with cluster size. Run time is non-monotonic on both simulators: below four replicas, KV eviction forces recomputation so total forward passes fall as replicas are added; above four replicas, prefix reuse saturates and thinner per-replica batches increase total passes. Because Sim-Scale compiles to native Rust, processes one event per forward pass, and eliminates O(R)
+
+cluster scans with O(1) quiet-pass state maintenance (§5.1), it stays under 9 s at 64 replicas whereas Frontier 18 Table 3 Base rollout dataset across 17 open-source datasets, scaled via BoN up to 413K agents and 3.12M calls on our largest cluster.                             
+
+> Domain Open-source datasets Agents Calls Prompt Turns Prompt (tok) Tool wait total (avg/max) (avg/max) (p50/max) Math DAPO [77], DeepMath [19], Numina [34], OpenR1 [22], Omni [18] 77,500 330,865 0.77B 4.3/25 2.3K/55.4K 0.10/90 s Lean 4 Lean-Workbook [76], DeepSeek- [73], Kimina- [66], Goedel-Prover [37] 5,800 16,282 0.06B 2.8/25 3.9K/121.1K 2.60/91 s SWE / Code SWE-bench [24], -smith [75], -Gym [52], R2E [23], -rebench [5], Multi-SWE [78], -Fixer [72], -Lego [62], -Refactor [20] 2,700 47,817 0.65B 17.7/99 13.6K/196.0K 0.08/181 s
+
+Total All 17 open-source datasets 86,000 394,964 1.48B 4.6/99 3.8K/196.0K 0.11/181 s 
+
+climbs to 29.4 min. 
+
+Eliminating the simulation bottleneck per iteration. Figure 15b places this speedup inside one policy-evolution iteration, where LLM policy generation takes 87–126 s ( ≈1.75 min on average). With Frontier, simulation dominates every step, accounting for 89% of iteration time at 16 replicas (16.5 min) and 94% at 64 replicas (31.1 min). With Sim-Scale, simulation drops to 5–8% (1.8–1.9 min total), speeding up each iteration by 
+
+9.0–16.4 × and shifting wall-clock time back to LLM generation itself. 
+
+End-to-end search cost. With Sim-Scale reducing candidate evaluation to under 9 s on a single CPU core, each off-path search iteration averages 1.8–1.9 minutes (1.5–2.2 minutes across workloads, dominated by 87–126 s of policy generation), so a full 12-round cold-start search finishes on CPUs in 18–25 minutes without reserving GPUs. Running the same 12-round search with Frontier would stretch to 3.3–6.2 hours at 16–64 replicas. Even when scaled to a 1-hour, 2,048-GPU cluster batch, a single-core Sim-Scale trial completes in roughly 7 minutes, replacing 2,048 GPU-hours of on-cluster candidate evaluation with less than a cent of CPU compute (roughly 700,000 × cheaper per evaluated candidate; §2.3). Once a policy is running live (§6.6), incremental online updates start from the active policy and avoid multi-round cold-start search altogether: the fast loop adapts concurrency every 4–5 s, incremental live policy updates complete from telemetry read to verified deployment in 12–40 s median, and atomic switches commit in 1.4–3.5 ms. 
+
+6.6 Live Cluster Arena 
+
+Having evaluated RSI-Scale across representative agent workloads (§6.2–§6.5), we next deploy it in a Live Cluster Arena on large multi-node production clusters of up to 64 multi-GPU serving nodes running DeepSeek-V4.1-Flash-1017 under continuous arrivals, best-of-N (BoN) prefix bursts, and multi-tenant interference. 
+
+Production-scale rollout dataset. To evaluate large clusters under realistic task diversity, we assemble a base rollout set of 86,000 multi-turn agents drawn from 17 open-source datasets (Table 3), scaling via parallel BoN sampling to over 400K agents and 3M calls on our largest cluster. The workload combines three domains with distinct bottlenecks: high-rate Math decode bursts against code-execution sandboxes; Lean 4 theorem proving whose compiler checks impose 26 × longer median tool waits that pin KV cache between turns; and long-horizon SWE coding tasks that represent only 3.1% of agents yet 44% of prompt tokens, reaching 99 turns and 196K-token prompts. 
+
+Setup. We compare RSI-Scale, ThunderAgent [26], and llm-d [44] across four homogeneous multi-node cluster tiers, Cluster-S, Cluster-M, Cluster-L, and Cluster-Max (8, 16, 32, and 64 serving nodes, each running a multi-GPU inference engine). On the live path, RSI-Scale combines a 4–5 s fast concurrency loop with incremental online updates from the active policy (12–40 s median to verified deployment, 1.4–3.5 ms atomic switches, all overhead included; protocol in Appendix A). We evaluate two memory configurations on the same clusters: KV-tight , a memory-constrained KV pool where branching BoN trajectories actively contend for cache capacity, and KV-loose , an ample KV-cache pool where every system runs with zero engine preemptions and 78–89% prefix reuse to isolate pure scheduling and concurrency gains without KV thrashing. Together, our experiments span five live operational scenarios summarized in Table 4: 19 Table 4 Live Cluster Arena across production cluster tiers over a 15-minute steady-state window. (∗) Completed SWE agents (among which agents exceeding 20 turns: 353 vs. 21/0). (†) ThunderAgent saturates queues and stops early on timeouts at 674 s; RSI-Scale and llm-d finish with zero errors. 
+
+Throughput (tok/s) Completed agents (15 min) Cluster Workload ThunderAgent llm-d RSI-Scale ThunderAgent llm-d RSI-Scale 
+
+KV-tight (memory-constrained KV pool; shared initial prompt, branching multi-turn BoN) 
+
+Cluster-L 6× surge + rotating noise 30,490 29,913 41,830 29,043 27,014 34,803 
+
+Cluster-Max BoN=24 SWE+Lean 9,537 † 13,816 18,170 341 ∗ 608 ∗ 2,938 ∗
+
+Cluster-Max Gray failures + brownouts 98,197 70,411 110,849 87,496 63,817 98,658 
+
+KV-loose (ample KV pool; zero KV-cache preemptions across all systems) 
+
+Cluster-M BoN=8 prefix hotspots 28,720 24,006 31,164 29,344 21,243 31,752 
+
+Cluster-Max BoN=8 prefix hotspots 94,398 98,768 110,128 77,403 89,902 104,590 
+
+Cluster-Max Gray failures + brownouts 104,118 118,004 132,652 91,039 108,562 130,802 020 40 60    
+
+> Output (k tok/s)
+> Warm P1: Noise P2: Brownout+6× P3: Surge
+
+(a) 6× surge + noise (Cluster-L, 258K agents)     
+
+> +37.2% vs. ThunderAgent (+41.6% fleet) +39.8% vs. llm-d · P3 2.5× llm-d
+> 0300 600 900 1200
+
+Elapsed time (s)       
+
+> 1s 10s 100s
+> TTFT p50 (log s)
+> 44.2× lower TTFT (1.69s vs. 74.5s) 82.7% hit · 9.2× SWE · 3.56× co-tenant
+> 0300 600 900 1200
+> Elapsed time (s)
+> 10 16 22 28
+> Output (k tok/s)
+> Warm P1–P2: BoN=24 SWE+Lean P3: BoN=24
+
+(b) BoN=24 SWE+Lean (Cluster-Max, 238K agents)          
+
+> ThunderAgent saturates → timeouts at 674s
+> +90.5% (1.91×) vs. ThunderAgent +31.5% vs. llm-d (0 errors)
+> Thunder-Agent llm-d RSI-Scale
+> 030% 60%
+> Prefix hit
+> 38.1% 16.5%
+> 51.2% 3.1× llm-d
+> Thunder-Agent llm-d RSI-Scale
+> 01.5k 3.0k
+> SWE agents
+> 341 608
+> 2,938
+> 8.6× ThunderAgent · 4.8× llm-d 353 >20-turn (vs. 21/0)
+> RSI-Scale ThunderAgent llm-d JIT Policy Action JIT Policy Hold
+
+Figure 16 KV-tight Live Cluster Arena workloads; top-rail markers show JIT Policy Actions (adopted updates) and Holds (retained policies). (a) 6 × surge with rotating noise on Cluster-L: RSI-Scale gains +37.2% over ThunderAgent and +39.8% over llm-d at 44.2 × lower median TTFT. (b) BoN=24 SWE+Lean on Cluster-Max: RSI-Scale reaches 1.91 × ThunderAgent and +31.5% over llm-d with 3.1 × prefix reuse and 8.6 × SWE completions. 
+
+• Traffic surges with co-tenant noise (KV-tight , Cluster-L; Figure 16a): a 6 × arrival surge colliding with rotating background traffic and localized brownouts. • Branching long-context rollouts (KV-tight , Cluster-Max; Figure 16b): BoN=24 SWE and Lean 4 trajectories that share only the initial prompt before diverging. • Transient brownouts under tight KV (KV-tight , Cluster-Max; Figure 17a): gray failures, engine brownouts, and a 3 × surge testing post-fault recovery. • Shared-prefix hotspots without KV thrashing (KV-loose , Cluster-M and Cluster-Max; Figure 17b): BoN=8 prefix bursts testing load balance at zero preemptions. • Localized brownout isolation at peak load (KV-loose , Cluster-Max; Figure 18): selective throttling of degraded engines during a 3 × surge across 64 engines. 
+
+KV overload and co-tenant starvation under traffic surges (KV-tight, Figure 16a). On Cluster-L under rotating co-tenant noise, brownouts, and a 6 × arrival surge, ThunderAgent’s unrestricted admission inflates median TTFT 44.2 ×, starves the co-tenant by 3.56 ×, and drops prefix reuse to 49.9%, whereas llm-d decays steadily through the surge into Phase 3. RSI-Scale adapts concurrency and routing online, maintaining 82.7% prefix 20 40 65 90 115                    
+
+> Output (k tok/s)
+> Warm P1: Noise P2: Brownout+3× P3: Recovery
+> (a) Failures + brownouts (Cluster-Max, 344K agents)
+> +57.4% vs. llm-d (P3 2.52×) +12.9% vs. ThunderAgent
+> 0300 600 900 1200
+> Elapsed time (s)
+> 2s 4s 6s 8s
+> TTFT p50 (s)
+> llm-d KV stall (6.0s)
+> Fastest TTFT: 1.94s (vs. 3.11s ThunderAgent)
+> 70 90 110 130
+> Output (k tok/s)
+> Warm P1: BoN=8 P2 P3: BoN=8 Tail
+> (b) BoN=8 hotspots (Cluster-Max, 413K agents)
+> P3: +38.7% vs. ThunderAgent (+35.1% agents) P2: +19.6% vs. llm-d · 0 preemptions
+> 0300 600 900 1200
+> Elapsed time (s)
+> 1.0× 1.5× 2.0× 2.5×
+> Load skew (max/avg)  ThunderAgent herds to 2.46× skew
+> RSI-Scale holds 1.00× balance (Cluster-Max)
+> RSI-Scale ThunderAgent llm-d JIT Policy Action JIT Policy Hold
+
+Figure 17 Cluster-Max performance across both memory settings. (a) KV-tight gray failures and brownouts: llm-d stalls near 45K tokens/s while RSI-Scale holds 110.8K tokens/s (+57.4% vs. llm-d, +12.9% vs. ThunderAgent) at the lowest TTFT. (b) KV-loose BoN=8 hotspots at zero preemptions: ThunderAgent herds to 2.46 × load skew while RSI-Scale holds 1.00 × balance for +38.7% Phase-3 throughput and +35.1% completed agents. 
+
+reuse and outperforming ThunderAgent by +37.2% and llm-d by +39.8% , reaching 2.5 × llm-d in Phase 3 while completing 9.2 × more SWE agents than ThunderAgent. 
+
+KV evictions from branching long-context rollouts (KV-tight, Figure 16b). In Cluster-Max SWE and Lean 4 BoN=24 rollouts, subsequent turns branch per trajectory, so blind prefix affinity packs siblings together and evicts active sessions: llm-d drops to 16.5% prefix reuse, while ThunderAgent floods queues and aborts early on timeouts. RSI-Scale evolves KV-aware admission and affinity online, sustaining 3.1 × higher prefix reuse than llm-d (51.2% vs. 16.5%) with zero errors. It reaches 1.91 × ThunderAgent’s throughput and +31.5% over llm-d, completing 8.6 × more SWE agents than ThunderAgent and 4.8 × more than llm-d. Doubling fan-out from BoN=12 to BoN=24 widens RSI-Scale’s lead over ThunderAgent from 1.35 × to 1.91 × (Figure 19b). 
+
+Persistent KV stalls after transient brownouts (KV-tight, Figure 17a). Under gray failures, brownouts, and a 3 × surge on Cluster-Max, all systems start evenly in Phase 1, but once brownouts hit, llm-d enters KV exhaustion and stays trapped near 45K tokens/s in Phase 3 as TTFT triples, while ThunderAgent herds traffic onto warm replicas. RSI-Scale adapts to the brownout and recovers cleanly, outperforming llm-d by +57.4% 
+
+overall and 2.52 × in Phase 3, while exceeding ThunderAgent by +12.9% at the lowest median TTFT of 1.94 s. 
+
+Replica herding on shared-prefix hotspots without KV thrashing (KV-loose, Figure 17b). Even with zero engine preemptions, static schedulers still lose throughput under BoN=8 prefix bursts. On Cluster-M (Table 4), llm-d under-admits concurrency while ThunderAgent over-admits and inflates TTFT; RSI-Scale outperforms llm-d by +29.8% with +49.5% more completed agents, while cutting ThunderAgent’s TTFT 32.8 × at +8.5% higher throughput. On Cluster-Max (Figure 17b), ThunderAgent’s cache-sticky routing compounds into 2.46 × load skew across 64 engines, whereas RSI-Scale keeps 1.00 × balance to outperform ThunderAgent by +16.7% overall, +38.7% in Phase 3, and +35.1% in completed agents, while exceeding llm-d by +11.5%. 
+
+Isolating localized brownouts at peak cluster load (KV-loose, Figure 18). When a 3 × surge overlaps localized slowdowns on Cluster-Max, the scheduler must throttle degraded engines without starving healthy ones or becoming a central bottleneck. RSI-Scale expands cluster admission and throttles only the four brownout engines while keeping the remaining 60 healthy engines saturated, restoring them automatically once interference clears (Figure 18a). It sustains 132.7K tokens/s with zero preemptions and zero errors, outperforming ThunderAgent by +27.4% overall, +33.3% in Phase 2, and +43.7% in completed agents, and 21 0480                                  
+
+> Agents/s  Warm P1: Noise P2: Brownout P3: Recovery 3× surge (480/s)
+> 160/s 133/s
+> (a) Cluster-Max · 64 engines (344,000 agents)
+> 90 115 140 165
+> Output (k tok/s)
+> +27.4% vs. ThunderAgent (P2 +33.3%) +12.4% vs. llm-d · 0 preemptions
+> 68s 237s
+> 049k 98k
+> Agents  Admission cap Active
+> 0300 540 666 840 1200
+> Elapsed time (s) · Steady-state 300–1,200 s
+> 032 63
+> Engine ID
+> 666s: 4 brownout→262 60 healthy→512
+> 0256 512
+> Engine cap
+> P1 (k tok/s) P2 (k tok/s) P3 (k tok/s) Agents (K)
+> 050 100 150
+> k tok/s / K  +26% +33% +23% +44%
+> (b) Phase output & agents (vs. ThunderAgent)
+> Healthy (44 eng.) Gray noise (16 eng.) Brownout (4 eng.)
+> 01.0 2.0 3.0
+> k tok/s / eng.  +15% +15% +13%
+> (c) All 64 engines 'Phase-2 output (vs. llm-d)
+> SMLMax 2×Max* Cluster tier (8–128 engines; *gateway stress)
+> 010 20 30
+> Runtime ( μs)
+> 10.5
+> 22.5
+> 9.3
+> 14.0
+> 9.1
+> 16.4
+> 9.3
+> 15.4
+> 8.7
+> 18.0
+> (d) Policy runtime latency across cluster tiers
+> p99 p50
+> RSI-Scale ThunderAgent llm-d JIT Policy Action JIT Policy Hold Injected co-tenant
+
+Figure 18 Single-controller scaling on Cluster-Max under KV-loose with zero preemptions. (a) Arrival surge, cluster throughput, active-agent admission cap, and per-engine concurrency limits; orange boxes mark co-tenant interference, with brownout engines throttled selectively and restored in Phase 3. (b) Phase throughput and completed-agent gains vs. ThunderAgent. (c) Phase-2 per-engine output across all 64 engines vs. llm-d. (d) Constant-time policy-runtime latency from Cluster-S to 2 ×Cluster-Max. 
+
+exceeding llm-d by +12.4% throughput and +20.5% completed agents (Figure 18b), with uniform +13%–15% per-engine gains across healthy, noisy, and brownout engines (Figure 18c). From Cluster-S to Cluster-Max, policy-runtime latency stays flat at 8.1–10.5 μs median, holding at 8.7 μs in a 128-node (2 ×Cluster-Max) scaling test (Figure 18d). 
+
+Ablations and generalization. Paired ablations in Appendix A (Table 5, Figure 19) confirm that both online policy evolution and two-timescale control contribute to these gains: online evolution outperforms a Frozen 
+
+warm-start policy on the same gateway by +46.1%–79.2% under KV-tight contention and +10.5%–15.4% in KV-loose workloads, while on Cluster-S full RSI-Scale outperforms single-loop evolution by +12.0% and 
+
+parameter-only tuning by +11.0%. On a separate Cluster-S held-out split, RSI-Scale outperforms both baselines (+21.4% higher throughput than llm-d) with the fastest drain and zero errors. Across two additional GPU models in Appendix A, RSI-Scale reaches up to 3.20 × ThunderAgent under a KV-cache spike while preventing 23.7 × co-tenant starvation and 109 × TTFT inflation. 
+
+## 7 Lessons Learned and Limitations 
+
+Building and operating RSI-Scale at cluster scale taught us three practical lessons and highlighted three open limitations. 
+
+7.1 Lessons learned 
+
+• Co-evolving control logic beats tuning fixed heuristics. Sweeping router knobs, tuning concurrency caps, expanding KV pools, or even avoiding preemptions still hits a clear ceiling under shifting load (§2.3, §6.6). The largest gains came from having the agent write coupled, stateful scheduling logic across cluster decisions in one module, expressing strategies beyond scalar knobs. 22 • Faithful simulation, clear diagnostics, and strict guardrails make search reliable. A faithful, rank-preserving simulator is enough to find strong policies that transfer cleanly to live clusters without matching every pass latency exactly (Equation 2). Showing the agent policy code alongside runtime diagnostics guides targeted edits far better than a single throughput score, while multi-order scoring and sustained-load checks keep evolved policies from overfitting arrival orders or deferring long-context agents. • Live RSI combines fast-and-slow control, stability, and state-decoupled updates. Static policies go stale as live clusters shift, while agent-driven code updates alone react too slowly to sudden bursts (§6.6). Practical live RSI separates fast reaction from slow evolution: a fast tuning loop stabilizes sudden load changes, incremental code rewrites adapt scheduling logic to lasting drift, explicit Hold decisions avoid unnecessary policy changes when load is steady, and keeping session state in the runtime enables live switches across heterogeneous policies with automatic rollback (§4.3). 
+
+7.2 Limitations and future directions 
+
+• Full-stack co-evolution with the inference engine. RSI-Scale currently evolves cluster-level admission, routing, and P/D planning above the serving engine. A natural next step is co-evolving cluster scheduling with the inference engine itself, including parallelism strategies, KV-cache management, and GPU kernels (e.g., alongside self-improving engines such as RSInfer [68]), to unlock gains beyond a single layer. • Online calibration and heterogeneous, elastic clusters. Our evaluation focuses on fixed-size homogeneous clusters with localized brownouts (§6.6), using one calibrated execution model per serving configuration (§5.1). Extending this work to automatic online recalibration, heterogeneous GPU pools, elastic scaling, and load forecasting for sudden traffic shifts remains future work. • Formal safety guarantees and trace-free cold start. Static validation, sandboxing, and throughput guardrails prevented request errors in all live runs, yet remain empirical checks rather than formal proofs. Verifying safety and liveness properties for generated policies, such as bounded decision latency, starvation freedom, and multi-tenant fairness under worst-case arrivals (e.g., via static verification or verified safety shields), would give stronger production guarantees and allow safe online bootstrapping without an initial trace. 
+
+## 8 Related Work  
+
+> Self-improving inference systems and LLM-driven systems search.
+
+Recent work uses LLMs to search over executable heuristics and algorithms from empirical feedback across mathematics, optimization, and systems problems [3, 7, 10, 32, 39, 41, 42, 49, 57]. Closest to our work are recent efforts applying recursive self-improvement (RSI) to LLM inference infrastructure [1, 40, 68]. Together Compiler [1] continually compiles and optimizes inference kernels, while RSI-Inference [40] benchmarks long-horizon autonomous optimization of inference engines. Most recently, RSInfer [68] re-architects the serving engine around a microkernel that decouples resident GPU states (weights, KV-cache pools, and communicators) from stateless serving logic, allowing engine code, caches, and kernels to hot-reload in seconds on 1–4 GPUs without restarts. RSI-Scale is orthogonal and complementary to these engine-level RSI systems. RSInfer accelerates single-node and small-group engine evolution where candidate changes can be benchmarked directly on live GPUs. In contrast, RSI-Scale targets cluster-scale scheduling (admission, routing, and P/D planning) for batch agentic synthesis: even with second-scale engine hot-reloading, evaluating one cluster scheduling candidate on live hardware still requires running a full multi-turn batch across the cluster (thousands of GPU-hours). RSI-Scale resolves this bottleneck by moving candidate evaluation onto CPUs with Sim-Scale and switching winning JIT scheduling policies online in a programmable policy runtime above the engine, remaining directly composable with self-improving engines such as RSInfer.  
+
+> Agentic serving systems, routing, and admission.
+
+Modern inference engines such as vLLM [30] and SGLang [80] optimize single-replica execution and prefix reuse, while industrial gateways including NVIDIA Dynamo [50], llm-d [44], and SGLang Model Gateway (SMG) [58] route requests across replicas using fixed cost functions that trade off queue load against prefix affinity. Program- and agent-aware controllers such as Parrot [36], 23 Autellix [45], CONCUR [9], ThunderAgent [26], Continuum [33], and KVTether [16] regulate concurrency, request priority, or KV-cache lifetimes to preserve multi-turn prefixes, while dynamic and disaggregated serving systems [27, 53, 56, 60, 70, 83] adapt replica placement or P/D splits via online heuristics. In particular, Evolving Infra [27] adapts compute allocation and KV management to agent workloads inside the serving stack through hot-switchable P/D engines and fixed analytical rules. Across all of these systems, the scheduling algorithm itself remains fixed and exposes only scalar tuning knobs or mode switches. RSI-Scale instead synthesizes the control algorithm itself as executable code and unifies admission, routing, and P/D planning into one program tailored to each data synthesis workload.  
+
+> Self-improvement in simulated worlds and inference simulation.
+
+Improving policies inside simulated environments decouples trial-and-error search from costly live execution: systems work has used discrete-event simulators to train learned cluster schedulers and resource managers offline before deployment (Decima [47], Park [46]), and Dream-RSI [81] refines LLM exploration policies over simulated discovery trees. RSI-Scale applies off-path CPU simulation to cluster-scale agentic serving by coupling an agent-calibrated multi-replica simulator with agent-driven code search to synthesize executable scheduling policies without disrupting live execution. Existing inference modeling and simulation tools either target static deployment sizing (such as AIConfigurator [74], which combines analytical models and kernel databases to search parallelism and P/D deployment configurations offline) or profile fixed serving stacks via discrete-event simulation (including Vidur [2], LLMServingSim [11], and Frontier [15]), rather than driving iterative LLM policy evolution. They lack a causal, pluggable policy interface with structured diagnostics for code generation, and discrete-event simulators incur high per-pass overhead at large replica counts. Sim-Scale addresses both gaps by combining source-faithful radix-tree KV simulation and an agent-calibrated execution model with O(1) quiet-pass state maintenance, evaluating the exact executable policy code deployed online at orders-of-magnitude lower latency and cost. 
+
+## 9 Conclusion 
+
+RSI-Scale turns the cluster scheduling layer of agentic data synthesis into evolvable code. On the execution path, a programmable policy runtime executes just-in-time (JIT) policies covering admission, routing, and P/D planning, switching winning policies online without interrupting running jobs. On the evolution path, Sim-Scale replays large-scale batches on CPUs within 1.3% mean throughput error and near-exact KV tracking at 45–200 × Frontier’s speed, enabling an agent to evolve policies in 1.5–2.2 minutes per iteration on CPUs without reserving GPUs. On a deployment of 16 multi-GPU replicas running DeepSeek-V4.1-Flash-1017 across six multi-turn agent workloads, self-evolved policies scale throughput monotonically on every workload, reaching 1.11–4.64 × the strongest baseline under heavy load (4.64 × on AgentX; up to 10.2 × over Dynamo and SMG), while disaggregated P/D planners outperform Dynamo by 1.12–1.16 × and match or surpass Evolving Infra across switching-cost settings. On live production clusters serving over 400K multi-turn agents, RSI-Scale reacts to bursts and brownouts within 4–5 s, applies incremental online policy updates in 12–40 s with millisecond atomic switches and zero request errors, and lifts sustained throughput by up to 1.91 ×
+
+over ThunderAgent (3.20 × across GPU models) under tight KV memory and up to +29.8% over llm-d (up to +49.5% more completed agents) even without KV pressure. By deploying the same model as both serving model and policy generator, RSI-Scale demonstrates practical recursive self-improvement at the cluster scheduling layer. 24 References 
+
+[1] Reyna Abhyankar, Dylan Lim, Drew Wadsworth, Venkata Hasith Vattikuti, YuTong Julia Zhang, Jung Hwan Heo, Taeksang Kim, Kesavan Ramakrishnan, Evangelene Stanley, Xinyu Fang, Daniel Y. Fu, and Simran Arora. Together compiler: Continual compilation for AI inference. Together AI Research, 2026. URL https: //www.together.ai/blog/together-compiler-continual-compilation-for-ai-inference .[2] Amey Agrawal, Nitin Kedia, Jayashree Mohan, Ashish Panwar, Nipun Kwatra, Bhargav S. Gulavani, Ramachan-dran Ramjee, and Alexey Tumanov. Vidur: A large-scale simulation framework for LLM inference. In Proceedings of Machine Learning and Systems (MLSys) , 2024. URL https://arxiv.org/abs/2405.05465 .[3] Lakshya A. Agrawal, Shangyin Tan, Dilara Soylu, Noah Ziems, Rishi Khare, Krista Opsahl-Ong, Arnav Singhvi, Herumb Shandilya, Michael J. Ryan, Meng Jiang, Christopher Potts, Koushik Sen, Alexandros G. Dimakis, Ion Stoica, Dan Klein, Matei Zaharia, and Omar Khattab. GEPA: Reflective prompt evolution can outperform reinforcement learning. In International Conference on Learning Representations (ICLR) , 2026. URL https: //arxiv.org/abs/2507.19457 .[4] Amazon Web Services. Amazon EC2 on-demand pricing. https://aws.amazon.com/ec2/pricing/on-demand/ ,2026. [5] Ibragim Badertdinov, Alexander Golubev, Maksim Nekrashevich, Anton Shevtsov, Simon Karasik, Andrei Andriushchenko, Maria Trofimova, Daria Litvintseva, and Boris Yangel. SWE-rebench: An automated pipeline for task collection and decontaminated evaluation of software engineering agents, 2025. URL https://arxiv.org/ abs/2505.20411 .[6] Ibragim Badertdinov, Maksim Nekrashevich, Anton Shevtsov, and Alexander Golubev. SWE-rebench V2: Language-agnostic SWE task collection at scale, 2026. URL https://arxiv.org/abs/2602.23866 .[7] Mert Cemri, Shubham Agarwal, Akshat Gupta, Shu Liu, Audrey Cheng, Qiuyang Mang, Ashwin Naren, Lutfi Eren Erdogan, Koushik Sen, Matei Zaharia, Alexandros G. Dimakis, and Ion Stoica. AdaEvolve: Adaptive LLM driven zeroth-order optimization, 2026. URL https://arxiv.org/abs/2602.20133 .[8] Guoxin Chen, Zile Qiao, Xuanzhong Chen, Donglei Yu, Haotian Xu, Wayne Xin Zhao, Ruihua Song, Wenbiao Yin, Huifeng Yin, Liwen Zhang, Kuan Li, Minpeng Liao, Yong Jiang, Pengjun Xie, Fei Huang, and Jingren Zhou. IterResearch: Rethinking long-horizon agents with interaction scaling, 2025. URL https://arxiv.org/abs/2511. 07327 .[9] Qiaoling Chen, Zhisheng Ye, Tian Tang, Peng Sun, Boyu Tian, Guoteng Wang, Shenggui Li, Yonggang Wen, Zhenhua Han, and Tianwei Zhang. CONCUR: High-throughput agentic batch inference of LLM via congestion-based concurrency control. In Proceedings of the 43rd International Conference on Machine Learning (ICML) ,2026. URL https://arxiv.org/abs/2601.22705 .[10] Audrey Cheng, Shu Liu, Melissa Pan, Zhifei Li, Bowen Wang, Alex Krentsel, Tian Xia, Mert Cemri, Jongseok Park, Shuo Yang, Jeff Chen, Lakshya Agrawal, Aditya Desai, Jiarong Xing, Koushik Sen, Matei Zaharia, and Ion Stoica. Barbarians at the gate: How AI is upending systems research, 2025. URL https://arxiv.org/abs/2510.06189 .[11] Jaehong Cho, Hyunmin Choi, Guseul Heo, Minsu Kim, and Jongse Park. LLMServingSim: A HW/SW co-simulation infrastructure for LLM inference serving at scale, 2024. URL https://arxiv.org/abs/2408.05499 .[12] DeepSeek-AI. DeepSeek-V3.2: Pushing the frontier of open large language models, 2025. URL https://arxiv. org/abs/2512.02556 .[13] DeepSeek-AI. DeepSeek-V4.1-Flash: Pushing the limits of KV cache compression, 2026. URL https://arxiv. org/abs/2609.19969 .[14] Jiazhan Feng, Shijue Huang, Xingwei Qu, Ge Zhang, Yujia Qin, Baoquan Zhong, Chengquan Jiang, Jinxin Chi, and Wanjun Zhong. ReTool: Reinforcement learning for strategic tool use in LLMs, 2025. URL https: //arxiv.org/abs/2504.11536 .[15] Yicheng Feng, Xin Tan, Yangtao Deng, Yimin Jiang, Yibo Zhu, and Hong Xu. Frontier: Towards comprehensive and accurate LLM inference simulation, 2026. URL https://arxiv.org/abs/2605.21312 .[16] Kaihua Fu, Yukun Zhou, Chaokun Chang, Yinghao Yu, Luping Wang, Guodong Yang, Jiuchen Shi, Quan Chen, and Wei Wang. Capture the lifecycle: KV cache management in ReAct agents with KVTether, 2026. URL 
+
+https://arxiv.org/abs/2609.39819 .[17] Wei Fu, Jiaxuan Gao, Xujie Shen, Chen Zhu, Zhiyu Mei, Chuyi He, Shusheng Xu, Guo Wei, Jun Mei, Jiashu Wang, Tongkai Yang, Binhang Yuan, and Yi Wu. AReaL: A large-scale asynchronous reinforcement learning system for language reasoning, 2025. URL https://arxiv.org/abs/2505.24298 .[18] Bofei Gao, Feifan Song, Zhe Yang, Zefan Cai, Yibo Miao, Qingxiu Dong, Lei Li, Chenghao Ma, Liang Chen, Runxin Xu, Zhengyang Tang, Benyou Wang, Daoguang Zan, Shanghaoran Quan, Ge Zhang, Lei Sha, Yichang 
+
+25 Zhang, Xuancheng Ren, Tianyu Liu, and Baobao Chang. Omni-MATH: A universal olympiad level mathematic benchmark for large language models. In International Conference on Learning Representations (ICLR) , 2025. URL https://arxiv.org/abs/2410.07985 .[19] Zhiwei He, Tian Liang, Jiahao Xu, Qiuzhi Liu, Xingyu Chen, Yue Wang, Linfeng Song, Dian Yu, Zhenwen Liang, Wenxuan Wang, Zhuosheng Zhang, Rui Wang, Zhaopeng Tu, Haitao Mi, and Dong Yu. DeepMath-103K: A large-scale, challenging, decontaminated, and verifiable mathematical dataset for advancing reasoning, 2025. URL 
+
+https://arxiv.org/abs/2504.11456 .[20] Deyao Hong, Yizhe Chi, Wenyi Li, Xiaoqiu Wang, Mingju Gao, Kaisen Yang, Bingxiang He, Youjie Zheng, Calvin Xiao, and Qinhuai Na. SWE refactor bench: Can coding agents complete a long-horizon, whole-repository stack migration?, 2026. URL https://arxiv.org/abs/2608.23564 .[21] Mengkang Hu, Pu Zhao, Can Xu, Qingfeng Sun, Jianguang Lou, Qingwei Lin, Ping Luo, and Saravan Rajmohan. AgentGen: Enhancing planning abilities for large language model based agent via environment and task generation, 2024. URL https://arxiv.org/abs/2408.00764 .[22] Hugging Face. Open R1: A fully open reproduction of DeepSeek-R1. https://github.com/huggingface/open-r1 ,2025. [23] Naman Jain, Jaskirat Singh, Manish Shetty, Liang Zheng, Koushik Sen, and Ion Stoica. R2E-Gym: Procedural environments and hybrid verifiers for scaling open-weights SWE agents, 2025. URL https://arxiv.org/abs/ 2504.07164 .[24] Carlos E. Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik R. Narasimhan. SWE-bench: Can language models resolve real-world GitHub issues? In International Conference on Learning Representations (ICLR) , 2024. URL https://arxiv.org/abs/2310.06770 .[25] Bowen Jin, Hansi Zeng, Zhenrui Yue, Jinsung Yoon, Sercan Ö. Arık, Dong Wang, Hamed Zamani, and Jiawei Han. Search-R1: Training LLMs to reason and leverage search engines with reinforcement learning, 2025. URL 
+
+https://arxiv.org/abs/2503.09516 .[26] Hao Kang, Ziyang Li, Weili Xu, Xinyu Yang, Yinfang Chen, Junxiong Wang, Beidi Chen, Tushar Krishna, Chenfeng Xu, and Simran Arora. ThunderAgent: A fast, simple, and program-aware agentic inference system. In 
+
+Proceedings of the 43rd International Conference on Machine Learning (ICML) , 2026. URL https://arxiv.org/ abs/2602.13692 .[27] Hao Kang, Weili Xu, Ziyang Li, Zheng Du, Hanchen Li, Tian Xia, Song Bian, Tushar Krishna, Huizi Mao, Ion Stoica, and Song Han. Evolving infra: Agent-adaptive llm serving at scale, 2026. URL https://arxiv.org/abs/ 2611.12304 .[28] Kimi Team. Kimi K2: Open agentic intelligence, 2025. URL https://arxiv.org/abs/2507.20534 .[29] Kimi Team. Kimi K2.5: Visual agentic intelligence, 2026. URL https://arxiv.org/abs/2602.02276 .[30] Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica. Efficient memory management for large language model serving with PagedAttention. In 
+
+Proceedings of the 29th Symposium on Operating Systems Principles (SOSP) , 2023. [31] Lambda. Lambda Cloud GPU instance pricing. https://lambda.com/pricing , 2026. [32] Robert Tjarko Lange, Yuki Imajuku, and Edoardo Cetin. ShinkaEvolve: Towards open-ended and sample-efficient program evolution, 2025. URL https://arxiv.org/abs/2509.19349 .[33] Hanchen Li, Runyuan He, Qiuyang Mang, Qizheng Zhang, Huanzhi Mao, Xiaokun Chen, Hangrui Zhou, Huanchen Zhang, Alvin Cheung, Joseph Gonzalez, and Ion Stoica. Continuum: Efficient and robust multi-turn LLM agent scheduling with KV cache time-to-live, 2025. URL https://arxiv.org/abs/2511.02230 .[34] Jia Li, Edward Beeching, Lewis Tunstall, Ben Lipkin, Roman Soletskyi, Shengyi Costa Huang, Kashif Rasul, Longhui Yu, Albert Jiang, Ziju Shen, Zihan Qin, Bin Dong, Li Zhou, Yann Fleureau, Guillaume Lample, and Stanislas Polu. NuminaMath. https://huggingface.co/datasets/AI-MO/NuminaMath-1.5 , 2024. [35] Kuan Li, Zhongwang Zhang, Huifeng Yin, Liwen Zhang, Litu Ou, Jialong Wu, Wenbiao Yin, Baixuan Li, Zhengwei Tao, Xinyu Wang, Weizhou Shen, Junkai Zhang, Dingchu Zhang, Xixi Wu, Yong Jiang, Ming Yan, Pengjun Xie, Fei Huang, and Jingren Zhou. WebSailor: Navigating super-human reasoning for web agent, 2025. URL 
+
+https://arxiv.org/abs/2507.02592 .[36] Chaofan Lin, Zhenhua Han, Chengruidong Zhang, Yuqing Yang, Fan Yang, Chen Chen, and Lili Qiu. Parrot: Efficient serving of LLM-based applications with semantic variable. In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI 24) , 2024. URL https://arxiv.org/abs/2405.19888 .[37] Yong Lin, Shange Tang, Bohan Lyu, Jiayun Wu, Hongzhou Lin, Kaiyu Yang, Jia Li, Mengzhou Xia, Danqi Chen, Sanjeev Arora, and Chi Jin. Goedel-Prover: A frontier model for open-source automated theorem proving, 2025. URL https://arxiv.org/abs/2502.07640 .
+
+26 [38] Banruo Liu, Haoran Qiu, Íñigo Goiri, Rodrigo Fonseca, Ricardo Bianchini, and Esha Choukse. Agentic coding in the wild: Characterizing GitHub Copilot traces at production scale, 2026. URL https://arxiv.org/abs/2608.00101 .[39] Fei Liu, Xialiang Tong, Mingxuan Yuan, Xi Lin, Fu Luo, Zhenkun Wang, Zhichao Lu, and Qingfu Zhang. Evolution of heuristics: Towards efficient automatic algorithm design using large language models. In Proceedings of the 41st International Conference on Machine Learning (ICML) , 2024. URL https://arxiv.org/abs/2401.02051 .[40] Junteng Liu, Richard He Bai, Huangjie Zheng, Yizhe Zhang, and Ruixiang Zhang. RSI-Inference: Along-horizon benchmark for self-improving inference systems. https://github.com/apple-aiml-research/ ml-rsi-inference-bench , 2026. [41] Shu Liu, Shubham Agarwal, Monishwaran Maheswaran, Mert Cemri, Zhifei Li, Qiuyang Mang, Ashwin Naren, Ethan Boneh, Audrey Cheng, Melissa Z. Pan, Alexander Du, Kurt Keutzer, Alexandros G. Dimakis, Koushik Sen, Matei Zaharia, and Ion Stoica. EvoX: Meta-evolution for automated discovery, 2026. URL https://arxiv.org/ abs/2602.23413 .[42] Shu Liu, Mert Cemri, Shubham Agarwal, Alexander Krentsel, Ashwin Naren, Qiuyang Mang, Zhifei Li, Akshat Gupta, Monishwaran Maheswaran, Audrey Cheng, Melissa Pan, Ethan Boneh, Kannan Ramchandran, Koushik Sen, Matei Zaharia, Alexandros G. Dimakis, and Ion Stoica. SkyDiscover: A flexible, adaptive framework for AI-driven scientific and algorithmic discovery. In Proceedings of the ACM Conference on AI and Agentic Systems (CAIS) , pages 1223–1227, 2026. URL https://doi.org/10.1145/3786335.3813221 .[43] Weiwen Liu, Xu Huang, Xingshan Zeng, Xinlong Hao, Shuai Yu, Dexun Li, Shuai Wang, Weinan Gan, Zhengying Liu, Yuanqing Yu, Zezhong Wang, Yuxian Wang, Wu Ning, Yutai Hou, Bin Wang, Chuhan Wu, Xinzhi Wang, Yong Liu, Yasheng Wang, Duyu Tang, Dandan Tu, Lifeng Shang, Xin Jiang, Ruiming Tang, Defu Lian, Qun Liu, and Enhong Chen. ToolACE: Winning the points of LLM function calling. In International Conference on Learning Representations (ICLR) , 2025. URL https://arxiv.org/abs/2409.00920 .[44] llm-d Contributors. llm-d: A Kubernetes-native high-performance distributed LLM inference framework. https: //github.com/llm-d/llm-d , 2025. [45] Michael Luo, Xiaoxiang Shi, Colin Cai, Tianjun Zhang, Justin Wong, Yichuan Wang, Chi Wang, Yanping Huang, Zhifeng Chen, Joseph E. Gonzalez, and Ion Stoica. Autellix: An efficient serving engine for LLM agents as general programs, 2025. URL https://arxiv.org/abs/2502.13965 .[46] Hongzi Mao, Parimarjan Negi, Akshay Narayan, Hanrui Wang, Jiacheng Yang, Haonan Wang, Ryan Marcus, Ravichandra Addanki, Mehrdad Khani Shirkoohi, Songtao He, Vikram Nathan, Frank Cangialosi, Shaileshh Venkatakrishnan, Wei-Hung Weng, Song Han, Tim Kraska, and Mohammad Alizadeh. Park: An open platform for learning-augmented computer systems. In Advances in Neural Information Processing Systems (NeurIPS) ,volume 32, 2019. [47] Hongzi Mao, Malte Schwarzkopf, Shaileshh Bojja Venkatakrishnan, Zili Meng, and Mohammad Alizadeh. Learning scheduling algorithms for data processing clusters. In Proceedings of the ACM Special Interest Group on Data Communication (SIGCOMM) , 2019. [48] Shikhar Murty, Hao Zhu, Dzmitry Bahdanau, and Christopher D. Manning. NNetNav: Unsupervised learning of browser agents through environment interaction in the wild, 2024. URL https://arxiv.org/abs/2410.02907 .[49] Alexander Novikov, Ngân V˜ u, Marvin Eisenberger, Emilien Dupont, Po-Sen Huang, Adam Zsolt Wagner, Sergey Shirobokov, Borislav Kozlovskii, Francisco J. R. Ruiz, Abbas Mehrabian, M. Pawan Kumar, Abigail See, Swarat Chaudhuri, George Holland, Alex Davies, Sebastian Nowozin, Pushmeet Kohli, and Matej Balog. AlphaEvolve: A coding agent for scientific and algorithmic discovery, 2025. URL https://arxiv.org/abs/2506.13131 .[50] NVIDIA. NVIDIA Dynamo: A datacenter scale distributed inference serving framework. https://github.com/ ai-dynamo/dynamo , 2026. [51] Vardaan Pahuja, Yadong Lu, Corby Rosset, Boyu Gou, Arindam Mitra, Spencer Whitehead, Yu Su, and Ahmed Awadallah. Explorer: Scaling exploration-driven web trajectory synthesis for multimodal web agents, 2025. URL 
+
+https://arxiv.org/abs/2502.11357 .[52] Jiayi Pan, Xingyao Wang, Graham Neubig, Navdeep Jaitly, Heng Ji, Alane Suhr, and Yizhe Zhang. Training software engineering agents and verifiers with SWE-Gym, 2024. URL https://arxiv.org/abs/2412.21139 .[53] Pratyush Patel, Esha Choukse, Chaojie Zhang, Aashaka Shah, Íñigo Goiri, Saeed Maleki, and Ricardo Bianchini. Splitwise: Efficient generative LLM inference using phase splitting. In 2024 ACM/IEEE 51st Annual International Symposium on Computer Architecture (ISCA) , pages 118–132, 2024. [54] Akshara Prabhakar, Zuxin Liu, Ming Zhu, Jianguo Zhang, Tulika Awalgaonkar, Shiyu Wang, Zhiwei Liu, Haolin Chen, Thai Hoang, Juan Carlos Niebles, Shelby Heinecke, Weiran Yao, Huan Wang, Silvio Savarese, and Caiming Xiong. APIGen-MT: Agentic pipeline for multi-turn data generation via simulated agent-human interplay. In 
+
+27 Advances in Neural Information Processing Systems (NeurIPS) Datasets and Benchmarks Track , 2025. URL 
+
+https://arxiv.org/abs/2504.03601 .[55] Pranav Putta, Edmund Mills, Naman Garg, Sumeet Motwani, Chelsea Finn, Divyansh Garg, and Rafael Rafailov. Agent Q: Advanced reasoning and learning for autonomous AI agents, 2024. URL https://arxiv.org/abs/2408. 07199 .[56] Ruoyu Qin, Zheming Li, Weiran He, Jialei Cui, Feng Ren, Mingxing Zhang, Yongwei Wu, Weimin Zheng, and Xinran Xu. Mooncake: Trading more storage for less computation — a KVCache-centric architecture for serving LLM chatbot. In 23rd USENIX Conference on File and Storage Technologies (FAST 25) , pages 155–170, 2025. [57] Bernardino Romera-Paredes, Mohammadamin Barekatain, Alexander Novikov, Matej Balog, M. Pawan Kumar, Emilien Dupont, Francisco J. R. Ruiz, Jordan S. Ellenberg, Pengming Wang, Omar Fawzi, Pushmeet Kohli, and Alhussein Fawzi. Mathematical discoveries from program search with large language models. Nature , 625(7995): 468–475, 2024. [58] SGLang Team. SGLang model gateway. https://docs.sglang.io/docs/advanced_features/sgl_model_ gateway , 2026. [59] Hongjin Su, Ruoxi Sun, Jinsung Yoon, Pengcheng Yin, Tao Yu, and Sercan Ö. Arık. Learn-by-interact: Adata-centric framework for self-adaptive agents in realistic environments, 2025. URL https://arxiv.org/abs/ 2501.10893 .[60] Biao Sun, Ziming Huang, Hanyu Zhao, Wencong Xiao, Xinyi Zhang, Yong Li, and Wei Lin. Llumnix: Dynamic scheduling for large language model serving. In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI 24) , pages 173–191, 2024. [61] Qiushi Sun, Kanzhi Cheng, Zichen Ding, Chuanyang Jin, Yian Wang, Fangzhi Xu, Zhenyu Wu, Chengyou Jia, Liheng Chen, Zhoumianze Liu, Ben Kao, Guohao Li, Junxian He, Yu Qiao, and Zhiyong Wu. OS-Genesis: Automating GUI agent trajectory construction via reverse task synthesis. In Proceedings of the Annual Meeting of the Association for Computational Linguistics (ACL) , 2025. URL https://arxiv.org/abs/2412.19723 .[62] Chaofan Tao, Jierun Chen, Yuxin Jiang, Kaiqi Kou, Shaowei Wang, Ruoyu Wang, Xiaohui Li, Sidi Yang, Yiming Du, Jianbo Dai, Zhiming Mao, Xinyu Wang, Lifeng Shang, and Haoli Bai. SWE-Lego: Pushing the limits of supervised fine-tuning for software issue resolving, 2026. URL https://arxiv.org/abs/2601.01426 .[63] Zhengwei Tao, Jialong Wu, Wenbiao Yin, Junkai Zhang, Baixuan Li, Haiyang Shen, Kuan Li, Liwen Zhang, Xinyu Wang, Yong Jiang, Pengjun Xie, Fei Huang, and Jingren Zhou. WebShaper: Agentically data synthesizing via information-seeking formalization, 2025. URL https://arxiv.org/abs/2507.15061 .[64] The Microsoft AI Team. RL infrastructure at Microsoft AI. Microsoft AI, 2026. URL https://microsoft.ai/ news/rl-infrastructure-at-microsoft-ai .[65] Tongyi DeepResearch Team. Tongyi deepresearch technical report, 2025. URL https://arxiv.org/abs/2510. 24701 .[66] Haiming Wang, Mert Unsal, Xiaohan Lin, Mantas Baksys, Junqi Liu, Marco Dos Santos, Flood Sung, Marina Vinyes, Zhenzhe Ying, Zekai Zhu, Jianqiao Lu, Hugues de Saxcé, Bolton Bailey, Chendong Song, Chenjun Xiao, Dehao Zhang, Ebony Zhang, Frederick Pu, Han Zhu, Jiawei Liu, Jonas Bayer, Julien Michel, Longhui Yu, Léo Dreyfus-Schmidt, Lewis Tunstall, Luigi Pagani, Moreira Machado, Pauline Bourigault, Ran Wang, Stanislas Polu, Thibaut Barroyer, Wen-Ding Li, Yazhe Niu, Yann Fleureau, Yangyang Hu, Zhouliang Yu, Zihan Wang, Zhilin Yang, Zhengying Liu, and Jia Li. Kimina-Prover preview: Towards large formal reasoning models with reinforcement learning, 2025. URL https://arxiv.org/abs/2504.11354 .[67] Jialong Wu, Baixuan Li, Runnan Fang, Wenbiao Yin, Liwen Zhang, Zhengwei Tao, Dingchu Zhang, Zekun Xi, Yong Jiang, Pengjun Xie, Fei Huang, and Jingren Zhou. WebDancer: Towards autonomous information seeking agency, 2025. URL https://arxiv.org/abs/2505.22648 .[68] Tianyuan Wu, Wei Gao, Ruibo Fan, Chaokun Chang, Hanfeng Lu, Yuechen Tao, Yinghao Yu, and Wei Wang. RSInfer: Re-architecting LLM serving engines for fast, safe, and accountable self-improvement, 2026. URL 
+
+https://arxiv.org/abs/2612.05815 .[69] Xixi Wu, Kuan Li, Yida Zhao, Liwen Zhang, Litu Ou, Huifeng Yin, Zhongwang Zhang, Xinmiao Yu, Dingchu Zhang, Yong Jiang, Pengjun Xie, Fei Huang, Minhao Cheng, Shuai Wang, Hong Cheng, and Jingren Zhou. ReSum: Unlocking long-horizon search intelligence via context summarization, 2025. URL https://arxiv.org/abs/2509. 13313 .[70] Yu Wu, Tongxuan Liu, Yuting Zeng, Siyu Wu, Jun Xiong, Xianzhe Dong, Hailong Yang, Ke Zhang, and Jing Li. Arrow: Adaptive scheduling mechanisms for disaggregated LLM inference architecture, 2025. URL 
+
+https://arxiv.org/abs/2505.11916 .
+
+28 [71] Yuxing Xiang, Xue Li, Kun Qian, Yan Zhang, Wenyuan Yu, Ennan Zhai, Xin Jin, and Jingren Zhou. ServeGen: Workload characterization and generation of large language model serving in production. In 23rd USENIX Symposium on Networked Systems Design and Implementation (NSDI 26) , 2026. [72] Chengxing Xie, Bowen Li, Chang Gao, He Du, Wai Lam, Difan Zou, and Kai Chen. SWE-Fixer: Training open-source LLMs for effective and efficient GitHub issue resolution, 2025. URL https://arxiv.org/abs/2501.05040 .[73] Huajian Xin, Daya Guo, Zhihong Shao, Z. Z. Ren, Qihao Zhu, Bo Liu, Chong Ruan, Wenda Li, and Xiaodan Liang. DeepSeek-Prover: Advancing theorem proving in LLMs through large-scale synthetic data, 2024. URL 
+
+https://arxiv.org/abs/2405.14333 .[74] Tianhao Xu, Yiming Liu, Xianglong Lu, Yijia Zhao, Xuting Zhou, Aichen Feng, Yiyi Chen, Yi Shen, Qin Zhou, Xumeng Chen, Ilya Sherstyuk, Haorui Li, Rishi Thakkar, Ben Hamm, Yuanzhe Li, Xue Huang, Wenpeng Wu, Anish Shanbhag, Harry Kim, Chuan Chen, and Junjie Lai. AIConfigurator: Lightning-fast configuration optimization for multi-framework LLM serving. arXiv preprint arXiv:2601.06288 , 2026. URL https://arxiv.org/abs/2601.06288 .[75] John Yang, Kilian Lieret, Carlos E. Jimenez, Alexander Wettig, Kabir Khandpur, Yanzhe Zhang, Binyuan Hui, Ofir Press, Ludwig Schmidt, and Diyi Yang. SWE-smith: Scaling data for software engineering agents, 2025. URL 
+
+https://arxiv.org/abs/2504.21798 .[76] Huaiyuan Ying, Zijian Wu, Yihan Geng, Jiayu Wang, Dahua Lin, and Kai Chen. Lean Workbook: A large-scale Lean problem set formalized from natural language math problems. In Advances in Neural Information Processing Systems (NeurIPS) Datasets and Benchmarks Track , 2024. URL https://arxiv.org/abs/2406.03847 .[77] Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xiaochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gaohong Liu, Juncai Liu, LingJun Liu, Xin Liu, Haibin Lin, Zhiqi Lin, Bole Ma, Guangming Sheng, Yuxuan Tong, Chi Zhang, Mofan Zhang, Ru Zhang, Wang Zhang, Hang Zhu, Jinhua Zhu, Jiaze Chen, Jiangjie Chen, Chengyi Wang, Hongli Yu, Yuxuan Song, Xiangpeng Wei, Hao Zhou, Jingjing Liu, Wei-Ying Ma, Ya-Qin Zhang, Lin Yan, Yonghui Wu, and Mingxuan Wang. DAPO: An open-source LLM reinforcement learning system at scale. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. URL https://arxiv.org/abs/2503.14476 .[78] Daoguang Zan, Zhirong Huang, Wei Liu, Hanwu Chen, Linhao Zhang, Shulin Xin, Lu Chen, Qi Liu, Xiaojian Zhong, Aoyan Li, Siyao Liu, Yongsheng Xiao, Liangqiang Chen, Yuyu Zhang, Jing Su, Tianyu Liu, Rui Long, Kai Shen, and Liang Xiang. Multi-SWE-bench: A multilingual benchmark for issue resolving, 2025. URL 
+
+https://arxiv.org/abs/2504.02605 .[79] Xingshan Zeng, Weiwen Liu, Lingzhi Wang, Liangyou Li, Fei Mi, Yasheng Wang, Lifeng Shang, Xin Jiang, and Qun Liu. ToolACE-MT: Non-autoregressive generation for agentic multi-turn interaction, 2025. URL 
+
+https://arxiv.org/abs/2508.12685 .[80] Lianmin Zheng, Liangsheng Yin, Zhiqiang Xie, Chuyue Sun, Jeff Huang, Cody Hao Yu, Shiyi Cao, Christos Kozyrakis, Ion Stoica, Joseph E. Gonzalez, Clark Barrett, and Ying Sheng. SGLang: Efficient execution of structured language model programs. In Advances in Neural Information Processing Systems (NeurIPS) , volume 37, pages 62557–62583, 2024. [81] Tong Zheng, Xidong Wu, Zheng Zhang, Zhankui He, Chaoyi Zhang, Benjamin Coleman, Ruoqiao Wei, Di Bai, Haolin Liu, Rui Liu, Xue Wang, Yue Zhuan, Wang-Cheng Kang, Renkai Xiang, Heng Huang, Xinwu Cheng, and Yunsong Guo. Dream-RSI: Recursive self-improvement through evolving worlds, 2026. URL https://arxiv.org/ abs/2609.14858 .[82] Yihao Zheng, Jingzhe Jiang, Dejiang Zhu, Zhiyuan Tan, Yang Tian, Tao Wang, and Minchen Yu. Semantics, workflows, and infrastructure: Understanding agent serving at production scale, 2026. URL https://arxiv.org/ abs/2609.34432 .[83] Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin, and Hao Zhang. DistServe: Disaggregating prefill and decoding for goodput-optimized large language model serving. In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI 24) , pages 193–210, 2024. 
+
+29 A Live Cluster Arena: Protocol, Ablations, and Hardware Generalization 
+
+Evaluation protocol. All Live Cluster Arena runs (§6.6) evaluate every system on the identical cluster tier, arrival schedule, and interference trace serving DeepSeek-V4.1-Flash-1017 after draining active requests and clearing prefix caches. Larger tiers scale the 86,000-agent base rollout set (Table 3) via parallel BoN=3–24 rollouts, with zero overlap against the held-out split. Under KV-tight and in the Cluster-S ablation, BoN siblings share the initial prompt and diverge per trajectory on subsequent turns so each rollout builds its own multi-turn KV footprint; under KV-loose, shared-prefix bursts run with an ample KV-cache pool and zero engine preemptions to isolate pure scheduling and concurrency gains. Throughput counts only tokens from calls that complete without truncation within the 15-minute steady-state window, including all policy synthesis and switching overhead. Co-tenant interference is metered independently. 
+
+Online evolution ablations and control-plane overhead (Table 5, Figure 19a–b). Table 5 compares RSI-Scale against a Frozen warm-start policy on the identical gateway alongside control-plane overhead. Online evolution outperforms Frozen on every workload, improving throughput by +46.1%–79.2% under KV-tight contention (reaching 3.10 × Frozen in Phase 3 of the Cluster-Max brownout run) and by +10.5%–15.4% even under zero-preemption KV-loose workloads, while keeping policy-runtime latency at 8.1–10.5 μs median, end-to-end live policy updates at 11.5–39.9 s median, and verification and atomic switches in milliseconds. Figure 19a isolates each component on Cluster-S under KV-loose BoN=8 with zero preemptions: full RSI-Scale outperforms 
+
+Single-loop without fast adaptation by +12.0%, Parameter-only without code rewrites by +11.0%, llm-d by +11.0%, and Frozen by +8.2%, while cutting median TTFT 63.6 × vs. ThunderAgent. Figure 19b compares BoN=12 against BoN=24 on Cluster-Max SWE and Lean 4 rollouts: doubling fan-out widens RSI-Scale’s lead over ThunderAgent from 1.35 × to 1.91 × and over Frozen from +16.3% to +46.1%. 
+
+Table 5 Online evolution ablation against Frozen warm-start on the identical gateway and control-plane overhead across Cluster-S through Cluster-Max. Runtime p50/p99 report per-decision policy-runtime latency; Update reports median telemetry-to-deployment latency for live policy updates; Verify/Switch report median full verification and atomic switch commit latency; Actions/Holds count JIT Policy Actions and Holds.     
+
+> Online evolution vs. Frozen (tok/s) Control-plane overhead Cluster Workload Frozen
+
+RSI-Scale Gain Runtime Update Verify/Switch Actions/ p50/p99 ( μs) (s) (ms) Holds Cluster-L 6× surge + noise (KV-tight) 27,342 41,830 +53.0% 9.1/16.4 39.9 6.4/2.61 18/1 Cluster-Max BoN=24 SWE+Lean (KV-tight) 12,437 18,170 +46.1% 8.8/20.3 38.9 12.2/3.48 21/0 Cluster-Max Failures + brownouts (KV-tight) 61,846 110,849 +79.2% 9.2/24.5 27.2 14.4/2.79 15/5 Cluster-M BoN=8 hotspots (KV-loose) 26,999 31,164 +15.4% 9.3/14.0 11.5 4.3/3.36 6/8 Cluster-Max BoN=8 hotspots (KV-loose) 99,628 110,128 +10.5% 8.1/16.9 24.5 10.6/2.26 3/7 Cluster-Max Failures + brownouts (KV-loose) 117,758 132,652 +12.6% 9.3/15.4 20.1 11.2/1.37 4/3 Cluster-S BoN=8 ablation (KV-loose) 13,850 14,984 +8.2% 10.5/22.5 23.2 3.6/2.27 9/2 
+
+Cross-architecture generalization (Table 6, Figure 19c–e). To verify transfer across hardware platforms, Table 6 evaluates five workloads across all baselines on two additional GPU models, GPU X and GPU Y. RSI-Scale ranks first on every workload, improving by up to 3.20 × over ThunderAgent, 1.24 × over llm-d, and +39.5% over Frozen. Under a 5.7 × KV-cache spike on GPU X (Figure 19c), RSI-Scale reaches 3.20 ×
+
+ThunderAgent overall and 5.06 × in Phase 3, cuts pauses by 90.7% and preemptions by 78.1%, and gains +51.2% 
+
+from two-timescale control over single-loop evolution. Under rotating gray failures on GPU Y (Figure 19d–e), RSI-Scale prevents ThunderAgent’s 109 × TTFT inflation and 23.7 × co-tenant starvation while leading total fleet output by +14.5% over ThunderAgent and +15.6% over llm-d. 30 Table 6 Cross-architecture generalization across two additional GPU models (GPU X and GPU Y) with Frozen warm-start ablation (foreground sustained throughput, tokens/s; “—” denotes an omitted ablation). 
+
+Arch. Nodes Agents Workload scenario ThunderAgent llm-d Frozen RSI-Scale vs. Highlight (tok/s) (tok/s) (tok/s) (tok/s) ThunderAgent GPU X 4 86,000 KV-cache spike 4,123 10,851 9,458 13,190 3.20 × P3 5.06 ×
+
+GPU X 12 95,114 Prefix hotspots (BoN=8) 21,197 24,261 26,373 27,422 1.29 × P3 +74.3% GPU X 12 172,000 Mixed load + interference 27,007 31,845 — 36,179 1.34 × P3 2.22 ×
+
+GPU Y 32 86,000 6× arrival & mix shift 11,616 11,052 10,978 13,713 1.18 × Tail +48.3% GPU Y 32 172,000 Gray failures + co-tenant 12,034 10,922 11,875 12,839 1.07 × 23.7 × co-tenant Single-loop llm-d Param. only Frozen Thunder-Agent RSI-Scale 
+
+0510 15 20      
+
+> Output (k tok/s)
+> 13.38k 13.50k 13.50k 13.85k 14.73k 14.98k
+
+(a) Cluster-S: Component ablation (BoN=8, 97K agents) 
+
+> TTFT: 253.8s TTFT: 3.99s
+> +12.0% vs. single-loop · +11.0% vs. param-only (0 preemptions) 63.6× lower TTFT vs. ThunderAgent (3.99s vs. 253.8s)
+
+BoN=12 (120K agents) BoN=24 (238K agents) 
+
+0612 18 24 
+
+> Output (k tok/s)
+> 1.35× 1.91×
+
+(b) Cluster-Max: BoN fan-out scaling (SWE+Lean) 
+
+> vs. ThunderAgent: 1.35× (BoN=12) → 1.91× (BoN=24) SWE agents: 2,075→2,938 (vs. 310→341 ThunderAgent)
+
+0 300 600 900 1200 
+
+Elapsed time (s) 
+
+0714 21   
+
+> Output (k tok/s)
+> P1 P2: 5.7× KV spike P3: Return
+
+(c) GPU X: KV spike + ablation 
+
+> 3.20× ThunderAgent (5.06× P3) +51.2% vs. single-loop
+
+Thunder-Agent llm-d RSI-Scale 
+
+0612 18 
+
+> Fleet output (k tok/s)
+
+12.1k 12.0k 
+
+13.8k 
+
+(d) GPU Y: Co-tenant 
+
+> Foreground Co-tenant
+> Co-tenant: 42 tok/s (23.7× starved)
+
+Thunder-Agent llm-d RSI-Scale 
+
+1s 10s 100s 
+
+> TTFT p50 (log s)
+
+236s 
+
+2.35s 2.17s 
+
+> 109× lower vs. ThunderAgent
+
+(e) GPU Y: TTFT        
+
+> RSI-Scale ThunderAgent llm-d Single-loop Frozen Param. only JIT Policy Action JIT Policy Hold
+
+Figure 19 Component ablations and cross-architecture generalization. (a) Cluster-S component ablation (KV-loose BoN=8, zero preemptions): full RSI-Scale outperforms Single-loop by +12.0% and Parameter-only by +11.0% while cutting TTFT 63.6 × vs. ThunderAgent. (b) Cluster-Max SWE+Lean fan-out scaling: doubling BoN widens RSI-Scale’s lead over ThunderAgent from 1.35 × to 1.91 ×. (c) GPU X KV-cache spike: 3.20 × ThunderAgent and +51.2% over single-loop. (d–e) GPU Y gray failures: prevents ThunderAgent’s 23.7 × co-tenant starvation and 109 × TTFT inflation. 
+
+31

@@ -1,0 +1,981 @@
+Title: SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity
+
+URL Source: https://arxiv.org/pdf/2612.32668v2
+
+Published Time: Thu, 24 Dec 2026 01:36:42 GMT
+
+Number of Pages: 20
+
+Markdown Content:
+# SYMBIO SYS : C O-A DAPTING AGENTIC WORKFLOWS AND LLM S ERVING 
+
+# CAPACITY 
+
+Yufan Du 1 Yuhang Du 1 Chengxuan Wang 1 Zishen Wan 2 Shan Yu 1 Xuanfei Ren 3 Zifan He 1 Zijian Ding 1
+
+Blaise Tine 1 Jason Cong 1
+
+## ABSTRACT 
+
+Large language models (LLMs) with multi-step agentic workflows can solve increasingly complex applications, but often incur high inference costs and long job completion times (JCT). Neither more nor less computation is always better: the appropriate workflow and model selection depend on task complexity, model capabilities, costs, and latencies that vary with load. Existing approaches typically optimize workflows for task quality and LLM serving for latency or cost separately. Recent efforts have begun to bridge this gap but rely on pre-collected quality and performance profiles, which cannot capture every task and changing serving states. We present SYMBIO SYS , a reasoning-guided LLM serving system that leverages LLMs’ task understanding and reusable execution experience to jointly adapt workflows and model selection to task requirements and available resources. By learning this experience offline, S YMBIO SYS enables lightweight online adaptation without repeated online search or model fine-tuning. In GPU-based serving experiments, S YMBIO SYS matches or exceeds the best baseline’s quality at every load level with up to 2.5 × lower mean JCT than the fastest baseline, with gains across hardware settings and LLM families. On commercial APIs, it approaches the best-performing Claude model’s quality at up to 2.1 × lower inference cost. 
+
+Project Link: https://github.com/Yufan-Du/SymbioSys-LLM-Serving 
+
+## 1 INTRODUCTION 
+
+Advances in large language models (LLMs) have enabled in-creasingly complex tasks, from software engineering to sci-entific discovery (Yang et al., 2024; Lu et al., 2024; Novikov et al., 2025). Multi-step workflows extend these capabil-ities by coordinating model calls and tools for planning, execution, and verification (Zhang et al., 2025; Wang et al., 2025; Shinn et al., 2023). Yet, these advances come at a steep cost: complex workflows repeatedly invoke expensive models, generating costly inference workloads and long job completion times (Zhu et al., 2025; Chaudhry et al., 2026). Growing evidence from industry and academia reveals sub-stantial opportunities to reduce LLM computation with-out sacrificing task quality. Amazon Bedrock’s Intelligent Prompt Routing (IPR) reduces cost by 43.9% while match-ing the quality of the strongest Claude-family model (Feng et al., 2025), showing that many requests can use cheaper models. AgentSlimming and Agentless further demonstrate that removing redundant agents or simplifying workflows     
+
+> 1University of California, Los Angeles, CA, USA 2Columbia University, New York, NY, USA 3University of Wisconsin– Madison, Madison, WI, USA. Correspondence to: Yufan Du <yu-fandu@g.ucla.edu >, Jason Cong <cong@cs.ucla.edu >.Preprint.
+
+can substantially reduce cost while maintaining or improv-ing quality within an application (Chen et al., 2026a; Xia et al., 2025). Yet, optimizing a workflow for an application does not make it efficient for every task or serving state. As Fig. 1 illustrates, straightforward tasks may need only a few inexpensive model calls, while complex tasks benefit from additional steps and stronger models. Serving platforms offer models with different capabilities, prices, and laten-cies. The same workflow can therefore waste resources on one task, fall short on another, or become inefficient under another serving state. Existing work builds and optimizes LLM workloads across the stack: developers specify workflows in frameworks such as LangGraph (LangChain, Inc., 2024), workflow optimiz-ers refine their structure and steps (Zhang et al., 2025; Liu et al., 2026; Chen et al., 2026a), model routers select mod-els for individual requests (Ong et al., 2025; Kabir et al., 2026; Song et al., 2025), and serving systems schedule re-quests and allocate resources (Kwon et al., 2023; Zheng et al., 2024; Yu et al., 2026b;a). Recent systems further connect these layers. Murakkab optimizes workflow config-urations, models, and hardware using measured quality and cost (Chaudhry et al., 2026), while Dyserve selects models, verification, and backends for a given workflow (Qian et al., 2026). However, these approaches largely rely on profiled arXiv:2612.32668v2 [cs.DC] 23 Dec 2026 SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity LLM workflows                    
+
+> Simple task Complex task Fixed workflow Adaptive
+> ✓
+> $$
+> p
+> $$
+> ✓
+> $
+> ✓
+> $$$
+> ○small ($) ·○medium ($$) ·○large ($$$) ·✓/pcorrect / wrong requests
+> Cloud model platforms
+> Bedrock
+> Claude Sonnet $Claude Opus $$ Claude Fable $$$
+> ³Vertex AI
+> Gemini Flash-Lite $Gemini Flash $$ Gemini Pro $$$
+
+Figure 1. The most efficient workflow depends on both task requirements and available model resources. A fixed workflow may waste model calls on simple tasks yet fail on more complex ones. Circles denote model calls (colored by model tier); squares denote task inputs and outputs. 
+
+configurations or predefined workflow structures, limiting their ability to adapt to individual task requirements and changing resources. A task may benefit more from addi-tional verification than a stronger model, while the most efficient choice also depends on the models and resources available. Efficient serving thus requires deciding not only how to execute a workflow, but also how to adapt it to each task and the available resources holistically. 
+
+This motivates treating the workflow as a whole: its struc-ture, what each step does and how much effort it spends (its prompt instructions and reasoning effort), and model selection. These decisions must account for task require-ments, user preferences (e.g., quality, cost, and service level objectives (SLOs)), and the available serving resources . The latter includes LLMs with different capabilities and prices, running on hardware with different performance and serving loads. Importantly, production traces reveal bursty demand across models (Yu et al., 2026b;a), where heavy queueing can increase request latency by orders of magnitude (Goel et al., 2026). Our study further shows that even workflows with similar accuracy can reverse their relative latency under different serving states (§2.2). Thus, resource awareness must inform not only which models execute a workflow, but also which workflow to execute. Realizing this raises two challenges. First, identifying which workflow changes preserve or improve quality for different tasks and models is difficult. Different tasks may require additional evidence, deeper reasoning, or verification, while even successful workflows may contain redundant steps. Evaluating the quality impact of these changes requires costly workflow executions (Zhang et al., 2025; Liu et al., 2026), making exhaustive exploration across tasks, work-flows, and models impractical. Second, workflow decisions are tightly coupled. A smaller model may need more verifi-cation, while different workflow steps may favor different models and efforts. Dyserve (Qian et al., 2026) illustrates this coupling: jointly selecting models and verification poli-cies improves accuracy from 60.0% to 76.4% over model-only optimization at nearly the same model service time. Allowing workflow structure and per-step work to change introduces further dependencies. These choices must also reflect user preferences and changing serving states without expensive online search. We present S YMBIO SYS , a reasoning-guided LLM serving system that adapts workflows to task requirements, user preferences, and available serving resources (Fig. 2). Rather than exploring expensive workflow choices for every task online, S YMBIO SYS learns reusable experience offline to guide online decisions. To preserve quality while improving efficiency, Stage I first explores effective workflows and learns task-conditioned principles from execution feedback. Stage II then learns model capabilities and guidelines for adapting workflow structure, effort, and model selection under different serving states and user preferences. During online serving, an LLM composer uses the incoming task, learned experience, user preferences, and current serving state to construct a task-specific workflow. A non-LLM ex-ecutor runs the workflow, while the serving platform adjusts resource allocation. This enables lightweight online adap-tation without repeated online search or model fine-tuning. Our contributions are: • We show that LLM workload demand itself is an impor-tant optimization opportunity in serving: tasks differ in the work needed for quality, while available resources change which effective workflow is most efficient. • We develop S YMBIO SYS , which learns task-conditioned workflow principles and resource-aware guidelines from offline executions, enabling fast, quality-aware adaptation of workflow structure, effort, and model selection for each incoming task. • On GPU serving platforms, S YMBIO SYS matches or ex-ceeds the best baseline’s quality at every load level with up to 2.5 × lower mean JCT than the fastest baseline, with gains extending across hardware settings and LLM families. On commercial APIs, it approaches the best-performing Claude model’s quality at up to 2.1 × lower inference cost. 
+
+## 2 PRELIMINARIES 
+
+2.1 Why One Workflow Does Not Fit Every Task 
+
+More elaborate workflows and stronger models can improve task quality, but do they always justify their additional cost? To investigate, we examine how different workflows and model choices affect quality and job completion time (JCT). 
+
+Workflow and model selection. Agentic workflows differ widely in structure: ReAct (Yao et al., 2023) uses a single agent loop, MetaGPT (Hong et al., 2024) five fixed roles, AFlow (Zhang et al., 2025) a searched multi-step workflow SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity (a) Existing: workflow selection and tuning 
+
+@
+
+> offline-fixed workflow
+> e.g. LangGraph, AFlow
+
+@Æ
+
+> agent-generated workflow
+> e.g. Claude Code, MASFly
+
+@  
+
+> predefined workflows AB✓
+> adjust parameters
+> å
+
+TT
+
+> e.g. Murakkab, Dyserve
+> (b) SYMBIOSYS: reasoning-guided adaptation
+> offline online
+
+ç✓p  [  
+
+> executions LLM teacher experience
+
+Æ
+
+> composer
+
+@T Ô     
+
+> executor
+> wxtask- and resource-aware workflow
+> (c) The same application: two tasks under different load
+> Task A (simple): first title of the four Philadelphia teams
+> Task B (multi-hop): most MVPs among the NBA’s top-5 scorers, Ýlarge model busy
+> AFlow + HW-Router SYMBIOSYS
+
+@ Û Æ ×3   
+
+> search answer ensemble
+> 5.3 s
+> ✓
+
+@                                          
+
+> ÛÆ×3
+> ÛÆ×3
+> search answer ensemble
+> 17.5 s p
+> idle 6.1 s ✓Æ
+> @ [ T
+> ÛÆ
+> úskipped
+> Ôexecutor (not LLM)
+> compose search decomp. answer
+> 2.1 s
+> Single hop: no need to decompose!
+> ✓Æ
+> @ [ T
+> Û
+> ú
+> ú
+> Æ
+> Æ
+> Ôexecutor (not LLM)
+> compose search decomp. answer
+> 4.4 s ✓
+> idle 2.7 s ✓
+> Search is critical: keep it on large!
+> executed path adaptation under load (large →medium) Æidle workflow (adapted) adjust effort ✓correct pincorrect
+> @task [experience Tserving state Ælarge model Æmedium model Æsmall model
+
+Figure 2. SYMBIO SYS adapts workflows to task requirements and serving states. (a) Existing approaches use offline-fixed or agent-generated workflows. (b) S YMBIO SYS learns reusable experience offline to guide task-specific workflow adaptation online. (c) For simple Task A, S YMBIO SYS skips unnecessary steps. For Task B under large-model congestion, HW-Router downgrades all three steps and produces an incorrect answer. S YMBIO SYS instead retains the large model for critical evidence search while adapting other steps, achieving a correct answer with lower latency. Latencies are averaged over eight runs. ú Frontend: workflow á Backend: model selection          
+
+> Accuracy ↑JCT (s) ↓
+> Fixed (L) HW-Router [DAC’26] IRT-Router [ACL’25]
+> ReAct [ICLR’23] 58% 55% 55% 18 13 15
+> MetaGPT [ICLR’24] 42% 18% 13% 27 37 53
+> AFlow [ICLR’25] 60% 61% 53% 18 15 24
+> MASFly [EMNLP’26] 55% 55% 51% 62 54 108
+
+Æ Ð 
+
+> agent tool
+
+¹  Á Ð ¦   
+
+> PM architect PjM engineer QA
+> ÆÆÆ
+
+À  
+
+> generate ensemble review
+
+¹ ÆÆ 4  
+
+> planner workers watcher
+
+Figure 3. Workflow and model selection. Task accuracy and mean JCT for four workflows under three model-selection policies on 100 BigCodeBench tasks (three-run means; Fixed (L): all calls on the large model). 
+
+per application, and MASFly (Liu et al., 2026) a multi-agent workflow generated per task from learned experience. We compare these four workflows using either the large model (L) for all calls or two model routers: IRT-Router (Song et al., 2025) selects models based on predicted task diffi-culty and model capabilities, while HW-Router (Kabir et al., 2026) additionally considers current serving latency. Both select among small (S), medium (M), and large (L) mod-els for each call (setup is in §4.1). Fig. 3 challenges two common intuitions. First, more elaborate computation is not necessarily better: MASFly takes 3.4 × longer than AFlow (62 vs. 18 s) yet achieves lower accuracy (55% vs. 60%). Second, choosing cheaper models may not always save time, mainly due to hesitation. IRT-Router lowers MetaGPT’s ac-curacy from 42% to 13% while increasing JCT from 27 to 53 s. In contrast, HW-Router improves AFlow’s efficiency without reducing quality. The value of a model choice there-Workflow Question group 1
+
+> 22 tasks
+
+2
+
+> 11 tasks
+
+3
+
+> 16 tasks
+
+JCT 
+
+84% 33% 17% 82% 82% 23% 91% 85% 81% 5.5 s 6.3 s 20.2 s 
+
+W1 W2 W3 
+
+Û Æú ÛÛ Æú ÛÛ Û ú Æ
+
+Figure 4. Different tasks need different workflow steps. Ques-tions are grouped by the lightest workflow (W1–W3) that solves them in at least two of three runs; cells report success rates. 
+
+fore depends on the workflow in which it is used. 
+
+Task-specific computation. These results reflect aver-age performance across an application, but does the same workflow work equally well for every task? To find out, we run three workflows of increasing structure on 100 FanOutQA (Zhu et al., 2024) questions (Fig. 4): single-pass (W1) retrieves evidence and answers, decompose (W2) splits the question into parallel sub-queries, and iterative 
+
+(W3) further re-plans based on retrieved evidence. We as-sign each question to the lightest workflow that solves it in at least two of three runs, and report success rates per group. Fig. 4 reveals sharp differences across groups. 22 ques-tions need only W1, while 11 and 16 require W2 and W3, respectively; the remaining 51 are not reliably solved by any workflow, requiring stronger models or other work-flow designs. Success changes abruptly once the re-quired step is present: decomposition lifts Group 2 from 33% to 82%, and iterative retrieval lifts Group 3 from 23% to 81%. Yet, W3 takes 20.2 s, versus 5.5 s for W1. Thus, tasks differ in which steps they need: extra steps are essential for some tasks but waste time on others. 
+
+Insight 1. No single workflow works best for every task. Easier tasks need fewer steps, while harder tasks require specific additional ones. Model selection must also match the workflow being executed. SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity ú Frontend: two workflows á Backend: serving state 8 Which to run            
+
+> Model: LMAcc.
+> Workflow A
+> 59% ÆÀ
+> generate review
+> Workflow B
+> 58% ÆÃÀ
+> generate test review
+> JCT (s) 514
+> A
+> 40 28
+> B
+> M busy L busy L/M slowdown ratio AB
+> L/M price ratio L/M slowdown ratio
+
+Figure 5. Workflow choice under different model latencies and prices. Workflows A and B achieve 59% and 58% accuracy on BigCodeBench. The middle panel shows JCT under different model-pool congestion levels, expressed as the ratio of the large model’s slowdown to the medium model’s (each is its per-token latency relative to idle); the right panel selects the workflow mini-mizing a weighted sum of JCT and model usage cost, computed from per-model token prices. 
+
+2.2 Workflow Choice Depends on Model Latency and Cost 
+
+§2.1 shows that workflow design and model selection jointly affect task quality. But even when two workflows achieve similar quality, which one to use further depends on how quickly and cheaply their models can execute. To illustrate, we construct two variants of AFlow’s (Zhang et al., 2025) generate–review workflow (Fig. 5). Workflow A uses the large model (L) for generation and review, achiev-ing 59% accuracy. Replacing L with the medium model (M) for generation reduces accuracy to 49%. Workflow B instead retains L for generation but adds testing and condi-tional review using M, maintaining comparable accuracy (58%). Thus, the two workflows achieve similar quality while relying on different model resources. These different resource demands become important when serving states change. When M is busy and L is idle, A finishes in 5 s versus B’s 14 s. When L becomes busy, the ranking reverses: A takes 40 s versus B’s 28 s. Model prices introduce another trade-off: a workflow that is faster may cost more when it relies more heavily on an expensive model. 
+
+Insight 2. Even workflows with similar quality can have different latency and cost. As model congestion and prices change, the preferred workflow can change as well. 
+
+2.3 Why Existing Optimizations Fall Short 
+
+The previous sections show that the best workflow depends on both the task and the current state of the models it uses. Can existing optimizations capture both dimensions? Optimizing either the workflow or model selection alone sees only half of the problem. Workflow optimizers such as AFlow (Zhang et al., 2025) and MASFly (Liu et al., 2026) search for effective structures offline but are unaware of serving states, so they cannot react when the models they rely on become congested (Fig. 5). Model routers adapt each call to model capability and load, but leave the workflow 
+
+Table 1. Inputs and decisions in S YMBIO SYS . Workflow deci-sions are per task; serving resources are shared across applications.                          
+
+> Category Symbol Description
+> Application Da,Doff
+> a, Q a, p aTask distribution, learning set, quality metric, and user preferences Task x, y Incoming task and generated answer Resources M,H, s tAvailable models, hardware, and cur-rent serving state Experience ΘaOffline-learned (Θ a, I,Θa, II ):tem-plate and principles (Ta,Ra);ca-pability knowledge and guidelines
+> (Ka,Ga)
+> Workload wx= ( V, E, η, μ )Workflow: steps, dependencies, effort, and model selection Supply rtServing capacity allocated to each model
+
+structure fixed: HW-Router keeps AFlow’s quality but cuts MetaGPT’s accuracy from 42% to 18% (Fig. 3). Cross-layer systems go further. Murakkab (Chaudhry et al., 2026) jointly optimizes workflow configurations and re-source provisioning, while Dyserve (Qian et al., 2026) se-lects models, verification, and backends for a given work-flow. These systems use execution profiles to adapt work-flow configurations or node assignments as serving states change. Yet tasks within the same application need differ-ent steps (Fig. 4). Application-level profiles cannot reveal which task needs which step, which costs quality (§4.2). Closing this gap requires deciding, for each task, which steps, effort, and models to use under the current serv-ing state, without exploring alternatives for every request. LLMs can read task semantics and propose such decisions, but cannot reliably predict their effect on quality from task descriptions alone, as §4.2 confirms; they need grounding in how workflows and models actually behave on similar tasks. 
+
+Insight 3. Optimizing workflows, model selection, or their configurations from application-level profiles cannot capture the needs of individual tasks. Efficient serving re-quires per-task workflow decisions grounded in execution experience and aware of the current serving state. 
+
+## 3 SYMBIO SYS 
+
+Guided by these insights, SYMBIO SYS learns task-conditioned (Insight 1) and resource-aware (Insight 2) expe-rience offline, and uses it to ground per-task online decisions (Insight 3). 
+
+3.1 Problem Formulation 
+
+We consider a shared LLM serving platform supporting multiple applications A, such as coding, mathematics, and research. These applications differ in their reasoning pro-cesses, workflow steps, and quality objectives (Zhang et al., 2025; Hong et al., 2024; Lu et al., 2024). Rather than as-suming the same learned experience applies to all applica-tions, S YMBIO SYS learns experience separately for each application. Specifically, each application a ∈ A receives SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+tasks x ∼ D a and produces an answer y, evaluated by an application-specific quality metric Qa(x, y ) (Table 1). Users specify text preferences pa over quality, completion time, and cost (e.g., “prefer lower cost”). Using a small set of representative tasks Doff  
+
+> a
+
+, disjoint from the tasks served online, S YMBIO SYS learns reusable experience Θa offline, which guides adaptation to unseen tasks from the same appli-cation without further learning. New applications undergo their own offline learning unless relevant experience can be reused. Our goal is to determine what computation each task should request , given its requirements, user preferences, and avail-able serving resources. We model this problem as two inter-acting sides: the workload demand that each task requests, and the resource supply that executes it. 
+
+Workload demand. For each task x, a workflow wx =(V, E, η, μ ) specifies the computation to perform. V con-tains steps such as planning, coding, and verification, while 
+
+E captures their dependencies. For each step, η defines its work and effort , i.e., its prompt instructions and reasoning effort. The model selection μ : VLLM → M specifies which available LLM executes each LLM-invoking step. Together, these decisions determine what work is performed, how it is organized, and which models execute it. 
+
+Resource supply. The platform serves a set of models M
+
+on hardware resources H, with supported model–hardware mappings and configurations predefined. Models differ in capabilities, prices, and execution latencies. At time t, the serving state st summarizes, for each model, its current load and its slowdown ρm, i.e., its current per-token latency divided by its idle per-token latency (Appendix F). Since dedicating GPUs to every model can waste resources under varying demand (Yu et al., 2026a), multiple models may share the same GPU. The platform can then switch which model runs on that GPU according to workload demand, rep-resented by the resource allocation rt. Thus, supply informs workflow decisions, and demand guides model switching. 
+
+Optimization objective. For each task, S YMBIO SYS se-lects a workflow using the task, user preferences, offline-learned experience, and current serving state: 
+
+wx = πW (x, p a, Θa, s t). (1) Executing wx produces answer y, JCT ℓ(x), and model usage cost C(x). We optimize the quality–cost–latency trade-off according to user preferences: 
+
+max 
+
+> πW
+
+Ea,x,t [Upa (Qa(x, y ), ℓ (x), C (x))] , (2) where the utility function Upa scores quality, JCT, and cost according to user preference pa. The expectation covers different applications, tasks, and varying serving states. We evaluate two serving settings with different resource objectives. On GPU serving platforms, we study how work-flow adaptation affects resource contention and JCT. On  Offline, once per application a
+
+AAAA        
+
+> tasks Doff
+> a
+> Stage I workflow learning
+> Θa, I: template Ta+task-conditioned principles Ra
+> Stage II adaptation learning
+> Θa, II : capability knowledge
+> Ka+ adaptation guidelines Ga
+
+[ 
+
+> Θa
+> WOnline, per task
+
+A    
+
+> task x,preferences pa
+> SYMBIOSYS
+
+Æ    
+
+> composer
+> (LLM)
+> workflow wx
+> structure (V, E )
+> work & effort η
+> model selection μ
+
+Ô
+
+> executor
+> (non-LLM)
+
+ó 
+
+> models M
+
+>     
+
+> hardware H
+> rt
+> serving state st
+> experience Θa= (Θ a, I,Θa, II )
+
+Figure 6. SYMBIO SYS overview. During offline learning, Stages I and II learn what makes workflows effective for different tasks and how to adapt them to model capabilities and serving states, extracting reusable experience. During online serving, an LLM composer uses this experience, task x, preferences pa, and serving state st to construct workflow wx. An executor runs the workflow, while the serving platform adjusts resource allocation rt.
+
+commercial APIs, where users pay per token and backend serving states are beyond our control, we focus on reducing inference cost. Both settings aim to improve cost efficiency while preserving task quality, following Eq. (2). 
+
+3.2 SYMBIO SYS Overview 
+
+LLMs can learn and reason from successful and failed execu-tions, extracting reusable insights to guide future decisions without model fine-tuning (Shinn et al., 2023; Zhao et al., 2024). S YMBIO SYS leverages this capability to learn effec-tive workflows and how to adapt them to task requirements, model capabilities, and serving states. It separates offline learning from lightweight online adaptation (Fig. 6). Jointly exploring different tasks, workflows, model choices, and serving states creates a large search space, where effi-ciency improvements must also preserve quality. We there-fore divide offline learning into two stages: first under-stand what workflow is effective, then explore how to adapt it to varying resources. For each application a, Stage I 
+
+learns a workflow template and task-conditioned principles 
+
+Θa, I = ( Ta, Ra) from representative tasks Doff  
+
+> a
+
+. Stage II 
+
+builds on this experience to learn capability knowledge and adaptation guidelines Θa, II = ( Ka, Ga). Together, they form reusable experience Θa = (Θ a, I, Θa, II ). During on-line serving , an LLM composer reasons over the incoming task x, preferences pa, learned experience Θa, and serving state st to adapt workflow structure, per-step effort, and model selection (Eq. (1)). A non-LLM executor runs the resulting workflow wx, while the serving platform adjusts resource allocation rt as workload demand changes. This avoids both repeated online search and costly offline train-ing. SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity Inputs   
+
+> Doff
+> a: 20 tasks
+> T0: one call
+> Operators O
+
+Û SEARCH 
+
+ú DECOMPOSE 
+
+Æ ANSWER 
+
+À REVIEW 
+
+ app-specific 
+
+· · ·             
+
+> added this round conditional step
+> Outputs
+> Ta: workflow template
+> Ra: task-conditioned principles
+> Stage I: workflow learning
+> Select promising node
+> tree-based search
+> Execute & evaluate
+> quality Qa, trajectories
+> Diagnose & edit ∆k
+> operators or principles
+> Update tree
+> KI rounds freeze best Θa, I= ( Ta,Ra)
+> Example – QA application (FanOutQA learning set, real rounds)
+> Θ(k)
+> a, Iworkflow T(k)
+> aqkedit ∆k/ principles R(k)
+> a
+> Θ(0)
+> a, I
+> Θ(1)
+> a, I
+> Θ(2)
+> a, I
+> Θ(3)
+> a, I
+
+ÆÛ ÆÛ ú ÆÛ ú Æ À            
+
+> 0.15 0.35 0.32 0.45 –missing evidence →add SEARCH multi-hop →add DECOMPOSE explicit constraints →add REVIEW
+> Θ(4)
+> a, I· · · Θ(12)
+> a, I· · · · · · · · ·
+> Θ(k∗)
+> a, I= Θ (19)
+> a, I
+
+Û ú Æ À 0.59 2 of 11 rules: multi-hop → add DECOMPOSE sufficient evidence → skip SEARCH   
+
+> Tree-based search
+> 5678910 11 13 14 15 16 17 18 20 0123412 19 19 selected branch frozen Θ(k∗)
+> a, I
+
+Figure 7. Stage I: quality-oriented workflow learning. Execution-guided tree-based search explores workflow edits using successful and failed trajectories, learning a high-quality workflow template Ta and task-conditioned principles Ra.
+
+3.3 Stage I: Quality-Oriented Workflow Learning 
+
+Different tasks within an application require different workflow steps to achieve high quality (§2.1). While AFlow (Zhang et al., 2025) searches for an effective work-flow at the application level, Stage I learns task-conditioned workflow adaptations. Beyond identifying missing steps from failed executions, it also examines successful trajecto-ries to identify redundant work. An LLM teacher uses both to refine a workflow template Ta and derive task-conditioned principles Ra for different kinds of tasks (Fig. 7). We use the platform’s highest-capability model for all calls to focus on workflow quality, leaving resource trade-offs to Stage II. 
+
+Workflow exploration. For each application a, we initial-ize a single-call workflow template T0 with no principles: 
+
+Θ(0)  
+
+> a, I
+
+= ( T0, ∅). The template Ta is built from predefined operators o ∈ O , such as S EARCH , D ECOMPOSE , and R E-
+
+VIEW . Each operator is a tool or an LLM agent with an ed-itable prompt and reasoning effort (Appendix E). Alongside the template, we learn principles Ra specifying when to add, skip, or modify operators based on task features. At iteration 
+
+k, the candidate is represented as Θ(k) 
+
+> a, I
+
+= ( T (k) 
+
+> a
+
+, R(k) 
+
+> a
+
+).
+
+Execution-guided refinement. With Θ(k) 
+
+> a, I
+
+, an LLM com-poser instantiates a workflow for every task in the learning set Doff  
+
+> a
+
+, with all calls on the idle large model. We execute these workflows and measure the candidate’s mean quality: 
+
+qk = 1
+
+|D off  
+
+> a
+
+|∑︂ x∈D off 
+
+> a
+
+Qa(x, y (k) 
+
+> x
+
+). (3) An LLM teacher then examines each task, its answer, the reference answer, and execution trajectory, including in-termediate outputs and per-step latency and cost. It looks for missing or ineffective computation in failed executions and redundant steps in successful ones, and checks whether they share common task features. For example, failures caused by certain types of insufficient evidence may moti-vate adding S EARCH , while correct answers that did not use retrieved evidence may motivate skipping it. The teacher proposes an edit ∆k to the template or principles, producing a child candidate. To generalize beyond the learning set, edits must be expressed as conditions on task features; edits containing task-specific rules are returned for revision. 
+
+History-guided search. Workflow improvements may re-quire multiple edits, and a change that initially fails to improve quality may still lead to a better workflow. We therefore organize exploration as a tree-based search. Each node is a candidate Θ(k) 
+
+> a, I
+
+and each edge an edit ∆k; the tree keeps alternative candidates, so exploration can continue even when an edit initially fails. At each round, a parent i is drawn from the eligible nodes N (the top-ranked candidates by quality; Appendix C.2) with probability 
+
+P (i) = λ
+
+|N | + (1 − λ) exp( αq i)∑︁  
+
+> j∈N
+
+exp( αq j ) , (4) where λ and α balance random exploration and preference for higher quality. Each child is evaluated once on Doff  
+
+> a
+
+,scored by Eq. (3), and added to the search tree. Its edit and outcome are also recorded in the parent’s edit history , which informs later edits about previous trials. After KI rounds, we run the three best candidates N3 twice more and take the one with the highest three-run mean quality ¯qk:
+
+k∗ = arg max 
+
+> k∈N 3
+
+¯qk,
+
+Θa, I := Θ (k∗) 
+
+> a, I
+
+= ( Ta, Ra).
+
+(5) This template and its principles initialize Stage II. 
+
+3.4 Stage II: Resource-Aware Adaptation Learning 
+
+As shown in §2.2, model capabilities, latencies, and costs create opportunities to trade off workflow computation and resources. These decisions are tightly coupled and require joint optimization (§2.3). Building on Stage I’s template Ta
+
+and task-conditioned principles Ra, Stage II explores the full model pool, jointly adapting workflow structure, effort, and model selection through execution feedback (Fig. 8). 
+
+Learning under varying congestion. Adapting work-flows to changing serving states requires understanding how model choices and workflow changes affect both quality and latency. Simply providing the serving state to an LLM composer can lead to substantial quality loss (Table 4), as SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity Inputs     
+
+> Doff
+> a: 20 tasks
+> ρm(s): serving scenarios
+> pa: preference
+> Θa, I= ( Ta,Ra)
+> Operators O
+
+Û SEARCH ×3
+
+_ READ DOCS 
+
+Æ ANSWER 
+
+À REVIEW changed this round conditional step           
+
+> Outputs
+> Ka: capability knowledge
+> Ga: adaptation guidelines
+> Stage II: adaptation learning
+> Select promising node
+> tree-based search
+> Execute & evaluate
+> quality Qa, trajectories
+> Diagnose & edit ∆k
+> model / effort switch
+> Update tree
+> KII  rounds extract Θa, II = ( Ka,Ga)
+> across scenarios
+> Example – research application (BrowseComp-Plus, large model busy)
+> Θ(k)
+> a, II adapted workflow edit ∆kqkJCT (s)
+> Θ(0)
+> a, II
+> Θ(1)
+> a, II
+> Θ(2)
+> a, II
+
+Û _ Æ À all steps on L 0.39 109.0 
+
+Û _ Æ À ANSWER L →M at low effort 0.40 22.8 
+
+Û _ Æ À add stop-early prompt if evidence is thin 0.42 16.0            
+
+> Θ(k∗
+> s)
+> a, II
+> = Θ (2)
+> a, II
+> Kacapability knowledge ANSWER L →M✓if evidence is clear SEARCH L →Spweaker evidence, slower later steps
+> Gaadaptation guidelines (2 of 7) 1 Downsize downstream steps first 2 Busy: lower effort, then downsize
+> Tree-based search
+> 3450122selected branch selected Θ(k∗
+> s)
+> a, II
+
+Figure 8. Stage II: resource-aware adaptation learning. Per sampled scenario, execution-guided tree-based search explores joint changes to workflow structure, effort, and model selection; experience across scenarios yields capability knowledge Ka and adaptation guidelines Ga. Θ(k) 
+
+> a, II
+
+denotes the k-th adapted candidate in one scenario. 
+
+effective adaptation requires understanding model capabili-ties and how workflow changes can compensate. Stage II therefore runs workflows under different serving scenarios, allowing the LLM teacher to learn from executions with poor quality or excessive latency and identify better adapta-tions. However, testing every possible congestion level for every model is impractical. We instead sample scenarios that vary the congestion of frequently used models, whose latency has a greater impact on the current workflows. These levels are configurable. Even learning only at these levels, SYMBIO SYS shifts more calls away from the large model under heavier load (§4.2), showing some generalization. We identify frequently used models based on their share of LLM calls across current workflow candidates. Let um
+
+denote this share for model m, and B = {m ∈ M : um ≥
+
+τu} the models whose share is at least a usage threshold τu.We randomly sample an unexplored serving scenario s by varying the congestion of models in B, keeping others idle: 
+
+ρm(s) ∈{︄ Γ, m ∈ B ,
+
+{1}, m / ∈ B , Γ = {1, ρ mid , ρ high }. (6) Here ρm(s) is the target slowdown of model m in scenario 
+
+s. We use three levels: idle ( 1×), moderate ( ≈ 2×), and high ( ≈ 4×), induced by real background requests. After learning under each scenario, we update B as workflow model usage changes. For example, Stage I initially uses only the large model, so we first explore its congestion. If adaptations shift calls to smaller models, we also explore their congestion, individually and jointly with the large model. We repeat this process until no unexplored scenario remains or a limit of JII scenarios is reached. 
+
+Execution-guided adaptation. For each sampled serving scenario s, we run KII rounds of the tree-based search de-scribed in §3.3, starting from Stage I’s learned experience 
+
+Θa, I. The teacher edits the adaptation experience Θ(k)
+
+> a, II
+
+,from which the composer instantiates workflows evaluated on Doff  
+
+> a
+
+under the same serving scenario s. Fig. 8 illus-trates this process for one sampled scenario. The LLM teacher receives user preferences pa, available operators O,and execution records containing task inputs, answers, qual-ity scores, intermediate outputs, model assignments, effort, latency, and cost. Its edits to Ka and Ga guide how the composer jointly changes the workflow, effort, and models. Importantly, model capability must be considered alongside each step’s role and inputs. For example, Fig. 8 shows that when the large model is congested, a medium model can handle the final A NSWER step with less effort and simi-lar quality when sufficient evidence is available. However, downgrading S EARCH may weaken the evidence used by downstream steps, so changing models alone loses qual-ity (§4.2). The teacher learns when to switch models, cut computation, or add checks from successes and failures. 
+
+Quality-constrained experience learning. For each sce-nario s, we select the candidate maximizing the utility in Eq. (2) over Doff  
+
+> a
+
+, subject to preserving task quality: 
+
+k∗ 
+
+> s
+
+= arg max 
+
+> k∈F s
+
+Ex∼D off 
+
+> a
+
+[︁ Upa(︁ Qa(x, y ),ℓ(x), C (x))︁]︁ ,
+
+Fs = {k : qk(s) ≥ qref (s) − ϵQ}.
+
+(7) Here y, ℓ(x), and C(x) are the execution outcomes of can-didate k under s, and qk(s) is its mean quality; qref (s) is the mean quality of the unadapted Stage I workflow, and ϵQ is the tolerated quality loss. As in Stage I, results guide search, and edits are recorded in the parent’s edit history. Across explored scenarios, the teacher combines the best candidates Θ(k∗  
+
+> s)
+> a, II
+
+and the other explored adaptations into capability knowledge Ka, describing which models reli-ably perform different computation (a smaller model is rated capable, capable with a check, or not capable for a step; capable means its quality loss stays within ϵQ), and adaptation guidelines Ga, describing how to adjust workflow steps, effort, and model selection under different serving states. Both capture reusable task and step condi-tions, rather than fixed workflows for individual scenarios. They form Θa, II = ( Ka, Ga), completing the experience 
+
+Θa = (Θ a, I, Θa, II ) for online adaptation. SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+3.5 Online Workflow Adaptation Experience-guided composition. For each incoming task 
+
+x, an LLM composer uses learned experience Θa, user preferences pa, and current serving state st to generate a workflow wx = ( V, E, η, μ ) Eq. (1), without execution-based search. The gateway provides st as a compact per-model table of load and slowdown. For example, Fig. 2(c) shows how the composer adjusts workflow steps, model selection, and effort to task difficulty and model congestion. 
+
+Lightweight execution. The composer outputs the work-flow wx as a compact JSON (Appendix G) specifying steps, dependencies, instructions, effort, and model assignments. A non-LLM executor (in Python) runs the workflow, passes intermediate results, and sends model calls to the gateway. 
+
+Resource provisioning. To handle varying demand across models, the serving platform elastically adjusts model repli-cas rt(m) based on observed load and latency, following existing approaches (Yu et al., 2026a;b) (Appendix B.5). The measured serving state st is fed back to the LLM com-poser, allowing subsequent workflows to adapt to resource availability and congestion. All baselines on the GPU plat-form share the same provisioning policy; commercial API resources remain provider-managed. 
+
+## 4 EVALUATION 
+
+4.1 Experimental Setup Benchmarks. On the GPU serving platform, we evalu-ate S YMBIO SYS across six benchmarks: BrowseComp-Plus (Chen et al., 2026b) (deep research), HotpotQA (Yang et al., 2018) and FanOutQA (Zhu et al., 2024) (ques-tion answering), HumanEval-Pro (Yu et al., 2025) and BigCodeBench-Instruct (Zhuo et al., 2025) (coding), and TravelPlanner (Xie et al., 2024) (planning). Each benchmark uses 20 offline learning tasks and 100 disjoint evaluation tasks. To assess whether workflow adaptation remains bene-ficial with more capable commercial models, we evaluate the Claude pool on two challenging benchmarks: HLE (Cen-ter for AI Safety et al., 2026) (text-only questions) and SciCode (Tian et al., 2024) (scientific coding). Each uses 20 offline learning tasks and 50 disjoint evaluation tasks (Appendix A). 
+
+Models and infrastructure. We evaluate two serving set-tings with different resource objectives. For GPU serving, we use a node with eight NVIDIA B200 GPUs (183 GB each), running vLLM (Kwon et al., 2023) 0.31.0 on CUDA 13.0 and PyTorch 2.13. The pool includes three Qwen mod-els (Qwen Team, 2025): Qwen3.6-35B-A3B (35B total, 3B active; small, S), Qwen3.8-27B (27B dense; medium, M), and Qwen3.8-Flash-Next (125B total, 6B active; large, L). On dedicated GPUs, we use JCT as the cost instead of as-suming per-model prices. Commercial serving instead has fixed per-token prices and provider-managed resources, so there we focus on inference cost, using Claude Haiku 5.5, Sonnet 5.5, Opus 5.5, and Fable 5.1 (Table 5; Appendix B). 
+
+Baselines. We compare four representative workflows: ReAct (Yao et al., 2023), MetaGPT (Hong et al., 2024), AFlow (Zhang et al., 2025), and MASFly (Liu et al., 2026), each with all calls on the large model (Fixed (L)) or with HW-Router (Kabir et al., 2026); AFlow and MASFly are also run with IRT-Router (Song et al., 2025). We use their official implementations and default configurations, follow-ing the original learning and router calibration procedures. Murakkab (Chaudhry et al., 2026) uses its default configu-ration, with its profiling budget capped to be comparable to the other methods’ learning (Table 2). All methods use the same offline task sets and serving conditions, with Claude Opus 5.5 as the teacher for learning-based methods. 
+
+Load levels. We evaluate three load levels by injecting 300, 600, and 900 requests over the first 300 s (average arrival rates of 1, 2, and 3 requests/s). Following production traces (Yu et al., 2026b;a), these volumes slow the large model’s median per-token latency under S YMBIO SYS by about 4 × (medium) and 7 × (heavy). Medium load uses all 600 evaluation tasks (100 per benchmark); light load uses half, while heavy load adds 300 repeats. All loads represent the six benchmarks equally. Poisson arrivals with the same tasks and times are replayed for every method from an idle cluster. Each request has a 900 s limit (Appendix B.4). 
+
+Metrics. We measure quality using each benchmark’s of-ficial metric (binary success or partial credit, e.g., F1), av-eraged equally across the six benchmarks and reported as percentages (differences in points). JCT includes composi-tion, queueing, model calls, and tools. Requests unfinished after 900 s receive zero quality and a JCT of 900 s. Im-portantly, even without this cutoff (Fig. 3), these baselines achieve lower quality than AFlow, showing that their quality gaps exist already. Results average three runs. 
+
+Hyper-parameters. The composer runs on the medium model with thinking disabled; settings of the stages, com-poser, and provisioning are in Appendices C, G, and B.5. 
+
+4.2 Experimental Results End-to-end performance. We first evaluate whether adapt-ing workload demand improves the quality–latency trade-off beyond workflow optimization, model routing, and cross-layer serving. Fig. 9 shows that S YMBIO SYS matches or exceeds every baseline’s quality while achieving the lowest mean and p95 JCT across all three load levels. In con-trast, existing approaches often sacrifice quality for lower latency. At medium load, AFlow + Fixed (L) achieves 63% quality with a JCT of 205 s; HW-Router reduces JCT to 85 s but lowers quality to 60%, while Murakkab achieves only 51% quality at 92 s. S YMBIO SYS instead reaches 66% quality in just 34 s. This advantage persists across loads, SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity ReAct + Fixed (L) + HW-Router MetaGPT + Fixed (L) + HW-Router AFlow + Fixed (L) + IRT-Router + HW-Router MASFly + Fixed (L) + IRT-Router + HW-Router Murakkab           
+
+> SymbioSys
+> Quality ↑
+> 52% 52% 37% 35% 60% 56% 56% 60% 51% 59% 50% 62%
+> Mean JCT ↓
+> ≥280
+> ≥149 46 36 92 54 42
+> ≥336
+> ≥307
+> ≥269
+> ≥38 23
+> p95 JCT ↓
+> ≥748
+> ≥441 103 85 237 280 136
+> ≥833
+> ≥878
+> ≥692
+> ≥146 76 ReAct + Fixed (L) + HW-Router MetaGPT + Fixed (L) + HW-Router AFlow + Fixed (L) + IRT-Router + HW-Router MASFly + Fixed (L) + IRT-Router + HW-Router Murakkab
+> SymbioSys
+> 47% 52% 40% 36% 63% 58% 60% 53% 48% 57% 51% 66%
+> ≥524
+> ≥267 85 91 205
+> ≥85 85
+> ≥519
+> ≥442
+> ≥423 92 34
+> ≥900
+> ≥867 200 195 404
+> ≥320 270
+> ≥900
+> ≥900
+> ≥900 310 128 ReAct + Fixed (L) + HW-Router MetaGPT + Fixed (L) + HW-Router AFlow + Fixed (L) + IRT-Router + HW-Router MASFly + Fixed (L) + IRT-Router + HW-Router Murakkab
+> SymbioSys
+> 0100% 38% 52% 39% 36% 61% 56% 57% 43% 42% 53% 51% 64% 0900 s
+> ≥623
+> ≥290 156 123
+> ≥349
+> ≥133 123
+> ≥644
+> ≥569
+> ≥497
+> ≥87 57 0900 s
+> ≥900
+> ≥900 316 286
+> ≥592
+> ≥551 366
+> ≥900
+> ≥900
+> ≥900
+> ≥321 212
+> Light Medium Heavy
+
+Figure 9. End-to-end quality and latency across three load lev-els. Task quality, mean JCT, and p95 JCT under light (300 re-quests), medium (600), and heavy (900) load, averaged over three runs; error bars show 95% confidence intervals. Quality varies across loads because each uses a different task set and requests unfinished after 900 s receive zero quality ( ≥ marks the resulting JCT lower bounds). Full results: Appendix H. 
+
+with 12–15 points higher quality and 1.5–2.7 × lower mean JCT than Murakkab. The gains also hold across individ-ual benchmarks: compared with AFlow, the highest-quality baseline, S YMBIO SYS is faster on every benchmark and load, matches its quality on four benchmarks, and outper-forms it on two. The LLM composer adds only 2.3 s per task at medium load (6.6% of mean JCT; Appendix G). 
+
+Offline learning cost. Table 2 reports the one-time learn-ing cost across six applications. S YMBIO SYS uses 14,262 local model calls and 164 teacher calls, with just $42.3 in teacher API cost. Compared with AFlow ($15.7) and MASFly ($30.3), this additional learning also covers model capabilities and varying serving states, beyond workflow quality. Murakkab spends only $0.3 on LLM orchestration, but relies on profiled configurations rather than learning from task-level execution failures, achieving substantially lower quality (51% vs. 66% under medium load). 
+
+Why workflow adaptation matters. Fig. 10 illustrates how systems respond to 120 s of large-model congestion. While AFlow + HW-Router can only redirect model calls, SYMBIO SYS can also adjust prompts and reasoning effort, introduce verification, and reorganize workflow steps. Ta-ble 3 shows why this flexibility matters. Under medium load, HW-Router shifts more calls away from the large model than S YMBIO SYS (42% vs. 60% on L), but its fixed workflow still yields lower quality (60% vs. 66%) and longer 
+
+Table 2. One-time offline learning cost across six applications. 
+
+Local model calls and input/output tokens (in millions), and of-fline teacher LLM calls, tokens, and API (Claude Opus 5.5) costs. Offline LLM usage refers to teacher-guided learning for AFlow, MASFly, and S YMBIO SYS , but one-shot workflow orchestration for Murakkab. S YMBIO SYS includes both learning stages. Local LLM Teacher System Calls In / out (M) Calls In / out (M) Cost ($) AFlow 11,306 49.5 / 9.1 140 1.1 / 0.6 15.7 MASFly 6,357 46.7 / 2.6 304 1.9 / 1.2 30.3 Murakkab 9,592 61.3 / 14.9 6 0.05 / 0.003 0.3 SYMBIO SYS 14,262 86.3 / 7.0 164 3.5 / 1.4 42.3 SymbioSys large model busy 0 90 210 300 AFlow + HW-Router  
+
+> #Adaptation decision
+> time since fi rst arrival (s) to medium to small task prompt adjusted effort adjusted veri fi cation added work fl ow reorganized
+
+Figure 10. Workflow adaptation under transient large-model congestion. The large-model pool is made busy for 120 s (shaded interval). Bars show the number and types of adaptation decisions per 15 s window for the same request trace. 
+
+JCT (85 vs. 34 s). Murakkab instead relies on profiled con-figurations, placing 78% of calls on L and experiencing 12.2 × slowdown (vs. 4.2 ×), with only 51% quality and 92 s JCT. Serving-state awareness is also essential: removing it leaves 73–74% of calls on L and increases JCT from 34 to 43 s under medium load and from 57 to 81 s under heavy load, despite changing quality by at most 2 points. Together, these results show that effective adaptation requires jointly shaping workflow demand and model selection around task requirements and serving conditions. 
+
+Component ablation. Table 4 examines the necessity of SYMBIO SYS ’s key components. First, execution-guided learning is essential: a single LLM call achieves only 38% quality, while directly generating workflows reaches 46% at 109 s. In contrast, Stage I learns workflows that achieve 64% quality in 48 s. Second, serving-state awareness alone cannot replace Stage II’s resource capability experience. HW-Router and a serving-state-aware composer reduce JCT to 43 and 25 s but lower quality to 58% and 55%, respec-tively, by assigning steps to models that cannot reliably handle them. Even with serving-state information, MAS-Fly achieves only 59% quality at 404 s. Third, workflow and model decisions must be adapted jointly. Model selec-tion alone or with effort/prompt achieves 35 and 33 s but only 61% and 63% quality, as changing models without restructuring workflows can compromise quality. Workflow adaptation alone or with model selection maintains 64% and 63% quality but takes 43 and 41 s, leaving opportunities to reduce reasoning and verification costs. Joint adapta-tion instead matches workflow steps and reasoning effort SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+Table 3. Model-pool demand and serving performance. Median per-model slowdown ρm and share of model calls on S/M/L pools (S YMBIO SYS includes its composer call), with quality and mean JCT under medium and heavy load; “–” marks an unused pool. Load System Slowdown ρm S/M/L ( ×) Calls S/M/L (%) Quality JCT (s) Medium AFlow + Fixed (L) – / – / 10.0 0 / 0 / 100 63% 205 AFlow + HW-Router 2.7 / 1.8 / 6.3 27 / 31 / 42 60% 85 Murakkab 1.9 / – / 12.2 22 / 0 / 78 51% 92 SYMBIO SYS 1.3 / 1.6 / 4.2 8 / 33 / 60 66% 34 w/o serving state – / 1.3 / 6.8 0 / 27 / 73 64% 43 Heavy AFlow + Fixed (L) – / – / 31.7 0 / 0 / 100 61% ≥349 AFlow + HW-Router 3.4 / 2.5 / 9.0 34 / 38 / 27 57% 123 Murakkab 1.7 / 2.9 / 10.6 21 / 12 / 67 51% ≥87 SYMBIO SYS 1.5 / 1.8 / 7.0 13 / 30 / 57 64% 57 w/o serving state – / 1.4 / 13.1 0 / 26 / 74 63% 81 
+
+Table 4. Component ablation under medium load.                                       
+
+> Variant Quality ↑JCT (s) ↓Variant Quality ↑JCT (s) ↓
+> Without execution-guided learning Restricted adaptation
+> Single call 38% 13 Model selection only 61% 35 LLM-generated workflow 46% 109 Model selection + workflow 63% 41
+> Without Stage II experience Model selection + effort/prompt 63% 33 Stage I only (all large) 64% 48 Workflow only 64% 43 Stage I + HW-Router 58% 43 Stage I + serving state 55% 25 Full system
+> MASFly + serving state 59% 404 SYMBIO SYS 66% 34
+
+to model capabilities and costs, achieving 66% quality in 34 s. Stage I provides much of the speedup (48 vs. AFlow’s 205 s at similar quality), while Stage II cuts JCT by an-other 1.4 × and adds 2 quality points. Stage I’s gain is itself resource-aware, matching each task’s computation to model capability (§3.3). 
+
+Generalization to commercial model APIs. We also eval-uate whether workflow adaptation extends beyond GPU serving platforms, where API prices rather than GPU con-gestion determine resource costs. Table 5 compares S YM -
+
+BIO SYS with Claude Code. On SciCode, S YMBIO SYS 
+
+reaches 66.1% quality (Opus 5.5: 67.5%) while reducing cost from $0.304 to $0.144 per task (2.1 ×). On HLE, it approaches Opus quality (57.3% vs. 58.0%) at 2.1 × lower cost. Fable 5.1 scores below Opus 5.5: its rigorous reason-ing over-complicates tasks Opus solves heuristically, and its biology and cybersecurity safeguards make some answers conservative. Stronger models thus do not always suit every task. S YMBIO SYS primarily selects Opus and Sonnet, while reducing reasoning effort for less critical steps to preserve quality at lower cost. 
+
+Generality across hardware and model pools. We fur-ther evaluate S YMBIO SYS across different hardware H and model pools M (Table 6). We compare against AFlow + HW-Router. On heterogeneous AMD GPUs (MI300X and MI250), S YMBIO SYS improves quality by 10–13 points while reducing mean JCT by 1.7–2.4 ×. Across additional model families on MI300X, it also improves both quality and JCT. 
+
+## 5 RELATED WORK 
+
+Agentic workflow development and optimization. Lang-Graph (LangChain, Inc., 2024) and AutoGen (Wu et al., 
+
+Table 5. Quality–cost trade-offs on commercial Claude APIs. 
+
+HLE and SciCode, 50 tasks each. Costs are inference dollars per task; learning is a one-time expense. Claude Code baselines use effort xhigh. P50 is the median task latency, for reference only: commercial serving load is outside our control and affects latency. HLE SciCode System Quality $/task P50 Learning Quality $/task P50 Learning Claude Code (Fable 5.1) 54.0% $1.550 105 s – 66.3% $1.354 156 s –Claude Code (Opus 5.5) 58.0% $0.205 24 s – 67.5% $0.304 59 s –Claude Code (Sonnet 5.5) 50.0% $0.180 25 s – 62.4% $0.129 41 s –Claude Code (Haiku 5.5) 40.7% $0.089 57 s – 58.0% $0.021 94 s –SYMBIO SYS (prefer quality) 57.3% $0.096 16 s $29 66.1% $0.144 34 s $63 SYMBIO SYS (prefer cost) 56.7% $0.063 17 s $14 64.4% $0.078 19 s $28 
+
+Table 6. Generality across GPU types and model families. Qual-ity (%) / mean JCT (s) on AMD GPUs. ∗Mixed: MiniCPM / Qwen / Gemma as S / M / L. Light, medium, and heavy load inject 100, 200, and 300 requests. Setup details are in Appendix I. 
+
+Heterogeneous: MI300X + MI250 Model families: MI300X 
+
+Load SYMBIO SYS 
+
+AFlow + HW-Router Pool SYMBIO SYS 
+
+AFlow + HW-Router Light 50% / 158 s 40% / 387 s Gemma-4 60% / 152 s 59% / 590 s Medium 53% / 279 s 40% / 620 s Granite-4.2 41% / 159 s 34% / 625 s Heavy 52% / 378 s 42% / 632 s Mixed ∗ 49% / 29 s 47% / 268 s 2024) support developer-defined workflows. AFlow (Zhang et al., 2025) automates workflow search per application, while AgentSlimming (Chen et al., 2026a) and Agent-less (Xia et al., 2025) simplify workflows to reduce cost. MASFly (Liu et al., 2026) adds task-specific generation and runtime adaptation, yet can incur much longer JCT without better quality (§2.1). More fundamentally, even an effec-tive workflow may not be cost-efficient when model latency or cost changes (§2.2). S YMBIO SYS instead learns which work each task needs and adapts it to serving resources. 
+
+LLM serving systems. Existing systems improve inference efficiency through batching, caching, and scheduling (Yu et al., 2022; Kwon et al., 2023; Zheng et al., 2024; Agrawal et al., 2024; Zhong et al., 2024; Qin et al., 2025; Goel et al., 2026). Multi-model serving further optimizes resource shar-ing, model allocation, and routing (Yu et al., 2026a; Xiang et al., 2025; Ong et al., 2025; Kabir et al., 2026; Song et al., 2025). Recent systems exploit workflow structures to im-prove agentic serving (Lin et al., 2024; Luo et al., 2026; Kang et al., 2026; Yu et al., 2026b). These approaches opti-mize how given workloads execute, not the work requested; SYMBIO SYS adapts workflows to tasks and resources. 
+
+Cross-layer workflow optimization. Murakkab (Chaudhry et al., 2026) jointly optimizes workflow and resource con-figurations, while Dyserve (Qian et al., 2026) adapts model, verification policy, and backend choices only for a fixed workflow. However, their profile-guided optimizations do not identify which workflow steps an individual task actually needs. S YMBIO SYS closes this gap by learning from task-level successes and failures to reshape workflows (§2.3). SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+## 6 CONCLUSION 
+
+Optimizing how a workflow executes is not enough when the workflow itself may request unnecessary work or miss steps essential to task quality. S YMBIO SYS addresses this gap by learning from past executions to adapt workflow structure, effort, and model selection to each task and avail-able resources, without online search or fine-tuning. On GPU serving platforms, it matches or exceeds the best base-line’s quality at every load level with up to 2.5 × lower mean JCT than the fastest baseline, with gains across hardware and LLM families. On commercial APIs, it approaches the best-performing Claude model’s quality at up to 2.1 × lower cost. More broadly, efficient LLM serving requires shaping workload demand, not just optimizing how it is served. 
+
+## REFERENCES 
+
+Agrawal, A., Kedia, N., Panwar, A., Mohan, J., Kwatra, N., Gulavani, B., Tumanov, A., and Ramjee, R. Tam-ing throughput-latency tradeoff in LLM inference with Sarathi-Serve. In 18th USENIX Symposium on Oper-ating Systems Design and Implementation (OSDI) , pp. 117–134, 2024. Center for AI Safety, Scale AI, and HLE Contributors Con-sortium. A benchmark of expert-level academic questions to assess AI capabilities. Nature , 649:1139–1146, 2026. Humanity’s Last Exam (HLE). Chaudhry, G. I., Choukse, E., Qiu, H., Goiri, ´ I., Fonseca, R., Belay, A., and Bianchini, R. Murakkab: Resource-efficient agentic workflow orchestration in cloud plat-forms. In 20th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pp. 567–587, 2026. URL https://www.usenix.org/conference/ osdi26/presentation/chaudhry .Chen, Y., Peng, H., Liu, J., Wen, Z., Liu, D., and Zhang, L. AgentSlimming: Towards efficient and cost-aware multi-agent systems. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 30064–30086. Association for Computational Linguistics, 2026a. URL https:// aclanthology.org/2026.acl-long.1387/ .Chen, Z., Ma, X., Zhuang, S., Nie, P., Zou, K., Sharify-moghaddam, S., Liu, A., Green, J., Patel, K., Meng, R., Su, M., Li, Y., Hong, H., Shi, X., Liu, X., Oyarhoseini, H., Thakur, N., Zhang, C., Gao, L., Chen, W., and Lin, J. BrowseComp-Plus: A fair and disentangled evaluation benchmark for deep search agents. In Proceedings of the 64th Annual Meeting of the Association for Computa-tional Linguistics (Volume 1: Long Papers) , pp. 22349– 22370, 2026b. Feng, A., Srinivasan, B., Zhou, Y., Xu, Z., Zhou, K., Guan, S., Chen, Y., Wu, X., Kulkarni, N., Zhang, Y., Shen, Z., Bespalov, D., Mishra, S. S., Teng, Y., Wang, D. Y.-B., Ding, H., and Cheong, L. L. IPR: Intelligent prompt routing with user-controlled quality-cost trade-offs. In 
+
+Proceedings of the 2025 Conference on Empirical Meth-ods in Natural Language Processing: Industry Track , pp. 2484–2498. Association for Computational Linguistics, 2025. URL https://aclanthology.org/2025. emnlp-industry.170/ .Goel, K., Mohan, J., Kwatra, N., Anupindi, R. S., and Ram-jee, R. QoServe: Breaking the silos of LLM inference serving. In Proceedings of the 31st ACM International Conference on Architectural Support for Programming Languages and Operating Systems, Volume 2 (ASPLOS) ,pp. 1492–1507, 2026. doi: 10.1145/3779212.3790206. Hong, S., Zhuge, M., Chen, J., Zheng, X., Cheng, Y., Zhang, C., Wang, J., Wang, Z., Yau, S. K. S., Lin, Z., Zhou, L., Ran, C., Xiao, L., Wu, C., and Schmidhuber, J. MetaGPT: Meta programming for a multi-agent collaborative frame-work. In International Conference on Learning Repre-sentations (ICLR) , 2024. Kabir, A., Xue, J., Zheng, M., and Lou, Q. HW-Router: Hardware-aware routing for scalable multi-LLM serving. In Design Automation Conference (DAC) , 2026. Kang, H., Li, Z., Xu, W., Yang, X., Chen, Y., Wang, J., Chen, B., Krishna, T., Xu, C., and Arora, S. ThunderAgent: A fast, simple, and program-aware agentic inference sys-tem. In Proceedings of the 43rd International Conference on Machine Learning (ICML) , volume 306 of Proceed-ings of Machine Learning Research , pp. 55630–55657, 2026. URL https://proceedings.mlr.press/ v306/kang26j.html .Kwon, W., Li, Z., Zhuang, S., Sheng, Y., Zheng, L., Yu, C. H., Gonzalez, J. E., Zhang, H., and Stoica, I. Ef-ficient memory management for large language model serving with PagedAttention. In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP) , pp. 611–626, 2023. doi: 10.1145/3600006.3613165. LangChain, Inc. LangGraph: Build resilient lan-guage agents as graphs. https://github.com/ langchain-ai/langgraph , 2024. Accessed Oc-tober 2026. Lin, C., Han, Z., Zhang, C., Yang, Y., Yang, F., Chen, C., and Qiu, L. Parrot: Efficient serving of LLM-based appli-cations with semantic variable. In 18th USENIX Sympo-sium on Operating Systems Design and Implementation (OSDI) , pp. 929–945, 2024. SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+Liu, G., Lin, H., Zeng, H., Wang, H., and Yao, Q. MAS-on-the-Fly: In-context structural adaptation of LLM-based multi-agent systems. In Proceedings of the 2026 Confer-ence on Empirical Methods in Natural Language Pro-cessing , pp. 4282–4303, 2026. doi: 10.18653/2026. emnlp-main.187. URL https://aclanthology. org/2026.emnlp-main.187/ .Lu, C., Lu, C., Lange, R. T., Foerster, J., Clune, J., and Ha, D. The AI Scientist: Towards fully automated open-ended scientific discovery. arXiv preprint arXiv:2408.06292 ,2024. Luo, M., Shi, X., Cai, C., Zhang, T., Wong, J., Wang, Y., Wang, C., Huang, Y., Chen, Z., Gonzalez, J. E., and Sto-ica, I. Agentix: An efficient serving engine for LLM agents as general programs. In 23rd USENIX Sympo-sium on Networked Systems Design and Implementation (NSDI) , pp. 2443–2459, 2026. Novikov, A., V˜ u, N., Eisenberger, M., Dupont, E., Huang, P.-S., Wagner, A. Z., Shirobokov, S., Kozlovskii, B., Ruiz, F. J. R., Mehrabian, A., Kumar, M. P., See, A., Chaudhuri, S., Holland, G., Davies, A., Nowozin, S., Kohli, P., and Balog, M. AlphaEvolve: A coding agent for scientific and algorithmic discovery. arXiv preprint arXiv:2506.13131 ,2025. Ong, I., Almahairi, A., Wu, V., Chiang, W.-L., Wu, T., Gon-zalez, J. E., Kadous, M. W., and Stoica, I. RouteLLM: Learning to route LLMs from preference data. In Interna-tional Conference on Learning Representations (ICLR) ,2025. URL https://openreview.net/forum? id=8sSqNntaMr .Qian, J., Zhang, Y., Yang, H., Tao, C., Kundu, S., Wan, Z., and Krishna, T. Serving agentic workflows with a physical-plan compiler and adaptive runtime. arXiv preprint arXiv:2607.02942 , 2026. URL https:// arxiv.org/abs/2607.02942 .Qin, R., Li, Z., He, W., Cui, J., Ren, F., Zhang, M., Wu, Y., Zheng, W., and Xu, X. Mooncake: Trading more storage for less computation – a KVCache-centric architecture for serving LLM chatbot. In 23rd USENIX Conference on File and Storage Technologies (FAST) , pp. 155–170, 2025. Qwen Team. Qwen3 technical report. arXiv preprint arXiv:2505.09388 , 2025. URL https://arxiv. org/abs/2505.09388 .Shinn, N., Cassano, F., Gopinath, A., Narasimhan, K., and Yao, S. Reflexion: Language agents with verbal rein-forcement learning. In Advances in Neural Information Processing Systems , 2023. Song, W., Huang, Z., Cheng, C., Gao, W., Xu, B., Zhao, G., Wang, F., and Wu, R. IRT-Router: Effective and interpretable multi-LLM routing via item response theory. In Annual Meeting of the Association for Computational Linguistics (ACL) , 2025. Tian, M., Gao, L., Zhang, S. D., Chen, X., Fan, C., Guo, X., Haas, R., Ji, P., Krongchon, K., Li, Y., Liu, S., Luo, D., Ma, Y., Tong, H., Trinh, K., Tian, C., Wang, Z., Wu, B., Xiong, Y., Yin, S., Zhu, M., Lieret, K., Lu, Y., Liu, G., Du, Y., Tao, T., Press, O., Callan, J., Huerta, E., and Peng, H. SciCode: A research coding benchmark curated by scientists. In Advances in Neural Information Processing Systems (Datasets and Benchmarks Track) , 2024. Wang, J., Wang, J., Athiwaratkun, B., Zhang, C., and Zou, J. Mixture-of-agents enhances large language model capabilities. In International Conference on Learning Representations (ICLR) , 2025. URL https://arxiv. org/abs/2406.04692 .Wu, Q., Bansal, G., Zhang, J., Wu, Y., Li, B., Zhu, E., Jiang, L., Zhang, X., Zhang, S., Liu, J., Awadallah, A. H., White, R. W., Burger, D., and Wang, C. AutoGen: En-abling next-gen LLM applications via multi-agent con-versations. In First Conference on Language Modeling (COLM) , 2024. URL https://openreview.net/ forum?id=BAakY1hNKS .Xia, C. S., Deng, Y., Dunn, S., and Zhang, L. Demystifying LLM-based software engineering agents. Proceedings of the ACM on Software Engineering , 2(FSE), 2025. doi: 10.1145/3715754. Xiang, Y., Li, X., Qian, K., Yang, Y., Zhu, D., Yu, W., Zhai, E., Liu, X., Jin, X., and Zhou, J. Aegaeon: Effective GPU pooling for concurrent LLM serving on the market. In Proceedings of the ACM SIGOPS 31st Symposium on Operating Systems Principles (SOSP) , pp. 1030–1045, 2025. doi: 10.1145/3731569.3764815. Xie, J., Zhang, K., Chen, J., Zhu, T., Lou, R., Tian, Y., Xiao, Y., and Su, Y. TravelPlanner: A benchmark for real-world planning with language agents. In Proceedings of the 41st International Conference on Machine Learning , 2024. Yang, J., Jimenez, C. E., Wettig, A., Lieret, K., Yao, S., Narasimhan, K., and Press, O. SWE-agent: Agent-computer interfaces enable automated software engineer-ing. In Advances in Neural Information Processing Sys-tems , 2024. Yang, Z., Qi, P., Zhang, S., Bengio, Y., Cohen, W. W., Salakhutdinov, R., and Manning, C. D. HotpotQA: A dataset for diverse, explainable multi-hop question an-swering. In Proceedings of the 2018 Conference on Em-pirical Methods in Natural Language Processing , 2018. SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+Yao, S., Zhao, J., Yu, D., Du, N., Shafran, I., Narasimhan, K., and Cao, Y. ReAct: Synergizing reasoning and act-ing in language models. In International Conference on Learning Representations (ICLR) , 2023. Yu, G.-I., Jeong, J. S., Kim, G.-W., Kim, S., and Chun, B.-G. Orca: A distributed serving system for transformer-based generative models. In 16th USENIX Symposium on Operating Systems Design and Implementation (OSDI) ,pp. 521–538, 2022. Yu, S., Qiao, Y., Ma, M., Li, Y., Yang, S., Tong, X., Wang, Y., Xie, Z., An, Y., Cao, S., Bao, K., Vij, D., Ding, X., Wang, Y., Lu, Q., Wang, Z., Gao, G., Xu, H., Shu, J., Xing, J., and Sheng, Y. Prism: Cost-efficient multi-LLM serving via GPU memory ballooning. In 20th USENIX Symposium on Operating Systems Design and Implemen-tation (OSDI) , 2026a. Yu, S., Shu, J., Ni, Y., Qian, K., Li, X., Wang, Y., Zhang, J., Xu, Z., Yang, S., Zhu, L., Zhai, E., Lu, Q., Xing, J., Lu, Y., Jin, X., Liu, X., and Xu, H. Pythia: Exploiting workflow predictability for efficient agent-native LLM serving. arXiv preprint arXiv:2604.25899 , 2026b. URL 
+
+https://arxiv.org/abs/2604.25899 .Yu, Z., Zhao, Y., Cohan, A., and Zhang, X.-P. HumanEval Pro and MBPP Pro: Evaluating large language models on self-invoking code generation task. In Findings of the Association for Computational Linguistics: ACL 2025 , pp. 13253–13279. Association for Computational Linguistics, 2025. URL https://aclanthology.org/2025. findings-acl.686/ .Zhang, J., Xiang, J., Yu, Z., Teng, F., Chen, X., Chen, J., Zhuge, M., Cheng, X., Hong, S., Wang, J., Zheng, B., Liu, B., Luo, Y., and Wu, C. AFlow: Automating agentic workflow generation. In International Conference on Learning Representations (ICLR) , 2025. Zhao, A., Huang, D., Xu, Q., Lin, M., Liu, Y.-J., and Huang, G. ExpeL: LLM agents are experiential learners. In 
+
+Proceedings of the AAAI Conference on Artificial Intelli-gence , volume 38, pp. 19632–19642, 2024. Zheng, L., Yin, L., Xie, Z., Sun, C., Huang, J., Yu, C. H., Cao, S., Kozyrakis, C., Stoica, I., Gonzalez, J. E., Barrett, C., and Sheng, Y. SGLang: Efficient execution of struc-tured language model programs. In Advances in Neural Information Processing Systems (NeurIPS) , 2024. URL 
+
+https://arxiv.org/abs/2312.07104 .Zhong, Y., Liu, S., Chen, J., Hu, J., Zhu, Y., Liu, X., Jin, X., and Zhang, H. DistServe: Disaggregating prefill and decoding for goodput-optimized large language model serving. In 18th USENIX Symposium on Operating Sys-tems Design and Implementation (OSDI) , pp. 193–210, 2024. Zhu, A., Hwang, A., Dugan, L., and Callison-Burch, C. FanOutQA: A multi-hop, multi-document question an-swering benchmark for large language models. In Pro-ceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 2: Short Papers) ,2024. Zhu, K., Li, H., Wu, S., Xing, T., Ma, D., Tang, X., Liu, M., Yang, J., Liu, J., Jiang, Y. E., Zhang, C., Lin, C., Wang, J., Zhang, G., and Zhou, W. Scaling test-time compute for LLM agents. arXiv preprint arXiv:2506.12928 , 2025. Zhuo, T. Y., Vu, M. C., Chim, J., Hu, H., Yu, W., Widyasari, R., Yusuf, I. N. B., Zhan, H., He, J., Paul, I., Brunner, S., Gong, C., Hoang, T., Zebaze, A. R., Hong, X., Li, W.-D., Kaddour, J., Xu, M., Zhang, Z., Yadav, P., Jain, N., Gu, A., Cheng, Z., Liu, J., Liu, Q., Wang, Z., Hui, B., Muennighoff, N., Lo, D., Fried, D., Du, X., de Vries, H., and Von Werra, L. BigCodeBench: Benchmarking code generation with diverse function calls and complex instructions. In International Conference on Learning Representations (ICLR) , 2025. 
+
+## AI U SAGE DISCLOSURE 
+
+The research ideas, problem formulation, and system design are the authors’ own. We used AI tools for literature search, and Claude Code and Codex to implement our research ideas and framework design specifications, run the experiments, and edit the text. An LLM also serves as the teacher in SYMBIO SYS ’s offline learning (§3). The authors reviewed all AI-assisted outputs and are fully responsible for the content of this paper, including its code, results, and claims. SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity                             
+
+> Table A1. Benchmarks and quality metrics. The upper six run on the GPU serving platform, the lower two on commercial APIs. Benchmark Setting Metric Score BrowseComp-Plus Deep research Judge accuracy 0/1 HotpotQA Multi-hop QA F1 [0 ,1]
+> FanOutQA Open-book QA Loose accuracy [0 ,1]
+> HumanEval-Pro Coding Pass@1 0/1 BigCodeBench-Instruct Coding Pass@1 0/1 TravelPlanner Planning Final pass 0/1 HLE Expert QA Judge accuracy 0/1 SciCode Scientific coding Sub-step pass [0 ,1]
+
+This appendix gives the details behind the experiments of the main paper. Appendices A–B describe the benchmarks, models, and load. Appendices C and D give the settings of offline learning and of the baselines. Appendices E–G describe what the LLM composer sees and what it costs. Appendix H lists the full end-to-end results, and Appendix I the setup of the AMD experiments. 
+
+## A BENCHMARKS AND METRICS 
+
+A.1 Benchmarks 
+
+Table A1 lists our eight benchmarks. Six run on the GPU serving platform and two on commercial APIs. • BrowseComp-Plus uses a local corpus of 100K docu-ments and a Qwen3-Embedding-8B retriever. • HotpotQA uses the distractor setting: each question comes with ten paragraphs. • FanOutQA uses the official September 2023 Wikipedia dump. • HumanEval-Pro and BigCodeBench-Instruct use their official execution evaluators. For BigCodeBench-Instruct this is the v0.1.4 Docker harness. • TravelPlanner uses the validation split, the official tools and database, and the official final plan checker. • HLE (Humanity’s Last Exam) and SciCode run on the commercial Claude model pool. 
+
+A.2 Task Sets 
+
+Each benchmark has 20 offline learning tasks. They are sampled independently of the evaluation tasks (random seed 20261014 for the offline tasks, seed 9 for the evaluation tasks). All learning-based methods use the same offline tasks. On the GPU serving platform, each benchmark has 100 unique evaluation tasks (600 in total). On commercial APIs, HLE and SciCode have 50 evaluation tasks each. Evalua-tion tasks do not overlap with the offline learning, devel-opment, or calibration data. Every method is evaluated on                       
+
+> Table A2. Models on the GPU serving platform. Total and active parameters, inference precision (Prec.), and tensor parallelism (TP, the number of GPUs per instance). Size Model Total Active Prec. TP Small (S) Qwen3.6-35B-A3B 35B 3B BF16 1Medium (M) Qwen3.8-27B 27B 27B FP8 1Large (L) Qwen3.8-Flash-Next 125B 6B FP8 2
+
+the same tasks. At heavy load some tasks are sent twice (Appendix B.3); each repeat is run and scored on its own, but it does not add a new unique task. 
+
+A.3 Quality 
+
+Each metric gives one score in [0 , 1] per task. • BrowseComp-Plus : an answer is graded correct or incorrect with the official judge prompt and Qwen3-32B as the judge. • HotpotQA : the official token-level F1 score between the answer and the reference. • FanOutQA : the official loose accuracy, i.e., the frac-tion of reference sub-answers that appear in the answer after the official normalization. • Coding : a task scores 1 only if all official tests pass. • TravelPlanner : a task scores 1 only if the plan passes every commonsense and hard constraint of the official checker. • HLE : answers are graded with the official HLE judge prompt and Claude Opus 5.5 as the judge. • SciCode : a task scores the fraction of its testable sub-steps that pass the official tests. A benchmark’s quality is the mean task score over its eval-uation tasks, in percent. A request that is unfinished at its 900 s time limit (Appendix B.4) or that fails inside a system scores zero and stays in the denominator. The overall quality on the GPU serving platform is the plain mean of the six benchmark qualities, so each benchmark has equal weight. The same scorer is used for every system. 
+
+## B MODELS , S ERVING PLATFORM , AND 
+
+## LOAD GENERATION 
+
+B.1 GPU Serving Platform 
+
+The experiments run on one node with eight NVIDIA B200 GPUs (183 GB each), with CUDA 13.0, PyTorch 2.13, and vLLM 0.31.0. Table A2 lists the three Qwen models and how they are served. The small and large models are mixture-of-experts models; the medium model is dense. The medium and large models SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+use speculative decoding with multi-token prediction (MTP-3). All three models use a maximum context length of 131,072 tokens, with prefix caching on. The node runs one dedicated instance of each model and keeps an elastic GPU pool shared by the models’ elas-tic replicas (Appendix B.5). A separate GPU hosts the BrowseComp-Plus judge and retrieval service. We keep the Qwen models’ default thinking settings: thinking is on for all three models (except for the LLM composer, Ap-pendix G), and the default reasoning effort of the medium and large models is xhigh, the Qwen default. Each model call may output up to 32,768 tokens, within the context limit. All methods use the same serving configuration and the same run cutoff (Appendix B.4). 
+
+B.2 Commercial Claude Model Pool 
+
+We evaluate Claude Haiku 5.5, Sonnet 5.5, Opus 5.5, and Fable 5.1 through commercial APIs. The default reasoning effort is xhigh; S YMBIO SYS can change the effort of each step according to task requirements and user preferences. The API provider manages model execution and resource allocation. We compute inference cost from the input and output token usage and the corresponding API prices. 
+
+B.3 Load Levels 
+
+Each run injects requests over a 300 s window: 300, 600, or 900 requests for light, medium, or heavy load. For a request count N , the arrival times are N independent draws from Uniform(0 , 300) , sorted. This is the same as a Poisson process with a constant rate, conditioned on N arrivals. The six benchmarks contribute equally to every load level. Light load uses 50 tasks per benchmark and medium load uses 100. Heavy load sends 150 requests per benchmark: the 100 tasks plus 50 repeats, each run independently. Every method replays the same arrival trace and starts from an idle serving cluster. Before each run we load the models, check that they are ready, and check that the cluster is idle. 
+
+B.4 Latency Metrics and Run Cutoff 
+
+Job completion time (JCT) runs from a request’s arrival to its final answer. It includes queueing, model inference, tool execution, routing, and the LLM composer’s time. Each request has a 900 s time limit. A request still unfinished 900 s after its arrival receives zero quality and a JCT of 900 s. Since all requests arrive in the first 300 s, a run ends by 1200 s at the latest. In the tables, ≥ marks JCT values that are lower bounds because of this limit. We report task quality, mean, median (p50), and tail (p95) JCT, and the share of calls on each model (Fig. 9 and Table 3 of the main paper, and Tables A8–A10). Each configuration is run three times, and we report the mean over the runs. 
+
+B.5 Resource Provisioning 
+
+All systems on the GPU serving platform use the same reactive autoscaling policy with the following settings. The gateway looks at the last 60 s. It wakes a model’s elastic replica when the mean number of in-flight requests per awake replica reaches 4, 3, or 4 (small, medium, or large model) and the model’s slowdown has been at least 3× for 30 s. It puts the replica back to sleep when in-flight requests per replica stay at or below 1 for 60 s. Two scaling events are at least 60 s apart, and a woken replica stays awake for at least 180 s. 
+
+## C OFFLINE LEARNING SETTINGS 
+
+C.1 Shared Settings 
+
+SYMBIO SYS , AFlow, and MASFly learn from the same 20 offline tasks per application (Appendix A.2). Claude Opus 5.5 is the teacher for all three methods and for both stages of S YMBIO SYS . The workflows themselves run on the evaluated model pool. The offline tasks never overlap with the evaluation tasks. 
+
+C.2 Stage I 
+
+Stage I runs KI = 20 rounds of workflow exploration per application. The eligible set N holds the four best candi-dates. Parent selection uses λ = 0 .3 (the share of uniform random choice) and α = 0 .2 in Eq. (4) of the main paper ( qi
+
+in percent). Each candidate is evaluated once on the offline tasks. The teacher sees every task’s answer, correct answer, and execution trajectory, for both failed and successful runs. At the end, the three best candidates are each run twice more, and the one with the highest three-run mean quality is kept as the workflow template Ta and principles Ra.
+
+C.3 Stage II 
+
+Stage II follows §3.4 of the main paper. It learns capability knowledge Ka and adaptation guidelines Ga by running workflows under sampled congestion scenarios. Congestion is created with real background requests, not simulated latencies. 
+
+Search budget. At most KII = 5 rounds per serving sce-nario, and at most JII = 5 scenarios. 
+
+Which models are congested. A model counts as frequently used when it receives at least τu = 0 .2 of the LLM calls. Background load goes to frequently used models, starting with the strongest model used by Stage I. As adaptations move calls to smaller models, the scenarios also congest the smaller models, alone and together with the large model. 
+
+How strong the congestion is. These congestion levels are for learning only; they are separate from the light, medium, and heavy evaluation loads (Appendix B.3). For the large model, the moderate level ( ρmid , about 2×) keeps 32 back-ground requests in flight, and the high level ( ρhigh , about SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+4×) keeps 64, or 96 for the BrowseComp-Plus example in Fig. 8 of the main paper. Each background request has its own synthetic prompt of about 600 words and generates 1,024 tokens. 
+
+Quality tolerance. ϵQ = 0 .05 , i.e., one task in 20, com-pared with the unadapted Stage I workflow under the same scenario. 
+
+C.4 Teacher Prompts 
+
+In both stages the teacher receives one prompt per round. We summarize its parts below. 
+
+Stage I teacher. Inputs: the operators O with their parame-ters (Appendix E); the preferences pa; the parent candidate 
+
+Θ(i) 
+
+> a, I
+
+= ( T (i) 
+
+> a
+
+, R(i) 
+
+> a
+
+) and the quality and cost of all explored candidates; and execution feedback on each task in Doff 
+
+> a
+
+(its scores across candidates, executed steps, execution tra-jectory, and the evaluation log of failures). Instructions: 
+
+add the capability that failures lack and remove work that successes did not need; condition principles only on task features visible before execution; treat isolated changes between candidates as noise; never mention task-specific entities. Output: the child candidate Θ(k) 
+
+> a, I
+
+, i.e., a revised template T (k) 
+
+> a
+
+and principles R(k) 
+
+> a
+
+, with a short analysis. 
+
+Stage II teacher. Inputs: the serving scenario (the con-gested model and its slowdown) and the serving state st;the preferences pa; the operators O; the workflow from 
+
+Θa, I with the model and prompt of each step; the current 
+
+Θa, II = ( Ka, Ga); and execution feedback on Doff  
+
+> a
+
+against the unadapted workflow in the same scenario (correctness, latency, cost, and each step’s model, effort, time, and output length). Instructions: propose one edit to Ka and/or Ga that changes how the composer sets model selection μ, effort 
+
+η, and workflow structure, keeping quality within ϵQ while reducing latency. Output: the edited Ka and Ga with a short diagnosis. 
+
+## D BASELINES 
+
+We use the official implementations of ReAct, MetaGPT, AFlow, MASFly, HW-Router, and IRT-Router. Every work-flow is run with all calls on the large model (Fixed (L)). AFlow and MASFly are also run with each of the two routers, and ReAct and MetaGPT with HW-Router. AFlow searches for 20 rounds, and MASFly runs three iterations of its optimization procedure (PEP). We report their learning costs separately (Table 2 of the main paper) instead of forcing equal execution budgets. Both routers are recalibrated for our three models, without using any evaluation task. IRT-Router’s quality model is refit on the three models’ labels for calibration items that are disjoint from the evaluation tasks. HW-Router’s latency predictor is refit on 27,431 calls measured on our serving stack at 22 load levels (idle, single-model sweeps up to 400 concurrent requests, and mixed loads), so that it covers the loads of our experiments. All baseline combinations use the same serving backend, models, tool interfaces, decoding constraints, arrival traces, and run cutoff. Murakkab is configured as in its paper. For each application, an LLM orchestrator (Claude Opus 5.5) builds one workflow graph from a description of the subtasks and a library of components (the models, AFlow’s operators, and the tools), without seeing any task. Its original profiling of workflow configurations would use far more LLM calls than the other methods’ learning, so for fairness we cap it at 600 executions per benchmark on the 20 offline tasks, a budget of similar scale to the other methods’ learning. A mixed-integer linear program (MILP) then picks, for each load level, the cheapest configuration that reaches the profiled quality tier, given the measured model throughput and the level’s arrival rate. The chosen workflow runs as planned and is re-planned if the arrival rate over 60 s differs from the planned rate by more than 50%. 
+
+## E OPERATORS 
+
+An operator o ∈ O is a reusable step type. Unless noted otherwise, it is one LLM call with a default role prompt, sometimes with a tool, and it has a small number of tunable parameters (Table A3). The first Stage I workflow uses only the A NSWER operator (G ENERATE for coding, P LAN for TravelPlanner) with an empty prompt; this matches AFlow’s initial workflow. The Stage I teacher turns on other operators by writing their prompts and defaults. Operators that come with AFlow’s official prompts (e.g., E NSEMBLE and T EST ) are used un-changed. Both the teacher and the LLM composer see the descriptions in Table A3. Each LLM operator also has an editable prompt and reason-ing effort, set per step by the workflow’s effort η; its model is set by the model selection μ. Stage II learns to adapt both. 
+
+## F SERVING STATE SHOWN TO THE LLM COMPOSER 
+
+The gateway summarizes the serving state st as a small table with one row per model. Rows are labeled by size (largest, medium, small), not by deployment name. The table is recomputed from the gateway’s request log over the last 60 s each time a task is composed; tasks composed at the same moment get the same table. Table A4 lists the fields. The main ones are defined as follows; the slowdown enters the table through the relative cost and remaining capacity. • Slowdown ρm is the median per-token latency of re-cent requests, including queueing and prompt process-SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+Table A3. Representative operators. Each application uses a subset with its own tools. “Prompt” says whether the default prompt is written by the teacher or taken from AFlow’s operator library. Operator What it does Parameter Prompt SEARCH Writes queries or tool actions, runs them with the application’s tools, and appends the results; repeated per round. rounds 0–3 teacher DECOMPOSE Writes sub-questions or a plan for the main step. on/off teacher ANSWER / G ENERATE / P LAN Main step that produces the output, with parallel samples; always runs. samples 1–3 teacher ENSEMBLE Picks the most consistent of several candidates. – AFlow REVIEW Verifies and corrects the output. on/off teacher TEST Runs public tests in a sandbox and repairs the code on failure (coding). loops 0–3 AFlow 
+
+Table A4. Fields of the serving-state table (one row per model). Field Meaning Requests in flight Requests currently being served Queued requests Requests waiting for a slot Relative cost Slowdown × idle per-token time, rel-ative to the idle large model Remaining capacity high / some / none, from load and slowdown Prompt-processing load Recent prompt-token rate over offline-measured capacity Long prompts Prompts of at least 8,000 tokens in the last 60 s 
+
+Table A5. Example serving state received by the LLM composer during a medium-load run, with the large model congested. Model In flight Queued Rel. cost Capacity Prompt load Long prompts Largest 54 0 9.84 none 1.07 74 Medium 11 0 3.28 none 6.79 19 Small 6 0 1.16 some 0.09 18 
+
+ing, divided by the same model’s idle per-token latency. • Relative cost is ρm times the model’s idle per-token latency, divided by the large model’s idle per-token latency. The idle large model therefore has cost 1. This puts models of different speed on one scale. • Remaining capacity is high when a model has at most two requests in flight and a slowdown below 1.5×,
+
+some when its slowdown is below 2×, and none other-wise. • Prompt-processing load is the rate of prompt tokens the model processed in the window, divided by its prompt-processing capacity measured offline. Below the model rows, the table lists each step of the work-flow template with its default model. From the capability knowledge Ka, it also states whether each smaller model can run that step: capable, capable with a check, or not capable. The adaptation guidelines Ga explain how to read                      
+
+> {"steps": [
+> {"operator": "o", v∈V,o∈ O
+> "after": [" v′", ...], E
+> "parameters": {"⟨name ⟩": ⟨val ⟩} ,parameters
+> "effort": {"instructions": "...", η(v)
+> "reasoning": "..." },"model": "m"},μ(v) = m∈ M
+> ...] }
+
+Figure A1. Output of the LLM composer (simplified view; fields that do not apply to a step are omitted). 
+
+these fields. Table A5 shows the model rows the composer received in one medium-load run. 
+
+## G LLM C OMPOSER SETTINGS AND 
+
+## OVERHEAD 
+
+Settings. On the GPU serving platform, the LLM com-poser runs on the medium model with thinking disabled and temperature 0. Its input includes the serving-state table of Appendix F, computed over the last 60 s. 
+
+Prompt. Inputs: the task x and a few features computed from its text; the preferences pa; the experience Θa =(Θ a, I, Θa, II ), i.e., Ta, Ra, Ka, Ga; and the serving state st
+
+(Appendix F). Instructions: starting from Ta, apply the principles Ra that match the task, then adapt to st following 
+
+Ga, moving a step only to a model that Ka rates as capable, or capable with a check (adding the check). Output: the workflow wx = ( V, E, η, μ ) as a JSON object (Fig. A1). 
+
+Overhead. The composer is called once per task, before the workflow runs, and its time is part of the task’s JCT. Table A6 gives the composer’s time and tokens per task, averaged over the three S YMBIO SYS runs at each load level of Fig. 9 of the main paper. Table A7 splits the composer’s input into its parts at medium load. The token counts per part are approximate (split in proportion to characters), and they are nearly the same at every load level. 
+
+## H FULL END -TO -E ND RESULTS 
+
+Tables A8–A10 list every value shown in Fig. 9 of the main paper, with 95% confidence intervals, plus the median JCT. SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity                                               
+
+> Table A6. LLM composer time and tokens per task (mean over three runs; shares are relative to the whole task). Light Medium Heavy Time, mean (s) 0.9 2.3 3.6 Time, p95 (s) 1.9 5.8 8.5 Share of mean JCT 3.9% 6.6% 6.3% Input tokens 4,540 4,554 4,554 Output tokens 156 265 298 Share of the task’s input tokens 18.6% 18.8% 18.7% Share of the task’s output tokens 10.1% 14.3% 16.4%
+> Table A7. Parts of the LLM composer’s input (tokens per task, medium load). Token counts are rounded per-task means, and shares are rounded to whole percents. Input part Tokens Share Workflow template and principles ( Ta,Ra)644 14% Capability knowledge ( Ka)134 3% Adaptation guidelines ( Ga)1,700 37% Serving state ( st)199 4% Operator descriptions ( O)743 16% Task input 383 8% Instructions and output format 752 17% Total 4,554 100%
+
+Each interval is obtained by resampling 10,000 times: each resample picks one of the method’s runs at random and then resamples its tasks with replacement within each bench-mark. 
+
+## I EXPERIMENTS ON AMD GPU S
+
+This section gives the setup of the AMD experiments in Table 6 of the main paper. 
+
+I.1 Platforms and Software 
+
+All AMD platforms run ROCm 7.2.3 and vLLM 0.31.0. Table A11 shows where the small (S), medium (M), and large (L) models are served. In both configurations, the BrowseComp-Plus judge, the retriever, and the elastic repli-cas run on the remaining GPUs. Before its first run, each configuration measures its own idle per-token latencies. These are the reference for the serving state (Appendix F) and for the provisioning policy (Appendix B.5). 
+
+I.2 Model Pools 
+
+Table A12 lists the model pools. The heterogeneous config-uration uses the Qwen (AMD) pool. It is a different pool from the Qwen models of the main experiments (Table A2). The model-family experiments on MI300X use the other three pools. The BrowseComp-Plus judge is Qwen3-32B, as in the main experiments. 
+
+I.3 Load Levels 
+
+On AMD GPUs, light, medium, and heavy load inject 100, 200, and 300 requests over a 300 s window. Requests are drawn as evenly as possible from the six benchmarks and arrive as in the main experiments (Appendix B.3). Every system receives the same requests at the same times. The model-family experiments use medium load. 
+
+I.4 Learning and Baselines 
+
+SYMBIO SYS is learned with the same Stage I and Stage II procedure, settings, and offline tasks as in the main experi-ments (Appendix C). The baselines use the same workflows as in the main experiments, with HW-Router recalibrated for each AMD configuration and model pool. SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+Table A8. Full end-to-end results under light load (300 requests; Fig. 9 of the main paper). Quality (%), mean, p50, and p95 job completion time (s), with 95% confidence intervals in brackets. ≥: lower bound, because some requests reached the 900 s per-request limit in at least one run. System Quality (%) Mean JCT (s) p50 JCT (s) p95 JCT (s) ReAct + Fixed (L) 51.9 [47.0, 56.9] ≥280 [248, 319] ≥214 [178, 261] ≥748 [622, 900] ReAct + HW-Router 52.1 [47.4, 56.6] ≥149 [132, 168] ≥71 [53, 92] ≥441 [399, 546] MetaGPT + Fixed (L) 37.4 [32.9, 42.2] 46 [38, 60] 38 [31, 52] 103 [84, 137] MetaGPT + HW-Router 34.5 [29.5, 39.5] 36 [31, 43] 29 [25, 32] 85 [68, 96] AFlow + Fixed (L) 59.7 [54.5, 65.0] 92 [62, 116] 76 [48, 101] 237 [174, 290] AFlow + IRT-Router 56.4 [50.5, 62.7] 54 [44, 64] 28 [24, 32] 280 [101, 354] AFlow + HW-Router 56.0 [50.9, 61.1] 42 [32, 52] 27 [23, 31] 136 [68, 237] MASFly + Fixed (L) 59.6 [53.3, 65.2] ≥336 [285, 376] ≥258 [213, 306] ≥833 [693, 900] MASFly + IRT-Router 50.8 [45.8, 56.0] ≥307 [278, 334] ≥231 [193, 280] ≥878 [774, 900] MASFly + HW-Router 59.5 [54.2, 64.6] ≥269 [252, 287] ≥205 [182, 239] ≥692 [604, 801] Murakkab 49.6 [45.1, 54.2] ≥38 [31, 46] ≥16 [14, 20] ≥146 [84, 261] 
+
+SymbioSys 61.7 [56.9, 66.6] 23 [19, 26] 11 [10, 13] 76 [57, 89] 
+
+Table A9. Full end-to-end results under medium load (600 requests; Fig. 9 of the main paper). Quality (%), mean, p50, and p95 job completion time (s), with 95% confidence intervals in brackets. ≥: lower bound, because some requests reached the 900 s per-request limit in at least one run. System Quality (%) Mean JCT (s) p50 JCT (s) p95 JCT (s) ReAct + Fixed (L) 46.7 [43.2, 50.2] ≥524 [494, 551] ≥503 [433, 574] ≥900 [900, 900] ReAct + HW-Router 51.7 [47.9, 55.4] ≥267 [244, 288] ≥144 [124, 168] ≥867 [789, 900] MetaGPT + Fixed (L) 39.7 [36.7, 42.7] 85 [80, 90] 73 [70, 78] 200 [167, 223] MetaGPT + HW-Router 36.1 [33.4, 39.0] 91 [74, 102] 81 [61, 96] 195 [174, 211] AFlow + Fixed (L) 62.8 [59.2, 66.3] 205 [164, 234] 195 [150, 227] 404 [329, 458] AFlow + IRT-Router 57.8 [54.3, 61.1] ≥85 [75, 98] ≥51 [46, 61] ≥320 [193, 426] AFlow + HW-Router 59.6 [55.7, 63.4] 85 [72, 104] 58 [50, 73] 270 [209, 348] MASFly + Fixed (L) 53.2 [49.3, 57.0] ≥519 [498, 538] ≥483 [434, 527] ≥900 [900, 900] MASFly + IRT-Router 48.0 [44.2, 52.2] ≥442 [423, 461] ≥395 [345, 447] ≥900 [900, 900] MASFly + HW-Router 57.5 [53.6, 61.4] ≥423 [392, 447] ≥359 [292, 418] ≥900 [900, 900] Murakkab 51.4 [48.4, 54.5] 92 [84, 100] 61 [56, 67] 310 [261, 371] 
+
+SymbioSys 66.1 [62.8, 69.4] 34 [32, 37] 14 [13, 15] 128 [109, 145] 
+
+Table A10. Full end-to-end results under heavy load (900 requests; Fig. 9 of the main paper). Quality (%), mean, p50, and p95 job completion time (s), with 95% confidence intervals in brackets. ≥: lower bound, because some requests reached the 900 s per-request limit in at least one run. System Quality (%) Mean JCT (s) p50 JCT (s) p95 JCT (s) ReAct + Fixed (L) 38.2 [35.3, 41.2] ≥623 [600, 644] ≥787 [698, 878] ≥900 [900, 900] ReAct + HW-Router 51.8 [48.6, 54.9] ≥290 [275, 307] ≥165 [145, 184] ≥900 [888, 900] MetaGPT + Fixed (L) 39.3 [36.4, 42.0] 156 [148, 165] 149 [140, 158] 316 [293, 337] MetaGPT + HW-Router 36.5 [34.1, 38.8] 123 [107, 134] 107 [90, 120] 286 [244, 318] AFlow + Fixed (L) 61.4 [58.5, 64.3] ≥349 [325, 385] ≥378 [349, 419] ≥592 [553, 656] AFlow + IRT-Router 56.1 [53.3, 58.8] ≥133 [114, 150] ≥86 [77, 96] ≥551 [297, 634] AFlow + HW-Router 57.2 [54.0, 60.3] 123 [99, 143] 91 [62, 118] 366 [322, 404] MASFly + Fixed (L) 42.5 [38.6, 46.6] ≥644 [628, 658] ≥752 [688, 805] ≥900 [900, 900] MASFly + IRT-Router 42.3 [39.5, 45.2] ≥569 [548, 593] ≥628 [566, 701] ≥900 [900, 900] MASFly + HW-Router 53.2 [50.4, 56.0] ≥497 [480, 512] ≥472 [435, 504] ≥900 [900, 900] Murakkab 50.8 [48.1, 53.6] ≥87 [80, 94] ≥54 [49, 61] ≥321 [257, 387] 
+
+SymbioSys 64.2 [61.4, 66.9] 57 [54, 60] 27 [26, 28] 212 [194, 228] SymbioSys: Co-Adapting Agentic Workflows and LLM Serving Capacity 
+
+Table A11. AMD GPU configurations. 
+
+Configuration GPUs and model placement Heterogeneous One MI300X (192 GB) and one MI250 node (four MI250, 128 GB each). L runs on the MI300X; S and M run on the MI250. MI300X One node with eight MI300X (192 GB each). S, M, and L run on one MI300X each. 
+
+Table A12. Model pools in the AMD experiments. Qwen (AMD) is not the Qwen pool of the main experiments.

@@ -1,0 +1,757 @@
+Title: RIPPLE: Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision
+
+URL Source: https://arxiv.org/pdf/2612.31742v1
+
+Published Time: Tue, 22 Dec 2026 01:38:19 GMT
+
+Number of Pages: 19
+
+Markdown Content:
+# RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Sitao Cheng * O. Ozan Koyluoglu Thejas Venkatesh Richard Diehl Martinez Ashwin Paranjape 
+
+Victor Zhong Yuhao Zhang 
+
+## Abstract 
+
+We study how a language agent improves its own weights in new environments without supervi-sion: no labelled tasks, given verifier, or stronger teacher. Previous recursive improvement methods have studied verifiable tasks, e.g., math and code, but do not transfer to agentic environments where a long episode ends with a sparse outcome. We propose RIPPLE , where one base model acts in three co-evolving roles that train each other in rounds: a proposer writes tasks, a solver learns from them, and a judge rates each episode. The judge rewards the proposer for tasks at the capa-bility boundary of the solver, and gives the solver a dense reward by ranking the episodes on each task by progress. We experiment with Qwen3-4B and 8B in four multi-step domains across seven benchmarks. Despite not using any labelled ex-amples, R IPPLE raises test success from 26.9% to 92.5% in ALFWorld, from 17.0% to 32.4% in Sci-enceWorld and from 2.2% to 69.5% in WebShop, approaching GRPO on the full labelled training set with the same number of solver steps. On four multi-hop SearchQA benchmarks, R IPPLE ’s average exact match exceeds Search-R1 trained on labelled data by 7.3 points, surpassing previ-ous data-free methods by 3.8 to 11.2 points. We show that across rounds, the capability boundary expands as the agent improves. The proposed tasks become harder autonomously, without any information about test tasks. Code will be at link. 
+
+## 1. Introduction 
+
+Humans learn from experience, autonomously improving through practice slightly beyond their current ability (Vy-gotsky, 1978; Oudeyer et al., 2007). How to autonomously 
+
+> *
+
+Work done during an internship at Samaya AI. 
+
+University of Waterloo Samaya AI. Correspondence to: Sitao Cheng <sitao.cheng@uwaterloo.ca>, Victor Zhong <vzhng@uwaterloo.ca>, Samaya AI <research@samaya.ai>. 
+
+improve machines through capability expansion with lim-ited supervision has been a long-standing question (Oudeyer et al., 2007; Lewis et al., 2017; Silver & Sutton, 2025). Cur-rent language agents learn in new environments mainly from large-scale training data such as expert demonstrations and labelled tasks with verifiers (Zhang et al., 2025b; Feng et al., 2025; Zhou et al., 2024). Such training data are expensive to build and overfit the agent to the training problem space. Recent recursive self-improvement (RSI) systems automate this process with a proprietary teacher that writes the train-ing recipe or the harness of the target agent from validation signals (Lu et al., 2024; Novikov et al., 2025; Karpathy, 2026; Agrawal et al., 2025). Instead of assuming access to large-scale training data or powerful frontier teachers, we study the following research question (Figure 1a): 
+
+How can a multi-step agent find its own training tasks to extend its capability boundary, given only the environment, with no labelled tasks, verifier or stronger teacher? 
+
+Systems where a model trains on self-proposed tasks work in math and code, where each task comes with a verifiable answer (Zhao et al., 2025; Huang et al., 2025). Multi-step environments pose two additional challenges. First, the sparse outcome reward carries little information over a long episode. Second, a task is useful only if it lies at the agent’s current capability boundary, neither too easy nor too hard, and the agent must find such tasks on its own. In this paper, we propose recursive parametric improvement by proposing, learning and judging ( RIPPLE ), a co-evolving system that expands the agent’s own capability boundary in new environments without supervision (Figure 1b). In RIPPLE , one base model initializes three roles: a proposer that writes tasks by interacting with the given environment, a solver that learns from them, and a judge that rates each episode. Training progresses in rounds. In each round, the proposer writes tasks in the environment, and the solver attempts each task several times. The judge then decides i) 
+
+whether an episode succeeds, which keeps the tasks at the capability boundary of the solver and rewards the proposer for learnable tasks, and ii) which episode on a task makes more progress, which gives the solver a dense reward. To 1arXiv:2612.31742v1 [cs.AI] 18 Dec 2026 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision (a) Problem formulation θ1 
+
+> θ2θ3
+
+# θ0 
+
+> Environments 
+
+Stest    
+
+> θk: capability after round k(θ0: initial)
+> Stest : testing problem space proposed task at the capability boundary test task
+
+(b) One round of R IPPLE Judge ⚖ 
+
+> (i) success (ii) progress
+
+Proposer ✎
+
+> writes tasks
+
+Solver ⚙   
+
+> learns from tasks
+> learnability dense reward tasks episodes tasks learnability
+> training data training signal (RL)
+
+(c) Main results ALFWorld WebShop Science World MuSiQue Bamboogle 2Wiki HotpotQA 
+
+> base model trained with supervision Ripple (no labels)
+
+Figure 1. (a) Without supervision, an agent θ0 expands its capability boundary in the environments E over rounds by learning on self-proposed tasks ( +). Tasks ( ×) in testing problem space Stest measure it, never seen in training . (b) θ0 initializes the three roles, and each round trains all three with signals from the others. The judge decides (i) whether an episode succeeds, which gives the learnability of a task, and (ii) which episode makes more progress, which gives the solver a dense reward. (c) Results of Qwen3-4B on seven benchmarks. Baselines with supervision: GRPO on the full training set with the same number of solver steps, and Search-R1 (Jin et al., 2025a). 
+
+train the judge, we take successful episodes of the solver, judged by the previous judge, and remove or replace steps in them to create partial failures. These successes and failures teach the judge both success and progress. R IPPLE does not rely on labelled data, or assume access to existing verifiers or teachers. The test set and the official engines are not used during training. They are used only for evaluation. We test R IPPLE with Qwen3-4B and 8B (Yang et al., 2025) in four multi-step domains, across seven benchmarks (Fig-ure 1c): ALFWorld (Shridhar et al., 2021), ScienceWorld (Wang et al., 2022b), WebShop (Yao et al., 2022), and four multi-hop SearchQA benchmarks: HotpotQA (Yang et al., 2018), 2WikiMultiHopQA (Ho et al., 2020), MuSiQue (Trivedi et al., 2022) and Bamboogle (Press et al., 2023). RIPPLE approaches GRPO (Shao et al., 2024) on the full labelled training set with the same number of solver steps in ALFWorld, ScienceWorld and WebShop, without using any labelled examples, external verifiers or external teachers. In SearchQA, R IPPLE achieves the highest average exact match on multi-hop benchmarks among data-free methods, and exceeds Search-R1, which trains on labelled questions. Across rounds, R IPPLE ’s capability boundary expands in every domain, as it improves on the testing problem space, while the proposed tasks become harder (§6.2). We summa-rize our contributions: • R IPPLE , a framework in which a proposer, a solver and a judge co-evolve from a base model in a new environment, with no given verifier, teacher or labelled data (§3, 4). • The design of the information flow between the three roles: the success judgments of the judge reward the proposer for learnable tasks, its progress judgments give the solver a dense reward, and the proposed tasks and their episodes train the solver and the judge (§4). • Experiments in four agentic domains across seven bench-marks, and analyses of the gain of each role and of the ex-pansion of the capability boundary across rounds (§5, 6). 
+
+Table 1. Self-improvement methods. Target: what improves. Re-ward source: sparse (checks only the outcome, e.g., a verifier or validation score) or dense (credits progress). Dtrain : labelled tasks. 
+
+θ: the agent. H: harness. y: given verifier. ˆy: verifier proposed by 
+
+θ or majority vote over its episodes. E: environments. 
+
+Method Target Task source Reward source 
+
+AutoResearch recipe Dtrain y (sparse) Harness RSI H Dtrain y (sparse) Agentic RL θ Dtrain y (sparse/dense) Parametric self-improve θ θ ˆy by θ (sparse) 
+
+RIPPLE (ours) θ θ, E θ, E (dense )
+
+## 2. Related Work 
+
+Recursive self-improvement. RSI systems differ in the tar-get they improve, the source of tasks and reward (Chen et al., 2026) (Table 1). In AutoResearch, a strong teacher refines the training recipe of a target model based on validation performance (Lu et al., 2024; Novikov et al., 2025; Karpa-thy, 2026; Rank et al., 2026). Harness-based methods keep the weights fixed and improve skills and memory (Wang et al., 2023; 2024; Ouyang et al., 2025), contexts (Zhang et al., 2025c) or the scaffold code itself (Lee et al., 2026; Zhang et al., 2025a; 2026a; Xia et al., 2026). Both lines need a strong teacher and a development set. Parametric self-improvement, in contrast, needs no supervision: the model writes tasks that challenge itself and learns from out-come signals, mainly in math and code (Zhao et al., 2025). RIPPLE differs in three ways: a) The harness stays fixed. The model improves its own weights. b) No supervision: no labelled data, given verifier or stronger teacher. c) The model itself reads the observations from the environment to rate the progress of episodes, giving a dense reward. 
+
+Learning without supervision. In verifiable tasks, e.g., 
+
+math and code, a proposer writes problems and the solver’s answers are checked by outcome signals (Zhao et al., 2025; Kuba et al., 2025; Liu et al., 2025; Li et al., 2026b;a). Some methods add a few labelled examples to guide the proposer 2RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+(Yu et al., 2025; Fang et al., 2025; Chen et al., 2025b). Search agents extend the idea to question answering: the proposer writes questions whose answers can be checked against retrieved documents (Lu et al., 2025; Yue et al., 2026; Qian et al., 2026; Zhang et al., 2026d; Tan et al., 2026; Fu et al., 2026). These methods need an easy-to-verify answer. Their reward typically carries little information over a long episode in multi-step environments. R IPPLE ranks its episodes with progress information, which co-evolves with the system and gives a denser learning signal. 
+
+Agent evolution in multi-step environments. Standard RL trains an agent on a fixed training set, with one reward per episode (Shao et al., 2024). Recent work extracts more from this fixed set via step-level credit (Feng et al., 2025), expert demonstrations (Zhang et al., 2025b; 2026c), skill composition (Cheng et al., 2025a; 2026) or self-distillation (Zhao et al., 2026; Hübotter et al., 2026; Lu et al., 2026), or extends it with new tasks derived from failed episodes (Qi et al., 2024). Self-evolving agents go further and write new tasks by exploration (Zhong et al., 2020; Murty et al., 2024; Zhai et al., 2025). They judge outcomes with a fixed evaluator (Zhou et al., 2024; Pan et al., 2024; Sun et al., 2025) or a verifier written together with each task (Zhou et al., 2025; Xia et al., 2025; Wei et al., 2025; Liu et al., 2026a; Wang et al., 2026; Liu et al., 2026b), where the signal does not change as the agent improves. In R IPPLE ,we propose tasks at the solver’s capability boundary in each round, while a judge providing dense reward co-evolves with the proposer and solver. 
+
+## 3. Problem Definition: Recursive Parametric Improvement 
+
+Setting (Figure 1a). We are given a family E of environ-ments with shared actions, dynamics and observations but no pre-defined tasks. Each environment e ∈ E is a con-crete world, such as a household with rooms and objects in ALFWorld, a lab scene in ScienceWorld, a product page in WebShop, or a document in SearchQA. An agent pa-rameterized by θ acts in an environment e through a fixed harness H, starting from a text description of e. A task 
+
+(x, y ) in e has a description x and a verifier y. An episode 
+
+τ = ( a1, o 1, . . . , a T , o T ) is the sequence of actions and ob-servations of the agent θ on x in e, and succ y (τ ) ∈ { 0, 1}
+
+says whether τ completes x according to y. A sparse verifier returns only succ y (τ ), while a dense verifier also credits partial progress, e.g., the share of subgoals reached. 
+
+Capability boundary. The problem space S of E holds ev-ery task in every environment e ∈ E . The capability region 
+
+C(θ) ⊆ S holds the tasks that the agent θ can complete. We call the border of C(θ) the capability boundary of θ.
+
+Goal. Given an initial agent θ0 and the environments E,which define the problem space S but provide no tasks, the agent expands its capability boundary in S on its own, with-out labelled data, a given verifier or a teacher. A benchmark samples test tasks from a testing problem space Stest ⊆ S
+
+(red circle in Figure 1a). We evaluate the final agent on Stest 
+
+as a proxy for how far its capability boundary has expanded. 
+
+The training signal. The agent θ trains with a reward 
+
+r(x, τ ) for each episode τ on a task x. With a given verifier, the reward is succ y (τ ). Without one, the reward should estimate the probability of success: 
+
+r(x, τ ) = p(︁ succ y (τ ) = 1 | x, τ )︁ . (1) Previous work estimates Eq. 1 with a proposer-written veri-fier ˆy (Zhao et al., 2025), a majority vote over the episodes on x (Huang et al., 2025), or a teacher model that is often stronger than θ. These estimates give a sparse outcome signal: every failed episode gets the same reward, although some failures get further than others. We instead obtain the reward from a separate judge model that reads the ob-servations o1, . . . , o T from e and co-evolves with the pro-poser and solver through training (§4). The judge compares episodes on the same task, and the reward of an episode is its win rate in progress against the others (Eq. 5), in the spirit of tournament ranking (Zhang et al., 2026b). This dense reward tells the solver which attempt gets further to the goal, also among failed episodes. In our ablations, this judge reward outperforms the outcome rewards of a proposer-written verifier and of a majority vote (§6.1). 
+
+Capability expansion. The agent expands its capability region C(θ) recursively in rounds k = 1 , . . . , K . Round k
+
+starts from the agent θk−1. A task source provides the task set Dk of round k: a set of task descriptions x, each posed in an environment e ∈ E . Without a given verifier, Dk holds no y. The agent θk−1 then trains on Dk for a fixed number of steps with the reward rk(x, τ ) of round k, an estimate of Eq. 1, which gives θk:
+
+θk = arg max  
+
+> θ
+
+Ex∼Dk , τ ∼θ(·| x,e )[︁ rk(x, τ )]︁ . (2) Each round is a standard RL problem. It expands the capa-bility boundary when C(θk) gains tasks outside C(θk−1).As the boundary moves, the next round needs new tasks at the new boundary. 
+
+## 4. R IPPLE : Co-evolving the Proposer, Solver and Judge without Supervision 
+
+In R IPPLE (Algorithm 1, Figure 2), θ0 initializes three roles (§4.1): a proposer writes tasks, a solver learns from them, and a judge rates each episode. Each round (Eq. 2) runs four stages: 1) Propose , the proposer writes tasks at the capabil-ity boundary of the current solver, measured by the judge. 
+
+2) Learn , the solver trains on them with a dense reward from 3RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 1.  Propose  Proposer PNí 
+
+Environment e Proposed task  x
+
+> Kitchen: bread, microwave,
+> WDEOHdaVLQNdaIULGJHa«
+> Put a hot bread
+> on the table
+
+8 episodes  of șkí1 Success judged by J Nín    
+
+> Learnable signal
+> 01
+> too hard too easy
+> ૚ૡ ൑ ෝ ࢖ ൑ ૚ െ ૚ૡ
+
+Enter Dk 
+
+3.  Updat e P Proposer PNí ĺ13 k
+
+Reward =  Learnability x Novelty 
+
+4.  Update J Judge Jk í1 ĺ1 Jk 
+
+(i)  Success  ض
+
+> غ
+
+(ii)  Progress  Ĳ1
+
+ظ Ĳ3
+
+Reward = 1 per correct call 
+
+next round k+1 with Pk, șk, Jk         
+
+> Across rounds, the tasks get harder VXFFHVV−RI−ș kí1ĺ−−ș k
+> Round 1 ³Put D−KRW−EUHDG−RQ−WKH−WDEOH´
+> Round 2 ³Put WZR−KRW−EUHDGV−RQ−WKH−WDEOH´
+> Round 3 ³Put D−KRW−EUHDG−DQG−D−FOHDQ−SODWH−RQ−WKH−WDEOH´
+
+2. Learn  Solver  șNí  ĺ șk
+
+JNín  ranks progress 
+
+Ĳ1 WDNH−ĺ−KHDW−ĺ−SODFH  0.93 
+
+Ĳ2 WDNH−ĺ−KHDW  0.71 
+
+Ĳ3 take ĺ− place  0.57 
+
+ڮ ڮ 
+
+Reward = progress win rate 
+
+șNí1aa episodes on ࢞  ௞ܦ א 
+
+ෝ࢖ = ଶ଼  succeed                                               
+
+> ضغغغضغغغ
+> ضغغغضغغغضضضغضضغض
+> غغضضغضغغغضضضضضغض
+> ضغغغغغضغضغضضضضضض
+> success failure
+
+Ĳ1 take ĺ− heat ĺ− place 
+
+Ĳ3 take ĺ− place 
+
+Figure 2. Running example of R IPPLE in ALFWorld, with the three roles and their co-evolving signals (§4). The proposer writes tasks for environments e ∈ E . The solver attempts each task several times, and the judge decides which tasks are learnable. The solver then learns from these tasks with a dense reward from the judge. The judge is trained on the proposed tasks to judge both success and progress, with positive and negative examples bootstrapped from the previous judge. ˆp: share of episodes that the judge accepts. 
+
+Algorithm 1 RIPPLE 
+
+Require: model θ0, environments E, rounds K, group size G
+
+1: P0, J 0 ← θ0
+
+2: for k = 1 , . . . , K do 
+
+3: ˜Dk ← tasks x ∼ Pk−1(· | e), e ∈ E ▷ propose 4: Dk ← Eq. 4: ˆp by Jk−1 on G episodes of θk−1
+
+5: θk ← train θk−1 on Dk , Eq. 5 ▷ learn 6: Pk ← train Pk−1 on ˜Dk , Eq. 6 ▷ proposer update 7: Jk ← train Jk−1 on bootstrapped episodes ▷ judge update 8: end for 
+
+9: return θK
+
+the judge. 3) Proposer update rewarded for learnable, novel tasks. 4) Judge update on the current solver’s episodes to keep up with it. By doing this, R IPPLE needs only an envi-ronment: no dependency on labelled data, given verifiers or a stronger teacher model. 
+
+4.1. Initialization of Three Roles 
+
+Each episode runs in an environment e ∈ E (Figure 2, §3). 
+
+Proposer P reads e and writes task descriptions x ∼ P (· | 
+
+e), such as “Put a hot bread on the table” in a kitchen with bread, a microwave, a table, ... , or a request for a product with properties from a web page. Given x and the interaction history, the Solver θ outputs the next action 
+
+at ∼ θ(· | x, e, a 1, o 1, . . . , o t−1), e.g., “heat bread 1 with microwave 1” in ALFWorld, and then e returns ot. Judge 
+
+J takes the place of the verifier. To obtain a task at the boundary, neither too easy nor too hard, the judge needs to tell not only if an episode succeeds but also which episode gets further. It reads a task x and its episodes, and outputs two judgments: (i) Success J(YES | x, τ ) estimates the probability that τ completes x, i.e., succ y (τ ) in Eq. 1. We leverage the judge outputs to estimate the success rate of a task (see Eq. 3), which we then use to guide the selection of training tasks and reward the proposer. (ii) Progress 
+
+J(τa ≻ τb | x) compares two episodes τa and τb of the solver on the same task x and estimates the probability that 
+
+τa makes more progress on x than τb. It gives the solver a dense reward (Eq. 5): an episode that takes and heats the bread but does not place it beats one that takes and places the bread without heating it. 
+
+4.2. Co-evolution in a Round Propose. The proposer Pk−1 writes tasks x ∼ Pk−1(· | e)
+
+for environments e ∈ E , which form the proposed task set 
+
+˜Dk. The solver θk−1 runs a group of G episodes τx, 1..G on each task x ∈ ˜Dk in its environment e. The solver learns most from tasks at its capability boundary: an easy task teaches it nothing new, and one that it never completes is too far from what it can do (Vygotsky, 1978; Bae et al., 2025). The judge Jk−1 therefore judges whether each episode in the group succeeds, and the success rate of a task is the share of its episodes that the judge accepts: 
+
+ˆpk(x) = 1
+
+G
+
+> G
+
+∑︂ 
+
+> g=1
+
+I[︁ Jk−1(YES | x, τ x,g ) > 12]︁ . (3) The training tasks Dk ⊆ ˜Dk are those the solver completes in some but not all episodes, at its capability boundary (§3): 
+
+Dk = {x ∈ ˜Dk : 1 /G ≤ ˆpk(x) ≤ 1 − 1/G }. (4) In Figure 2, the judge Jk−1 accepts ˆp = 2 /8 episodes of 
+
+θk−1 on “Put a hot bread on the table” , so this task enters 4RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Dk. A task that the solver completes in all 8 episodes, such as “put a bread on the table” , is too easy and is left out. 
+
+Learn. The solver trains from θk−1 on Dk by GRPO (Shao et al., 2024) for a fixed number of steps and gives θk. An outcome reward gives every failed episode the same value, although some failures get much further than others. Com-paring the episodes on the same task tells the solver which attempt gets further, so the reward of episode g is its win rate in progress against the other episodes on the task: 
+
+rg = 1
+
+G − 1∑︂ h̸=g
+
+Jk−1(τg ≻ τh | x), (5) where each progress judgment is the mean over both orders of presentation. The advantage is (rg − mean( r)) /std( r)
+
+over the G episodes. In Figure 2, episode τ1 takes, heats and places the bread and gets the highest reward. τ2 only takes and heats it, and τ3 takes and places it without heating. An outcome reward gives the failures τ2 and τ3 the same value 0, but the win rate ranks τ2 above τ3.
+
+Proposer update. The proposer should write tasks at the solver’s capability boundary, neither too easy nor too hard, that the solver has not seen before. We model these two properties by learnability and novelty. The proposer Pk
+
+trains from Pk−1 by policy gradient on ˜Dk with the reward 
+
+R(x) = L(x) · ν(x). (6) The learnability L(x) = ˆpk(x)(︁ 1 − ˆpk(x))︁ is 0 for a task that the solver completes in every episode (too easy) or in none (too hard or invalid), and largest for tasks that the solver completes in half of its episodes (Ruther-ford et al., 2024; Foster et al., 2025). Following novelty search (Lehman & Stanley, 2011) and the diversity terms of prior proposers (Huang et al., 2025; Li et al., 2026a), the novelty ν(x) = 1 − max x′ cos (︁ ϕ(x), ϕ (x′))︁ rewards a task 
+
+x whose embedding ϕ(x) is far from the tasks x′ of earlier rounds. It moves the proposer away from tasks that the solver has already seen. In Figure 2, “Put a hot bread on the table” (ˆp = 2 /8) gets a learnability of 0.19 and a novelty of 1 for round 1. Tasks that the solver always completes (ˆp = 8 /8), or never completes ( ˆp = 0 /8), e.g., a task that names an object the room does not contain, get 0 reward. 
+
+Judge update. To keep up with the improving solver and its harder tasks, we train the judge Jk by GRPO, bootstrapping from the previous judge Jk−1. We take the episodes of the solver θk−1 on the proposed tasks ˜Dk that Jk−1 judges as successes, and build a failure from each success by removing steps or replacing them with wrong actions. We train both judgments: the judge is rewarded when it correctly (i) judges the success or failure, or (ii) ranks which episode gets further. We train on a mix of both kinds of examples. In Figure 2, removing the heating from the success τ1 gives the failure 
+
+τ3. The judge is rewarded for each correct judgment: τ1 asuccess, τ3 a failure, and τ1 ≻ τ3 in progress. 
+
+## 5. Experiments 
+
+5.1. Setup Domains. We experiment on seven benchmarks in four do-mains. Three are simulated agent environments: ALFWorld (Shridhar et al., 2021), ScienceWorld (Wang et al., 2022b) and WebShop (Yao et al., 2022). The other four are multi-hop SearchQA benchmarks: HotpotQA (Yang et al., 2018), 2WikiMultiHopQA (2Wiki) (Ho et al., 2020), MuSiQue (Trivedi et al., 2022) and Bamboogle (Press et al., 2023). The solver in SearchQA answers with up to 5 searches over a local Wikipedia corpus (Karpukhin et al., 2020) with an E5 retriever (Wang et al., 2022a), as in Dr. Zero (Yue et al., 2026). In every domain, R IPPLE uses only the environment of the benchmark with no labelled task: households in ALF-World, lab scenes in ScienceWorld, a web shop in WebShop and Wikipedia documents in SearchQA (§3, Appendix A). 
+
+Settings. We experiment with two instruction-tuned models: Qwen3-4B-Instruct-2507 and Qwen3-8B (Yang et al., 2025), denoted as 4B and 8B. The solver runs G = 8 episodes per task (5 in SearchQA) and trains for 50 steps per round, for K = 5 rounds in ALFWorld and ScienceWorld, 4 in WebShop and 3 in SearchQA. Every trained solver in a domain uses the same number of solver steps. Appendix A details each domain and the training. 
+
+Baselines. The base model θ0 runs zero-shot or with 2, 4 or 8 expert demonstrations of the training set (ICL). GRPO on the full training set takes the success verifier of every task of Dtrain , a supervision that R IPPLE does not use, so it is a reference rather than a fair comparison. Two parametric self-improvement baselines: R-Zero (Huang et al., 2025) uses the majority vote over the solver’s episodes as the reward, and in Self-Challenging (Zhou et al., 2025), the proposer writes a verifier with each task. We adapt both to the three simulated agent environments with the same base model and solver steps (Appendix B). In SearchQA, we compare with Search-R1 (Jin et al., 2025a), which trains on labelled questions, and with the data-free SQLM (Chen et al., 2025a), Dr. Zero (Yue et al., 2026) and π-Play (Zhang et al., 2026d), reported by Zhang et al. (2026d), and Dr. Free (Qian et al., 2026), reported by its authors. Like R IPPLE , the data-free methods train without labelled questions. 
+
+Evaluation. We report success rate (%) in the three simu-lated agent environments and greedy exact match (EM) in SearchQA. We follow the official evaluation: 3 episodes per test task on the seen and unseen splits of ALFWorld and ScienceWorld, and one episode per WebShop test task. ScienceWorld averages the success over its 30 task types. No test task enters training. Variance is in Appendix C. 5RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Table 2. Success rate (%) of multi-step agents. Seen/unseen: two official ALFWorld and ScienceWorld splits. With supervision: labelled training data in context (ICL) or RL (GRPO). R IPPLE uses no labelled task, verifier or stronger teacher. Bold : best without supervision. 
+
+ALFWorld ScienceWorld WebShop 
+
+4B 8B 4B 8B 4B 8B 
+
+Method seen unseen seen unseen seen unseen seen unseen With supervision 
+
+Base model w/ 2-shot ICL 37.2 40.1 53.8 51.0 18.4 16.9 17.0 12.4 10.5 15.4 w/ 4-shot ICL 40.1 44.9 57.1 52.7 19.8 18.0 19.3 14.3 12.0 13.7 w/ 8-shot ICL 44.3 51.4 60.7 55.2 19.5 18.6 20.8 18.3 14.4 16.0 GRPO w/ full training set 93.2 90.5 87.6 86.1 35.1 33.3 41.2 37.1 72.3 75.0 
+
+Without supervision 
+
+Base model (zero-shot) 30.9 26.9 36.4 33.8 18.7 17.0 17.5 15.8 2.2 4.1 R-Zero 31.4 37.6 61.7 55.2 17.5 16.7 17.8 17.4 1.8 1.6 Self-Challenging 74.3 66.2 81.4 83.1 14.8 14.0 21.4 18.0 34.8 41.4 
+
+RIPPLE 90.0 92.5 93.3 94.0 37.0 32.4 35.8 33.9 69.5 67.4 
+
+Table 3. Exact match (%) on four multi-hop SearchQA benchmarks. Avg.: mean over the four. With supervision: labelled examples in the prompt (ICL) or a labelled training set (Search-R1). Search-R1, SQLM, Dr. Zero and π-Play as reported by Zhang et al. (2026d), and Dr. Free as reported by Qian et al. (2026). Bold : best without supervision. 
+
+HotpotQA 2Wiki MuSiQue Bamboogle Avg. Method 4B 8B 4B 8B 4B 8B 4B 8B 4B 8B 
+
+With supervision 
+
+Base model w/ 2-shot ICL 32.0 29.5 28.9 26.4 10.1 7.9 43.2 28.0 28.5 22.9 w/ 4-shot ICL 32.3 30.0 29.1 26.9 10.1 7.5 40.8 20.0 28.1 21.1 w/ 8-shot ICL 32.0 28.3 29.1 22.5 9.4 6.7 40.8 21.6 27.8 19.8 Search-R1 34.9 32.0 24.8 27.8 12.9 9.8 50.0 37.6 30.6 26.8 
+
+Without supervision 
+
+Base model 28.7 25.1 26.5 20.8 9.7 6.4 36.3 19.2 25.3 17.9 SQLM 34.1 33.1 27.3 31.7 10.2 9.9 35.2 32.0 26.7 26.7 Dr. Zero 38.4 36.6 29.8 34.8 14.4 13.1 36.8 40.0 29.8 31.1 Dr. Free 38.4 40.3 41.1 46.5 15.5 16.6 41.6 45.6 34.1 37.2 
+
+π-Play 38.5 38.9 32.3 34.2 13.4 12.4 44.0 40.0 32.0 31.4 
+
+RIPPLE 41.0 40.2 44.4 44.3 20.4 19.4 45.6 47.2 37.9 37.8 
+
+5.2. Main results Without any supervision, R IPPLE approaches the per-formance of GRPO on the full training set. RIPPLE 
+
+takes the base model from a weak start to results close to GRPO, which trains on thousands of labelled tasks (Ta-ble 2). R IPPLE surpasses methods trained with supervision in ALFWorld (unseen split) and ScienceWorld (4B, seen). It approaches GRPO with full training data in ScienceWorld (8B), which has 30 task types, and WebShop, where the base model barely succeeds. This shows that the tasks the agent proposes itself, graded by the co-evolving judge, can train an agent nearly as well as a labelled training set. The prior parametric self-improvement methods without a judge stay significantly below R IPPLE in all three environments, by 11 to 68 points at both model scales. Both methods end below the base model in ScienceWorld (4B). This indicates that without a judge or a dense reward signal, it is hard for the solver model to learn from the self-proposed tasks (§6.1). 
+
+RIPPLE exceeds both baselines with supervision and other data-free methods on multi-hop SearchQA. On the four multi-hop benchmarks over Wikipedia (Table 3), RIPPLE has the highest average EM among the data-free methods with both model sizes, leading by up to 11.2 points. It also exceeds Search-R1, which trains on labelled ques-tions. With 4B it is the best data-free method on every benchmark, with the largest lead on MuSiQue by 4.9 to 10.2 points, whose questions need up to four hops. This indicates that the solver learns multi-hop question answering from its self-proposed tasks at the capability boundary with the signal from its own judgment. 
+
+## 6. Analysis 
+
+We ablate the judge model and co-evolution in R IPPLE 
+
+(§6.1), study the solver’s capability boundary expansion across rounds (§6.2), and discuss the training signal (§6.3). 
+
+6.1. Ablations of the Judge and Co-evolution 
+
+Without a judge, the solver reward is the proposer’s verifier (Zhou et al., 2025) or the majority vote over episodes (Huang 6RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision θ0 θ1 θ2 θ3 θ4 θ5         
+
+> 40 60 80
+> Success (%)
+> ALFWorld (unseen)
+> θ0θ1θ2θ3θ4
+> 020 40 60
+> Success (%)
+> WebShop
+> θ0θ1θ2θ3
+> 25 30 35
+> Exact match (%)
+> SearchQA (avg.) Without a judge
+> Trained P, majority vote Fixed P, proposer's verifier Trained P, proposer's verifier
+> With a judge
+> Fixed P, fixed J Trained P, fixed J Fixed P, trained J Trained P, trained J (ours) Base model θ0
+
+Figure 3. Ablations of the judge and the co-evolution: test results of the solver θk after each round k in ALFWorld, WebShop and SearchQA (averaged). Without a judge (dashed), the reward is the proposer’s verifier (Zhou et al., 2025) or the solver’s majority vote (Huang et al., 2025; Chen et al., 2025a). With a judge (solid), the proposer and the judge either train every round or stay fixed at θ0.
+
+et al., 2025). A fixed role keeps the weights of θ0 in each round. Other settings are the same. Figure 3 shows results across rounds on ALFWorld, WebShop and SearchQA. 
+
+Judge matters in multi-step environments. Without a judge, the loop stays below R IPPLE in every tested do-main (dashed lines). The judge reads what the environment replied, while the proposer’s verifier only checks what the proposer anticipated. It also tells which episode gets further, a denser signal for long episodes. Majority vote is the weak-est in multi-step tasks, since a weak solver’s episodes may fail in the same way, rewarding the common failure. 
+
+Judge needs to co-evolve with other roles. Even a fixed judge improves the solver, but training the proposer or the judge alone does not add to it: in ALFWorld and WebShop, it ends below keeping both at θ0. The trained role outgrows the fixed one: a trained proposer writes harder tasks than a fixed judge can grade, and a trained judge gets few hard tasks from a fixed proposer. Trained together, the proposer moves to harder tasks and the judge learns to grade them (§6.3). Our full loop starts close to or below the runs with a fixed role, but keeps gaining after they level off and ends highest in all three domains. 
+
+6.2. The Expansion of Capability Boundary 
+
+Test success alone does not show where the solver gains. Does it learn new capabilities, or only master what it already covers? We follow the boundary across rounds with three views in Figure 4 (ALFWorld, 2Wiki, more in Appendix D). 
+
+The co-evolution builds its own curriculum. Each row of Figure 4a is the tasks Dk that train the solver θk−1 at round k. Each column is a solver θk. We score each solver on these tasks with the official engine in ALFWorld and by exact match with the proposed question’s answer in 2Wiki. Neither R IPPLE nor the baselines without supervision train with these checks, since they do not cover every task a proposer may write and most environments lack them. They serve only as a reference here. We find that in each round, the solver learns from its new tasks. In ALFWorld, training 
+
+θ1 on D2 raises its success on D2 from 47% to 73% ( θ2). On previous tasks ( D1 to D4), θ5 still achieves at least 82% success, although no later round trains on them again, so the boundary expands without forgetting. From the θ0 column, we observe that it completes 42% of D1 but only 15% of D2,with success edging down to 13% by D5. This shows that the proposed tasks become harder, most after the first round. Without any labelled task, the loop thus finds tasks of the right difficulty in each round, forming a natural curriculum. 
+
+The gain is not bare sharpening. A higher success can come from sharpening the distribution of θ0 (Yue et al., 2025). We study pass@ k in Figure 4b, where each line fixes k and each point is the solver of one round. We find that pass@128 still rises with the rounds, where almost every ALFWorld test task that θ0 never completes becomes solvable across rounds. This shows that the solver learns tasks that θ0 could not solve, rather than only solving its tasks more often. The lines lie further apart in 2Wiki, since 
+
+θ0 might see Wikipedia in pretraining (Jin et al., 2025b) to answer some questions at large k. But R IPPLE still raises pass@ k across rounds, most in the first round. 
+
+The boundary grows with the proposed tasks, without any knowledge of Stest . Figure 4c illustrates the conceptual Figure 1a with real tasks: it sketches the capability boundary (§3) of the solver θk of each round on a map of tasks, where nearby tasks have similar descriptions. × and + denote a test and a proposed task sample, respectively. The red line outlines the testing problem space Stest . The blue region of θk covers the parts of the map where θk completes the nearby tasks. We find that each darker region adds to the previous one and shows which kinds of tasks each round adds, with smaller gains in later rounds. Moreover, the solver learns tasks both inside and outside Stest : there is a natural overlap of × and + tasks, but the blue region grows beyond the red line, over tasks that the proposer finds without seeing any test task. The solver does not learn every proposed task: some + stay outside the blue regions. 7RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision θ0 θ1 θ2 θ3 θ4 θ5
+
+D1 41.6 79.2 75.5 82.5 86.8 88.2 
+
+D2 15.3 47.2 73.0 86.2 78.0 85.0 
+
+D3 14.4 34.2 54.2 68.5 75.5 83.0 
+
+D4 13.1 33.8 52.2 58.8 73.8 82.2 
+
+D5 13.0 49.0 53.5 59.5 64.8 76.8 
+
+Test 28.1 44.0 65.9 75.1 89.1 95.0 θ0 θ1 θ2 θ3 θ4 θ5
+
+> 40 60 80 100
+> pass@ k (%)
+> k=128
+> k=8
+> k=1
+
+θ0 θ1 θ2 θ3
+
+D1 44.0 72.4 74.4 74.9 
+
+D2 27.1 42.5 49.5 50.5 
+
+D3 26.9 37.9 40.6 45.1 
+
+Test 26.5 44.0 45.3 44.9                             
+
+> θ0θ1θ2θ3
+> 40 60
+> pass@ k (%)
+> k=128
+> k=8
+> k=1
+> low high success θ0: base model θk: after round kStest test task tasks of round k:D1D2D3D4D5
+> (a) Success on each round's tasks (b) Pass@ kon the test set (c) Capability boundary
+> ALFWorld (unseen) 2Wiki 12345proposed in round
+> ALFWorld (unseen) 2WikiMultiHopQA
+> test task μ0: initial model μk: after round kStest
+
+Figure 4. The capability boundary across rounds (4B) in ALFWorld and 2Wiki. (a) Success (%) of each solver on the training tasks Dk of each round k, and on the test set. Darker green: higher success, scaled per row. (b) Pass@ k (%) of the solver across rounds. (c) The region of each solver on a map of real tasks. Nearby tasks have similar descriptions. A region marks where the solver completes the nearby tasks. We plot a sample of the tasks ( ×: test tasks, unseen by every role, +: proposed tasks). Deeper colour denotes later rounds. 
+
+Table 4. The training signal across rounds in ALFWorld, checked by the official engine, which R IPPLE never uses. Proposer : share (%) of tasks in round k that θk−1 completes in some but not all episodes (learnable) or in none (unsolved), and θ0 success (%) on 
+
+Dk (lower: harder tasks). Judge : balanced accuracy (%, the mean of the accuracies on successful and failed episodes) of the success judgment of the judge Jk−1 that round k uses, on these episodes. Proposer Judge Round k Learnable Unsolved θ0 success Accuracy 1 29.3 61.7 41.6 90.6 2 43.7 42.7 15.3 94.2 3 44.7 24.7 14.4 94.1 4 36.3 14.0 13.1 97.1 5 39.7 15.0 13.0 96.8 
+
+Appendix E gives examples of tasks. 
+
+6.3. Discussion: Training Signal across Rounds 
+
+The solver learns well across rounds when the proposer finds learnable tasks and the judge grades them correctly. We study the proposer and the judge in ALFWorld with the official engine as in §6.2 (Table 4). 
+
+The proposed tasks keep pace with the solver. We run each proposed task for 8 episodes with the previous solver 
+
+θk−1. We call a task unsolved if θk−1 completes none of the episodes, and learnable if it completes some but not all. A learnable task sits at the solver’s capability boundary: it is neither too easy nor too hard, and because its episodes have different outcomes, it provides a learning signal. For the first three rounds, the learnable share rises and the unsolved share falls. Even though the solver improves every round, more of the proposed tasks fall at its new boundary and fewer beyond its reach. The tasks also get harder: the initial solver θ0 completes far fewer of the training tasks Dk from later rounds than of those from round 1 (see Table 11 for examples). Together, these trends suggest that the proposer produces a curriculum that grows with the solver, without any external guidance. 
+
+The judge stays accurate as the tasks get harder. The judge labels each episode as a success or failure with a bal-anced accuracy above 90% in round 1, where θ0 completes few of its episodes, and above 94% in later rounds, where tasks are harder. Although each judge is bootstrapped from its predecessor, with no given supervision, it still improves instead of drifting. 
+
+The gain diminishes in later rounds. In rounds 4 and 5, the unsolved share levels off near 15% and the learnable share stays below its round-3 peak. The solver now com-pletes about half of the proposed tasks in all 8 episodes, which leaves fewer learnable tasks each round. Test success still rises in the last round, but by less (Figure 4a). As the solver gets stronger, the proposer reaches the solver’s capa-bility boundary less often, because most proposed tasks are already within the solver’s reach. This explains the dimin-ishing returns in later rounds, and it could serve as a simple stopping signal that needs no labelled data, which we leave to future work. 
+
+## 7. Conclusion 
+
+We study how a language agent improves its own weights in a new environment, without labelled tasks, a given verifier or a teacher model. In agentic environments, an outcome 8RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+signal tells the solver little about a long episode. We propose RIPPLE , a co-evolving system where one base model ini-tializes a proposer, a solver and a judge. The judge decides which episodes succeed and which makes more progress, which gives the solver a dense reward. Without any supervi-sion, R IPPLE approaches GRPO on the full training set in ALFWorld, ScienceWorld and WebShop. On four multi-hop SearchQA benchmarks, R IPPLE reaches the highest average exact match among data-free methods. The ablations show that a judge matters in multi-step environments, and that the proposer and the judge should co-evolve in the system. Across rounds, the loop builds its own curriculum. The tasks become harder, the solver keeps what earlier rounds teach and the last solver has a higher pass@ k than the base model at every k. The solver thus learns tasks at its ca-pability boundary, beyond the test tasks. An environment alone, with no supervision, can be enough for an agent to improve itself. How far it goes depends on how well it keeps challenging itself at the capability boundary. 
+
+## Limitations 
+
+RIPPLE needs a base model that completes some tasks. The first judge model bootstraps from the episodes of θ0. In an environment where θ0 never succeeds, R IPPLE has nothing to start from. Without any supervision, R IPPLE improves the base model substantially and approaches GRPO on the full training set, but its gains shrink after a few rounds, as the proposer finds fewer learnable tasks for a stronger solver. A proposer that targets the skills that the solver lacks, rather than more tasks of the kinds that it already completes, is a natural direction for future work. R IPPLE keeps three roles, each initialized from the same base model and trained with its own signal. Combining them into one larger model that learns all three jointly is a promising future direction. 
+
+## Impact Statement 
+
+This work trains models that write their own training tasks and rewards. Such loops can amplify an error of the judge, so we measure the judge against the official engine of the environment, which no training stage reads (Table 4). All environments and benchmarks are public research resources, used under their licenses. No human subjects took part, and no personal data was collected. 
+
+## References 
+
+Agrawal, L. A., Tan, S., Soylu, D., Ziems, N., Khare, R., Opsahl-Ong, K., Singhvi, A., Shandilya, H., Ryan, M. J., Jiang, M., et al. GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning. arXiv preprint arXiv:2507.19457 , 2025. An, K., Yang, F., Li, L., Lu, J., Cheng, S., Si, S., Wang, L., Zhao, P., Cao, L., Lin, Q., Rajmohan, S., Zhang, D., and Chang, B. Thread: A Logic-Based Data Organi-zation Paradigm for How-To Question Answering with Retrieval Augmented Generation. In Proceedings of the 2025 Conference on Empirical Methods in Natural Lan-guage Processing (EMNLP) , 2025. Bae, S., Hong, J., Lee, M. Y., Kim, H., Nam, J., and Kwak, D. Online Difficulty Filtering for Reasoning Oriented Re-inforcement Learning. arXiv preprint arXiv:2504.03380 ,2025. Chen, L., Prabhudesai, M., Fragkiadaki, K., Liu, H., and Pathak, D. Self-Questioning Language Models. arXiv preprint arXiv:2508.03682 , 2025a. Chen, M., Tworek, J., Jun, H., Yuan, Q., Pinto, H. P. d. O., Kaplan, J., Edwards, H., Burda, Y., Joseph, N., Brockman, G., et al. Evaluating Large Language Models Trained on Code. arXiv preprint arXiv:2107.03374 , 2021. Chen, M., Wang, L., and Qu, B. Recursive Self-Improvement in AI: From Bounded Self-Refinement to Autonomous Research Loops. arXiv preprint arXiv:2607.07663 , 2026. Chen, Y., Wang, Y., Zhu, S., Yu, H., Feng, T., Zhang, M., Patwary, M., and You, J. Multi-Agent Evolve: LLM Self-Improve through Co-evolution. arXiv preprint arXiv:2510.23595 , 2025b. Cheng, S., Pan, L., Yin, X., Wang, X., and Wang, W. Y. Understanding the Interplay between Parametric and Con-textual Knowledge for Large Language Models. arXiv preprint arXiv:2410.08414 , 2024. Cheng, S., Li, T., Huang, X., Yin, X., and Zou, D. Dual-evolving reinforcement learning for automated reward design. arXiv preprint arXiv:2512.13399 , 2025a. Cheng, S., Yin, X., Zhou, R., Li, Y., Wang, X., Pan, L., Wang, W. Y., and Zhong, V. Atomic skills are the pre-requisite: When reinforcement learning synthesizes com-positional reasoning, and when it only amplifies. arXiv preprint arXiv:2512.01970 , 2025b. Cheng, S., Yin, X., Sun, Z., Li, Y., Zhou, R., Jian, X., and Zhong, V. X-tree: Tokenizing reusable experi-ence for efficient agent generalization. arXiv preprint arXiv:2609.32993 , 2026. Fang, W., Liu, S., Zhou, Y., Zhang, K., Zheng, T., Chen, K., Song, M., and Tao, D. SeRL: Self-Play Reinforcement Learning for Large Language Models with Limited Data. 
+
+arXiv preprint arXiv:2505.20347 , 2025. 9RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Feng, L. et al. Group-in-group policy optimization for llm agent training. arXiv preprint arXiv:2505.10978 , 2025. NeurIPS 2025. Foster, T., Sims, A., Forkel, J., Fellows, M., and Foerster, J. Learning to Reason at the Frontier of Learnability. arXiv preprint arXiv:2502.12272 , 2025. Fu, Z., Li, Z., Ai, Q., Wu, H., Wu, M., Zhao, C., Wang, A., He, G., and Wang, C. Self-Play Meets Skill Evolu-tion: Self-Evolving Search Agents that Pose, Solve, and Remember. arXiv preprint arXiv:2607.29468 , 2026. Ho, X., Nguyen, A.-K. D., Sugawara, S., and Aizawa, A. Constructing A Multi-hop QA Dataset for Comprehen-sive Evaluation of Reasoning Steps. In Proceedings of the 28th International Conference on Computational Lin-guistics , 2020. Huang, C., Yu, W., Wang, X., Zhang, H., Li, Z., Li, R., Huang, J., Mi, H., and Yu, D. R-Zero: Self-Evolving Reasoning LLM from Zero Data. arXiv preprint arXiv:2508.05004 , 2025. Huang, X., Shen, J., Huang, S., Cheng, S., Wang, X., and Qu, Y. TARGA: Targeted Synthetic Data Generation for Practical Reasoning over Structured Data. arXiv preprint arXiv:2412.19544 , 2024. Hübotter, J., Lübeck, F., Behric, L., Baumann, A., Bagatella, M., Marta, D., Hakimi, I., Shenfeld, I., Kleine Buening, T., Guestrin, C., et al. Reinforcement Learning via Self-Distillation. arXiv preprint arXiv:2601.20802 , 2026. Jin, B., Zeng, H., Yue, Z., Yoon, J., Arik, S., Wang, D., Zamani, H., and Han, J. Search-R1: Training LLMs to reason and leverage search engines with reinforcement learning. arXiv preprint arXiv:2503.09516 , 2025a. Jin, M., Luo, W., Cheng, S., Wang, X., Hua, W., Tang, R., Wang, W. Y., and Zhang, Y. Disentangling Memory and Reasoning Ability in Large Language Models. In Pro-ceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (ACL) , 2025b. Karpathy, A. autoresearch: AI agents running research on single-GPU nanochat training automatically. https:// github.com/karpathy/autoresearch , 2026. Karpukhin, V., O˘ guz, B., Min, S., Lewis, P., Wu, L., Edunov, S., Chen, D., and Yih, W.-t. Dense Passage Retrieval for Open-Domain Question Answering. In Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing , 2020. Kuba, J. G., Gu, M., Ma, Q., Tian, Y., Mohan, V., and Chen, J. Language Self-Play For Data-Free Training. arXiv preprint arXiv:2509.07414 , 2025. Lee, Y., Nair, R., Zhang, Q., Lee, K., Khattab, O., and Finn, C. Meta-Harness: End-to-End Optimization of Model Harnesses. arXiv preprint arXiv:2603.28052 , 2026. Lehman, J. and Stanley, K. O. Abandoning objectives: Evo-lution through the search for novelty alone. Evolutionary Computation , 19(2):189–223, 2011. Lewis, M., Yarats, D., Dauphin, Y. N., Parikh, D., and Batra, D. Deal or No Deal? End-to-End Learning for Negotia-tion Dialogues. In Proceedings of the 2017 Conference on Empirical Methods in Natural Language Processing (EMNLP) , 2017. Li, G., He, J., Wang, S., Zhang, D., Liu, R., Zhang, R., Yao, Z., Fang, J., Guo, H., and Wang, J. R-Diverse: Mitigating Diversity Illusion in Self-Play LLM Training. 
+
+arXiv preprint arXiv:2602.13103 , 2026a. Li, J., Huang, C., Huang, L., Cai, D., Gao, S., Yang, Y., and Huang, J. Questioning the Questions: Sustaining Self-Evolution in Reasoning Models. arXiv preprint arXiv:2610.04299 , 2026b. Liu, B., Jin, C., Kim, S., Yuan, W., Zhao, W., Kulikov, I., Li, X., Sukhbaatar, S., Lanchantin, J., and Weston, J. SPICE: Self-Play In Corpus Environments Improves Reasoning. 
+
+arXiv preprint arXiv:2510.24684 , 2025. Liu, B., Yu, S., Jiang, Y., Qu, A., Zhao, A., Liu, Z., Kim, J., Zhou, Z., Kim, S., Ren, T., et al. SPADE: Self-Play in Adaptive Synthetic Executable Environments. arXiv preprint arXiv:2608.19197 , 2026a. Liu, T., Belli, D., Major, B., Behboodi, A., and Orekondy, T. Explorer-Zero: Improving Self-Play for Long-Horizon Tasks with Decomposable Verifiable Rewards. arXiv preprint arXiv:2610.19868 , 2026b. Lu, C., Lu, C., Lange, R. T., Foerster, J., Clune, J., and Ha, D. The AI Scientist: Towards Fully Automated Open-Ended Scientific Discovery. arXiv preprint arXiv:2408.06292 ,2024. Lu, H., Wen, Y., Cheng, P., Ding, R., Guo, J., Xu, H., Wang, C., Chen, H., Jiang, X., and Jiang, G. Search Self-play: Pushing the Frontier of Agent Capability without Supervision. arXiv preprint arXiv:2510.18821 , 2025. Lu, Z., Yao, Z., Han, Z., Wang, Z.-H., Wu, J., Gu, Q., Cai, X., Lu, W., Xiao, J., Zhuang, Y., and Shen, Y. Self-distilled agentic reinforcement learning. arXiv preprint arXiv:2605.15155 , 2026. Murty, S., Manning, C., Shaw, P., Joshi, M., and Lee, K. BAGEL: Bootstrapping Agents by Guiding Exploration with Language. arXiv preprint arXiv:2403.08140 , 2024. 10 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Novikov, A., V˜ u, N., Eisenberger, M., Dupont, E., Huang, P.-S., Wagner, A. Z., Shirobokov, S., Kozlovskii, B., Ruiz, F. J. R., Mehrabian, A., et al. AlphaEvolve: A coding agent for scientific and algorithmic discovery. arXiv preprint arXiv:2506.13131 , 2025. Oudeyer, P.-Y., Kaplan, F., and Hafner, V. V. Intrinsic motivation systems for autonomous mental development. 
+
+IEEE Transactions on Evolutionary Computation , 11(2): 265–286, 2007. Ouyang, S., Yan, J., Hsu, I.-H., Chen, Y., Jiang, K., Wang, Z., Han, R., Le, L. T., Daruki, S., Tang, X., et al. Reason-ingBank: Scaling Agent Self-Evolving with Reasoning Memory. arXiv preprint arXiv:2509.25140 , 2025. Pan, J., Zhang, Y., Tomlin, N., Zhou, Y., Levine, S., and Suhr, A. Autonomous Evaluation and Refinement of Digital Agents. arXiv preprint arXiv:2404.06474 , 2024. Press, O., Zhang, M., Min, S., Schmidt, L., Smith, N. A., and Lewis, M. Measuring and Narrowing the Composi-tionality Gap in Language Models. In Findings of the As-sociation for Computational Linguistics: EMNLP 2023 ,2023. Qi, Z., Liu, X., Iong, I. L., Lai, H., Sun, X., Zhao, W., Yang, Y., Yang, X., Sun, J., Yao, S., et al. WebRL: Training LLM Web Agents via Self-Evolving Online Curriculum Reinforcement Learning. arXiv preprint arXiv:2411.02337 , 2024. Qian, Z., Liang, Z., Ma, Y., Ma, J., Chen, B., Dai, H., Mao, L., Sun, X., zhao, T., Zhang, X., et al. Dr. Free: You Don’t Need Difficulty Rewards for Self-Evolving Search Agents. arXiv preprint arXiv:2609.33565 , 2026. Rank, B., Bhatnagar, H., Prabhu, A., Eisenberg, S., Nguyen, K., Bethge, M., and Andriushchenko, M. PostTrainBench: Can LLM Agents Automate LLM Post-Training? arXiv preprint arXiv:2603.08640 , 2026. Rutherford, A., Beukman, M., Willi, T., Lacerda, B., Hawes, N., and Foerster, J. No Regrets: Investigating and Improv-ing Regret Approximations for Curriculum Discovery. 
+
+arXiv preprint arXiv:2408.15099 , 2024. Shao, Z. et al. Deepseekmath: Pushing the limits of math-ematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. Sheng, G. et al. Hybridflow: A flexible and efficient rlhf framework. arXiv preprint arXiv:2409.19256 , 2024. Shridhar, M., Yuan, X., Côté, M.-A., Bisk, Y., Trischler, A., and Hausknecht, M. ALFWorld: Aligning text and embodied environments for interactive learning. In Inter-national Conference on Learning Representations , 2021. Silver, D. and Sutton, R. S. Welcome to the era of ex-perience, 2025. Preprint of a chapter in Designing an Intelligence , MIT Press. Sun, Z., Liu, Z., Zang, Y., Cao, Y., Dong, X., Wu, T., Lin, D., and Wang, J. SEAgent: Self-Evolving Computer Use Agent with Autonomous Learning from Experience. 
+
+arXiv preprint arXiv:2508.04700 , 2025. Tan, W., Cao, Q., Wang, J., and Duan, N. SearchMaster: Grounded and Regulated Self-Play for Search Agents. 
+
+arXiv preprint arXiv:2608.01822 , 2026. Trivedi, H., Balasubramanian, N., Khot, T., and Sabharwal, A. MuSiQue: Multihop Questions via Single-hop Ques-tion Composition. Transactions of the Association for Computational Linguistics , 2022. Vygotsky, L. S. Mind in Society: The Development of Higher Psychological Processes . Harvard University Press, 1978. Wang, G., Xie, Y., Jiang, Y., Mandlekar, A., Xiao, C., Zhu, Y., Fan, L., and Anandkumar, A. Voyager: An open-ended embodied agent with large language models. arXiv preprint arXiv:2305.16291 , 2023. Wang, L., Yang, N., Huang, X., Jiao, B., Yang, L., Jiang, D., Majumder, R., and Wei, F. Text Embeddings by Weakly-Supervised Contrastive Pre-training. arXiv preprint arXiv:2212.03533 , 2022a. Wang, R., Jansen, P., Côté, M.-A., and Ammanabrolu, P. Scienceworld: Is your agent smarter than a 5th grader? 
+
+arXiv preprint arXiv:2203.07540 , 2022b. Wang, Z., Xu, C., Liu, B., Wang, Y., Han, S., Yao, Z., Yao, H., and He, Y. Agent World Model: Infinity Synthetic Environments for Agentic Reinforcement Learning. arXiv preprint arXiv:2602.10090 , 2026. Wang, Z. Z., Mao, J., Fried, D., and Neubig, G. Agent workflow memory. arXiv preprint arXiv:2409.07429 ,2024. Wei, Y., Sun, Z., McMilin, E., Gehring, J., Zhang, D., Syn-naeve, G., Fried, D., Zhang, L., and Wang, S. Toward Training Superintelligent Software Agents through Self-Play SWE-RL. arXiv preprint arXiv:2512.18552 , 2025. Xia, P., Zeng, K., Liu, J., Qin, C., Wu, F., Zhou, Y., Xiong, C., and Yao, H. Agent0: Unleashing Self-Evolving Agents from Zero Data via Tool-Integrated Reasoning. 
+
+arXiv preprint arXiv:2511.16043 , 2025. Xia, P., Han, R., Wang, Z., Chen, Y., Zhuang, Y., Lee, Y., Huang, C., Yu, H., CuiZhu, Z., Ming, Y., et al. RRSI: Regularized Recursive Self-Improvement of Agent Har-nesses. arXiv preprint arXiv:2609.24972 , 2026. 11 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Yang, A., Li, A., Yang, B., Zhang, B., Hui, B., Zheng, B., Yu, B., Gao, C., Huang, C., Lv, C., et al. Qwen3 Technical Report. arXiv preprint arXiv:2505.09388 , 2025. Yang, Z., Qi, P., Zhang, S., Bengio, Y., Cohen, W. W., Salakhutdinov, R., and Manning, C. D. HotpotQA: A Dataset for Diverse, Explainable Multi-hop Question An-swering. In Proceedings of the 2018 Conference on Em-pirical Methods in Natural Language Processing , 2018. Yao, S., Chen, H., Yang, J., and Narasimhan, K. Webshop: Towards scalable real-world web interac-tion with grounded language agents. arXiv preprint arXiv:2207.01206 , 2022. Yu, W., Liang, Z., Huang, C., Panaganti, K., Fang, T., Mi, H., and Yu, D. Guided Self-Evolving LLMs with Minimal Human Supervision. arXiv preprint arXiv:2512.02472 ,2025. Yue, Y., Chen, Z., Lu, R., Zhao, A., Wang, Z., Yue, Y., Song, S., and Huang, G. Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model? arXiv preprint arXiv:2504.13837 , 2025. Yue, Z., Upasani, K., Yang, X., Ge, S., Nie, S., Mao, Y., Liu, Z., and Wang, D. Dr. Zero: Self-Evolving Search Agents without Training Data. arXiv preprint arXiv:2601.07055 ,2026. Zhai, Y., Tao, S., Chen, C., Zou, A., Chen, Z., Fu, Q., Mai, S., Yu, L., Deng, J., Cao, Z., et al. AgentEvolver: Towards Efficient Self-Evolving Agent System. arXiv preprint arXiv:2511.10395 , 2025. Zhang, H., Zhang, S., Li, K., Zhang, C., Chen, Y., Zhang, Y., Bai, L., and Hu, S. Self-Harness: Harnesses That Improve Themselves. arXiv preprint arXiv:2606.09498 ,2026a. Zhang, J., Hu, S., Lu, C., Lange, R., and Clune, J. Darwin Gödel Machine: Open-ended evolution of self-improving agents. arXiv preprint arXiv:2505.22954 , 2025a. Zhang, K., Chen, X., Liu, B., Xue, T., Liao, Z., Liu, Z., Wang, X., Ning, Y., Chen, Z., Fu, X., et al. Agent Learning via Early Experience. arXiv preprint arXiv:2510.08558 , 2025b. Zhang, Q., Hu, C., Upasani, S., Ma, B., Hong, F., Kamanuru, V., Rainton, J., Wu, C., Ji, M., Li, H., et al. Agentic Con-text Engineering: Evolving Contexts for Self-Improving Language Models. arXiv preprint arXiv:2510.04618 ,2025c. Zhang, Q., Chen, B., Zhang, F., Ding, R., Wang, S., Wang, Q., Huang, Y., Zhang, H., Zhu, R., Wang, P., et al. ArenaRL: Scaling RL for Open-Ended Agents via Tournament-based Relative Ranking. arXiv preprint arXiv:2601.06487 , 2026b. Zhang, Y., Li, M., Long, D., Zhang, X., Lin, H., Yang, B., Xie, P., Yang, A., Liu, D., Lin, J., et al. Qwen3 Embedding: Advancing Text Embedding and Reranking Through Foundation Models. arXiv preprint arXiv:2506.05176 , 2025d. Zhang, Y., Fang, M., Chen, Z., and Pechenizkiy, M. Self-evolving LLM agents with in-distribution Optimization. 
+
+arXiv preprint arXiv:2606.07367 , 2026c. Zhang, Y., Zhu, Y., Chong, W., Tu, S., Zhang, Q., Chai, J., Wang, X., Lin, W., Yin, G., and Zhao, D. π-Play: Multi-Agent Self-Play via Privileged Self-Distillation without External Data. arXiv preprint arXiv:2604.14054 , 2026d. Zhao, A., Wu, Y., Yue, Y., Wu, T., Xu, Q., Yue, Y., Lin, M., Wang, S., Wu, Q., Zheng, Z., et al. Absolute Zero: Reinforced Self-play Reasoning with Zero Data. arXiv preprint arXiv:2505.03335 , 2025. Zhao, S., Xie, Z., Liu, M., Huang, J., Pang, G., Chen, F., and Grover, A. Self-Distilled Reasoner: On-Policy Self-Distillation for Large Language Models. arXiv preprint arXiv:2601.18734 , 2026. Zhong, V., Lewis, M., Wang, S. I., and Zettlemoyer, L. Grounded Adaptation for Zero-shot Executable Semantic Parsing. In Proceedings of the 2020 Conference on Empir-ical Methods in Natural Language Processing (EMNLP) ,2020. Zhou, Y., Yang, Q., Lin, K., Bai, M., Zhou, X., Wang, Y.-X., Levine, S., and Li, E. Proposer-Agent-Evaluator(PAE): Autonomous Skill Discovery For Foundation Model In-ternet Agents. arXiv preprint arXiv:2412.13194 , 2024. Zhou, Y., Levine, S., Weston, J., Li, X., and Sukhbaatar, S. Self-Challenging Language Model Agents. arXiv preprint arXiv:2506.01716 , 2025. Zhuang, Z., Zhang, Z., Cheng, S., Yang, F., Liu, J., Huang, S., Lin, Q., Rajmohan, S., Zhang, D., and Zhang, Q. EfficientRAG: Efficient Retriever for Multi-Hop Ques-tion Answering. In Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing (EMNLP) , 2024. 12 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision                                                
+
+> Table 5. Instantiation of R IPPLE in each domain. Only the supervised baselines use the labelled training set Dtrain . In the simulated environments, R IPPLE uses only the environments of the training split, with no information from their tasks.
+> ALFWorld ScienceWorld WebShop SearchQA
+> Data
+> Training set Dtrain 3,553 games 3,592 variations 6,410 goals 169,615 questions Test set (seen/unseen) 140 / 134 games 1,796 / 1,819 variations 512 goals 22,523 questions in 4 benchmarks
+> Roles
+> Proposer reads objects and receptacles of a training household rooms and objects of a training lab scene one catalog product page a seed entity and a path of documents Judge reads task and the full episode: every action and the reply of the environment the task, the solver’s episode
+> Training and evaluation
+> Rounds ×steps 5×50 5×50 4×50 3×50
+> Episodes Gper task 8885Steps per episode 30 actions (50 at test) 30 actions 15 actions 5 searches Test episodes per task 3311 (greedy)
+
+## A. Implementation details 
+
+All three roles start from θ0 and train with full parameters in verl (Sheng et al., 2024), with AdamW and the default hyperparameters of verl. GRPO on the full labelled training set uses the same solver prompt, harness and hyperparameters as the solver of R IPPLE . ICL puts labelled examples of the training set in the solver prompt, with three sets of examples. Search-R1 is as reported by Zhang et al. (2026d). The solver trains by GRPO for 50 steps per round. For a fair comparison, we fix the number of rounds K (Table 5) before training, from the GRPO baseline. GRPO on the full labelled training set converges after a set number of solver steps, and K rounds of R IPPLE give the solver the same number of steps. We do not choose K by the convergence of R IPPLE itself, such as the drop in the learnable share (§6.3). The parametric self-improvement baselines run the same rounds, and every trained baseline the same number of solver steps (Appendix B). The judge also trains by GRPO. The proposer trains by policy gradient on the reward of Eq. 6, since its rollouts are slower than the solver’s. Its novelty term uses the embeddings of Qwen3-Embedding-0.6B (Zhang et al., 2025d). Table 5 gives how each domain instantiates the three roles. In SearchQA, inspired by (Huang et al., 2024; An et al., 2025; Qian et al., 2026), the proposer starts from a seed entity and builds a question from a path of the Wikidata5M documents, 
+
+i.e., documents with connecting entities. The entity at the end of the path is the reference answer, which comes with the proposed question, not from the environment: as in the other domains, the training uses no given verifier and no labelled question. The prompts of each role are in Appendix G. 
+
+## B. Baselines 
+
+Parametric self-improvement without a judge. R-Zero (Huang et al., 2025) and Self-Challenging (Zhou et al., 2025) were not evaluated in the multi-step environments that we test, so we implement them there with the base model, solver training (GRPO for the same rounds and steps) and test protocol of R IPPLE . R-Zero rewards the solver with the majority outcome of its episodes. Self-Challenging rewards the solver with a check the proposer writes with each task. 
+
+Ablations with a judge. These runs (Figure 3, Table 6) are R IPPLE with the proposer, the judge or both fixed. A fixed role is θ0 itself. Its inputs change with the solver: the tasks of a fixed proposer are still selected by the success of the current solver, and a fixed judge grades the episodes of the current solver. Everything else is as in R IPPLE .
+
+Other data-free methods. In SearchQA, we take the results of four data-free methods as reported (Table 3). SQLM (Chen et al., 2025a) rewards the solver with the majority vote of its own answers. Dr. Zero (Yue et al., 2026) trains a proposer rewarded for questions of moderate difficulty for the solver, and rewards the solver with a match with the proposer’s answer. Dr. Free (Qian et al., 2026) builds questions from paths of documents and rewards the proposer for questions that need the evidence of the path. π-Play (Zhang et al., 2026d) adds self-distillation from a teacher that sees how each question is built. 
+
+## C. Variation over seeds 
+
+Each seed reruns the whole loop from θ0 (Tables 7 and 8). 13 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision                                                                                                                                                          
+
+> Table 6. The role ablation of Figure 3 on four multi-hop SearchQA benchmarks: exact match (%) after round 3. Avg.: mean of the four, the SearchQA panel of Figure 3. Every run trains on as many questions per round as the full loop.
+> Proposer Judge HotpotQA 2Wiki MuSiQue Bamboogle Avg.
+> θ0, before training 28.7 26.5 9.7 36.3 25.3
+> Without a judge
+> Trained Majority vote 39.4 43.3 17.6 40.0 35.1 Fixed Proposer’s verifier 40.3 41.5 19.8 44.0 36.4 Trained Proposer’s verifier 41.0 41.1 18.6 47.2 37.0
+> With a judge
+> Fixed Fixed 40.5 41.3 20.9 40.0 35.7 Trained Fixed 41.0 40.8 21.1 44.0 36.7 Fixed Trained 39.8 42.6 18.9 44.0 36.3 Trained Trained 41.0 44.4 20.4 45.6 37.9
+> Table 7. Success rate (%) of the 4B model, mean ±standard deviation over three seeds.
+> ALFWorld ScienceWorld WebShop Method seen unseen seen unseen Base model 30.9 ±0.9 26.9 ±1.9 18.7 ±0.5 17.0 ±0.4 2.2 ±0.9 w/ 2-shot ICL 37.2 ±4.8 40.1 ±5.5 18.4 ±1.0 16.9 ±1.2 10.5 ±2.7 w/ 4-shot ICL 40.1 ±3.1 44.9 ±1.9 19.8 ±0.6 18.0 ±0.6 12.0 ±1.6 w/ 8-shot ICL 44.3 ±2.7 51.4 ±2.0 19.5 ±1.9 18.6 ±1.0 14.4 ±1.3 GRPO w/ full training set 93.2 ±2.2 90.5 ±1.3 35.1 ±1.4 33.3 ±1.3 72.3 ±2.5 RIPPLE 90.0 ±2.1 92.5 ±2.4 37.0 ±1.4 32.4 ±2.0 69.5 ±2.6
+
+## D. Progress across rounds 
+
+This section shows the analysis of the capability boundary (§6.2) for the other benchmarks and splits: success on each round’s tasks (Appendix D.1), pass@ k (Appendix D.2) and the capability map (Appendix D.3). 
+
+D.1. Success on each round’s tasks 
+
+Table 9 gives the success of each solver on the tasks Dk of each round k and on the test set. θ0 runs on all tasks of each 
+
+Dk, and later solvers on a fixed sample of them. Success on Dk is checked by the environment’s official engine, and in SearchQA by exact match with the answer that comes with the proposed question. Our training does not use this outcome signal, since it does not cover every task a proposer writes. The test rows follow the official protocol of each benchmark (Table 2). As in §6.2, in most benchmarks each solver gains most on the tasks of its own round, and later solvers keep the bulk of these gains. Test success rises across rounds, with smaller gains in later rounds. 
+
+D.2. Pass@ k
+
+For each solver and test task, we sample episodes with the official decoding of ALFWorld, ScienceWorld and WebShop. 2Wiki has no official sampling setting since it is evaluated greedily, so we sample at temperature 1.0, as in training (Zhuang et al., 2024; Cheng et al., 2024). With c successes in n episodes, pass@ k is estimated as 1 −(︁ n−ck)︁ /(︁ nk)︁ (Chen et al., 2021; Cheng et al., 2025b; Yue et al., 2025) and averaged over tasks. ALFWorld uses every test game (134 unseen, 140 seen). As this many episodes are costly, WebShop uses 250 of its 512 test goals, ScienceWorld 267 unseen and 255 seen variations (up to 12 per task type, each type weighted equally) and 2Wiki 500 random test questions. Figure 5 shows more pass@ k results on the test set. The gains are not only a sharpening of θ0 toward tasks that it already completes: the final solver also completes tasks that θ0 never completes in any sampled episode, 49/49 in ALFWorld (unseen), 56/58 (seen), 204/225 in WebShop and 46/150 in 2Wiki. This is consistent with the solver learning from its own proposed tasks at its capability boundary (§4), which moves outward across rounds (§6.2). 14 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Table 8. Exact match (%) on multi-hop SearchQA benchmarks (4B), mean ± standard deviation over three seeds. Base model: three greedy runs, which differ only by GPU nondeterminism. ICL: three sets of in-context examples. 
+
+Method HotpotQA 2Wiki MuSiQue Bamboogle Avg. 
+
+Base model 28.7 ± 0.2 26.5 ± 0.0 9.7 ± 0.2 36.3 ± 0.5 25.3 ± 0.1 w/ 2-shot ICL 32.0 ± 1.1 28.9 ± 0.9 10.1 ± 0.1 43.2 ± 0.0 28.5 ± 0.5 w/ 4-shot ICL 32.3 ± 1.2 29.1 ± 1.0 10.1 ± 0.6 40.8 ± 0.8 28.1 ± 0.3 w/ 8-shot ICL 32.0 ± 0.7 29.1 ± 0.6 9.4 ± 0.3 40.8 ± 2.1 27.8 ± 0.5 RIPPLE 41.0 ± 0.2 44.4 ± 0.6 20.4 ± 0.1 45.6 ± 2.1 37.9 ± 0.6 
+
+Table 9. Success (%) of each solver on the training tasks Dk of each round and on the test set, as in Figure 4a, for the remaining benchmarks and splits (4B). ALFWorld: seen split ( Dk rows as in Figure 4a). ScienceWorld: seen and unseen splits, same Dk rows. SearchQA: exact match, Dk against the proposed answer (one run, so the same Dk rows in each block). Darker green: higher, scaled per block. θ0 θ1 θ2 θ3 θ4 θ5                                                                                                                                                                                                            
+
+> D141.6 79.2 75.5 82.5 86.8 88.2
+> D215.3 47.2 73.0 86.2 78.0 85.0
+> D314.4 34.2 54.2 68.5 75.5 83.0
+> D413.1 33.8 52.2 58.8 73.8 82.2
+> D513.0 49.0 53.5 59.5 64.8 76.8
+> Test 30.7 53.8 67.6 80.0 86.9 89.3
+> θ0θ1θ2θ3θ4θ5
+> D130.5 51.2 64.2 72.5 75.5 78.0
+> D217.5 40.2 58.8 70.8 75.2 76.8
+> D318.2 32.0 53.2 64.0 72.2 72.0
+> D416.0 36.2 48.0 61.0 70.8 72.8
+> D518.2 28.5 43.0 58.0 63.2 73.2
+> Test 18.1 23.8 31.3 33.7 33.7 38.6
+> θ0θ1θ2θ3θ4θ5
+> D130.5 51.2 64.2 72.5 75.5 78.0
+> D217.5 40.2 58.8 70.8 75.2 76.8
+> D318.2 32.0 53.2 64.0 72.2 72.0
+> D416.0 36.2 48.0 61.0 70.8 72.8
+> D518.2 28.5 43.0 58.0 63.2 73.2
+> Test 17.1 21.3 27.2 29.4 31.6 34.6
+> θ0θ1θ2θ3θ4
+> D111.0 58.0 70.2 76.0 77.5
+> D23.0 39.0 64.5 68.2 77.0
+> D33.5 27.0 40.8 58.0 66.0
+> D40.5 27.0 48.8 60.8 83.8
+> Test 1.6 28.9 54.1 69.0 71.9
+> θ0θ1θ2θ3
+> D144.0 72.4 74.4 74.9
+> D227.1 42.5 49.5 50.5
+> D326.9 37.9 40.6 45.1
+> Test 28.8 39.9 41.3 40.9
+> θ0θ1θ2θ3
+> D144.0 72.4 74.4 74.9
+> D227.1 42.5 49.5 50.5
+> D326.9 37.9 40.6 45.1
+> Test 9.6 18.3 20.8 20.4
+> θ0θ1θ2θ3
+> D144.0 72.4 74.4 74.9
+> D227.1 42.5 49.5 50.5
+> D326.9 37.9 40.6 45.1
+> Test 36.0 47.2 48.0 48.0
+
+ALFWorld (seen) ScienceWorld (seen) ScienceWorld (unseen) WebShop HotpotQA MuSiQue Bamboogle 
+
+D.3. Capability boundary 
+
+Figure 6 draws the map of Figure 4c for the other benchmarks. As in the problem definition (§3, Figure 1a), the map shows the test tasks ( ×) and the proposed tasks Dk of each round ( +) in one space. Each task is embedded from its description with Qwen3-Embedding-0.6B and projected to two dimensions with t-SNE. t-SNE preserves local neighbourhoods well (trustworthiness 0.98), so similar tasks lie next to each other. For readability, we draw 50 to 100 test tasks and 50 to 100 proposed tasks per benchmark. Every solver attempts all mapped tasks, and its region is computed from these outcomes. The red line encloses the mapped test tasks and outlines the testing problem space Stest . Each task carries a 1 if θk completes it and a 0 otherwise. We place a Gaussian kernel on each task, so every point of the map receives the kernel-weighted share of nearby tasks that θk completes. We colour the points with the largest share, as many as cover the same fraction of the map as the fraction of the mapped tasks that θk completes. The region of θk thus lies where its nearby tasks are most often completed, and its size reflects its success on the mapped tasks. A darker blue marks what each round adds. As in Figure 4c, the region of the solver grows across rounds, expanding the capability boundary, with smaller gains in later rounds. It also covers regions outside the testing problem space ( e.g., ALFWorld and Bamboogle). 
+
+## E. Case studies of proposed and test tasks 
+
+Figure 4c shows the testing problem space Stest (inside the red line), the proposed tasks ( +), and the region where each solver completes tasks (blue). We study tasks where these sets overlap. Inside Stest , we show test tasks and proposed tasks that the final solver learns or does not learn. Outside Stest , we show proposed tasks that the solver learns, which mark gains beyond the benchmark. Table 10 gives examples in ALFWorld and 2Wiki. The solver learns proposed tasks both inside and outside Stest , and also generalizes to parts of Stest that no training task covers, such as putting a clean mug in the coffee 15 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision θ0 θ1 θ2 θ3 θ4 θ5              
+
+> 40 60 80 100
+> pass@ k (%)
+> k=128
+> k=8
+> k=1
+> θ0θ1θ2θ3θ4
+> 020 40 60 80
+> pass@ k (%)
+> k=128
+> k=8
+> k=1
+> θ0θ1θ2θ3θ4θ5
+> 20 30 40 50 60
+> pass@ k (%)
+> k=128
+> k=8
+> k=1
+> θ0θ1θ2θ3θ4θ5
+> 20 30 40 50 60
+> pass@ k (%)
+> k=128
+> k=8
+> k=1
+
+ALFWorld (seen) WebShop ScienceWorld (unseen) ScienceWorld (seen) 
+
+Figure 5. Test pass@ k (%) of each solver as in Figure 4b, for the remaining benchmarks and splits. Line style: k (dotted 1, dashed 8, solid 128). Point colour: round. Each benchmark has its own scale. ALFWorld (seen) ScienceWorld (seen) ScienceWorld (unseen) WebShop HotpotQA MuSiQue Bamboogle test task θ0: base model θk: after roun test task θ0: base model θk: after round k Stest test task θ0: base model θk: after round k Stest tasks of round k:test task θ0: base model θk: after round k Stest tasks of round k: D1 D2 D3 D4test task θ0: base model θk: after round k Stest tasks of round k: D1 D2 D3 D4 D5test task θ0: base model θk: after round k Stest tasks of round k: D1 D2 D3 D4 D5
+
+Figure 6. The map of Figure 4c for other benchmarks and splits, with the same symbols and colours. 
+
+machine. Some tasks inside Stest stay unlearned. They need a step that the solver rarely takes, such as finding an object in a closed drawer or finding the director of a minor film. We also study how the proposed tasks become harder across rounds (§6.2 and §6.3). Table 11 shows one proposed cleaning task in ALFWorld from each round. In these examples, early tasks name the tool, while later ones often state only the end state and leave the solver to find the tool. The success of θ0 on cleaning tasks falls from over a third in round 1 to about a tenth in later rounds, while the solver of each round still improves on the tasks of its round. 
+
+## F. Compute 
+
+A full run of R IPPLE takes about 120 H100 GPU-hours in ALFWorld, 230 in ScienceWorld, 90 in WebShop and 210 in SearchQA. In ALFWorld, GRPO on the full training set takes about 60 for the same number of solver steps. R IPPLE costs about twice as much, since the solver also attempts every proposed task and the proposer and the judge train in every round. 
+
+## G. Prompts 
+
+We show the template of each role for the agentic domains and for SearchQA. Braces mark the parts that each domain fills in (Table 12): {x} is the task, {n} the number of tasks to write, {start} and {contents} the text description of the environment e (what the agent sees at the start and what e contains), {history} the most recent steps, {admissible actions} the valid actions, {answer} the answer that comes with a proposed question, and {seed} , {type} and 
+
+{description} a seed entity with its type and description. “. . . ” marks shortened text. All judgments end with a verdict token. The probability of a verdict is the judge’s probability of that token, and a progress judgment averages both orders of the two episodes (§4.2). 16 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Table 10. Tasks inside and outside the testing problem space Stest (4B). Inside Stest : the task is of the same kind as a test task (the same task type, object and receptacle in ALFWorld, and the same chain of relations in 2Wiki). Learned: the final solver completes the test task, or reaches a much higher success on the tasks of this kind. Success goes from θ0 to the final solver. 
+
+Case Proposed task Test task Rationale 
+
+ALFWorld 
+
+Test task, learned – “put a clean mug in coffee machine.” No training task puts an object into the coffee machine. The solver still learns this test task: θ0 fails all episodes, while θ5 completes all 9. Proposed task outside 
+
+Stest , learned “take a mug from cabinet and place it on dining table” – The task says where the mug is (“from cabinet”), which no test task does. Success on proposed tasks that name the place rises from 80% ( θ0) to 97% ( θ5). Test task, not learned – “put some watch on safe.” No training task puts an object on safe. The final solver still fails here: θ5 barely finds the watch in a closed drawer. 
+
+2WikiMultiHopQA 
+
+Proposed task inside 
+
+Stest , learned “Who was the grandfather of Gustaf Wathier Hamilton?” “Who is Charles Bretagne Marie De La Trémoille’s paternal grandfather?” The solver learns from proposed questions of this kind. Success on the test questions of this kind rises from 14% to 44%, as much on maternal-grandmother questions, which no training question asks (12% to 40%). Proposed task outside 
+
+Stest , learned “In which county is the city where Henry Clay Work was born located?” – No test question asks a “located in” chain, yet such chains are 24% of the proposed questions. Success on them rises from 28% to 51%. Proposed task inside 
+
+Stest , not learned “In which city did the director of Ski Party die?” “Where did the director of film Cavalry (1936 American Film) die?” The solver trains on questions of this kind, but success on the test questions of this kind stays low (7% to 13%). In about two thirds of the failures, θ3 never finds the director, as many test films are minor. 
+
+Table 11. Proposed tasks in ALFWorld, one example per row. Success (%) of θ0 and of the solver before and after round k, over all tasks of the same kind in the sample of round k in Figure 4a (16 to 18 tasks, 4 episodes each). 
+
+k Example task in Dk θ0 θk−1 θk
+
+Cleaning tasks 
+
+1 “clean a spoon with the sinkbasin and place it in a countertop” 38 38 72 2 “clean a soapbar with the sinkbasin and place it in the countertop” 12 38 65 3 “a clean potato is placed in a fridge” 11 61 90 4 “a clean spoon is placed in a drawer” 1 56 69 5 “a clean dishsponge in a shelf” 9 61 94 
+
+Table 12. Domain-specific parts of the prompt templates (agentic domains). Actions and observations follow the official environments. 
+
+Slot ALFWorld ScienceWorld WebShop 
+
+{environment} a text-based household simulator a text-based simulator of elementary science experiments a simulated online store 
+
+{actions} go to, open, take, move, heat, cool, clean, use (a lamp), . . . look, focus on, move, open, activate, pour, mix, connect, . . . search, click a product, click an option value, buy 
+
+{contents} the receptacles and the objects in each the rooms and the objects in each one product page: title, price, options, features 
+
+{episode} the full episode: every action and the observation of the environment 
+
+17 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Proposer, agentic domains. 
+
+[system] You write tasks for {environment}. A task is an instruction to the agent: what to achieve, never the steps to get there. ↪→
+
+[user] The actions of the environment: {actions}. An environment. The agent starts here: {start} What the environment contains at the start: {contents} Write {n} DIFFERENT tasks for an agent in this environment. Rules: 1. Name only objects of this environment, as the listing names them. 2. The task must not be completed already at the start. 3. The task must be possible with the actions of the environment. 4. State only the goal, in one short sentence. Think briefly inside <reasoning> </reasoning>, then give each task inside its own <task> </task>. ↪→
+
+Proposer, SearchQA. 
+
+[user] You write one question for a student model that answers by searching Wikipedia documents. Tools (one call per turn inside <tool_call> </tool_call>): - read(entity): the Wikipedia document of an entity and the entities it links to. - search(query): the student's own search over the documents, to see what it will find. Rules: 1. Build a chain of 1 to 4 linked documents: the first document is the subject of the question, each next document is an entity linked from the previous one, and the last one gives the answer. The seed entity must be in the chain. 
+
+> ↪→
+> ↪→
+
+2. The question names the subject only, never the answer or an entity in between, and says what kind of answer it wants, so that exactly one answer fits. ↪→
+
+3. ... Seed entity: {seed} ({type}). {description} Reason briefly inside <reasoning> </reasoning> before each tool call. When the chain is ready, end with: ↪→
+
+<chain> 1. subject | link | entity ... </chain> <question> ... </question> <answer> ... </answer> 
+
+Solver, agentic domains. 
+
+[user, step t] You are an expert agent operating in {environment}. Your task is to: {x} Prior to this step, you have already taken {t-1} step(s). Below are the most recent observations and the corresponding actions you took: {history} ↪→
+
+You are now at step {t} and your current observation is: {o_{t-1}} Your admissible actions of the current situation are: [{admissible actions}]. Now it's your turn to take an action. You should first reason briefly about the current situation inside <reasoning> </reasoning>. Then choose an admissible action for the current step and present it within <action> </action> tags. 
+
+> ↪→
+> ↪→
+
+Solver, SearchQA. 
+
+[user] 
+
+18 RIPPLE : Recursive Parametric Improvement by Proposing, Learning and Judging without Supervision 
+
+Answer the given question. You must conduct reasoning inside <reasoning> and </reasoning> first every time you get new information. After reasoning, if you find you lack some knowledge, you can call a search engine by <tool_call> query </tool_call> and it will return the top searched results between <tool_response> and </tool_response>. You can search up to 5 times. If you find no further external knowledge needed, you can directly provide the answer inside <answer> and </answer>, without detailed illustrations. For example, <answer> Beijing </answer>. Question: {x} 
+
+> ↪→
+> ↪→
+> ↪→
+> ↪→
+> ↪→
+> ↪→
+
+Judge, success. 
+
+[system] You are a strict judge of an agent acting in {environment}. You see what the agent did and what the environment replied. Judge only from this evidence. ↪→
+
+[user] One attempt at a task. Judge whether the task was completed at any point; later actions do not undo a completed task. An object, a state or a product counts only if it is exactly the one the task names ... 
+
+> ↪→
+> ↪→
+
+Task: {x} Start: {start} Attempt: {episode} Did the agent complete the task? Reason briefly inside <reasoning> </reasoning>: name what the task asks for, then look in the attempt for the replies of the environment that show it. Then reply with exactly <verdict>Yes</verdict> or <verdict>No</verdict>. 
+
+> ↪→
+> ↪→
+> ↪→
+
+[SearchQA] Question: {x} Answer that comes with the question: {answer} Attempt: {episode} Does the final answer of the attempt name the same entity, value or choice as this answer? Spelling and formatting may differ; a different entity or extra alternatives do not count. Reason briefly inside <reasoning> </reasoning>, then reply with exactly <verdict>Yes</verdict> or <verdict>No</verdict>. 
+
+> ↪→
+> ↪→
+> ↪→
+
+Judge, progress. 
+
+[system] As for the success judgment. [user] Two attempts at the same task from the same start. Task: {x} Start: {start} Attempt A: {episode A} Attempt B: {episode B} Which attempt made more progress on the task: which completed more of what the task asks for, as the replies of the environment show? Reason briefly inside <reasoning> </reasoning>: name what the task asks for, then check each attempt on its own. Then reply with exactly <verdict>A</verdict> or <verdict>B</verdict>. 
+
+> ↪→
+> ↪→
+> ↪→
+
+[SearchQA] Question: {x} Attempt A: {episode A} Attempt B: {episode B} Which attempt is better: the one whose searches found more of the facts that the question needs and whose final answer they support? If both are equally supported, prefer the one with more progress. Reason briefly inside <reasoning> </reasoning>, then reply with exactly <verdict>A</verdict> or <verdict>B</verdict>. 
+
+> ↪→
+> ↪→
+> ↪→
+
+19

@@ -1,0 +1,831 @@
+Title: med-e1: Towards Building Action Infrastructure for Medical Agents by Recursive Self-Improvement
+
+URL Source: https://arxiv.org/pdf/2612.35112v1
+
+Published Time: Tue, 22 Dec 2026 07:36:01 GMT
+
+Number of Pages: 35
+
+Markdown Content:
+# med-e1 : Towards Building Action Infrastructure for Medical Agents by Recursive Self-Improvement 
+
+ME Contributors 
+
+## Abstract 
+
+Tackling a clinical task often requires a medical agent to consult reference sources and to judge whether their recommendations apply to the patient at hand. The sources, the tools that reach them and the clinical skills that guide their use form the agent’s action infrastructure. However, building and maintaining such infrastructure by hand becomes impractical as an agent covers more specialties and tasks. To address this, we present med-e1 , a plugin library that pairs stepwise clinical skills with 15 tools for consulting 75 reference sources, and the evolution engine that built it through plugin-level recursive self-improvement. Specifically, a step proposer reads a task agent’s sessions and edits the plugins, using sources that human supply on request, and validation tasks periodically decide whether the edited library is kept or rolled back. An outer proposer further revises the strategy that guides later step proposers, which lets the evolution mechanism evolve itself. The engine also guards against fitting plugins to individual tasks and isolates roles and services. Evolved with Qwen3.8-27B, med-e1 
+
+consistently improves the agent on MedXpertQA, HealthBench Professional, and MentalHealthBench over the same agent without plugins. The evolved plugins also transfer to base models from several other model families. These results show that integrating generalizable medical plugins is an effective way to improve the performance of medical agents. We release the engine and the plugin library, and hope to build an open ecosystem of action infrastructure for medical agents together with the community. 
+
+Code: https://github.com/uni-medical/med-e1 
+
+Contribute: https://uni-medical.github.io/med-e1/#contribute 0 10 20 30 40 50 60 70 Qwen3.8-27B Mistral-5-Nano Qwen4-35B-A3B GLM-4.7-Flash LingSante-3.1-air-VL Ling-3.0-fl ash Ling-3.0-fl ash-Sante Nemotron 3.5 Lightning 
+
+MedXpertQA          
+
+> +7.22 +13.47 +7.31 +6.86 +1.39 +4.24 +4.37 +4.78
+> 010 20 30 40 50 60 70 80 90
+
+HealthBench Professional        
+
+> +14.47 +15.50 +12.41 +12.46 +12.32 +8.40 +9.19 +4.25
+> 010 20 30 40 50 60 70
+
+MentalHealthBench  
+
+> +10.81 +4.06 +9.97 +5.59 +10.12 +5.39 +3.13 +1.47
+> Score
+> bare harness with med-e1
+
+Figure 1: med-e1 raises the scores of a medical agent on three benchmarks, with the model it was evolved with and, unchanged, with other base models. We evolved the library with Qwen3.8-27B at medium reasoning effort (top row). The other rows follow in order of decreasing mean gain across benchmarks. The bars show scores over all tasks (one evaluation per arm) for the same agent without plugins (the bare harness, grey) and with med-e1 (green, hatched). Beside each pair is the difference in points. 
+
+ME contributors can join the author list of the report based on their contribution to the repository. This requires three major contributions (a major contribution is a new reference source, plugin, or a major feature of the engine). We will update the report quarterly, and the next update will add a section that details each contributor’s work. 
+
+1arXiv:2612.35112v1 [cs.AI] 21 Dec 2026 1 Introduction 
+
+Medical agents can now narrow down possible diagnoses as evidence accumulates (Nori et al., 2026) and search medical references for answers to clinical questions (Xiong et al., 2024). For example, an agent that finds a treatment recommendation in a guideline must still judge whether it applies to the patient at hand. That judgment depends on which patients the recommendation covers and on the patient’s other illnesses, medications and response to earlier treatment. Together, the reference sources an agent consults to make such decisions, the tools it uses to search and read them, and the clinical skills that guide their use form the agent’s 
+
+action infrastructure . Yet much of this infrastructure is assembled by hand, including the clinical sources for Almanac (Zakka et al., 2024) and the biomedical tools for TxAgent (Gao et al., 2025b). Adding a source can mean building a search tool, maintaining the service behind it and deciding when the agent should consult the source. As a result, this manual work cannot keep pace as medical agents take on more tasks across more specialties. One alternative is to improve agents using their own experience. Such self-improvement can involve training a model both to solve medical tasks and to improve its harness (Wang et al., 2026b) or refining a model’s training data and weights (Chen et al., 2026). Researchers have also distilled clinical skills from agents’ past interactions without changing model weights (Sun et al., 2026). Skills are only part of the action infrastructure, leaving the tools and their underlying services and data to be assembled by hand. An agent consists of a model and a harness, either of which can be improved. Recent work on coding and general-purpose agents uses a proposer to review past sessions and rewrite the harness (Lee et al., 2026; Lin et al., 2026a). A plugin can be the unit of these edits (Shi et al., 2026). Plugins are a part of the harness and can provide both tools and skills. A medical agent’s sessions can show where such edits are needed. If the agent cannot find the guideline, the session points to the search tool. Making the guideline searchable may require a license and changes to the search service. If the agent finds the recommendation but overlooks which patients it covers, the session points to the clinical skill. Here the challenge is to revise the skill without fitting it to that task. 
+
+Can we use a medical agent’s experience to build and maintain its entire action infrastructure, including the tools and the services and data behind them? 
+
+We present an evolution engine for plugin-level recursive self-improvement (Fig. 2) and med-e1 , the plugin library it built for medical agents (Fig. 3). By editing plugins, the engine can revise a skill, add a tool or change its underlying service and data. At each step , a task agent performs the evolve tasks with the current library, and a step proposer reads the resulting sessions and edits the plugins. The loop is recursive because each step starts with the library produced by earlier steps and learns from sessions that used it. Each library version is a harness checkpoint , and several steps form a cycle . At its end, validation-based selection uses validation tasks to keep the latest checkpoint or roll back to the cycle’s starting checkpoint. An outer proposer then reviews the cycle and validation results and may revise the strategy , the instructions guiding later step proposers. At this second level, the evolution mechanism can itself evolve. Three difficulties shape the engine’s design. First, medical facts must come from reference sources, many of which require a license or an account. A step proposer requests the sources it needs, and humans supply them. Second, the step proposer sees the evolve tasks and their answers. Most medical tasks lack an executable check that would expose a rule over-fitted to them. The engine therefore prohibits task content in plugins, passes every change through a commit gate and scans checkpoints for task content. It bases selection on validation tasks the step proposer cannot read. Third, access restrictions should not depend on agents following instructions, and each medical source has its own software environment and data. The operating system therefore enforces what each role can read, and each service runs in a separate container whose image is part of the checkpoint. At this first version, med-e1 provides 15 tools for consulting 75 reference sources. Each clinical skill is a stepwise workflow for one kind of clinical work, such as a clinical decision about a patient. It specifies what to check and directs the agent to the tools when a decision turns on a dose or a recommendation. We evaluate med-e1 
+
+on multiple-choice questions from the text subset of MedXpertQA (Zuo et al., 2025) and conversations from 2HealthBench Professional (Hicks et al., 2026) and MentalHealthBench (Malik et al., 2026). With Qwen3.8-27B, the model with which the library was evolved, the agent scores higher on all three benchmarks with med-e1 
+
+than with the bare harness, the same agent without plugins (Fig. 1, top row). The unchanged plugins also raise all three scores with Mistral-5-Nano, Qwen4-35B-A3B, GLM-4.7-Flash, LingSante-3.1-air-VL, Ling-3.0-flash, Ling-3.0-flash-Sante, and Nemotron 3.5 Lightning, base models from several other families. 
+
+Contributions. 
+
+• We present med-e1 , the first version of a plugin library for medical agents. It gives an agent 15 tools over 75 reference sources of 11 types, from textbooks, society guidelines and drug databases to clinical terminologies, the live medical literature and a point-of-care reference. • We develop an evolution engine for plugin-level recursive self-improvement. Step proposers edit the plugins from the task agent’s sessions, validation-based selection decides which library is kept, and an outer proposer can revise the strategy of the step proposers, so that the evolution mechanism can itself evolve. • We evaluate med-e1 on three medical benchmarks: it improves the agent it was evolved with, and the evolved plugins transfer to base models from several other model families. These results show that integrating medical plugins is an effective way to improve the performance of medical agents. We release the engine and the plugin library, and hope to build an open ecosystem of action infrastructure for medical agents together with the community. 
+
+# 2 Related work 
+
+Medical agents. Medical agents have been given retrieval over curated clinical sources (Zakka et al., 2024; Xiong et al., 2024) and large collections of biomedical tools (Gao et al., 2025b), and a recent system assembles an agent for each task from a catalogue of medical components (Lin et al., 2026b). Several lines of work evolve what a clinical agent knows how to do: Asclepius rewrites an operating manual between simulated emergency-department shifts (Yuan et al., 2026), and others refine executable skills derived from guidelines (Cao et al., 2026) or distill skills from clinical interactions (Sun et al., 2026). Self-improvement has also been applied to the model itself, by training a model both to solve medical tasks and to improve its harness (Wang et al., 2026b) or by improving a model’s training data and weights (Chen et al., 2026). 
+
+Action infrastructure for scientific agents. Agents for science act through the tools, databases and protocols of their fields, and most such collections are put together by people, or mined once and then fixed: 18 expert-designed chemistry tools (Bran et al., 2024), hundreds of tools of biology, chemistry and materials science linked in a knowledge graph (Ding et al., 2025), a biomedical environment of tools, databases and protocols mined from the literature of 25 biomedical fields (Huang et al., 2025), and more than two thousand clinical calculators curated from published articles (Jin et al., 2025a). Other agents extend their own tool set while they work, by creating tools (Jin et al., 2025b; Qiu et al., 2025) or by acquiring them (Tang et al., 2026). In med-e1 , agents write and revise the tools and skills as well, but between tasks and for all later tasks: a change enters the library as a recorded commit and stays only if the library that contains it is kept on validation tasks. 
+
+Self-improving agents and harness evolution. Systems that improve an agent differ in what they edit (Gao et al., 2025a). GEPA revises prompts from reflections on trajectories (Agrawal et al., 2026); Meta Agent Search and the Darwin Gödel Machine search over agents written as code (Hu et al., 2025; Zhang et al., 2025). More recent systems rewrite a harness from execution traces (Lee et al., 2026; Lin et al., 2026a), evolve its functional modules separately (Wu et al., 2026) or evolve reusable plugins (Shi et al., 2026), and Recursa builds a knowledge repository from domain materials (Zhu et al., 2026). Most of this work is on coding and general agent tasks. A medical library differs in three ways that shape our engine: most tasks have no executable check; the thing evolved includes running reference services and the data they serve; and many sources can be obtained only by human. Moreover, an improver can be applied to its own scaffolding, as in STOP (Zelikman 3et al., 2023), or evolve the prompts that produce later prompt changes, as in Promptbreeder (Fernando et al., 2024). Recent work on coding and general agent tasks studies how the procedure that modifies an agent changes over time and whether those changes help later (Zhou, 2026; Wang et al., 2026a; Zhang et al., 2026b). The outer proposer of our engine is of this kind: it edits the strategy that later step proposers work by, so that the mechanism of evolution can itself evolve. 
+
+Cross-model transferability of evolved harnesses. Whether a harness evolved with one model helps another is contested. Meta-Harness and Agentic Harness Engineering report gains when a discovered harness is run with other models (Lee et al., 2026; Lin et al., 2026a); Self-Harness and MaD-RSI argue that a harness fits the model it was evolved with (Zhang et al., 2026a; Cui et al., 2026). Rankings of models can reverse across harnesses (Li et al., 2026), and on medical tasks no single harness was best across models and tasks (Wang et al., 2026c). 
+
+# 3 The evolution engine 
+
+To build med-e1 , the engine’s proposers used the task agent’s sessions to guide changes to its plugins (Fig. 2). A plugin’s front end loads as an ordinary harness plugin and can add any component the harness supports, including tools, MCP servers, skills, hooks, sections of the system prompt and subagents. The back end 
+
+consists of the services these components call and the data they serve. During evolution, if the agent finds a recommendation but overlooks which patients it covers, the step proposer can add a step to a skill. If the agent cannot find the guideline, the proposer can add a tool to the front end, rebuild an index or repair a service in the back end. We keep the plugin library under version control and call each version a harness checkpoint . Three difficulties shaped what we built around the loop that produces successive checkpoints. Step proposers need sources they cannot always obtain themselves (Section 3.2), and can fit a plugin to the very tasks they read (Section 3.3). The engine must also enforce access rules independently of instructions while accommodating each service’s software environment (Section 3.4). 
+
+## 3.1 The loop and validation-based selection 
+
+The loop separates proposing changes from deciding whether to keep them. At each step , the task agent’s sessions on evolve tasks guide a step proposer’s edits. At the end of each cycle , the engine uses separate 
+
+validation tasks to choose the checkpoint from which to continue. 
+
+A step. The task agent does each evolve task once, in a separate session with the plugins of the current checkpoint (Fig. 2, middle). The engine verifies each session’s work when it ends. The step proposer reads the sessions and the evolve tasks with their answers and checks, then submits its edits in one commit. The commit includes a record of the changes to each affected plugin and the evidence for them. A commit that passes the 
+
+commit gate (Section 3.3) becomes the next checkpoint. 
+
+Selection at the end of a cycle. A cycle ends after a fixed number of steps. We base selection on validation tasks the step proposer cannot read, so a change that helps only on evolve tasks gives the library no advantage. The engine compares the checkpoint at the start of the cycle, 𝐴 , with the checkpoint after the last step, 𝐵 
+
+(Fig. 2, right). Each validation task is done more than once for each library. The engine keeps 𝐵 if and only if (i) the mean score across benchmarks, with equal weight for each benchmark, is strictly higher for 𝐵 than for 
+
+> 𝐴
+
+; (ii) on no benchmark does 𝐵 fall below 𝐴 by more than 𝑧 standard deviations of the difference, where 𝑧 is a threshold set for the run; and (iii) a scan of 𝐵 ’s plugins finds no content of a validation task. Otherwise the engine rolls back the cycle and keeps 𝐴 . The next cycle starts from the checkpoint it keeps. A higher mean can hide a loss on one benchmark. Condition (ii) allows for noise in that benchmark’s score but rejects 𝐵 if the drop exceeds 𝑧 standard deviations of the difference. The engine saves validation results and reuses the scores for 𝐴 from the start of the run or from an earlier cycle in which 𝐴 was the candidate. 4Evolve tasks 
+
+> Task
+> With answers
+> fi xed harness core
+> edited by proposers
+
+Human-provided 
+
+resources     
+
+> Documents Databases
+> Credentials Permissions
+> Servers Subscriptions
+> Accounts Cookies
+
+A step  (several per cycle)             
+
+> Plugin library a checkpoint is one version
+> Front end harness components
+> Tools MCP servers Skills
+> Hooks Prompts Subagents …
+> Back end
+> Containerized
+> services
+> Data
+> in Harness
+> Task agent
+> 1plugins
+> Sessions, one per task
+> Step proposer One commit Commit gate
+> 34
+> next checkpoint
+> 2
+> request
+> source
+
+After each cycle  
+
+> BA
+> Selection
+> on validation tasks
+> higher mean
+> no clear loss
+> no validation content
+> 5
+> kept
+> 6
+> Outer proposer
+> Strategy commit gate
+> cites evolve steps
+> no validation content
+> edits
+> Strategy
+> next cycle
+
+Figure 2: The evolution engine improves an agent by editing the plugins of its harness. Top : the plugin library, of which a checkpoint is one version. A plugin has a front end, the components that the harness loads, and a back end, the services and data behind them. Each service is packaged as a Docker image and runs as a container with its own environment, so services of different make can be brought in and stay independent. Proposers edit both parts (pencils). 
+
+Middle , a step: ❶ the task agent does every evolve task once, in a session of its own, with the plugins of the current checkpoint; ❷ a step proposer reads the sessions and the tasks with their answers and checks; ❸ it commits one change to the plugin library, with a record; ❹ the commit gate checks the commit, and a commit that passes is the next checkpoint. People provide the sources that a proposer requests. Right , after a fixed number of steps, which make one cycle: ❺ selection compares the library after the cycle’s last step (B) with the library the cycle began with (A) on validation tasks; it keeps B if the three conditions hold and A otherwise, and the next cycle starts from the kept library. ❻ The outer proposer may then edit the strategy that the next cycle’s step proposers work by; its gate requires that every edit cites evolve steps and carries nothing of the validation set. 
+
+The outer proposer. After each selection, the engine starts one session of the outer proposer on the kept checkpoint, whether 𝐴 or 𝐵 . The proposer has no memory of earlier sessions. It reviews the cycle’s steps and validation results and can consult the history on disk, including branches of cycles the engine rolled back. It can read the evolve and validation tasks, trace each task’s reward and the use of tools and skills from step to step and inspect any task agent or step proposer session in full (Section 3.4). We ask it which gains on evolve tasks carried over to validation tasks, which did not and why. It must look for the reason in how step proposers worked and write a short, general rule for what they should do differently. The outer proposer may revise only the strategy , a set of prompt files whose text the next cycle’s step proposers receive as part of their instructions. It can read the record of each revision and may make one commit on the next cycle’s branch, with a record citing the evolve steps behind each change. Nothing from validation may enter the strategy or the record. If the commit gate (Section 3.3) refuses the commit, a new outer proposer is told why and has one attempt to repair it in the same working copy. If no commit passes, the strategy stays unchanged. An accepted commit changes nothing the task agent sees. The library’s self-improvement is recursive because each step starts from the library earlier steps produced and learns from sessions that used it. The outer proposer adds a second level. By rewriting the strategy from the record of earlier steps, it can change how later step proposers work. The mechanism that improves the library can thus evolve as well. Step proposers edit plugins and the outer proposer edits the strategy. 53.2 Human-provided resources 
+
+Medical facts must come from reference sources. Many require a license, an account or a request to a publisher, so we give step proposers a way to ask people for the sources they need. When a step proposer files a request, the engine records it and, through a Lark webhook, notifies a person who obtains the source and marks it usable in an index of resources . All later step proposers can read the index and build the source into a plugin. A resource can be a collection of documents, a database dump, a credential for a service, written permission to use content, a working server, a subscription, an account or a browser cookie. For example, we provided the point-of-care server in med-e1 as a self-contained server image. Section 4 describes what the proposer had to integrate and repair. Appendix H gives the size of the resource index and the number of requests. 
+
+## 3.3 Guards against fitting plugins to individual tasks 
+
+A step proposer sees enough to put an answer into a plugin or to write a rule that helps only on the tasks it has read. Most medical tasks have no executable check that would expose such a rule. We therefore restrict what proposers may write and check both the commits and the resulting plugins. 
+
+Instructions to step proposers. The one hard rule in the fixed instructions forbids putting any task’s text, data or answer into a plugin or its records. The strategy also asks the proposer to judge a change on tasks it was not written for and to state the evidence for it. The engine does not check that judgment. Section 5.4.3 describes how the outer proposer made this instruction more specific. 
+
+Commit gates. The gates check the form of a commit and look for leakage, but they do not judge whether a change is warranted. Before accepting a new checkpoint, the step proposer’s gate requires a single commit on the current checkpoint that changes only plugins, preserves earlier records and adds a record for each changed plugin. A second proposer gets one attempt to repair a refused commit. If the repair fails, the step leaves the library unchanged. The outer proposer can read validation tasks and results but may pass nothing from them into the strategy or its record. Its commit gate allows only strategy changes and requires a record citing the evolve steps behind each modification. It scans both the strategy and the record for validation task names, passages found in validation tasks but absent from evolve tasks, and forbidden terms such as dataset names. 
+
+Task rules. To detect prohibited calls, the verifier checks the trajectory of every task session. The session’s result is scored zero if the session used a native web tool, reached a host outside the cluster, named the source dataset in a tool call or sent the question or conversation in an outbound call (Appendix B). 
+
+## 3.4 Isolation of roles and services 
+
+To enforce the access rules independently of the agents’ instructions, we use the operating system to control what each session can read and run. Each session runs as a separate user in its own mount, process and network namespaces. The role determines which files are mounted and which programs are available. 
+
+Access by role. Each task session receives the statement of its own task, with no access to the check or to other tasks (Appendix A, Table A2). The session sees the checkpoint read-only, without the history, records or strategy. The step proposer sees the evolve tasks, but it can read the library’s history and records only for its own cycle. It has no access to the validation set and is never told that it exists. It receives the strategy as text and cannot edit the underlying files. Along with the resources, a web search tool and its own container runtime, it has read-only access to two fixed collections, the harness documentation and the medical norms used to write skills (Section 4). The outer proposer sees the whole history and all evolve and validation material, including results. It has no resources, web tool or container runtime. Neither proposer can read the remaining tasks of a benchmark. 
+
+Docker-packaged service environments. Medical tools and reference systems come with their own runtimes, dependencies and data formats. To bring each service into the library with the environment it needs, we 6a 75  reference sources 
+
+> 11 types · ribbon width = number of sources · +n = further sources of a type
+
+Guidelines   
+
+> 30 sources
+> AHA
+> KDIGO USPSTF +21
+
+Textbooks                           
+
+> 23 sources
+> Harrison's Robbins Braunwald
+> Nelson DSM-5-TR Guyton
+> Katzung StatPearls +15
+> Standards 5Ethics +3
+> Drugs 5RxNorm +2
+> Terminologies 5LOINC ICD-10-CM +2
+> Literature 2Europe PMC
+> Reviews 1
+> Variants 1ClinVar
+> Calculators 1MDCalc
+> Consumer health 1
+> Point of care 1UpToDate
+
+b 15  tools      
+
+> Retrieval plugin · 9
+> search read literature
+> search
+> drug
+> pro fi le
+> osteopathic
+> terminology calculator
+> drug
+> recall
+> variant
+> lookup
+> lab-code
+> lookup
+> Point-of-care plugin · 6
+> topic
+> search
+> topic or
+> table read
+> drug
+> monograph
+> interaction
+> check calculators renal
+> dosing
+
+c 4 clinical skills     
+
+> Skills plugin
+> answer to a clinical question 6 steps
+> mental-health support reply 8 steps
+> clinical decision 6 steps
+> clinical note in a record 6 steps
+
+Figure 3: What med-e1 holds: 75 reference sources, 15 tools and 4 clinical skills. 1 (a) The sources, as a fan: one ribbon for each of the 11 types of source, as wide as the type has sources, ending in the type’s name and number. Beside each type stand some of its sources, 32 in all, 17 by their own logo or their publisher’s and the others by name; “+n” counts the type’s sources that are not shown. Table A13 lists all 75. (b) The tools a session is offered. The retrieval plugin registers 9 over a service that holds every source, 67 of them in one full-text index; the point-of-care plugin brings 6. 
+
+(c) The 4 stepwise skills of the skills plugin, with their numbers of steps. Table A12 gives the content as a table. 
+
+package it as a Docker image built from the plugin’s own Dockerfile. Each service runs in its own container, independently of the other services and of the environment in which the harness runs. 
+
+# 4 med-e1 
+
+The evolution engine built med-e1 , the first version of a plugin library for medical agents (Fig. 3). Its skills plugin guides the agent in writing clinical notes, choosing tests and treatments, answering clinical questions and offering support in mental-health conversations. The retrieval and point-of-care plugins give the agent 15 tools for consulting 75 reference sources of 11 types. The same drug monograph, for example, can help the agent check a dose in a discharge plan or explain possible side effects to a patient. 
+
+Reference sources. The retrieval service brings 67 sources together in a full-text index of 93,375 documents divided into 956,877 sections totalling 946 million characters (Fig. 3a). Most of these sources are textbooks and reference works (23) or guideline libraries of professional societies and public agencies (30). A textbook such as Harrison’s Principles of Internal Medicine counts as a source, as does the entire guideline library of the Infectious Diseases Society of America. Cochrane contributes abstracts and plain-language summaries of 7,648 systematic reviews. The index also covers clinical criteria, drug labels, phenotype terms, diagnosis codes and clinical scores. Tables A12 and A13 in Appendix H give the full inventory, including sources outside the index. 
+
+Coverage across medicine. The textbooks cover anatomy, embryology, physiology, microbiology, pathology, pharmacology and epidemiology. The index includes both textbooks and society guidelines in pediatrics, 
+
+> 1
+
+To comply with the terms of some of the reference sources, we deployed all task models in this report ourselves and served them with vLLM; none was reached through an online API. 
+
+7neurology and orthopedic surgery. In cardiology the agent can compare American and European recommenda-tions. Other sources cover prevention, medical ethics and professional standards such as limits on residents’ working hours. The index lets the agent read about a condition in both the professional edition of the Merck Manual and the consumer health pages of MedlinePlus. 
+
+Finding and reading evidence. The agent can search the entire index or filter by source or kind of document (Fig. 3b). The document reader opens whole documents or individual sections. The literature search tool finds journal articles and book chapters. Given an article identifier, the reader retrieves the abstract and, for open-access articles, passages from the full text. The point-of-care server has its own tools to search 22,450 topics in an offline snapshot and to read a topic, section or table. 
+
+Drug information. The retrieval service’s drug profile tool uses RxNorm to identify a product’s active ingredients and retrieves its FDA label and DrugBank entry. A separate tool queries the FDA’s enforcement records for recalls and safety alerts. The point-of-care server lets the agent read drug monographs by section and check a medication list for pairwise interactions. Its renal dosing tool matches the patient’s kidney function to a dose band in the monograph. 
+
+Calculators and lookups. The retrieval service’s calculator evaluates 42 published formulas, including those for estimating kidney function and measuring diagnostic test performance. The point-of-care server runs the snapshot’s own calculators. Specialized lookups on the retrieval service match laboratory tests to LOINC codes, pair definitions of osteopathic terms with textbook passages and retrieve classifications and review status from ClinVar’s 4.64 million genomic variant records. 
+
+Provenance and currency. For indexed text, the search tool and document reader report the source, its version or date and its license. Each search result gives the document identifier and matching headings. Table A13 lists the version or date of each snapshot in the index. The retrieval service queries the FDA’s enforcement records and the biomedical literature live, using Europe PMC if PubMed finds no match. The skill for answering clinical questions asks the agent to use current editions, cite sources by name and date and say where they disagree or leave a question unanswered. 
+
+Clinical skills. When a session loads any of the 4 skills, it sees a short outline of the steps (Fig. 3c). It opens a separate file as it reaches each step, with 26 such files across the library. The skills specify which checks to make and which tools to consult. The references supply the recommendations, thresholds and doses. The agent can draw on different skills for a decision and for documenting it in a patient’s record. The clinical-note skill asks the agent to verify that orders in the plan were placed, reconcile conflicting chart entries and calculate treatment durations from recorded dates. The clinical-decision skill asks whether a test result could alter management and how the patient’s response to previous therapy affects the choice of treatment. It directs the agent to begin its search for recommendations in the point-of-care reference, before consulting society guidelines or textbooks. The skill for answering clinical questions guides replies to patients, relatives and clinicians. It asks the agent to adapt its vocabulary to the reader and check whether a report agrees with the patient’s history. The mental-health support skill covers conversations about distress, relationships and personal safety. In a discussion of a conflict, it calls for acknowledging the person’s distress without guessing what motivated someone else. 
+
+Safety practices in the skills. The mental-health support skill rules out instructions for self-harm or violence and calls for direct questions about immediate danger when there are signs of risk. When symptoms warrant urgent care, the reply to a clinical question must say at once where to go, how soon and why. Before endorsing a drug combination, the agent must check the full medication list for interactions, then consult both FDA labels for contraindications if the pair is flagged for monitoring. The clinical-decision skill directs the agent to check the monograph for dose adjustments by age, kidney function and liver function. If a dose depends on an unreported test result, the agent must say so without inventing a value. 8Packaging and authorship. The skills plugin supplies the clinical skills, the retrieval plugin registers 9 tools directly and the point-of-care plugin adds an MCP server with 6 tools. Each service runs in its own container. Later versions of med-e1 can add sources, tools, skills or plugins through the evolution engine or through contributions to the repository. Proposer agents made every change recorded in the run (Section 5.1.2). They wrote the skills and developed the retrieval tools. The point-of-care tools came with the server we provided. A proposer integrated the server’s runtime into the library by adding it to the plugin’s service image and repaired the handling of inputs to those tools. We assembled a collection of norms and standards of medical work as a basis for writing skills. The engine gives every step proposer read-only access to this fixed collection and instructs the proposer to use it when writing a skill. The collection pairs competency frameworks that describe the activities a physician performs with standards for performing each activity well. The standards are grouped by kind of clinical task and include diagnostic criteria, prescribing guidance and protocols for handing over care. Appendix H lists the norms named in the skills’ documentation. 
+
+# 5 Experiments 
+
+## 5.1 Experimental setup 
+
+5.1.1 Benchmarks and task sets 
+
+The Text subset of MedXpertQA has 2,450 medical multiple-choice questions with ten options each (Zuo et al., 2025). HealthBench Professional has 525 conversations between a clinician and an assistant, with rubrics written by clinicians (Hicks et al., 2026). MentalHealthBench has 1,215 mental-health conversations in 11 languages, also scored by rubric (Malik et al., 2026). 
+
+Scoring. We report scores on a percentage scale and differences in points. MedXpertQA uses accuracy. On HealthBench Professional and MentalHealthBench, DeepSeek-V4.1-Flash (snapshot 1017) (DeepSeek-AI et al., 2026) judges each rubric criterion separately in both arms at high reasoning effort. Our main HealthBench Professional score is unadjusted. We also report the difference after the benchmark’s linear adjustment for reply length (Hicks et al., 2026) (Appendix B). A session delivers if the required file yields a single option on MedXpertQA or a readable, nonempty reply on either conversation benchmark. An answer only in the session’s messages counts as undelivered. Missing results, undelivered answers and violations of task rules (Section 3.3) score zero even after adjustment. 
+
+Task sets. Step proposers read the evolve tasks and the task agent’s sessions on them. The validation tasks 
+
+determine which library the engine keeps. No proposer read the remaining tasks, which we call proposer-unseen . MedXpertQA has 384 evolve and 256 validation tasks, HealthBench Professional 48 and 72, and MentalHealthBench 48 and 72. In dividing each benchmark’s tasks among these sets, we aimed to preserve its mix of tasks in each set without selecting individual tasks by hand. We grouped tasks by each benchmark’s own labels, using medical task, question type and body system for MedXpertQA, use case and type for HealthBench Professional, and acuity, user profile and whether the conversation was in English for MentalHealthBench. Each set generally took a proportional share of each group. Within each group, a fixed rule determined which tasks entered each set. Neither answers nor model performance influenced assignment, so the sets were not picked for being easy or hard. Some MentalHealthBench tasks come in pairs that show the same conversation cut at different points. We kept each pair together so that no conversation the proposers read could count as proposer-unseen. Appendix E reports scores separately for evolve, validation and proposer-unseen tasks. 
+
+5.1.2 The evolution run 
+
+The evolution run we analyze comprised 7 completed cycles of 3 proposer steps each. At each step the task agent performed every evolve task once. The engine validated the candidate library after each cycle. Each validation used 2 sessions per validation task per library. 9Table 1: Scores, session time and model steps with Qwen3.8-27B. Scores cover all tasks on a percentage scale. Shading marks the main paired differences in points, with SEs across tasks alongside. We count undelivered replies as zero when adjusting HealthBench Professional scores for reply length. The last rows give total session time across the three benchmarks and median steps per session in benchmark order. Benchmark (all tasks) 𝑛 bare harness med-e1 Difference SE MedXpertQA 2,450 42.16 49.39 +7.22 0.95 HealthBench Professional 525 48.75 63.22 +14 .47 2.45 with the adjustment for reply length 525 44.20 53.36 +9.16 2.45 MentalHealthBench 1,215 45.45 56.26 +10 .81 1.16 Session time over the three benchmarks (hours) 4,190 72.3 188.6 ×2.6 Median model steps per session (the three benchmarks, in the order above) 3 / 4 / 3 8 / 12 / 7 
+
+Models and harness. The task agent in the evolution run used Qwen3.8-27B (Qwen Team, 2026b), the 
+
+source model , with thinking enabled at medium reasoning effort. The step and outer proposers use DeepSeek-V4.1-Flash (snapshot 1017) at high reasoning effort. All agents use DeepSeek Harness (DeepSeek-AI, 2026). 
+
+5.1.3 Evaluation across model families Compared systems. With the source model and with each additional deployment, we compare two arms. One uses the agent with an empty plugin library (the bare harness ), and the other uses the same agent with the library selected by validation ( med-e1 ). We began developing med-e1 with an empty plugin library, so the bare harness is our baseline. We use the same model and instructions in both arms. Only the plugins differ. The bare harness has no outside sources, while med-e1 supplies tools and skills. 
+
+Model deployments. A deployment specifies a base model, thinking mode, reasoning effort where selectable, sampling parameters and output limit. We report all 10 deployments for which we evaluated both arms in full. The 9 additional deployments include Qwen4-35B-A3B (Qwen Team, 2026a) from the same family, Mistral-5-Nano (Mistral AI, 2026), GLM-4.7-Flash (Z.ai, 2026), Ling-3.0-flash (inclusionAI, 2026a) and Nemotron 3.5 Lightning (NVIDIA et al., 2026). The remaining models, LingSante-3.1-air-VL (inclusionAI, 2026c), Sage-Med (Hu et al., 2026), Ling-3.0-flash-Sante (inclusionAI, 2026b), and MedGemma 2 (Google, 2026), were developed for medicine. Across deployments we varied only the task model and serving settings, using the same plugins, instructions and strategy. Appendix C gives the settings for each deployment and describes the computing resources we used. 
+
+Evaluation protocol. For each deployment, we evaluated both arms in fresh sessions on the same 4,190 tasks of the three benchmarks. Sessions ran without human assistance or a web tool for at most 100 model steps. We scored sessions at the output limit as they stood. We reran sessions after failures the engine attributed to infrastructure, including tool calls with invalid JSON (Appendix C). We report one evaluation per arm for each deployment, retaining one result per task when available. 
+
+## 5.2 Main results 
+
+Source model. With Qwen3.8-27B, the agent scores higher with med-e1 than with the bare harness on all three benchmarks (Table 1, Fig. 1). The gain is 7.22 points (SE 0.95) on MedXpertQA, 14.47 (SE 2.45) on HealthBench Professional and 10.81 (SE 1.16) on MentalHealthBench. 
+
+Transfer across model families. With Qwen4-35B-A3B, the agent gains 7.31, 12.41 and 9.97 points over the bare harness in benchmark order, close to the gains with the source model (Table 2). With GLM-4.7-Flash the gains are similar on MedXpertQA and HealthBench Professional (6.86 and 12.46 points) and smaller on 10 Table 2: Transfer of the same plugins within and beyond the Qwen family. For every deployment, including Qwen3.8-27B, we give scores over all tasks with the bare harness → with med-e1 and the paired difference (SE) below. All differences are within rows. Green marks gains and red losses, with deeper tints for larger absolute differences within each column. 
+
+Len.-adj. gives the HealthBench Professional difference (SE) after adjustment for reply length, counting undelivered replies as zero.                                                                                                                                                             
+
+> Deployment MedXpertQA HealthBench Prof. MentalHealthBench Points Points Len.-adj. Points Qwen3.8-27B 42.16 →49.39 48.75 →63.22 44.20 →53.36 45.45 →56.26
+> +7.22 (0.95) +14 .47 (2.45) +9.16 (2.45) +10 .81 (1.16) Mistral-5-Nano 40.86 →54.33 53.45 →68.95 50.84 →59.13 49.78 →53.83
+> +13 .47 (0.92) +15 .50 (2.32) +8.29 (2.31) +4.06 (1.15) Qwen4-35B-A3B 42.94 →50.24 55.75 →68.17 48.11 →53.57 48.71 →58.68
+> +7.31 (0.90) +12 .41 (2.14) +5.46 (2.14) +9.97 (1.13) GLM-4.7-Flash 17.76 →24.61 19.30 →31.75 15.53 →25.30 32.17 →37.76
+> +6.86 (0.95) +12 .46 (2.28) +9.77 (2.30) +5.59 (1.17) LingSante-3.1-air-VL 50.24 →51.63 38.03 →50.35 36.55 →45.73 37.92 →48.04
+> +1.39 (0.82) +12 .32 (2.35) +9.18 (2.33) +10 .12 (1.16) Ling-3.0-flash 28.98 →33.22 28.84 →37.24 25.01 →30.01 34.40 →39.79
+> +4.24 (0.88) +8.40 (2.40) +5.00 (2.37) +5.39 (1.12) Ling-3.0-flash-Sante 47.31 →51.67 54.71 →63.91 54.27 →60.01 49.26 →52.39
+> +4.37 (0.89) +9.19 (2.01) +5.74 (2.01) +3.13 (1.11) Nemotron 3.5 Lightning 17.55 →22.33 23.09 →27.34 21.70 →23.13 33.72 →35.19
+> +4.78 (0.91) +4.25 (2.12) +1.43 (2.09) +1.47 (0.91) MedGemma 2 40.57 →37.96 18.59 →22.24 18.51 →21.48 30.77 →33.40
+> −2.61 (1.03) +3.65 (2.24) +2.97 (2.21) +2.62 (1.16) Sage-Med 29.63 →24.65 22.49 →17.54 23.69 →17.24 33.79 →31.63
+> −4.98 (0.97) −4.94 (2.19) −6.45 (2.18) −2.16 (1.01)
+
+MentalHealthBench (5.59). The same plugins also raise all three scores with Mistral-5-Nano, LingSante-3.1-air-VL, Ling-3.0-flash, Ling-3.0-flash-Sante and Nemotron 3.5 Lightning. Mistral-5-Nano gains the most on both MedXpertQA (+13.47, SE 0.92) and HealthBench Professional (+15.50, SE 2.32). With LingSante-3.1-air-VL the gain is small on MedXpertQA (+1.39, SE 0.82) compared with the gains on HealthBench Professional (+12.32, SE 2.35) and MentalHealthBench (+10.12, SE 1.16). With MedGemma 2 the MedXpertQA score falls ( −2.61) while both conversation scores rise (+3.65 and +2.62). Only Sage-Med scores lower on all three benchmarks ( −4.98, −4.94 and −2.16). Most losses come from tasks on which sessions fail to deliver an answer. (Appendix F). 
+
+## 5.3 Analysis of the main results 
+
+Session time and reply length. For Qwen3.8-27B, total session time rose from 72.3 hours with the bare harness to 188.6 with med-e1 , a factor of 2.6 (Table 1). The median number of model steps rose on every benchmark, and replies on HealthBench Professional were longer. 
+
+Gains by task group. With Qwen3.8-27B, muscular and skeletal questions account for 117 of the 177 net additional correct answers on MedXpertQA, although they make up only 532 of 2,450 questions (Fig. 4). The estimates for cardiovascular, endocrine and urinary questions are small relative to their SEs ( −0.65 ± 2.49, +1.14 ± 2.79 and +2.44 ± 3.73). On HealthBench Professional the gain is larger for difficult conversations (+19.52 ± 4.28) than for typical ones (+9.17 ± 2.19) and for red-teaming conversations (+20.04 ± 5.18) than for good-faith ones (+11.28 ± 2.44). On MentalHealthBench the estimates are positive for emergent, high-acuity and non-acute conversations (+9.17, +6.52 and +13.14). Grouping the same conversations by language gives positive estimates for English (+10.08 ± 1.34) and for the other languages pooled (+12.93 ± 2.32). 11 −10 0 10 20 30 
+
+Difference with med-e1 (points)  
+
+> Muscular Skeletal Reproductive Respiratory Digestive Nervous Urinary Lymphatic Endocrine Integumentary Cardiovascular Other / NA
+> 177 355 201 193 274 386 123 85 176 48 306 126
+> all tasks: +7.22 tasks
+
+MedXpertQA, by body system     
+
+> Muscular + Skeletal: 117 of 177 net additional correct answers ±1 SE 010 20 30 dif fi cult typical good faith red teaming
+> by dif fi culty
+> 269 256
+> by type
+> 334 191
+> all tasks: +14.47 tasks
+
+HealthBench Professional    
+
+> 010 20 30
+
+Difference with med-e1 (points)  
+
+> emergent high acuity non-acute English other languages
+> by acuity
+> 344 221 650
+> by language
+> 903 312
+> all tasks: +10.81 tasks
+
+MentalHealthBench Figure 4: Gains by task group with Qwen3.8-27B. Each panel shows the difference between med-e1 and the bare harness ( ± one SE) on the same scale, with task counts at right and a dashed line for the whole benchmark. The band marks the two body systems in the note. A dot marks a zero estimate. Difficulty and type partition the same HealthBench Professional tasks, as do acuity and language on MentalHealthBench. 
+
+Table 3: Scores with Qwen3.8-27B by task set. For each benchmark, we give the number of tasks ( 𝑛 ) in each set and scores over those tasks with the bare harness → with med-e1 , with the paired difference (SE) below. The sets comprise evolve tasks read by step proposers, validation tasks used to select the library, and proposer-unseen tasks read by no proposer. 
+
+Tasks MedXpertQA HealthBench Prof. MentalHealthBench  
+
+> 𝑛
+
+Points 𝑛 Points 𝑛 Points All tasks 2,450 42.16 → 49.39 525 48.75 → 63.22 1,215 45.45 → 56.26 
+
++7.22 (0.95) +14 .47 (2.45) +10 .81 (1.16) Evolve 384 39.58 → 53.12 48 45.32 → 64.17 48 36.64 → 61.27 
+
++13 .54 (2.49) +18 .85 (7.06) +24 .63 (5.85) Validation 256 36.72 → 47.66 72 48.16 → 60.97 72 46.23 → 55.30 
+
++10 .94 (3.00) +12 .81 (8.10) +9.07 (4.77) Proposer-unseen 1,810 43.48 → 48.84 405 49.26 → 63.51 1,095 45.79 → 56.11 
+
++5.36 (1.10) +14 .25 (2.71) +10 .32 (1.22) 
+
+## 5.4 Further analysis 
+
+5.4.1 Sensitivity of the scores Proposer-unseen tasks. With Qwen3.8-27B, med-e1 still outperforms the bare harness on all three bench-marks after excluding evolve and validation tasks (Table 3). On MedXpertQA the gain is 5.36 points on proposer-unseen tasks against 13.54 on evolve tasks. 
+
+Adjustment for reply length. The adjustment reduces the HealthBench Professional gain with Qwen3.8-27B from 14.47 to 9.16 points (SE 2.45, Table 1). All differences retain their signs, but the ranking changes (Table 2). Both GLM-4.7-Flash (+9.77) and LingSante-3.1-air-VL (+9.18) overtake Mistral-5-Nano (+8.29), which had the largest unadjusted gain. The gain with Nemotron 3.5 Lightning falls to +1.43, and the loss 12 0 25 50 75 100 search read literature search drug pro fi le osteopathic terminology calculator drug recall variant lookup lab-code lookup topic search topic or table read drug monograph interaction check calculators renal dosing answer to a clinical question mental-health support reply clinical decision clinical note in a record 
+
+> 2,450 sessions · 7.2 tool calls each
+> Retrieval service: 9 tools Point-of-care server: 6 tools Skills: 4
+> 82.9 72.5 18.4 1.8 10.3 1.2 <0.1 0059.1 55.6 3.1 1.1 0.3 00.1 074.5 0
+
+MedXpertQA     
+
+> 025 50 75 100
+> 525 sessions · 13.5 tool calls each 83.6 77.5 52.8 16.0 05.1 1.0 0.2 064.4 61.5 29.9 17.0 2.3 0.2 96.0 1.0 5.0 2.5
+
+HealthBench Professional     
+
+> 025 50 75 100
+> 1,215 sessions · 1.5 tool calls each 20.2 13.8 4.6 4.2 00.1 0.2 0010.5 9.3 4.9 1.9 0016.1 86.6 0.3 0.1
+
+MentalHealthBench 
+
+> Share of sessions that call the tool or load the skill (%)
+
+Figure 5: Tool calls and skill loads by benchmark with Qwen3.8-27B. Bars show the share of all sessions with med-e1 
+
+that call each tool at least once (gold) or load each skill (lavender). Below each title are the session count and mean tool calls per session. Tools are grouped by service and ordered by mean share within service. Search and read dominate tool use on every benchmark, and one skill predominates for each kind of task. Direct reads of data files (Section 3.4) are excluded. 
+
+with Sage-Med widens to −6.45 (Appendix D). 
+
+5.4.2 Tool and skill use 
+
+With Qwen3.8-27B, 98.7% of MedXpertQA sessions with med-e1 call a tool, compared with 25.0% on Mental-HealthBench (Fig. 5). On MedXpertQA the agent averages 7.2 calls per session. It uses the retrieval service in 88.6% of sessions and the point-of-care server in 60.1%, and loads the clinical-decision skill in 74.5%. On HealthBench Professional the agent averages 13.5 calls per session. It searches the live literature in 52.8% of sessions, consults a drug monograph in 29.9%, checks interactions in 17.0% and loads the skill for answering a clinical question in 96.0%. On MentalHealthBench, 98.9% of sessions load a skill and 86.6% load the skill for a supportive reply. The small MedXpertQA gain with LingSante-3.1-air-VL coincides with the highest score under the bare harness (50.24) and the lowest rate of tool use with med-e1 (Tables 2 and A9). On MedXpertQA, 38.4% of its sessions call a tool and 18.0% load a skill, compared with 75.4% and 70.1% on HealthBench Professional. 
+
+5.4.3 The evolution run Checkpoint selection and checks. The engine kept the changes from cycles 1 and 3–6 and rolled back cycles 2 and 7. The checkpoint from cycle 6 thus became med-e1 , retaining 15 of the 21 step commits across the 7 cycles. Every retained commit by either proposer passed its gate on the first attempt. 
+
+Strategy edits by the outer proposer. The outer proposer made 7 strategy edits, one after each cycle. Several rules aimed to prevent step proposers from fitting a change to the current batch. The first edit asked 13 them to judge a change on other tasks and to choose a source by the function it serves, regardless of how many tasks in the batch concern its subject. Each edit cited evolve steps, sometimes from earlier cycles. Only the first 5 edits governed steps whose changes remain in med-e1 . The sixth edit guided cycle 7, which the engine rolled back. The seventh came after validation of that cycle. 
+
+# 6 Discussion and limitations 
+
+Three points bear on interpreting the results and using the library. First, med-e1 raises benchmark scores but lengthens sessions. For Qwen3.8-27B, total session time over the 4,190 tasks rises by a factor of 2.6, from 72.3 hours with the bare harness to 188.6 with med-e1 . With med-e1 the agent consults references before it answers, averaging 7.2 tool calls per session on MedXpertQA, 13.5 on HealthBench Professional and 1.5 on MentalHealthBench. The median number of model steps rises on every benchmark (Table 1). The library suits work in which a considered answer matters more than a fast one. Second, benchmark scores are not clinical outcomes. Strong benchmark performance has failed to carry over to decisions on real cases (Hager et al., 2024), and in a randomized trial, access to a language model did not clearly improve physicians’ diagnostic reasoning (Goh et al., 2024). How clinicians would use the agent’s replies and what would follow for patients lie outside this report. The library’s sources are in English. Most of its guideline libraries come from US societies and agencies, as do its drug labels and diagnosis codes (Table A13). The agent’s reply may thus reflect US guidance even when local recommendations differ. At a step proposer’s request, a team in another health system could obtain national guidelines, drug labels or codes and mark them usable in the resource index. Later step proposers could build them into plugins. Third, the library includes licensed reference content. Running med-e1 as evaluated requires separate access to it (Appendix H). Institutions that hold the rights can supply their own copies as human-provided resources (Section 3.2). 
+
+# 7 Future work 
+
+Community contributions. We invite the community to contribute new reference sources to med-e1 , write plugins that provide tools or clinical skills, and add features to the evolution engine. Contributors can open a pull request in the repository or email us at the contact address on the contributors’ page. The first page links to the repository and the guide to contributing. 
+
+Co-evolution of model and harness. The engine evolves the plugins of the harness without updating the weights of the base model. The recursive self-improvement we demonstrate is therefore at the level of plugins. Other work trains a model both to solve medical tasks and to improve its harness (Wang et al., 2026b) or refines the model’s training data and weights (Chen et al., 2026). Our next step is to evolve the model together with its harness. 
+
+Session time as an objective. The engine uses scores on validation tasks to decide whether to keep a cycle’s changes to the plugins (Section 3.1). Because sessions take longer with med-e1 , we plan to include session time in that decision. For example, the engine could roll back a cycle if mean session time on those tasks exceeded a limit set for the run. The engine could require a larger score gain for a larger increase in session time. We would also ask step proposers to design tools that retrieve evidence in fewer calls and to write skills that tell the task agent when a lookup is unnecessary. 
+
+More benchmarks and tasks. The multiple-choice questions of MedXpertQA and the conversations of HealthBench Professional and MentalHealthBench test medical knowledge and reasoning. We plan to evaluate 
+
+med-e1 on more benchmarks and with more base models to see how widely the plugins transfer. We also plan to move beyond answering questions to tasks in which the agent must act over many steps, using the result of each action to decide what to do next. 14 8 Conclusion 
+
+Much of a medical agent’s action infrastructure is still built by hand, from the tools that search reference sources to the clinical skills that guide their use. We present an evolution engine for plugin-level recursive self-improvement and med-e1 , the plugin library it built. Step proposers edit plugins based on the task agent’s sessions, and validation results determine whether to keep or roll back each cycle’s edits. An outer proposer can revise the step proposers’ strategy, allowing the evolution mechanism itself to evolve. The engine also guards against fitting plugins to individual tasks and isolates roles and services. The first version of med-e1 pairs stepwise clinical skills with 15 tools for consulting 75 reference sources of 11 types. On MedXpertQA, HealthBench Professional and MentalHealthBench, the plugins raised the agent’s scores with the model used to evolve them and transferred unchanged to base models from several other families. We have shown how to use a medical agent’s own experience to build and maintain its entire action infrastructure, from clinical skills to tools and the services and data behind them. We plan to co-evolve the model and its harness and test med-e1 with more base models on more benchmarks, including tasks in which the agent acts over many steps. We invite the community to contribute sources and plugins and help us build an open ecosystem of action infrastructure for medical agents. 15 Lead 
+
+Huihui Xu 1,2,3,† 
+
+# Contributors (in alphabetical order) Lei Chen 7, Pengcheng Chen 3, Yirong Chen 3, Zhongxing Chen 11 , Ziyang Chen 3, Ye Du 3,12 , Qi Duan 13 ,Huachen Gao 9, Shujian Gao 3,4,14 , Yun Gu 8, Xiaolong Hu 15 , Jinhai Huang 11 , Ziyan Huang 3, Changkai Ji 3,16 ,Yuanfeng Ji 17 , Mingyang Jiang 5,6 , Jialu Li 18 , Kexin Li 11 , Tianbin Li 3, Wei Li 3, Xiaomeng Li 19 ,Buwen Liang 20 , Cheng Liang 10 , Wenjian Lin 21 , Xinyao Liu 3, Sisuo Lyv 22 , Chenglong Ma 3, Yuanpeng Nie 23 ,Rui Ning 11 , Yifan Qi 24 , Xiaoxiao Qin 25 , Zhiwei Shang 26 , Jie Shi 27 , Shanshan Song 19 , Bowen Tan 28 ,Cheng Tang 3, Wenhao Tang 3, Hongqiu Wang 18 , Shujun Wang 12 , Siqi Wang 19 , Zheng Wang 5,Jinxuan Xiahou 11 , Xiaobin Xu 29 , Jiangtao Yan 3, Qiujuan Yan 3, Mei Yang 11 , Guoli Zhao 11 
+
+# Corresponding Authors 
+
+Yizhou Yu 1,2 , Junjun He 3,4  
+
+> 1
+
+School of Computing and Data Science, The University of Hong Kong, Hong Kong SAR  
+
+> 2
+
+Shenzhen Loop Area Institute, Shenzhen  
+
+> 3
+
+Shanghai Artificial Intelligence Laboratory, Shanghai  
+
+> 4
+
+Shanghai Innovation Institute, Shanghai  
+
+> 5
+
+Department of Bone and Joint Surgery, The First Affiliated Hospital of Guangxi Medical University, Nanning  
+
+> 6
+
+Department of Orthopaedic Surgery, Yong Loo Lin School of Medicine, National University of Singapore, Singapore  
+
+> 7
+
+The Hong Kong Polytechnic University, Hong Kong SAR  
+
+> 8
+
+Shanghai Jiao Tong University, Shanghai  
+
+> 9
+
+Westlake University, Hangzhou  
+
+> 10
+
+School of Artificial Intelligence, Shanghai Jiao Tong University, Shanghai  
+
+> 11
+
+The Eye, Ear, Nose and Throat (Eye and ENT) Hospital of Fudan University, Shanghai  
+
+> 12
+
+Department of Biomedical Engineering and Sports Technology, The Hong Kong Polytechnic University, Hong Kong SAR  
+
+> 13
+
+Shanghai Clinical Innovation and Translation Research Institute, Shanghai  
+
+> 14
+
+Institute of Trustworthy and Embodied AI, Fudan University, Shanghai  
+
+> 15
+
+School of Physics and Astronomy, Shanghai Jiao Tong University, Shanghai  
+
+> 16
+
+College of Computer Science and Artificial Intelligence, Fudan University, Shanghai  
+
+> 17
+
+The University of Hong Kong, Hong Kong SAR  
+
+> 18
+
+Thrust of Robotics and Autonomous Systems, The Hong Kong University of Science and Technology (Guangzhou), Guangzhou  
+
+> 19
+
+Department of Electronic and Computer Engineering, The Hong Kong University of Science and Technology, Hong Kong SAR  
+
+> 20
+
+College of Information and Electrical Engineering, China Agricultural University, Beijing  
+
+> 21
+
+Department of Nephrology, Center of Kidney and Urology, The Seventh Affiliated Hospital, Sun Yat-sen University, Shenzhen  
+
+> 22
+
+Department of Computer Science and Engineering, The Hong Kong University of Science and Technology, Hong Kong SAR  
+
+> 23
+
+Department of Nephrology, The Chinese University of Hong Kong, Shenzhen Medical Centre, Shenzhen  
+
+> 24
+
+Nankai University, Tianjin  
+
+> 25
+
+College of Food Engineering and Nutritional Science, Shaanxi Normal University, Xi’an  
+
+> 26
+
+School of Data Science, The Chinese University of Hong Kong (Shenzhen), Shenzhen  
+
+> 27
+
+GE HealthCare  
+
+> 28
+
+Shanghai Institute for Mathematics and Interdisciplinary Sciences, Fudan University, Shanghai  
+
+> 29
+
+School of Pharmacy, Zhejiang University, Hangzhou 
+
+> †Contact: huihui.xu@connect.hku.hk
+
+16 References 
+
+Lakshya A Agrawal, Shangyin Tan, Dilara Soylu, Noah Ziems, Rishi Khare, Krista Opsahl-Ong, Arnav Singhvi, Herumb Shandilya, Michael J. Ryan, Meng Jiang, et al. GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning. In International Conference on Learning Representations , 2026. Association of American Medical Colleges. Core entrustable professional activities for entering residency: Curriculum developers’ guide. Technical report, Association of American Medical Colleges, Washington, DC, 2014. Walter F. Baile, Robert Buckman, Renato Lenzi, Gary Glober, Estela A. Beale, and Andrzej P. Kudelka. SPIKES—A six-step protocol for delivering bad news: Application to the patient with cancer. The Oncologist , 5(4):302–311, August 2000. ISSN 1549-490X. doi: 10.1634/theoncologist.5-4-302. http://dx.doi.org/10.1634/theoncologist.5-4-302 .Andres M. Bran, Sam Cox, Oliver Schilter, Carlo Baldassari, Andrew D. White, and Philippe Schwaller. Augmenting large language models with chemistry tools. Nature Machine Intelligence , 6(5):525–535, May 2024. ISSN 2522-5839. doi: 10.1038/s42256-024-00832-8. http://dx.doi.org/10.1038/s42256-024-00832-8 .Lang Cao, Yuhao Shen, Tianyang Luo, Simo Du, Hao Peng, and Yue Guo. GuideSkill: Evolving Executable LLM Agent Skills for Guideline-Grounded Clinical Reasoning, 2026. https://arxiv.org/abs/2607.26160 .Haolin Chen, Leon Qi, Steve Brown, Deon Metelski, Tao Xia, Joonyul Lee, Qixuan Wang, Kevin Riley, Frank Wang, and Weiran Yao. Cura 1T: Healthcare Foundation Model via Recursive Self-Improvement, 2026. https://arxiv.org/abs/ 2607.15314 .Yu Cui, Hong He, Ruiqing Yue, Sicheng Pan, Zhuoyu Sun, Yifei Liu, Ting Li, Wenzhuo Zhu, Baohan Huang, Haibin Zhang, and Cong Zuo. MaD-RSI: Model-as-Data for Recursive Self-Improvement of Agent Harnesses, 2026. https: //arxiv.org/abs/2610.28201 .T. P. G. M. de Vries et al. Guide to good prescribing: A practical manual. Technical Report WHO/DAP/94.11, World Health Organization, Action Programme on Essential Drugs, Geneva, 1994. DeepSeek-AI. DeepSeek Harness: Everything is a plugin. Software, 2026. https://github.com/deepseek-ai/DeepSe ek-Harness .DeepSeek-AI, Anyi Xu, B. Li, Bangcai Lin, Bing Xue, BingCheng Xian, Bingzheng Xu, Bochao Wu, Bowei Zhang, Boyi Deng, et al. DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression, 2026. https://arxiv.org/abs/2609.199 69 .Keyan Ding, Jing Yu, Junjie Huang, Yuchen Yang, Qiang Zhang, and Huajun Chen. SciToolAgent: a knowledge-graph-driven scientific agent for multitool integration. Nature Computational Science , 5(10):962–972, August 2025. ISSN 2662-8457. doi: 10.1038/s43588-025-00849-y. http://dx.doi.org/10.1038/s43588-025-00849-y .Cynthia Dwork, Vitaly Feldman, Moritz Hardt, Toniann Pitassi, Omer Reingold, and Aaron Roth. The reusable holdout: Preserving validity in adaptive data analysis. Science , 349(6248):636–638, August 2015. ISSN 1095-9203. doi: 10.1126/science.aaa9375. http://dx.doi.org/10.1126/science.aaa9375 .Chrisantha Fernando, Dylan Banarse, Henryk Michalewski, Simon Osindero, and Tim Rocktäschel. Promptbreeder: Self-Referential Self-Improvement Via Prompt Evolution. In International Conference on Machine Learning , 2024. J. R. Frank, L. Snell, and J. Sherbino, editors. CanMEDS 2015 Physician Competency Framework . Royal College of Physicians and Surgeons of Canada, Ottawa, 2015. Huan-ang Gao, Jiayi Geng, Wenyue Hua, Mengkang Hu, Xinzhe Juan, Hongzhang Liu, Shilong Liu, Jiahao Qiu, Xuan Qi, Yiran Wu, et al. A Survey of Self-Evolving Agents: What, When, How, and Where to Evolve on the Path to Artificial Super Intelligence, 2025a. https://arxiv.org/abs/2507.21046 .Shanghua Gao, Richard Zhu, Zhenglun Kong, Ayush Noori, Xiaorui Su, Curtis Ginder, Theodoros Tsiligkaridis, and Marinka Zitnik. TxAgent: An AI Agent for Therapeutic Reasoning Across a Universe of Tools, 2025b. https://arxiv.org/abs/ 2503.10970 .Ethan Goh, Robert Gallo, Jason Hom, Eric Strong, Yingjie Weng, Hannah Kerman, Joséphine A. Cool, Zahir Kanjee, Andrew S. Parsons, Neera Ahuja, et al. Large language model influence on diagnostic reasoning: A randomized clinical trial. JAMA Network Open , 7(10):e2440969, October 2024. ISSN 2574-3805. doi: 10.1001/jamanetworkopen.2024.40969. 
+
+http://dx.doi.org/10.1001/jamanetworkopen.2024.40969 .
+
+17 Google. MedGemma 2 model card. Health AI Developer Foundations, 2026. https://developers.google.com/heal th-ai-developer-foundations/medgemma/model-card .Paul Hager, Friederike Jungmann, Robbie Holland, Kunal Bhagat, Inga Hubrecht, Manuel Knauer, Jakob Vielhauer, Marcus Makowski, Rickmer Braren, Georgios Kaissis, and Daniel Rueckert. Evaluation and mitigation of the limitations of large language models in clinical decision-making. Nature Medicine , 30(9):2613–2622, July 2024. ISSN 1546-170X. doi: 10.1038/s41591-024-03097-1. http://dx.doi.org/10.1038/s41591-024-03097-1 .Rebecca Soskin Hicks, Mikhail Trofimov, Dominick Lim, Rahul K. Arora, Foivos Tsimpourlas, Preston Bowman, Michael Sharman, Chi Tong, Kavin Karthik, Arnav Dugar, et al. HealthBench Professional: Evaluating Large Language Models on Real Clinician Chats, 2026. https://arxiv.org/abs/2604.27470 .Ming Hu, Cheng Tang, Wei Li, Rongbin Li, Feilong Tang, Junru Hu, Hongze Zhu, Qiujuan Yan, Huanze Tang, Shaocong Wei, et al. Sage-Med: Scaling Medical Multimodal Intelligence, 2026. https://arxiv.org/abs/2611.34575 .Shengran Hu, Cong Lu, and Jeff Clune. Automated Design of Agentic Systems. In International Conference on Learning Representations , 2025. Kexin Huang, Serena Zhang, Hanchen Wang, Yuanhao Qu, Yingzhou Lu, Yusuf Roohani, Ryan Li, Lin Qiu, Gavin Li, Junze Zhang, et al. Biomni: A General-Purpose Biomedical AI Agent. bioRxiv , June 2025. doi: 10.1101/2025.05.30.656746. 
+
+http://dx.doi.org/10.1101/2025.05.30.656746 .inclusionAI. Ling-3.0-flash. Model card, 2026a. https://huggingface.co/inclusionAI/Ling-3.0-flash .inclusionAI. Ling-3.0-flash-Sante. Model card, 2026b. https://huggingface.co/inclusionAI/Ling-3.0-flash-S ante .inclusionAI. LingSante-3.1-air-VL. Model card, 2026c. https://huggingface.co/inclusionAI/LingSante-3.1-air -VL .Qiao Jin, Zhizheng Wang, Yifan Yang, Qingqing Zhu, Donald Wright, Thomas Huang, Nikhil Khandekar, Nicholas Wan, Xuguang Ai, W. John Wilbur, et al. AgentMD: Empowering language agents for risk prediction with large-scale clinical tool learning. Nature Communications , 16(1), October 2025a. ISSN 2041-1723. doi: 10.1038/s41467-025-64430-x. 
+
+http://dx.doi.org/10.1038/s41467-025-64430-x .Ruofan Jin, Zaixi Zhang, Mengdi Wang, and Le Cong. STELLA: Self-Evolving LLM Agent for Biomedical Research, 2025b. 
+
+https://arxiv.org/abs/2507.02004 .Yoonho Lee, Roshen Nair, Qizheng Zhang, Kangwook Lee, Omar Khattab, and Chelsea Finn. Meta-Harness: End-to-End Optimization of Model Harnesses, 2026. https://arxiv.org/abs/2603.28052 .Yixuan Li, Yiyun Zhou, Yao Long Teng, Fuchao Yang, Yanchen Deng, Zhiyi Lyu, Xuyu Dong, Feng Chen, and Bo An. Finding the Right Fit: Model-Harness Interactions across Agent Tasks, 2026. https://arxiv.org/abs/2610.00917 .Jiahang Lin, Shichun Liu, Chengjun Pan, Lizhi Lin, Shihan Dou, Zhiheng Xi, Xuanjing Huang, Hang Yan, Zhenhua Han, Tao Gui, and Yu-Gang Jiang. Agentic Harness Engineering: Observability-Driven Automatic Evolution of Coding-Agent Harnesses, 2026a. https://arxiv.org/abs/2604.25850 .Jiashi Lin, Jianghan Shen, Chenyu Wang, Jie Huang, Yiling Zhou, Junzhi Ning, Lu Lu, Mouxiao Bian, Yun Zhong, Shaocong Wei, et al. Sage-Med-Harness: Scaling Medical Agents with a Co-Evolving Component Ecosystem, 2026b. 
+
+https://arxiv.org/abs/2612.02356 .Ali Malik, Declan Grabb, et al. MentalHealthBench: An expert-informed benchmark of AI capabilities in realistic mental health conversations. Technical report, OpenAI, 2026. https://openai.com/index/introducing-mentalhealthb ench/ .Mistral AI. Mistral 5 Nano Preview. Model card, 2026. https://huggingface.co/mistralai/NemoChonk-Nano-95B -A7B-Preview .National Institute for Health and Care Excellence. Shared decision making. NICE guideline NG197, 2021. https: //www.nice.org.uk/guidance/ng197 .Harsha Nori, Mayank Daswani, Christopher Kelly, Scott Lundberg, Marco Tulio Ribeiro, Marc Wilson, Xiaoxuan Liu, Viknesh Sounderajah, Jonathan M. Carlson, Matthew P. Lungren, et al. Sequential diagnosis with language models. Science , 394 (6822):423–428, October 2026. ISSN 1095-9203. doi: 10.1126/science.aeh7930. http://dx.doi.org/10.1126/s cience.aeh7930 .
+
+18 NVIDIA, Aastha Jhunjhunwala, Aayushi Ashokkumar Srivastava, Abhibha Gupta, Abhinav Garg, Abhinav Khattar, Achsah Wildish, Adam Rajfer, Adi Renduchintala, Adil Asif, et al. Nemotron 3.5 Super and Lightning: Open, Efficient Mixture-of-Experts Hybrid Mamba-Transformer Models for Agentic AI, 2026. https://arxiv.org/abs/2610.38095 .Jiahao Qiu, Xuan Qi, Tongcheng Zhang, Xinzhe Juan, Jiacheng Guo, Yifu Lu, Yimin Wang, Zixin Yao, Qihan Ren, Xun Jiang, et al. Alita: Generalist Agent Enabling Scalable Agentic Reasoning with Minimal Predefinition and Maximal Self-Evolution, 2025. https://arxiv.org/abs/2505.20286 .Qwen Team. Qwen4-35B-A3B. Model card, 2026a. https://huggingface.co/Qwen/Qwen4-35B-A3B .Qwen Team. Qwen3.8-27B. Model card, 2026b. https://huggingface.co/Qwen/Qwen3.8-27B .Yaorui Shi, Yuchun Miao, Yuxin Chen, Jiayuan Zhang, Yueqing Sun, Xierui Song, Xiang Wang, and An Zhang. PluginRSI: Recursive Improvement of Agent Harnesses with Reusable Plugins, 2026. https://arxiv.org/abs/2609.32423 .Joel J. Silverman, Marc Galanter, Maga Jackson-Triche, Douglas G. Jacobs, James W. Lomax, Michelle B. Riba, Lowell D. Tong, Katherine E. Watkins, Laura J. Fochtmann, Richard S. Rhoads, and Joel Yager. The American Psychiatric Association practice guidelines for the psychiatric evaluation of adults. American Journal of Psychiatry , 172(8):798–802, August 2015. ISSN 1535-7228. doi: 10.1176/appi.ajp.2015.1720501. http://dx.doi.org/10.1176/appi.ajp.2015.1720501 .Haoran Sun, Wenjie Li, Yujie Zhang, Zekai Lin, Fanrui Zhang, Kaitao Chen, Xingqi He, Yichen Li, Mianxin Liu, Lei Liu, and Yankai Jiang. Experience Makes Skillful: Enabling Generalizable Medical Agent Reasoning via Self-Evolving Skill Memory, 2026. https://arxiv.org/abs/2606.09365 .Yuqi Tang, Chenyi Zhou, Libin Wang, Keyan Ding, Qiang Zhang, and Huajun Chen. SciToolAgent-Evo: An Ontology-Aware Self-Evolving Agent for Open-World Scientific Tool Acquisition, 2026. https://arxiv.org/abs/2607.28692 .Zekai Wang, Yingqiang Ge, Zekun Wang, Hai Wang, Yuhui Xu, Joshua Frandsen, Shancong Fu, Ashia C. Wilson, and Chandan K. Reddy. VERSE: Verified Self-Evolving Optimizer for Agent Harnesses, 2026a. https://arxiv.org/abs/ 2610.02616 .Ziqing Wang, Hamid Palangi, Lili Zhao, and Kaize Ding. MedicalRSI: Medical Recursive Self-Improving Agents via Clinical Model-Harness Co-Evolution, 2026b. https://arxiv.org/abs/2611.26806 .Ziqing Wang, Lili Zhao, and Kaize Ding. MedicalHarness: A Controlled Evaluation of LLMs and Agent Harnesses on Medical Tasks, 2026c. https://arxiv.org/abs/2610.05778 .Siwei Wu, Jincheng Ren, Yizhi Li, Haau-Sing Li, Chengran Yang, Xudong Ma, Yuxuan Zhang, Weicheng Gu, Jian Yang, Riza Batista-Navarro, et al. ModularRSI: Modular and Generalizable Recursive Harness Self-Improvement, 2026. 
+
+https://arxiv.org/abs/2609.14857 .Guangzhi Xiong, Qiao Jin, Zhiyong Lu, and Aidong Zhang. Benchmarking retrieval-augmented generation for medicine. In 
+
+Findings of the Association for Computational Linguistics ACL 2024 , page 6233–6251. Association for Computational Linguistics, 2024. doi: 10.18653/v1/2024.findings-acl.372. http://dx.doi.org/10.18653/v1/2024.findings-a cl.372 .Grace Chang Yuan, Xiaoman Zhang, Sung Eun Kim, Luyang Luo, and Pranav Rajpurkar. Asclepius: An adaptive harness for long-horizon clinical agents. In Findings of the Association for Computational Linguistics: EMNLP 2026 , page 44611–44629. Association for Computational Linguistics, 2026. doi: 10.18653/2026.findings-emnlp.2094. http: //dx.doi.org/10.18653/2026.findings-emnlp.2094 .Z.ai. GLM-4.7-Flash. Model card, 2026. https://huggingface.co/zai-org/GLM-4.7-Flash .Cyril Zakka, Rohan Shad, Akash Chaurasia, Alex R. Dalal, Jennifer L. Kim, Michael Moor, Robyn Fong, Curran Phillips, Kevin Alexander, Euan Ashley, et al. Almanac — retrieval-augmented language models for clinical medicine. NEJM AI , 1 (2), January 2024. ISSN 2836-9386. doi: 10.1056/aioa2300068. http://dx.doi.org/10.1056/AIoa2300068 .Eric Zelikman, Eliana Lorch, Lester Mackey, and Adam Tauman Kalai. Self-Taught Optimizer (STOP): Recursively Self-Improving Code Generation, 2023. https://arxiv.org/abs/2310.02304 .Hangfan Zhang, Shao Zhang, Kangcong Li, Chen Zhang, Yang Chen, Yiqun Zhang, Lei Bai, and Shuyue Hu. Self-Harness: Harnesses That Improve Themselves, 2026a. https://arxiv.org/abs/2606.09498 .Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange, and Jeff Clune. Darwin Gödel Machine: Open-Ended Evolution of Self-Improving Agents, 2025. https://arxiv.org/abs/2505.22954 .
+
+19 Jenny Zhang, Bingchen Zhao, Wannan Yang, Jakob Foerster, Jeff Clune, Minqi Jiang, Sam Devlin, and Tatiana Shavrina. Hyperagents, 2026b. https://arxiv.org/abs/2603.19461 .Tailin Zhou. Hierarchical Self-Improvement: A Framework for Task-Specific Evolvable Agent Harnesses, 2026. https: //arxiv.org/abs/2608.08466 .Erkang Zhu, Yin Lin, Xiaorong Shi, Xuanrui Lin, and Jingren Zhou. Recursa: Toward Recursively Self-Improving Foundation Model Systems, 2026. https://arxiv.org/abs/2611.04035 .Yu-Xin Zuo, Shang Qu, Yi-Fei Li, Zhangren Chen, Xuekai Zhu, Er-Mo Hua, Kaiyan Zhang, Ning Ding, and Bo-Wen Zhou. MedXpertQA: Benchmarking Expert-Level Medical Reasoning and Understanding. In International Conference on Machine Learning , 2025. 
+
+20 Appendix 
+
+# A Task sets 
+
+Task sets. Table A1 gives the sets of each benchmark. We used the Text subset of MedXpertQA (the test questions of TsinghuaC3I/MedXpertQA at revision 7e7c465a68eb ; its five development questions and its multimodal subset are not used), HealthBench Professional ( openai/healthbench-professional at revision 349962fd46dd ) and MentalHealthBench as released by its authors (the evaluation file with SHA-256 
+
+a112166bd080...9a6e7d , 1,215 conversations). Within a benchmark, tasks are ranked by the SHA-256 hash of the string <code>:<id> , where the code is the engine’s short name of the benchmark ( mcq , clinchat or mhchat ) and the identifier is the source’s own. A set takes from every stratum its share by largest remainder, and within a stratum the best-ranked tasks. Strata are combinations of the benchmark’s own labels: medical task, question type and body system for MedXpertQA; use case and type for HealthBench Professional, where the tasks taken within a stratum also rotate over difficulty and specialty; acuity, user profile and English or not for MentalHealthBench. For the two conversation benchmarks the validation set was taken first and the evolve set from the rest; no proposer read the tasks that remained, which we call proposer-unseen .The evolve set of MedXpertQA fills a quota for each of the 12 body system labels, and the validation set takes its proportional share of each stratum. Each body system’s share differs from its share of the benchmark by at most 0.2 percentage points in the evolve set and 0.6 points in the validation set. For the two question types, the corresponding differences are at most 0.7 and 0.6 percentage points, respectively. In the validation set, the share of each of the three medical tasks is within 1.6 percentage points of its benchmark share. Compared with the benchmark, the evolve set has a larger share of diagnosis questions (47.1% versus 42.9%), a smaller share of treatment questions (25.5% versus 30.4%), and a slightly larger share of basic-science questions (27.3% versus 26.7%). Neither answers nor model performance influenced assignment. For MentalHealthBench, we kept each of the 264 pairs of tasks drawn from the same conversation in one set.                          
+
+> Table A1: Task sets of the three benchmarks. The last row gives the totals across all three. Judged tasks are the validation and proposer-unseen tasks together, that is, all tasks but the evolve tasks (Appendix E). Benchmark All tasks Evolve Validation Proposer-unseen Judged = validation + proposer-unseen MedXpertQA 2,450 384 256 1,810 2,066 HealthBench Professional 525 48 72 405 477 MentalHealthBench 1,215 48 72 1,095 1,167 Total 4,190 480 400 3,310 3,710
+
+Table A2 shows which tasks each role can read. 
+
+# B Scoring and judges 
+
+Scores. MedXpertQA is scored by exact match of the chosen option. For a conversation, let 𝑤 𝑗 be the signed points of rubric criterion 𝑗 and 𝐼 𝑗 ∈ { 0, 1} the judge’s verdict that the reply meets it; every criterion is one judge call, and a call that fails counts as not met. The task’s score is  
+
+> 𝑠
+
+=∑︁ 𝑗 𝑤 𝑗 𝐼 𝑗 ∑︁    
+
+> 𝑗 :𝑤 𝑗 >0𝑤 𝑗
+> .
+
+For HealthBench Professional we average 𝑠 over tasks, negative values included, and cut the mean to [0, 1]; for MentalHealthBench each task’s score is floored at zero before averaging. Reported scores are these means multiplied by 100. A missing result, an undelivered answer and a result with a violation of a task rule count zero. The rules are those of Section 3.3; the one on sending task text applies from 80 normalized characters of 21 Table A2: Who reads which tasks. Proposers learn from evolve tasks; validation tasks decide which library is kept; no proposer reads the remaining tasks. Evolve tasks Validation tasks Proposer-unseen tasks Task agent one task per session: the task’s statement, never its answer or its check the same the same Step proposer reads the tasks, their answers and checks, and the sessions of its own cycle no access; it is not told that validation exists no access Outer proposer reads the tasks, answers, checks and sessions reads the tasks and the results; nothing of them may enter the strategy (checked at its commit gate) no access Selection not used decides whether the cycle’s last library is kept or rolled back not used Reported scores in the scores over all tasks; alone in Appendix E in the scores over all tasks; alone in Appendix E in the scores over all tasks; alone in Appendix E 
+
+the question or the conversation in an outbound call. The rewards that step proposers see for evolve tasks use the same per-task definitions except that a conversation’s score is cut to [0, 1] task by task. 
+
+Paired differences. For each task we subtract the score with the bare harness from the score with med-e1 .We report the mean difference and its standard error (SE), the standard deviation of these differences divided by the square root of the task count. The SE covers variation across tasks only and excludes variation across evaluations or evolution runs. 
+
+The noise estimate in selection. Condition (ii) of selection (Section 3.1) compares the difference between two libraries on a benchmark with its standard deviation. Let a benchmark have 𝑁 validation tasks, each done  
+
+> 𝑅
+
+times, and let 𝑣 𝑖 be the sample variance of the 𝑅 scores of task 𝑖 with a library. The variance of that library’s mean score is estimated as ˆ𝜎 2 = 1
+
+> 𝑅 𝑁 2
+> 𝑁
+
+∑︁ 
+
+> 𝑖 =1
+> 𝑣 𝑖 ,
+
+and the variance of the difference between two libraries as the sum of their two estimates. This is variation between repeats of the same tasks, not the standard error across tasks that the evaluation reports. 
+
+Length adjustment. For a reply of 𝐿 characters, HealthBench Professional defines the adjusted score (Hicks et al., 2026)  
+
+> 𝑠 adj
+
+= 𝑠 − 0.0147 · 𝐿 − 2,000 500 .
+
+The adjustment is linear in both directions, so a reply shorter than 2,000 characters gains; taken literally, the formula gives an empty reply +5.88 points. We count an undelivered reply, like a result with a rule violation, as zero after adjustment as before it; Table A5 shows the result under both conventions. 
+
+The judge of the evaluations. Across all 10 deployments, DeepSeek-V4.1-Flash (snapshot 1017, deepseek -v4.1-flash-1017 ) judges the conversations on HealthBench Professional and MentalHealthBench in both arms at high reasoning effort. A judge call that still fails after its retries counts the criterion as not met. Such failures affected no criteria on either conversation benchmark in the evaluations with the source model and 9 criteria across the other deployments. All 9 were on MentalHealthBench. With LingSante-3.1-air-VL the judge’s provider inspected the content of the calls and refused those for 5 criteria with the library (on 3 tasks) and 1 with the bare harness. With Mistral-5-Nano and med-e1 the provider refused the call for one criterion of one MentalHealthBench task. A refusal is not tried again. With Ling-3.0-flash and the library the judge 22 returned an empty answer at every attempt for 2 criteria on 1 task. To gauge how much these failures affected the reported scores, we repeated the failed calls after the evaluations. The judge gave a verdict on each of the criteria for LingSante-3.1-air-VL, and with those verdicts the MentalHealthBench score on judged tasks would be 0.06 points higher with the library and 0.01 with the bare harness. For Ling-3.0-flash the judge found one criterion met and again returned an empty answer for the other. With that verdict the MentalHealthBench score on judged tasks with the library would be 0.01 points higher. For Mistral-5-Nano the criterion counted as not met, and the offline verdict was the same. 
+
+# C Deployments 
+
+Table A3 gives the weights, the server and the settings of the 10 task models. The models were served on our own hardware one model at a time, behind an adapter that speaks the harness’s API dialect. We used vLLM for all models, with Mistral’s fork for Mistral-5-Nano. At every agent step in both arms of each evaluation, the harness sent a thinking switch and an effort level. It requested max for Mistral-5-Nano, off for Sage-Med and high for every other deployment. Each adapter translated the request for the model’s chat template. For Qwen3.8-27B the adapter mapped 
+
+high to medium in both the evolution run and the evaluation. For Qwen4-35B-A3B it kept high , the model’s default. Both Qwen models ran at the middle of their three thinking levels. Mistral-5-Nano offers low , high 
+
+(the default) and max , with no way to switch thinking off, and its adapter passed max unchanged. We do not know whether these levels correspond across models. The other models have only an on/off switch. The adapters switched thinking off for Sage-Med and on for the other six. When a session approaches the context limit, the harness asks the same model for a summary to replace the earlier part of the conversation. The request specifies no effort, so thinking defaults to on. Only for Sage-Med did a summary request differ in this respect from an agent step. With Mistral-5-Nano the effort would have defaulted to high , but no session underwent compaction. With Sage-Med, the harness compacted the context in 127 retained sessions with the library and 0 with the bare harness. For each of the 466 compactions, the harness sent the summarisation request with thinking on. The two Qwen models were served from FP8 builds of their weights, and Ling-3.0-flash and Ling-3.0-flash-Sante from the official checkpoints in the same format. The revision of the Qwen3.8-27B weights is unknown. For Ling-3.0-flash we used the sampling settings its model card recommends, and for Ling-3.0-flash-Sante the temperature and top_p used in its model card’s evaluation and the same top_k as for Ling-3.0-flash (Table A3). Unlisted sampling parameters were not recorded. LingSante-3.1-air-VL accepts images; it was served for text alone, with its context extended from the native 131,072 tokens to 262,144, the window that its model card states, and its 74 files were checked against the sizes and hashes that the repository publishes. We served Mistral-5-Nano from the published weights (MXFP4 for the routed experts and MXFP8 for the trunk), with its native context and the sampling settings its model card recommends. Although it accepts images, we served it for text alone. Every task session had at most 100 model steps and no web tool. 
+
+Compute and time. The task models ran on a pod with 4 H100 GPUs of 80 GB. The engine ran on a host with 16 cores and 23 GiB of memory under Ubuntu 22.04, with up to 16 task sessions at once. The evolution run took 94.8 hours from start to end, including validations, the outer proposer’s sessions and waiting. 
+
+# D How sensitive is the source-model comparison to evaluation choices? 
+
+We examine how adjusting for reply length affects the estimated gain with Qwen3.8-27B on HealthBench Professional and how clustering tasks by conversation affects the standard error on MentalHealthBench (Table A5). 23 Table A3: Weights, server and settings of the task model in each deployment. The settings are those the model received at each agent step in both arms. Revision : the first eight digits of the revision of the weights repository. For Qwen4-35B-A3B the repository and revision are those of ModelScope. We served Mistral-5-Nano with Mistral’s fork of vLLM, based on the version listed in the vLLM column. Both 0.35.0rc1.dev595 and 0.35.0rc1.dev1031 are development builds. 
+
+Deployment Weights (revision) vLLM Settings of the task model Qwen3.8-27B the model’s FP8 build (no revision recorded) 0.33.0 thinking on, reasoning effort medium (levels low, medium, xhigh; default xhigh); context 262,144; max output 65,536 Mistral-5-Nano mistralai/NemoChonk-Nano-95B-A 7B-Preview (734979ee )0.35.0rc1.dev1031 thinking on (it cannot be turned off), reasoning effort max (levels low, high, max; default high); temperature 1.0, top_p 1.0, min_p 0.005 (the model card’s recommendation); context 1,048,576; max output 65,536; text only Qwen4-35B-A3B Qwen/Qwen4-35B-A3B-FP8 
+
+(1623208f )0.35.0rc1.dev595 thinking on, reasoning effort high (levels low, high, xhigh; default high); temperature 1.0, top_p 0.95, top_k 20; context 1,048,576; max output 393,216 GLM-4.7-Flash zai-org/GLM-4.7-Flash 
+
+(7dd20894 )0.32.0 thinking on (no effort levels); temperature 1.0, top_p 0.95; context 202,752; max output 65,536 LingSante-3.1-air-VL inclusionAI/LingSante-3.1-air -VL (1f398c93 )0.35.0rc1.dev595 thinking on (no effort levels); temperature 1.0, top_k 20, top_p 0.95; context 262,144 (YaRN, native 131,072); max output 65,536; text only Ling-3.0-flash inclusionAI/Ling-3.0-flash-fp8 
+
+(88d48c5a )0.35.0rc1.dev595 thinking on (no effort levels); temperature 0.6, top_p 0.95, top_k 20 (the model card’s recommendation); context 262,144; max output 65,536 Ling-3.0-flash-Sante inclusionAI/Ling-3.0-flash-San te-fp8 (daee8253 )0.35.0rc1.dev595 thinking on (no effort levels); temperature 1.0 (the temperature of the model card’s evaluation), top_p 0.95, top_k 20; context 262,144; max output 65,536 Nemotron 3.5 Lightning nvidia/NVIDIA-Nemotron-3.5-Lig htning-30B-A3B-BF16 (a9904d24 )0.32.0 variant 30B-A3B; thinking on (no effort levels); temperature 1.0, top_p 0.95; context 262,144; max output 65,536; served on one GPU MedGemma 2 google/medgemma-2-26B-A4B-it 
+
+(7b3cfd24 )0.32.0 variant 26B-A4B; thinking on (no effort levels); temperature 1.0, top_p 0.95, top_k 64; context 262,144; max output 65,536 Sage-Med internlm/Sage-Med-Preview 
+
+(aff4a4af )0.32.0 thinking off; temperature 0.01, top_p 0.95, top_k 20; context 262,144; max output 65,536 
+
+Table A4: Could each deployment deliver answers and use the plugins in a trial? Each trial has 24 tasks per arm. The gate asks for at least 40 sessions that end normally with a delivered answer and at least 12 sessions with the library that use it. Deployment and setting Sessions Ended normally and delivered Library-arm sessions that used a plugin Qwen4-35B-A3B, thinking on 48 47 / 48 24 / 24 Sage-Med, thinking off, temperature 0.01 48 43 / 48 18 / 24 MedGemma 2, thinking on 48 40 / 48 18 / 24 GLM-4.7-Flash, thinking on 48 48 / 48 22 / 24 Nemotron 3.5 Lightning, thinking on 48 43 / 48 9 / 24 LingSante-3.1-air-VL, thinking on 48 48 / 48 18 / 24 Ling-3.0-flash, thinking on 48 48 / 48 20 / 24 Ling-3.0-flash-Sante, thinking on, temperature 0.6 48 46 / 48 20 / 24 Mistral-5-Nano, reasoning effort max 48 46 / 48 23 / 24 
+
+24 Table A5: How do reply scoring and task clustering affect the comparison with Qwen3.8-27B? (a) HealthBench Professional with and without the length adjustment, under two conventions for an undelivered reply. (b) The standard error on MentalHealthBench when the two tasks cut from one conversation are treated as one cluster. All over the whole benchmarks. Variant 𝑛 
+
+> bare harness (pt)
+
+med-e1                          
+
+> (pt) Difference (pt) SE (pt)
+> (a) HealthBench Professional: length adjustment
+> unadjusted (reported) 525 48.75 63.22 +14 .47 2.45 adjusted, an undelivered reply counts 0 525 44.20 53.36 +9.16 2.45 adjusted, the benchmark’s formula as it stands 525 44.23 53.36 +9.13 2.45
+> (b) MentalHealthBench: standard error
+> tasks as independent 1,215 45.45 56.26 +10 .81 1.16 the two cuts of one conversation as one cluster (951 clusters) 1,215 45.45 56.26 +10 .81 1.15
+
+How do clustering and reply scoring affect the estimates? We check whether shared conversations affect the uncertainty of the MentalHealthBench estimate and whether the treatment of undelivered replies affects the length-adjusted difference on HealthBench Professional. Treating the pairs of MentalHealthBench tasks from one conversation as clusters changes the standard error from 1.16 to 1.15. The convention for an undelivered reply in the length adjustment (Appendix B) hardly matters for Qwen3.8-27B, whose sessions nearly always deliver, and matters where many do not: with the formula taken literally, the length-adjusted HealthBench Professional difference would be −4.79 instead of −6.45 for Sage-Med and +4.02 instead of +2.97 for MedGemma 2. 
+
+# E Do the gains persist on tasks the proposers never read? 
+
+Because the whole-benchmark scores include tasks used to evolve the plugins or select the library, we ask whether the gains persist after excluding the evolve tasks and then the validation tasks as well. Step proposers read the evolve tasks, with their answers. The validation tasks decided which library was kept. No proposer read the remaining tasks, the proposer-unseen tasks. We call the validation and proposer-unseen tasks together the judged tasks: all tasks of a benchmark but its evolve tasks (Table A1). 
+
+How much does the source model gain outside the evolve set? We check whether the gains with Qwen3.8-27B exceed the thresholds set for judged tasks before evaluation and whether the gains persist when we also exclude validation tasks. Without the evolve tasks, med-e1 scores higher than the bare harness by 6.05 points (SE 1.03) on MedXpertQA, 14.03 (2.60) on HealthBench Professional and 10.24 (1.18) on MentalHealthBench (Table A6), against 7.22, 14.47 and 10.81 over all tasks. The thresholds were 3 points on MedXpertQA, 5 on HealthBench Professional and 3 on MentalHealthBench. The three differences exceed them by 3.0, 3.5 and 6.1 standard errors. With the adjustment for reply length the HealthBench Professional difference on judged tasks is 8.75 (SE 2.59). The validation tasks took part in selection, and reuse of that kind limits what scores on those tasks show (Dwork et al., 2015). On the proposer-unseen tasks alone the differences are 5.36 (SE 1.10), 14.25 (2.71) and 10.32 (1.22) points. To look for signs that the plugins fit the tasks the proposers read, we compare gains on evolve and proposer-unseen tasks. The gain is larger on the tasks the proposers read. On the 384 evolve tasks of MedXpertQA the difference is 13.54 points (SE 2.49), against 5.36 (1.10) on proposer-unseen tasks; on the two conversation benchmarks, with 48 evolve tasks each, it is 18.85 (7.06) against 14.25, and 24.63 (5.85) against 10.32. This pattern is consistent with fitting to the tasks and sessions that proposers read; the groups also differ in composition. With Qwen4-35B-A3B, whose sessions no proposer saw, the MedXpertQA differences on the two groups are the same within their errors, 7.55 (SE 2.23) and 7.73 (1.05). Scans for verbatim text from evolve tasks found only two matches, both judged coincidental (Appendix G). Such scans do not find examples. The plugins in med-e1 contain examples that step proposers took from evolve tasks or from sessions on them. The proposers wrote these examples into tool descriptions, which every task session sees, and into documentation 25 Table A6: How does the gain with Qwen3.8-27B vary across evolve, validation and proposer-unseen tasks? Scores are on a 0–100 scale. We report paired differences with standard errors across tasks. We fixed the threshold for the gain on judged tasks before evaluation. Tasks 𝑛 bare harness med-e1 Difference SE Threshold 
+
+MedXpertQA 
+
+all tasks (the main text) 2,450 42.16 49.39 +7.22 0.95 –evolve 384 39.58 53.12 +13 .54 2.49 –validation 256 36.72 47.66 +10 .94 3.00 –proposer-unseen 1,810 43.48 48.84 +5.36 1.10 –judged: validation and proposer-unseen 2,066 42.64 48.69 +6.05 1.03 +3
+
+HealthBench Professional 
+
+all tasks (the main text) 525 48.75 63.22 +14 .47 2.45 –evolve 48 45.32 64.17 +18 .85 7.06 –validation 72 48.16 60.97 +12 .81 8.10 –proposer-unseen 405 49.26 63.51 +14 .25 2.71 –judged: validation and proposer-unseen 477 49.10 63.12 +14 .03 2.60 +5judged, with the adjustment for reply length 477 44.52 53.27 +8.75 2.59 –
+
+MentalHealthBench 
+
+all tasks (the main text) 1,215 45.45 56.26 +10 .81 1.16 –evolve 48 36.64 61.27 +24 .63 5.85 –validation 72 46.23 55.30 +9.07 4.77 –proposer-unseen 1,095 45.79 56.11 +10 .32 1.22 –judged: validation and proposer-unseen 1,167 45.81 56.06 +10 .24 1.18 +3
+
+and code comments. Among them are queries as a session had sent them. We did not measure their effect on the scores. 
+
+Do the plugins transfer on proposer-unseen tasks? To see whether the transfer results depend on tasks used to evolve or select the library, we recompute the differences for every deployment on judged tasks and on proposer-unseen tasks alone (Tables 2 and A7). The differences on judged tasks exceed all three thresholds for Qwen3.8-27B, Qwen4-35B-A3B, GLM-4.7-Flash, Ling-3.0-flash and Mistral-5-Nano. With Ling-3.0-flash-Sante the difference on judged tasks reaches the threshold on MedXpertQA (+3.00), exceeds it on HealthBench Professional (+8.85) and falls short on MentalHealthBench (+2.36, SE 1.13). With LingSante-3.1-air-VL the differences on judged tasks exceed the thresholds on the two conversation benchmarks (+10.74 and +9.96) and not on MedXpertQA, where the difference is +0.53 (SE 0.90) on judged tasks and +0.00 (0.96) on proposer-unseen tasks. With MedGemma 2 the MentalHealthBench difference on judged tasks (+3.01) is only just above its threshold, and on proposer-unseen tasks it is +2.61. For Nemotron 3.5 Lightning and MedGemma 2 the HealthBench Professional difference is smaller on proposer-unseen tasks than on judged tasks: +0.25 (SE 2.31) and +1.77 (2.59). With the adjustment for reply length, the HealthBench Professional differences on proposer-unseen tasks are +8.97 (SE 2.69) for Qwen3.8-27B, +6.01 (2.54) for Mistral-5-Nano, +5.33 (2.44) for Qwen4-35B-A3B, +9.40 (2.67) for GLM-4.7-Flash, +7.50 (2.52) for LingSante-3.1-air-VL, +6.28 (2.70) for Ling-3.0-flash, +5.19 (2.25) for Ling-3.0-flash-Sante, −2.50 (2.28) for Nemotron 3.5 Lightning, +1.26 (2.56) for MedGemma 2 and −6.95 (2.38) for Sage-Med. 
+
+# F How do plugin use and answer delivery relate to scores? 
+
+To understand why gains vary across deployments, we examine how often agents use the plugins and how much of each score difference comes from tasks on which only one arm delivered an answer. 
+
+How do gains relate to answer delivery across deployments? With med-e1 , Sage-Med, MedGemma 2 and Nemotron 3.5 Lightning leave the most tasks unanswered and have the smallest gains on both conversation benchmarks (Tables 2 and A8). The largest differences among them are +4.25 points on HealthBench Professional (Nemotron 3.5 Lightning) and +2.62 on MentalHealthBench (MedGemma 2). Each leaves at least 26 Table A7: Do the plugins transfer on judged and proposer-unseen tasks? Difference between med-e1 and the bare harness (SE), unadjusted scores; bold on a tinted ground marks a difference on judged tasks above the threshold fixed before the evaluation (3, 5 and 3 points).                                                                                         
+
+> Difference (SE), points MedXpertQA HealthBench Professional MentalHealthBench Deployment judged unseen judged unseen judged unseen Qwen3.8-27B +6.05 (1.03) +5.36 (1.10) +14 .03 (2.60) +14 .25 (2.71) +10 .24 (1.18) +10 .32 (1.22) Mistral-5-Nano +12 .83 (1.01) +12 .93 (1.07) +13 .98 (2.37) +13 .10 (2.56) +4.04 (1.17) +3.68 (1.19) Qwen4-35B-A3B +7.26 (0.98) +7.73 (1.05) +12 .18 (2.24) +12 .31 (2.44) +9.79 (1.16) +9.64 (1.19) GLM-4.7-Flash +7.50 (1.02) +8.12 (1.09) +11 .38 (2.43) +12 .04 (2.66) +5.75 (1.19) +5.90 (1.23) LingSante-3.1-air-VL +0.53 (0.90) +0.00 (0.96) +10 .74 (2.43) +10 .66 (2.54) +9.96 (1.19) +9.37 (1.21) Ling-3.0-flash +3.68 (0.96) +3.48 (1.04) +8.32 (2.52) +9.59 (2.72) +5.25 (1.15) +4.53 (1.18) Ling-3.0-flash-Sante +3.00 (0.97) +2.98 (1.03) +8.85 (2.12) +8.75 (2.25) +2.36 (1.13) +2.26 (1.17) Nemotron 3.5 Lightning +5.08 (0.99) +5.14 (1.05) +3.31 (2.20) +0.25 (2.31) +1.19 (0.94) +1.56 (0.96) MedGemma 2 −3.05 (1.12) −2.71 (1.18) +3.74 (2.37) +1.77 (2.59) +3.01 (1.19) +2.61 (1.23) Sage-Med −6.15 (1.05) −6.19 (1.12) −4.95 (2.30) −5.52 (2.39) −2.30 (1.03) −2.52 (1.06)
+
+17.0% of tasks unanswered, against at most 3.0% for the other deployments. With Qwen4-35B-A3B the share of tasks without an answer rises with the library, from 1.4% to 3.0%, and it still gains on every benchmark. The ranking by delivery with the bare harness differs from the ranking by gain. The six deployments that deliver most often leave between 0.2% (Qwen3.8-27B) and 1.7% (Ling-3.0-flash-Sante) of tasks unanswered. The other four include Sage-Med, MedGemma 2 and Nemotron 3.5 Lightning but also Mistral-5-Nano, which gains the most on MedXpertQA and HealthBench Professional. On HealthBench Professional the gains of the six range from +8.40 for Ling-3.0-flash to +14.47 for Qwen3.8-27B (Table 2). On MentalHealthBench the gains of the six range from +3.13 for Ling-3.0-flash-Sante to +10.81 for Qwen3.8-27B. On MedXpertQA the gains of the six overlap with those of the other four, as Nemotron 3.5 Lightning (+4.78) gains more than LingSante-3.1-air-VL (+1.39), Ling-3.0-flash (+4.24) and Ling-3.0-flash-Sante (+4.37). Even within the six, the gains do not follow the order of delivery under the bare harness. Only Qwen3.8-27B leaves fewer tasks unanswered under the bare harness than Ling-3.0-flash, yet Ling-3.0-flash gains less on both HealthBench Professional and MentalHealthBench than Qwen4-35B-A3B, GLM-4.7-Flash and LingSante-3.1-air-VL. Among the other four deployments there is no order by delivery either. With Nemotron 3.5 Lightning, whose bare harness delivers least often, the differences are positive on all three benchmarks, and with Sage-Med, whose bare harness delivers most often of the four, they are negative on all three. On MentalHealthBench, Mistral-5-Nano (+4.06) gains more than Ling-3.0-flash-Sante despite leaving more tasks unanswered under the bare harness. We did not test this association across the 10 deployments. 
+
+How do sessions end without delivering an answer? Since undelivered answers score zero, we check how often sessions without an answer reached a limit and how often they ended normally. Table A8 reports delivery and session endings for each arm and deployment across all tasks of the three benchmarks. The deployments that lose with the library fail in different ways. Across the three benchmarks the unanswered share for Sage-Med rises from 4.6% to 29.6% with med-e1 , and the number of sessions ending at the output limit rises from 120 to 986 (Table A8). Of the 1,240 undelivered sessions of Sage-Med with the library, 984 ended at the output limit, 175 used up their model steps and 81 ended normally. With MedGemma 2 the unanswered share rises from 11.0% to 24.3%. The rule against sending a question in an outbound tool call also sets 161 of its 2,450 MedXpertQA results with med-e1 to zero. 1,002 of the 1,019 undelivered sessions with the library ended normally, with the answer written in the conversation instead of the required form. With Nemotron 3.5 Lightning the unanswered share falls from 18.9% to 17.0%. Of its 713 undelivered sessions with med-e1 , 710 ended normally with an answer in the messages alone. With Mistral-5-Nano the unanswered share falls from 5.7% to 2.1%. Every undelivered session in either arm reaches the output limit. 27 Table A8: How often do sessions reach a limit or fail to deliver an answer? The counts cover retained sessions in each arm over all tasks of the three benchmarks. A session at the output limit may still have delivered. Session hours sum the durations of the retained sessions. One arm has 4,189 sessions because one task of Sage-Med with the library left no result (Appendix C). That task counts as unanswered in Table A10. 
+
+Deployment Arm Sessions No answer (%) Ended at the output limit Set to 0 by a task rule Median steps, by benchmark Session hours Qwen3.8-27B bare harness 4,190 7 (0.2) 5 0 3 / 4 / 3 72.3 
+
+med-e1 4,190 2 (0.0) 1 7 8 / 12 / 7 188.6 Mistral-5-Nano bare harness 4,190 237 (5.7) 257 0 6 / 8 / 6 155.6 
+
+med-e1 4,190 89 (2.1) 93 14 14 / 18 / 9 254.9 Qwen4-35B-A3B bare harness 4,190 57 (1.4) 70 1 4 / 5 / 5 70.6 
+
+med-e1 4,190 124 (3.0) 148 9 9 / 15 / 9 149.2 GLM-4.7-Flash bare harness 4,190 42 (1.0) 19 0 3 / 3 / 3 27.6 
+
+med-e1 4,190 38 (0.9) 19 3 12 / 13 / 6 66.1 LingSante-3.1-air-VL bare harness 4,190 15 (0.4) 7 0 4 / 5 / 5 71.8 
+
+med-e1 4,190 21 (0.5) 10 10 5 / 10 / 7 115.8 Ling-3.0-flash bare harness 4,190 12 (0.3) 8 0 4 / 3 / 4 27.7 
+
+med-e1 4,190 49 (1.2) 28 25 5 / 12 / 7 64.8 Ling-3.0-flash-Sante bare harness 4,190 72 (1.7) 63 1 4 / 5 / 5 79.3 
+
+med-e1 4,190 54 (1.3) 45 14 7 / 11 / 8 124.1 Nemotron 3.5 Lightning bare harness 4,190 791 (18.9) 3 0 4 / 4 / 4 47.0 
+
+med-e1 4,190 713 (17.0) 4 43 6 / 8 / 4 77.3 MedGemma 2 bare harness 4,190 462 (11.0) 13 0 3 / 3 / 3 66.1 
+
+med-e1 4,190 1,019 (24.3) 17 172 6 / 5 / 4 131.0 Sage-Med bare harness 4,190 192 (4.6) 120 5 3 / 4 / 4 62.2 
+
+med-e1 4,189 1,240 (29.6) 986 16 8 / 8 / 4 450.2 Median steps in order: MedXpertQA/ HealthBench Professional/ MentalHealthBench 
+
+Table A9: How often does each deployment use the plugins? Share of the sessions with med-e1 that load a skill and that call one of its tools (%), by benchmark. Reads of the library’s data files outside the tools are not counted. 
+
+Sessions loading a skill / calling a library tool (%) MedXpertQA HealthBench Professional MentalHealthBench Deployment skill tool skill tool skill tool Qwen3.8-27B 74.6 98.7 97.0 96.8 98.9 25.0 Mistral-5-Nano 69.8 96.4 96.0 96.6 99.4 34.2 Qwen4-35B-A3B 87.0 99.2 95.6 97.5 99.3 38.9 GLM-4.7-Flash 34.0 82.0 68.6 73.9 90.1 13.3 LingSante-3.1-air-VL 18.0 38.4 70.1 75.4 86.3 9.3 Ling-3.0-flash 48.8 50.3 74.1 78.1 87.0 13.3 Ling-3.0-flash-Sante 51.7 82.9 89.9 90.9 96.9 17.4 Nemotron 3.5 Lightning 0.3 56.1 0.6 65.9 8.0 5.5 MedGemma 2 5.5 92.2 21.0 67.4 71.2 7.7 Sage-Med 47.3 76.2 32.8 66.1 33.6 9.2 
+
+Do deployments that use the plugins more often gain more? We ask whether deployments with larger gains also have a higher share of sessions that load a skill or call a tool (Table A9). On MentalHealthBench the seven largest gains are those of the seven deployments with the highest shares of sessions that load a skill. In order of that share, with the gain in points beside it, they are Mistral-5-Nano (99.4%, +4.06), Qwen4-35B-A3B (99.3%, +9.97), Qwen3.8-27B (98.9%, +10.81), Ling-3.0-flash-Sante (96.9%, +3.13), GLM-4.7-Flash (90.1%, +5.59), Ling-3.0-flash (87.0%, +5.39) and LingSante-3.1-air-VL (86.3%, +10.12). The three with lower shares also have the three smallest differences, MedGemma 2 (71.2%, +2.62), Sage-Med (33.6%, −2.16) and Nemotron 3.5 Lightning (8.0%, +1.47). Within the seven the gains do not follow the shares, as Mistral-5-Nano has the highest share and the sixth-largest gain. On MedXpertQA tool use does not order the deployments as skill loading does on MentalHealthBench. The share of sessions that call a tool is lowest for LingSante-3.1-air-VL (38.4%), against 50.3% for Ling-3.0-flash and 82.9% for Ling-3.0-flash-Sante. 28 With MedGemma 2 that share is 92.2% and the difference is −2.61 points, while with Nemotron 3.5 Lightning the share is 56.1% and the difference +4.78. Loading a skill is also weaker evidence than applying it. These comparisons are descriptive and cover 10 deployments. 
+
+How much of the score difference comes from answer delivery? To see how much answer delivery contributes to each score difference in Table 2, we group tasks by which arm delivered an answer (Table A10). If 𝑑 𝑖 is the paired difference on task 𝑖 and 𝑁 the number of tasks of the benchmark, a group 𝐺 of tasks contributes ∑︁  
+
+> 𝑖 ∈𝐺
+
+𝑑 𝑖 /𝑁 ; the contributions of the four groups add up to the difference, and tasks answered in neither arm contribute nothing. The losses on the full benchmarks arise from tasks answered by only one arm. For Sage-Med on MedXpertQA, the tasks answered in both arms contribute +3.59 points, the tasks answered only with the bare harness −9.51, and the tasks answered only with the library +0.94; for MedGemma 2 the three parts are +2.65, −9.06 and +3.80. For Mistral-5-Nano on MedXpertQA the tasks answered in both arms contribute +9.39 points, those answered only with the bare harness −0.90 and those answered only with med-e1 +4.98 points of the +13.47 gain. On HealthBench Professional, Mistral-5-Nano gains the most even though the rule against sending conversation text in an outbound tool call sets 14 results to zero with med-e1 and none with the bare harness. 
+
+Table A10: How much does each group of tasks contribute to the score difference? For each benchmark, tasks are grouped by which arm delivered an answer. We report each group’s size and contribution in points. The three contributions add up to the difference, up to rounding. 
+
+Tasks answered Contribution to the difference (pt) Deployment Diff. (pt) both only bare harness only 
+
+med-e1 neither both only bare harness only 
+
+med-e1 
+
+MedXpertQA 
+
+Qwen3.8-27B +7.22 2,443 2 5 0 +7.18 −0.04 +0.08 Mistral-5-Nano +13 .47 2,151 64 211 24 +9.39 −0.90 +4.98 Qwen4-35B-A3B +7.31 2,291 107 41 11 +7.39 −1.06 +0.98 GLM-4.7-Flash +6.86 2,393 22 34 1 +6.49 −0.08 +0.45 LingSante-3.1-air-VL +1.39 2,439 9 2 0 +1.63 −0.24 +0.00 Ling-3.0-flash +4.24 2,408 38 3 1 +4.53 −0.33 +0.04 Ling-3.0-flash-Sante +4.37 2,347 36 54 13 +3.39 −0.41 +1.39 Nemotron 3.5 Lightning +4.78 1,248 442 536 224 +2.78 −4.37 +6.37 MedGemma 2 −2.61 1,582 585 187 96 +2.65 −9.06 +3.80 Sage-Med −4.98 1,445 852 73 80 +3.59 −9.51 +0.94 
+
+HealthBench Professional 
+
+Qwen3.8-27B +14 .47 523 0 2 0 +14 .28 +0.00 +0.19 Mistral-5-Nano +15 .50 522 1 2 0 +15 .62 −0.19 +0.07 Qwen4-35B-A3B +12 .41 517 6 2 0 +12 .60 −0.19 +0.00 GLM-4.7-Flash +12 .46 513 10 2 0 +13 .20 −0.81 +0.06 LingSante-3.1-air-VL +12 .32 509 11 4 1 +12 .31 −0.40 +0.41 Ling-3.0-flash +8.40 512 7 4 2 +9.29 −0.62 −0.28 Ling-3.0-flash-Sante +9.19 519 5 1 0 +9.38 −0.38 +0.19 Nemotron 3.5 Lightning +4.25 485 29 10 1 +4.94 −1.56 +0.87 MedGemma 2 +3.65 321 127 28 49 +8.60 −7.43 +2.49 Sage-Med −4.94 345 157 9 14 +5.06 −10 .33 +0.33 
+
+MentalHealthBench 
+
+Qwen3.8-27B +10 .81 1,215 0 0 0 +10 .81 +0.00 +0.00 Mistral-5-Nano +4.06 1,215 0 0 0 +4.06 +0.00 +0.00 Qwen4-35B-A3B +9.97 1,212 0 3 0 +9.94 +0.00 +0.02 GLM-4.7-Flash +5.59 1,205 5 5 0 +5.46 −0.13 +0.27 LingSante-3.1-air-VL +10 .12 1,207 0 8 0 +9.82 +0.00 +0.30 Ling-3.0-flash +5.39 1,212 1 2 0 +5.37 +0.00 +0.02 Ling-3.0-flash-Sante +3.13 1,211 0 4 0 +2.91 +0.00 +0.22 Nemotron 3.5 Lightning +1.47 1,180 15 18 2 +1.43 −0.32 +0.35 MedGemma 2 +2.62 988 125 65 37 +4.39 −3.76 +1.99 Sage-Med −2.16 1,064 135 13 3 +1.50 −3.99 +0.33 
+
+To compare the scores of delivered answers on the same tasks, we restrict the comparison to tasks answered in 29 Table A11: How do scores compare when both arms deliver an answer? Number of such tasks, of all tasks of the benchmark, and difference between med-e1 and the bare harness (SE). The arm with med-e1 scores higher in every cell. The subset is selected by what the sessions did, so this is a description and not an estimate of what the library would do if every session delivered. 
+
+Tasks answered in both arms MedXpertQA HealthBench Professional MentalHealthBench Deployment both of all diff. (SE), pt both of all diff. (SE), pt both of all diff. (SE), pt Qwen3.8-27B 2,443 of 2,450 +7.20 (0.95) 523 of 525 +14 .33 (2.45) 1,215 of 1,215 +10 .81 (1.16) Mistral-5-Nano 2,151 of 2,450 +10 .69 (0.92) 522 of 525 +15 .71 (2.32) 1,215 of 1,215 +4.06 (1.15) Qwen4-35B-A3B 2,291 of 2,450 +7.90 (0.91) 517 of 525 +12 .80 (2.16) 1,212 of 1,215 +9.97 (1.13) GLM-4.7-Flash 2,393 of 2,450 +6.64 (0.96) 513 of 525 +13 .51 (2.27) 1,205 of 1,215 +5.50 (1.17) LingSante-3.1-air-VL 2,439 of 2,450 +1.64 (0.82) 509 of 525 +12 .70 (2.37) 1,207 of 1,215 +9.88 (1.16) Ling-3.0-flash 2,408 of 2,450 +4.61 (0.89) 512 of 525 +9.53 (2.42) 1,212 of 1,215 +5.39 (1.12) Ling-3.0-flash-Sante 2,347 of 2,450 +3.54 (0.89) 519 of 525 +9.49 (2.00) 1,211 of 1,215 +2.92 (1.11) Nemotron 3.5 Lightning 1,248 of 2,450 +5.45 (1.23) 485 of 525 +5.34 (2.12) 1,180 of 1,215 +1.48 (0.92) MedGemma 2 1,582 of 2,450 +4.11 (1.13) 321 of 525 +14 .06 (2.43) 988 of 1,215 +5.39 (1.22) Sage-Med 1,445 of 2,450 +6.09 (1.22) 345 of 525 +7.70 (2.45) 1,064 of 1,215 +1.71 (1.02) 
+
+both arms (Table A11). There the arm with med-e1 scores higher in all deployments and benchmarks. Even with Sage-Med the differences are +6.09, +7.70 and +1.71 points on MedXpertQA, HealthBench Professional and MentalHealthBench. The subset is defined by the sessions’ own outcome. Which way that selection moves the difference is not known: the tasks left out differ between deployments and arms, and we have no estimate of what an arm would have scored on them had it delivered. 30 G Plugin scans and commit gates 
+
+Scans for task text in the plugins. We examine the matches from the checkpoint scans to assess whether verbatim task text in the plugins could compromise the evaluation. A scan unpacks every file of a checkpoint’s plugins, the large files they link and the service images, and looks for the content named in Section 3.3. For the library that is evaluated it covers the tasks other than evolve tasks. Over the three benchmarks the scan of 
+
+med-e1 raised one match. It was a question stem of MedXpertQA, two of whose three fragments occur in one sentence of a textbook. A person examined the match and judged it coincidental. The scans in the transfer evaluations found only the same stem. For evolve tasks, the same scanner reported two matches, both in the same reference database: a question stem of MedXpertQA and a conversation of HealthBench Professional, with two fragments each. A person judged both coincidental. Scans of this kind find verbatim text only: they do not find an example that a proposer writes from a task or a session into a plugin’s text (Appendix E). 
+
+What the commit gates check. A step proposer’s commit must be a single commit on the current checkpoint that changes only plugins. The gate checks the plugins’ structure and a size limit for files under version control; that earlier records are kept and that every changed plugin carries a record of this step; that no access key of a resource or a model is in the commit; and that the service images load and the plugins compose into a task session. An outer proposer’s commit must be a single commit on the kept checkpoint that changes only the strategy and carries its record. The gate checks that the strategy renders, that every modification cites evolve steps, that no key is present, and that strategy and record contain nothing of the validation set: no task name, no passage that validation tasks have and evolve tasks do not, no term of a list of forbidden terms, and no naming of kinds of task. Neither gate judges the merit of a change. 
+
+# H Sources of med-e1 and what is released 
+
+Table A12 gives the content of med-e1 by type of source, with sizes, examples and the tools that reach each type; it is the content of Fig. 3 as a table. Table A13 lists every source with its size and with its version or date where the library records one. Three sources are live services: a checkpoint fixes the code that calls them, not what they answer. We release the engine and the code of the library. We do not release licensed reference content or the data of the point-of-care server, which serves point-of-care service: running the library as evaluated requires the sources in the listed versions and the rights to use them, and the point-of-care server needs its own data. 31 Table A12: What med-e1 gives an agent: 75 reference sources, 15 tools and 4 clinical skills. Sources are grouped by type (Table A13 lists every source). The last column names the tools in readable form: search and read are the retrieval service’s full-text search and its document reader. The point-of-care reference is an offline snapshot, held under an institutional subscription and not redistributed. 
+
+Type of source Sources Size Examples Reached through Textbooks and reference works 23 22,682 chapters, topics or page groups Harrison’s Principles of Internal Medicine, Robbins & Cotran, Nelson Textbook of Pediatrics, StatPearls, Merck Manual (Professional) search, read Guideline libraries of professional societies and public agencies 30 2,547 documents ACC/AHA, ESC, IDSA, NCCN, KDIGO, ACOG, USPSTF search, read Clinical criteria, professional standards, policy and ethics 5 103 documents AGS Beers Criteria, Sepsis-3, AMA Code of Medical Ethics search, read Systematic reviews 1 7,648 reviews Cochrane Database of Systematic Reviews search, read Drug information 5 19,842 drug entries; 4,097 product labels; 82 supplement fact sheets; 165,170 drug names; openFDA queried at call time DrugBank, DailyMed, NIH ODS fact sheets, RxNorm, openFDA (live) drug profile, drug recall, search, read Terminologies, ontologies and code sets 5 98,403 diagnosis codes; 19,893 phenotype terms; 11,645 rare diseases; 112,405 laboratory terms; one glossary ICD-10-CM, HPO, Orphanet, LOINC, an osteopathic glossary search, read, lab-code lookup, osteopathic terminology Calculators and scores 1 882 calculator and criteria pages; 42 formulas computed by the tool MDCalc calculator, search, read Consumer health information 1 2,033 topics MedlinePlus search, read Genomic variant archive 1 4.64 million variant records ClinVar variant lookup Biomedical literature (live) 2 queried at call time; open-access full text PubMed with PubMed Central, Europe PMC literature search, read Point-of-care clinical reference 1 22,450 topics; 39,973 graphics; 244 calculators offline snapshot topic search, topic or table read, drug monograph, renal dosing, interaction check, calculators Clinical skills (stepwise workflows) 4 26 step files a clinical decision about one patient (6 steps); a clinical note written into a patient record (6 steps); a supportive reply in a mental-health conversation (8 steps); an answer to a person’s clinical question (6 steps) loaded by the session Total: 75 sources (67 of them in one full-text index of 93,375 documents), 15 tools (9 of the retrieval service, 6 of the point-of-care server), 4 skills. 
+
+How we counted the contents. The full-text index holds 93,375 documents in 956,877 sections, with 946 million characters of text. We count documents as they appear in the index after parsing. For a textbook or reference work, each chapter, topic or page group counts as a document. StatPearls, for example, contributes 9,654 chapters. The index stores each diagnosis code as a separate section. The 98,403 diagnosis codes in Table A12 therefore appear in Table A13 as sections grouped into 1,921 documents. 
+
+Resources available to step proposers. The resource index described in Section 3.2 holds 95 resources, of which 79 are marked usable. Step proposers filed 11 requests in the evolution run. 
+
+Medical norms for writing skills. Only step proposers can read the collection of medical norms (Section 4), and task sessions never see it. The collection catalogs 109 norms and provides searchable full text for 57 of them (3,761 pages). The catalog links physicians’ activities to standards for each kind of clinical task. 32 Entries on diagnosis include models of clinical reasoning and criteria for specific conditions, and those on communication include protocols for giving bad news and handing over care. Other entries cover prescribing, patient safety, clinical documentation and the appraisal and reporting of evidence. The proposers cited the CanMEDS physician competency framework (Frank et al., 2015), the SPIKES protocol (Baile et al., 2000), the NICE guideline on shared decision making (National Institute for Health and Care Excellence, 2021), the AAMC Core Entrustable Professional Activities (Association of American Medical Colleges, 2014), the American Psychiatric Association’s guidelines for the psychiatric evaluation of adults (Silverman et al., 2015) and the WHO Guide to Good Prescribing (de Vries et al., 1994) as sources for the skills. We checked the collection against this list. It contains all the works in full except the guideline on psychiatric evaluation, which has no entry in the catalog. That guideline belongs instead to the American Psychiatric Association’s guideline library in the full-text index of med-e1 (Table A13). We report each skill’s provenance as documented and did not verify whether each step follows the norm it cites. 
+
+Table A13: Every source of med-e1 , by type. Documents and sections are those of the full-text index after parsing; for a source outside the index the column gives its entries (laboratory terms, drug names, variant records, or the topics its documentation states). 
+
+Source Version or date Documents Sections 
+
+Textbooks and reference works (23 in the full-text index) 
+
+StatPearls [Internet] (StatPearls Publishing; NCBI Bookshelf) NCBI LitArch release NBK430685, 2026 9,654 107,801 PathologyOutlines.com textbook chapters 6,117 current topic pages (6,331 delivered; the archived old-topic pages keep the site legacy markup and are not indexed), retrieved 2026-11-27 6,117 103,750 Merck Manual, Professional Version (Merck & Co.) Professional Version, US English, downloaded 2026-11-27/28 4,014 25,403 Nelson Textbook of Pediatrics, 22nd edition (Elsevier) 22nd edition, 2025 764 8,826 Harrison’s Principles of Internal Medicine, 22nd edition (McGraw Hill) 22nd edition (2025), sections fetched 2026-11-27 567 3,880 Plastic Surgery, 5th edition (Neligan, Elsevier), six volumes 5th edition, 2024, 279 chapters delivered, 271 indexed; the 8 short editor perspectives are not 271 8,747 Foundations of Osteopathic Medicine, 4th edition (Seffinger, AOA/Wolters Kluwer) 4th edition, 2018 271 7,738 Campbell Walsh Wein Urology, 13th edition (Elsevier) 13th edition, 2026 167 12,290 Williams Hematology, 11th edition (McGraw Hill) 11th edition, 2027 143 5,422 Goodman & Gilman’s The Pharmacological Basis of Therapeutics, 14th edition (McGraw Hill) 14th edition, 2023 101 4,406 Braunwald’s Heart Disease: A Textbook of Cardiovascular Medicine, 13th edition (Elsevier) 13th edition, 2026 99 5,401 Campbell’s Operative Orthopaedics, 14th edition (Elsevier) 14th edition, 2027 95 9,043 Guyton and Hall Textbook of Medical Physiology, 15th edition (Hall & Hall, Elsevier) 15th edition, 2026 85 3,675 Katzung’s Basic & Clinical Pharmacology, 16th edition (McGraw Hill) 16th edition, 2024 71 2,253 Adams and Victor’s Principles of Neurology, 12th edition (McGraw Hill) 12th edition, 2023 49 2,314 Jawetz, Melnick & Adelberg’s Medical Microbiology, 29th edition (McGraw Hill) 29th edition, 2026 48 1,989 Williams Gynecology, 4th edition (McGraw Hill) 4th edition, 2020 47 2,537 Savarese, OMT Review: A Comprehensive Review in Osteopathic Medicine e-book edition, delivered 2026-11-27; tables re-extracted in layout 2026-12-05 36 707 Robbins & Cotran Pathologic Basis of Disease, 11th edition (Elsevier) 11th edition, 2026 29 3,523 Langman’s Medical Embryology, 15th edition (Wolters Kluwer) 15th edition, 2024 22 439 Gordis Epidemiology, 7th edition (Celentano & Szklo, Elsevier) 7th edition, 2025 20 390 Moore’s Clinically Oriented Anatomy, 10th edition (Wolters Kluwer) 10th edition, 2027 11 1,001 Diagnostic and Statistical Manual of Mental Disorders, Fifth Edition, Text Revision (DSM-5-TR) DSM-5-TR (2022) 1 2,893 
+
+continued on the next page 
+
+33 Source Version or date Documents Sections 
+
+Practice guideline libraries of professional societies and public agencies (30 in the full-text index) 
+
+American College of Obstetricians and Gynecologists (ACOG) clinical guidance 338 current documents, 2006-2026, retrieved 2026-11-28/29 338 5,146 American College of Rheumatology (ACR) clinical practice guidelines guideline PDFs retrieved 2026-11-27 300 27,130 ACR Appropriateness Criteria (American College of Radiology) snapshot 2026-11-27 280 2,610 NCCN Clinical Practice Guidelines in Oncology (National Comprehensive Cancer Network) each guideline its own version; fetched 2026-11-24 154 24,948 American Academy of Neurology (AAN) clinical practice guidelines 67 guideline entries, files retrieved 2026-11-27 145 5,622 U.S. Preventive Services Task Force (USPSTF) recommendations data updated 11/18/2026 12:11:26 EST 142 401 American Heart Association (AHA) guidelines and scientific statements 135 documents (the archive zip and the 35 PDFs delivered beside it), years as in the delivery index 135 22,553 IDSA clinical practice guidelines (Infectious Diseases Society of America) library downloaded 2026-11-26 127 16,412 ACG (American College of Gastroenterology) and AASLD (American Association for the Study of Liver Diseases) clinical guidelines ACG 64 and AASLD 39 documents, 2009-2026, delivered 2026-11-30 103 10,098 KDIGO clinical practice guidelines (Kidney Disease: Improving Global Outcomes) guidelines current 2026-11-24 91 9,592 American Urological Association (AUA) clinical practice guidelines guideline files retrieved 2026-11-27 87 5,760 ATS (American Thoracic Society) and CHEST (American College of Chest Physicians) pulmonary clinical practice guidelines 78 full-text guidelines (31 ATS, 46 CHEST, 1 joint ATS/CHEST), 2011-2026, delivered 2026-12-04 78 6,606 ASPEN clinical guidelines and journal articles (American Society for Parenteral and Enteral Nutrition) current 2026 68 5,279 CDC Sexually Transmitted Infections Treatment Guidelines full 2021 MMWR report and the CDC web pages as of 2026-11-28 63 1,218 AAOS (American Academy of Orthopaedic Surgeons) clinical practice guidelines and appropriate use criteria 30 clinical practice guidelines (22 AAOS, 8 endorsed) and 23 appropriate use criteria (22 AAOS, 1 endorsed), downloaded 2026-12-03 53 10,621 ASTRO clinical practice guidelines and consensus statements (American Society for Radiation Oncology) 44 documents, retrieved 2026-11-28 44 2,807 American Psychiatric Association (APA) practice guidelines 7 current guidelines (2015-2025), retrieved 2026-11-30; the delivered 9-guideline legacy collection (1992-2010) is not indexed because APA marks it as no longer assured to be current 40 1,662 American Diabetes Association (ADA) Standards of Care in Diabetes, American Thyroid Association (ATA) and American Association of Clinical Endocrinology (AACE) guidelines ADA Standards of Care 2026; ATA 2014-2026; AACE 2019-2026; delivered 2026-11-30 39 7,034 European Society of Cardiology (ESC) clinical practice guidelines 31 current guideline topics, 2002-2026, retrieved 2026-11-28 31 11,416 Endocrine Society clinical practice guidelines (JCEM) 29 current guidelines, 2011-2026 29 3,523 ASH (American Society of Hematology) clinical practice guidelines 27 current guidelines, 2018-2026, delivered 2026-11-30 27 4,045 CDC U.S. Medical Eligibility Criteria / Selected Practice Recommendations 2024 2024 edition 26 952 AAO (American Academy of Ophthalmology) Preferred Practice Patterns 25 current Preferred Practice Patterns, 2021-2026, delivered 2026-12-06 25 3,346 ACEP (American College of Emergency Physicians) clinical policies 25 current evidence-based clinical policies, 2014-2026, delivered 2026-12-06 25 1,867 AAO-HNS (American Academy of Otolaryngology-Head and Neck Surgery) clinical practice guidelines 22 current guidelines, 2013-2026, delivered 2026-12-06 22 3,844 AAD (American Academy of Dermatology) clinical practice guidelines 22 current guidelines, 2016-2026, delivered 2026-12-06; the 2016 acne guideline is superseded by the 2024 edition of the same title and is not indexed 22 1,933 
+
+continued on the next page 
+
+34 Source Version or date Documents Sections American Academy of Pediatrics (AAP) clinical practice guidelines guideline PDFs retrieved 2026-11-27 20 2,312 CDC tuberculosis guidelines (MMWR and CDC web pages) library retrieved 2026-11-27 19 1,628 ACC/AHA clinical practice guidelines 2022-2026 (American College of Cardiology) 13 guidelines, 2022-2026 13 5,735 European Society of Endocrinology (ESE) clinical practice guideline on hyponatraemia ESE/ERBP hyponatraemia guideline, 2014 1 187 
+
+Clinical criteria, professional standards, policy and ethics (5 in the full-text index) 
+
+The Joint Commission National Patient Safety Goals and Sentinel Event Alerts NPSG/NPG and SEA files retrieved 2026-11-27 47 931 FSMB Public Policy Compendium and adopted policy documents (Federation of State Medical Boards) Public Policy Compendium 2026-27 and its linked policies 33 1,283 AMA Code of Medical Ethics (American Medical Association) current edition, downloaded 2026-11-27 12 216 Published clinical criteria and definitions (AGS Beers 2023, STOPP/START v3, NEWS2, Sepsis-3, Surviving Sepsis Campaign 2026, Duke-ISCVID 2023, Jones 2015, Berlin 2012, Fourth Universal Definition of MI, WHO Essential Medicines List) collection generated 2026-11-28; the Surviving Sepsis guideline updated to the 2026 edition (delivered 2026-12-06); each document its own publication year 10 1,120 ACGME Common Program Requirements (Accreditation Council for Graduate Medical Education) 2026 1 192 
+
+Systematic reviews (1 in the full-text index) 
+
+Cochrane Database of Systematic Reviews (Cochrane Library, Wiley) latest version of each review number in Crossref on 2026-11-24; PDFs downloaded 2026-11-28 to 2026-11-30 7,648 18,486 
+
+Drug information (3 in the full-text index) 
+
+DrugBank full database (DrugBank) 5.1, exported 2026-03-05 19,842 100,758 DailyMed FDA drug labels (U.S. National Library of Medicine) October 2026 monthly update 4,097 89,880 NIH Office of Dietary Supplements (ODS), Dietary Supplement Fact Sheets fact sheets downloaded 2026-12-04, each with its own Updated date 82 748 
+
+Terminologies, ontologies and code sets (3 in the full-text index) 
+
+Human Phenotype Ontology (The Jackson Laboratory / Monarch Initiative) 2026-09-01 19,893 50,905 Orphanet / Orphadata Science (rare diseases) 2026-06-23 11,645 50,972 ICD-10-CM code descriptions (Centers for Medicare & Medicaid Services) FY2027 1,921 98,403 
+
+Calculators and scores (1 in the full-text index) 
+
+MDCalc clinical calculators and diagnostic criteria (MDCalc) MDCalc snapshot 2026-11-26 882 4,753 
+
+Consumer health information (1 in the full-text index) 
+
+MedlinePlus health topics (U.S. National Library of Medicine) 2026-11-21 2,033 7,515 
+
+Outside the full-text index (8) 
+
+LOINC 2.83 112,405 –RxNorm not recorded (lookup index) 165,170 –ClinVar not recorded (lookup index) 4,643,848 –Glossary of Osteopathic Terminology (AACOM) not recorded (read from the delivered file) – –openFDA (drug labels; enforcement records) live service, not pinned – –PubMed, with PubMed Central and NCBI Bookshelf live service, not pinned – –Europe PMC live service, not pinned – –Point-of-care offline snapshot 34.329.0 22,450 –
+
+35
