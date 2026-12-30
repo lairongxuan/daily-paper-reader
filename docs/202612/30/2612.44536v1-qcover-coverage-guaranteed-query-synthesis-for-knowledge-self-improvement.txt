@@ -1,0 +1,1342 @@
+Title: QCover: Coverage-Guaranteed Query Synthesis for Knowledge Self-Improvement
+
+URL Source: https://arxiv.org/pdf/2612.44536v1
+
+Published Time: Tue, 29 Dec 2026 06:43:14 GMT
+
+Number of Pages: 35
+
+Markdown Content:
+# QCover: Coverage-Guaranteed Query Synthesis for Knowledge Self-Improvement 
+
+Yang Wei 1* , Haoyu Huang 1* , Yisen Gao 1, Jiaxin Bai 2, Yangqiu Song 1† 
+
+> 1
+
+HKUST 2HKBU Hong Kong SAR, China 
+
+Abstract 
+
+Knowledge bases (KBs), such as knowledge graphs, ground large language models (LLMs) in knowledge beyond their parameters for retrieval-augmented generation and agent mem-ory. Yet LLM-constructed KBs contain de-fects such as missing and incorrect facts, which persist and degrade downstream performance. Source-checking refiners do little for down-stream use, while those that target downstream use depend on external queries, which are scarce, cover only part of the KB, and are seldom written to expose its defects. We study knowledge self-improvement, where a deployed KB improves using only itself and its corpus, and present QCover, which refines a KB with synthesized queries. QCover has three components: (1) a coverage-guaranteed partition that exploits the near-tree structure of LLM-extracted KBs to divide a KB into regions that fit one LLM call, with a two-sided bound on their coverage, (2) defect-oriented query synthesis that targets possibly missing or incor-rect facts in each region, and (3) region-batched refinement that processes all queries of a re-gion in one call, so refinement takes one batch per region. Experiments on four benchmarks with four retrievers show that QCover consis-tently improves downstream performance and outperforms strong baselines on questions un-seen during refinement, while using no bench-mark questions for refinement. 
+
+1 Introduction 
+
+Large language models (LLMs) have shown strong capabilities in knowledge-intensive tasks, and retrieval-augmented generation (RAG) grounds them in external knowledge bases (KBs) beyond their parameters (Lewis et al., 2020; Gao et al., 2024). Graph-based RAG further organizes exter-nal knowledge into graph-structured KBs, such as  
+
+> *Equal contribution. Contact: yweicd@connect.ust.hk
+> †Corresponding author: yqsong@ust.hk Q
+> Q
+> Q
+> ?
+> ?Refiner
+> Refiner
+> !
+> (a) Existing refiners
+> (b) QCover
+> external queries
+> covers only part of the KB
+> covers nearly the whole KB
+> synthesized from the KB and its corpus
+> !
+> !
+
+Figure 1: Existing refiners vs. QCover. (a) Existing refiners rely on external queries, which reach only part of the KB. (b) QCover synthesizes queries from the KB and its corpus, each targeting a possibly missing or incorrect fact, and its partition covers over 97% of the facts of the KB. 
+
+knowledge graphs (KGs), which explicitly encode the relational and multi-hop dependencies among facts (Edge et al., 2025; Jiménez Gutiérrez et al., 2024; Han et al., 2025). Such KBs, which have also become a common form of memory for LLM agents (Yang et al., 2026), are typically extracted from a corpus by LLM-based constructors once and remain static at serving time. Recent agent memory systems such as Zep (Ras-mussen et al., 2025), Mem0 (Chhikara et al., 2025), and A-Mem (Xu et al., 2025) update their KBs as new interactions arrive, and self-evolving agents and models keep improving from experience and data they generate themselves (Gao et al., 2026; Wang et al., 2023; Zhao et al., 2025a). The KB it-self, however, changes only when new documents, interactions, or queries arrive from outside. Such KBs often exhibit systematic quality de-fects, such as missing and incorrect facts (Ghanem and Cruz, 2025; Misra et al., 2026), which com-1arXiv:2612.44536v1 [cs.CL] 28 Dec 2026 pound and degrade both retrieval fidelity and end-task performance (Huang et al., 2026). Improving quality at construction time, for example through schema induction or constructors trained for down-stream use (Bai et al., 2025; Tsang et al., 2025), re-quires retraining or replacing the constructor and re-building the KB, which discards any updates made to the deployed KB, motivating post-construction refinement. Refiners such as GraphRefine (Kim et al., 2026) check each fact against its source pas-sage, which improves faithfulness, yet consistency with the source alone does little for downstream use. Refiners such as DeepRefine (Huang et al., 2026) and TRAIL (Zhao et al., 2025b) instead refine the KB for downstream tasks, but they work through queries supplied by users or benchmarks. This leaves open refinement that targets downstream use yet improves the whole KB from the KB and its corpus alone, which we term knowledge self-improvement. Achieving knowledge self-improvement presents two core challenges, the second arising from the solution to the first. (1) Limited and misaligned external queries : refiners that target downstream use can only refine what their queries ask about, yet such queries are scarce, accumulate only as users ask, and are written to test reasoning, which seldom exposes the defects of the KB. The queries of DeepRefine cover only 8.6% to 27.2% of the entities of the KB (Figure 1(a)), and refinement cannot start before any query arrives. 
+
+(2) Coverage with bounded subgraphs : once queries are synthesized from the KB and its corpus instead, they must cover the whole KB, although each query is synthesized from a region small enough for one LLM call and only a limited number of calls is affordable. A fact whose entities fall into different regions is left uncovered, and partitioning the KB into size-bounded regions that cover as many facts as possible is NP-hard. To address these challenges, we propose QCover, a framework for knowledge self-improvement that refines a pre-constructed KB with queries synthe-sized from the KB and its corpus (Figure 1(b)). After moving out hub entities, such as general categories and literal values, most links between entities of an LLM-extracted KB lie in a forest, which QCover partitions exactly by dynamic pro-gramming, leaving the remaining core to recursive spectral bisection. This yields a two-sided bound on coverage. QCover then synthesizes queries for small groups within each region, each targeting a fact that may be missing or incorrect, and refines the KG with all queries of a region in a single call. Our main contributions are as follows: • To the best of our knowledge, QCover is the first framework that synthesizes refinement queries from a KB and its corpus with guaranteed cover-age of the KB, requiring no external queries. • We design a three-stage pipeline includ-ing Coverage-Guaranteed Partition , Defect-Oriented Query Synthesis , and Region-Batched Refinement . We further formulate query synthesis for refinement as capacitated graph partitioning and prove a two-sided bound on the coverage of our partition. • We conduct experiments on four datasets of fac-tual question answering and agent memory with four retrievers, showing that QCover consistently improves downstream performance and outper-forms strong baselines on questions unseen dur-ing refinement, with gains from both the partition and the synthesized queries. 
+
+2 Related Work 
+
+Knowledge base construction and management. 
+
+LLM-based constructors improve KG quality at construction time through schema induction and canonicalization (Zhang and Soh, 2024; Bai et al., 2025), entity clustering (Mo et al., 2025), or train-ing constructors for downstream use (Tsang et al., 2025), yet extracted KGs still contain hallucinated facts and omissions (Ghanem and Cruz, 2025; Misra et al., 2026). Once built, a KB is either used as a static artifact or, in agent memory sys-tems (Rasmussen et al., 2025; Chhikara et al., 2025; Xu et al., 2025), updated only when new docu-ments or interactions arrive, while self-evolution has been studied for agent components such as models and memory, driven by new data and ex-perience (Gao et al., 2026). We study knowledge self-improvement, in which a deployed KB is im-proved using only itself and its source corpus. 
+
+Knowledge refinement. Knowledge refinement aims to mitigate the incompleteness, incorrectness, and redundancy of KGs (Paulheim, 2017; Subagdja et al., 2024), and classical methods complete cu-rated KGs through link prediction (Bordes et al., 2013; Yao et al., 2019; Saeedizade et al., 2022). Dong et al. (2025) detect and correct noisy triples with LLMs, and KGER (Maoliniyazi et al., 2026) with reinforcement learning over KG embeddings. For KGs extracted by LLMs, GraphRefine (Kim 2et al., 2026) checks each triple against its source passage, which improves faithfulness, but consis-tency with the source does little for downstream use. Others refine the KG for downstream tasks through given questions, such as TRAIL (Zhao et al., 2025b), which updates a KG while reason-ing over questions, and DeepRefine (Huang et al., 2026), which learns refinement policies with a downstream reward, so their edits stay within what these questions cover. QCover instead synthesizes its queries from the KB and its corpus, over a parti-tion with guaranteed coverage. 
+
+Query synthesis from knowledge sources. 
+
+Queries are commonly synthesized from knowl-edge sources to evaluate or train models (Petroni et al., 2019; Sun et al., 2024b; Dai et al., 2023; Chen et al., 2025), and models can even generate training data for themselves (Wang et al., 2023; Zhao et al., 2025a). Closest to our setting, CoEvoKG (Li et al., 2026) generates questions from KG entity chains to train search agents and writes the verified evi-dence back to the KG. These methods differ from ours in two respects: their queries serve a model, so any improvement of the knowledge source is a by-product, and they sample the knowledge source rather than cover it, so even in CoEvoKG the KG improves only along the sampled chains. 
+
+3 Problem Formulation 
+
+We use KGs constructed from a corpus as the KBs, and formalize knowledge self-improvement as syn-thesizing queries that drive the refinement of a KG. We treat the KG as an undirected weighted sim-ple graph G = ( V, E ): V is the set of entities, and each pair of entities linked by at least one triple forms an edge e whose weight we is the num-ber of such triples. For an edge set X, we write 
+
+w(X) = ∑︁ e∈X we. This abstraction drops rela-tion labels and direction, which the partition does not use. The refiner still receives the original triples. The KG may be produced from a corpus D by any LLM-based constructor (Bai et al., 2025; Tsang et al., 2025). QCover refines the KG in place: the KG is given, and its constructor is not rerun. We keep for each edge e its provenance σ(e) ⊆ D , the passages its triples were extracted from. Each query is synthesized from a subgraph of the KG together with its supporting passages, and each subgraph is processed in a single LLM call, which bounds its size. Covering the KG thus requires a partition P of V into regions, which must be dis-joint so that each entity is examined and edited by exactly one batch. A region S induces the internal triple set E[S], the edges with both endpoints in S.A triple whose endpoints fall into different regions is left uncovered, since attaching it to either region would place its other endpoint in two calls. We maximize the covered fraction 
+
+Cov( P ) = ∑︁ S∈P w(E[S]) 
+
+w(E)
+
+subject to load( S) = w(E[S]) ≤ B ∀S ∈ P, 
+
+and write Cov OPT for the optimal value. Each re-gion is the unit of one refinement call (Section 4.3), so B bounds how much of the KG a call refines, and the number of regions with queries equals the num-ber of refinement batches. Given a budget N , we choose B so that the number of non-empty regions is as close as possible to N (Section 4.1). This capacitated graph partitioning problem is NP-hard even with unit weights and B = 3 (Proposition 2 in Appendix A), but LLM-extracted KGs are sparse and nearly tree-structured, which QCover exploits. 
+
+4 Method 
+
+Figure 2 illustrates the three stages of QCover. 
+
+4.1 Coverage-Guaranteed Partition 
+
+Hub entities, such as general categories and literal values, link entities that are otherwise unrelated. We therefore fix a hub set H in advance and parti-tion only G′ = G − H (Appendix B). A hub triple is charged to the region holding its non-hub end-point x through the hub load h(x), the number of triples between x and H, so the load of a region becomes load( S) = w(E[S]) + ∑︁ x∈S h(x), and the coverage denominator becomes m′, the number of triples that do not have both endpoints in H.We then separate the tree-like part of G′ from the rest, since trees can be partitioned optimally while the general problem is NP-hard. Taking the 2-core of G′ leaves the core C, the part that con-tains all cycles, and the other edges form a for-est (Appendix C.3). Most edges of G′ lie in the forest: 87.8% to 96.1% on the four datasets (Ta-ble 8). Each connected component of G′ whose load exceeds B, which we call a large component, is partitioned by dynamic programming on its for-est part (Lukes, 1974), which is exact, and by recur-sive spectral bisection on its core (Fiedler, 1973; Pothen et al., 1990). The two parts are joined at the core nodes: each core node enters the core par-tition together with the forest block left attached 3Coverage-Guaranteed        
+
+> Partition
+> Defect-Oriented
+> Query Synthesis
+> Region-Batched
+> Refinement
+> !
+> KG G
+> corpus
+> S1
+> S2
+> S3
+> S1Refiner ΔS1
+> S2Refiner ΔS2
+> SNRefiner ΔSN
+
+⋮ ⋮ ⋮ ⋮    
+
+> refined KG
+> Knowledge self-improvement
+> g1
+> g2
+> Ponyo Miyazaki Kyoto
+> Spirited Away 2001
+> directed by born in
+> released in
+> directed by
+> !
+
+SN    
+
+> p1: Miyazaki was born in Tokyo
+> p2: Hisaishi scored Ponyo
+> Synthesizer
+> answer · evidence · type
+> g1Where was Miyazaki born?
+> g1Who scored Ponyo?
+> g2Who directed Spirited Away?
+> Refiner
+> judge
+> insert_edge
+> Ponyo Hisaishi
+> composer
+> replace_edge
+> Miyazaki
+> Kyoto
+> Tokyo
+> born in
+> withheld from the refiner
+
+Figure 2: Overview of QCover. The KG is partitioned into disjoint regions, each split further into groups. Queries are synthesized per group and processed in one call per region. 
+
+to it, so the forest is cut only where dynamic pro-gramming cuts it, and every other cut falls on a core edge. Smaller components are packed into regions by first-fit bin packing, which cuts nothing (Algorithm 1 in Appendix D). The coverage of the partition is bounded from both sides. Let Ttot =∑︁ T Topt (T ), where T
+
+ranges over the trees solved by dynamic program-ming and Topt (T ) is the minimum weight of a cut that splits T into blocks of load at most B, and let 
+
+CL be the union of the cores of the large compo-nents. 
+
+Theorem 1 (Two-sided bound) . Suppose h(x) ≤
+
+B for every x ∈ V \ H and the core partitioner satisfies the capacity condition in Appendix C.1, as recursive spectral bisection does. Then the output 
+
+P1 of the partition satisfies 
+
+1 − Ttot + w(E(CL)) 
+
+m′ ≤ Cov( P1) ≤ Cov OPT 
+
+≤ 1 − Ttot 
+
+m′ .
+
+The proof is in Appendix C. The gap 
+
+w(E(CL)) /m ′ is between 0.0044 and 0.0916 on the four datasets (Table 8). Removing hubs before-hand shrinks the core, which bounds this gap from above, by 40% to 97% (Appendix B). The bound thus certifies, before any LLM call, how much of the KG refinement will cover. To meet a budget N ,we search B upward from max x h(x), which satis-fies the premise of Theorem 1, and take the value whose number of non-empty regions is closest to 
+
+N .
+
+4.2 Defect-Oriented Query Synthesis 
+
+A single query cannot check a whole region, so we partition each region a second time into groups, run-ning the same procedure on each of its connected components with a smaller capacity b. Components are not packed together, so that no query mixes un-related knowledge. The synthesizer for a group receives the triples and passages of its region, with the group’s own entities and triples marked, and is asked to examine every entity of the group against the passages and write one question for each miss-ing or incorrect fact it finds. When it finds none, it writes a coverage question on the group’s anchor, the entity with the most triples in the group (Ap-pendix P). Passages are added with those of the anchors first, up to 1,500 words per region, which bounds the cost of synthesis (Appendix E). The number of questions per group is not limited, so the density of the query set is controlled by b alone. We remove verbatim duplicates within a group. The synthesizer also returns an answer, a supporting passage, and a defect type for each question, none of which reach the refiner. The refiner must thus cite its own evidence from the passages, and errors 4of the synthesizer do not enter the KG directly. 
+
+4.3 Region-Batched Refinement 
+
+DeepRefine (Huang et al., 2026) processes queries one at a time: for each query, it retrieves a subgraph, judges whether the query is answerable, and edits the KG. QCover instead uses a prompted LLM without RL training and refines the KG with all queries of a region in one call. The call receives the triples of S (its internal edges together with its hub triples), the region passages Π( S), and the query set QS , and returns a set of edits ∆S (Appendix P). Retrieval and the per-query answerability judgment are dropped, as the partition already fixes the scope of each call. Since regions are disjoint, the batches can run in parallel, and their number equals the number of regions with queries. The refiner uses two operators: insert_edge() adds a fact stated in the passages but absent from the triples, and 
+
+replace_edge() rewrites an existing triple and is accepted only when a separate judgment does not find the existing triple supported by the pas-sages. Every edit must cite a passage of Π( S) as evidence, and at most min(240 , max(30 , n )) edits are accepted per batch, where n is the number of queries in the batch (Appendix F). 
+
+5 Experiments 
+
+5.1 Experimental Settings Implementation Details. We use DeepSeek-V4.1-Flash (DeepSeek-AI et al., 2026) for both query synthesis and refinement. All calls use temperature 0 with reasoning dis-abled. Following DeepRefine, we use Qwen3-Embedding-0.6B for vector search and Llama-3.1-8B-Instruct (Grattafiori et al., 2024) as the reader. We set the number of regions N to the number of questions used by DeepRefine and b = 5 . The hub threshold and other settings are given in Ap-pendix G. 
+
+Baselines and Retrievers. We compare QCover with the original KG and two refiners. DeepRe-fine (Huang et al., 2026) processes the given ques-tions one at a time and accumulates edits in ques-tion order, with up to three rounds of subgraph retrieval, including the initial top-10 retrieval. To separate the effect of the queries from that of the backbone, we run it with prompts instead of the RL-trained policy, with the same LLM as QCover and its full action space. It refines the KG on all questions of the seen half, with at most five actions per question, the default of its official evaluation script. GraphRefine (Kim et al., 2026) checks each triple against the passage it was extracted from, and we reimplement it with the same LLM (Ap-pendix H). To test whether the gains hold across retrievers, we use two triple retrievers, Subgraph Retriever (Bai et al., 2025) and ToG (Sun et al., 2024a), and two graph-based text retrievers, Hip-poRAG (Jiménez Gutiérrez et al., 2024) and Hip-poRAG2 (Jiménez Gutiérrez et al., 2025), all with the implementations and default settings of the Au-toSchemaKG toolkit (Bai et al., 2025) and top-
+
+k = 10 . We extend the retrieval settings of Deep-Refine with 2-hop subgraphs for Subgraph, capped at 30,000 tokens, and with top-k = 20 for ToG. 
+
+Evaluation Datasets. We use three multi-hop QA benchmarks, 2WikiMultihopQA (Ho et al., 2020), HotpotQA (Yang et al., 2018), and MuSiQue (Trivedi et al., 2022), whose corpora are built from the passages of their evaluation questions following Jiménez Gutiérrez et al. (2024). We use the conversation QA benchmark LOCOMO (Ma-harana et al., 2024), which evaluates the long-term memory of LLM agents over multi-session dia-logues. For LOCOMO, the corpus consists of the dialogue turns, observations, and session sum-maries, and we use 1,000 of its questions. All KGs are extracted in the AutoSchemaKG triple format (statistics in Appendix G). We split the questions of each dataset into two halves, which play the role of historical and future queries: DeepRefine refines the KG with the first, so the second contains only questions unseen during refinement, while QCover uses no benchmark questions during refinement. We report token-level F1 on each half, and the ablations use all questions. We average F1 over re-trievers for each question and test differences with a paired permutation test (10,000 permutations). 
+
+5.2 Experimental Results Insight #1: QCover brings consistent downstream gains in every retrieval setting, and these gains carry over to unseen questions, whereas the gains of both baselines on unseen questions are small. 
+
+All three refiners use the same LLM, and GraphRe-fine even examines every triple, yet their down-stream gains differ widely, so the gains depend less on the backbone or on how much of the KG is checked than on which queries drive refinement and how it is organized. As shown in Table 1, QCover improves the orig-5Table 1: Main results (F1, %) on seen and unseen questions. The best result within each retriever is in bold and the second best is underlined. Arrows in the Avg. columns give the change over the original KG. 
+
+Multi-hop QA Conversation QA Overall 2WikiMultihopQA HotpotQA MuSiQue LOCOMO Avg. Methods Seen Unseen Seen Unseen Seen Unseen Seen Unseen Seen † Unseen †
+
+Subgraph 43.26 37.26 33.64 36.53 14.86 12.06 24.66 26.41 29.11 28.07 Subgraph + DeepRefine 47.50 36.69 43.38 35.98 21.35 13.04 28.34 21.32 35.14 ↑6.04 26.76 ↓1.31 
+
+Subgraph + GraphRefine 43.22 39.00 36.50 37.04 15.15 13.97 24.78 24.79 29.91 ↑0.81 28.70 ↑0.64 
+
+Subgraph + QCover 45.20 40.75 39.08 42.86 17.44 15.16 28.52 28.19 32.56 ↑3.46 31.74 ↑3.68 
+
+ToG 47.55 40.82 32.62 35.14 13.14 12.18 21.65 23.32 28.74 27.87 ToG + DeepRefine 60.11 41.09 47.26 35.47 27.55 15.83 27.62 23.11 40.64 ↑11.90 28.88 ↑1.01 
+
+ToG + GraphRefine 49.05 42.26 31.65 35.57 14.35 12.64 21.66 24.15 29.18 ↑0.44 28.66 ↑0.79 
+
+ToG + QCover 52.60 45.06 36.94 42.65 17.10 16.28 27.81 26.98 33.61 ↑4.87 32.74 ↑4.88 
+
+HippoRAG 43.41 45.09 47.07 47.38 20.07 20.16 30.88 31.23 35.36 35.97 HippoRAG + DeepRefine 50.66 46.05 59.39 46.66 33.98 25.07 34.48 29.31 44.63 ↑9.27 36.77 ↑0.81 
+
+HippoRAG + GraphRefine 44.15 44.14 49.14 47.36 19.54 21.57 31.28 30.12 36.03 ↑0.67 35.80 ↓0.17 
+
+HippoRAG + QCover 49.57 49.46 52.42 51.58 25.43 24.35 30.78 31.60 39.55 ↑4.19 39.25 ↑3.28 
+
+HippoRAG2 55.09 53.86 63.29 59.48 32.22 29.95 33.35 34.80 45.99 44.52 HippoRAG2 + DeepRefine 56.70 53.20 66.44 58.63 38.73 34.72 38.76 35.15 50.16 ↑4.17 45.43 ↑0.90 
+
+HippoRAG2 + GraphRefine 55.63 53.88 62.99 59.08 34.32 32.21 32.61 34.60 46.39 ↑0.40 44.94 ↑0.42 
+
+HippoRAG2 + QCover 57.59 53.72 62.55 60.62 32.99 32.07 35.43 36.76 47.14 ↑1.15 45.79 ↑1.27 
+
+Extended retrieval settings 
+
+Subgraph (2-hop) 49.59 47.76 34.84 34.85 15.30 12.16 24.12 25.53 30.96 30.08 Subgraph (2-hop) + DeepRefine 62.76 47.74 56.60 34.96 33.75 17.26 28.44 22.16 45.39 ↑14.43 30.53 ↑0.46 
+
+Subgraph (2-hop) + GraphRefine 50.18 49.54 36.64 39.68 17.32 15.72 23.85 24.59 32.00 ↑1.04 32.38 ↑2.31 
+
+Subgraph (2-hop) + QCover 56.23 50.98 43.19 45.48 18.53 16.46 29.06 29.22 36.75 ↑5.79 35.54 ↑5.46 
+
+ToG (top-20) 47.60 44.19 28.49 34.75 13.18 12.45 24.04 24.54 28.33 28.98 ToG (top-20) + DeepRefine 58.38 44.35 46.61 35.78 30.25 16.55 29.55 24.42 41.20 ↑12.87 30.28 ↑1.29 
+
+ToG (top-20) + GraphRefine 50.17 42.58 33.07 37.41 14.18 12.27 23.60 25.50 30.26 ↑1.93 29.44 ↑0.46 
+
+ToG (top-20) + QCover 53.64 47.00 42.11 41.54 17.69 15.90 28.24 29.22 35.42 ↑7.09 33.42 ↑4.43  
+
+> †
+
+Seen and unseen refer to DeepRefine, which refines the KG with the questions of the seen half. QCover uses no benchmark questions during refinement. 
+
+inal KG in every retrieval setting when averaged over the four datasets (significantly in all settings but HippoRAG2, on both halves, Table 7). The gains on LOCOMO show that QCover also applies to the KG-based memory of LLM agents. On av-erage, the gains are larger for triple retrievers than for text retrievers (e.g., 4.9 vs. 1.3 points on unseen questions for ToG and HippoRAG2), since QCover edits triples and leaves the passages unchanged. On LOCOMO, they concentrate in triple retrievers, while HippoRAG changes by less than 0.4 points. DeepRefine gains up to 14.4 points on the ques-tions it has seen but at most 1.3 on unseen ones when averaged over the four datasets, and close to zero on 2WikiMultihopQA and HotpotQA, as its edits stay within the subgraphs retrieved for the given questions and rarely reach the facts that fu-ture questions need. On MuSiQue, DeepRefine also improves unseen questions, by 3.6 points on average, and QCover performs on par with it there. GraphRefine changes F1 by less than one point in most settings on both halves (Insight #3). QCover improves both halves by similar margins and out-performs both baselines on unseen questions in all six settings, significantly so in all but HippoRAG2. As QCover uses no benchmark questions during refinement, these gains reflect improvements to the 
+
+Table 2: Query coverage (%), entities edited (%), and to-tal time (s) ↓ of DeepRefine and QCover. Time includes query synthesis, with 128 parallel calls for QCover and sequential calls for DeepRefine (Appendices J.1 and K). 
+
+Methods 2WikiMultihopQA HotpotQA MuSiQue LOCOMO 
+
+Queries 
+
+DeepRefine 500 472 500 500 QCover 42,652 90,933 98,044 14,937 
+
+Query coverage (%) 
+
+DeepRefine 27.2 10.3 8.6 9.6 QCover 91.4 66.4 59.6 99.4 
+
+Entities edited (%) 
+
+DeepRefine 1.5 2.1 1.7 16.5 QCover 30.8 37.7 31.7 27.6 
+
+Total time (s) 
+
+DeepRefine 1,787 1,992 2,196 1,720 QCover 824 1,216 1,408 424 
+
+KG itself rather than to specific questions. 
+
+Insight #2: QCover’s gains over DeepRefine come from planned coverage and defect-oriented queries, whereas refinement driven by historical queries stays within the part of the KG they ask about. Historical queries cover little of the KG, and DeepRefine narrows this coverage further, as it processes one query per call and edits only the subgraph retrieved for that query. QCover instead partitions the KG first and synthesizes queries for every group, so the coverage of the query set is planned rather than incidental. With a similar num-6Table 3: QCover on KGs built by the original extractors and by DeepSeek-V4.1-Flash, the LLM of QCover. F1 (%) is averaged over Subgraph and ToG (top-20) on all questions. Arrows give the change over the KG above.                                       
+
+> KG extractor Refiner 2WikiMultihopQA HotpotQA MuSiQue LOCOMO Overall Original (3B) –43.08 33.36 13.14 24.91 28.55 QCover 46.65 ↑3.57 41.40 ↑8.04 16.55 ↑3.41 28.54 ↑3.63 33.17 ↑4.62
+> DeepSeek-V4.1-Flash –47.55 44.69 20.49 29.71 35.48 QCover 48.94 ↑1.39 45.66 ↑0.98 21.63 ↑1.13 31.30 ↑1.59 36.76 ↑1.28
+
+ber of refinement units, the queries of DeepRefine cover only 8.6% to 27.2% of the entities and lead to edits on 1.5% to 2.1% of the entities. On LO-COMO, they lead to edits on 16.5% of the entities, as its node replacements rename entities across all their triples. The queries of QCover cover 59.6% to 99.4% of the entities and lead to edits on 27.6% to 37.7% (Table 2, see also Table 10). Histori-cal queries are also written to test reasoning, so even within the part of the KG they cover, they expose a defect only when it happens to break a reasoning chain, whereas each query of QCover is synthesized to check a fact that may be missing or incorrect (Appendix M). As its queries can be synthesized as soon as the KG is built, QCover needs no query history. Al-though it synthesizes 30 to 196 times more queries than DeepRefine, batching them by region keeps the number of refinement units about equal, and since regions are disjoint, these calls can run in parallel, whereas DeepRefine accumulates edits question by question and must run sequentially. As a result, QCover takes 0.25 to 0.64 times as long as DeepRefine with 128 parallel calls, including query synthesis (Table 2). In total, QCover uses 9 to 57 times as many tokens as DeepRefine (Appendix K). Planned coverage lets refinement cover most of the KG, and defect-oriented queries direct it to what needs fixing, which is why the gains of QCover carry over to future queries. We verify the role of coverage by removing the partition in Insight #5. 
+
+Insight #3: Consistency with the source is not enough: QCover refines the KG so that its queries can be answered, and does so region by re-gion, which turns its edits into downstream gains. 
+
+GraphRefine checks every triple against the pas-sage it was extracted from and keeps, deletes, fixes, or rewrites it, yet it changes downstream F1 by less than one point in most settings (Table 1). Checking each triple for consistency with its source thus does little for downstream use. The main difference lies in what drives refine-ment. QCover refines the KG from the perspective of downstream use: each synthesized query asks something the KG should be able to answer, and the refiner edits the triples so that they can answer it. A triple can agree with its source yet leave a question unanswerable, and a fact stated in the pas-sages may be missing from the triples altogether. GraphRefine revises only the triples that already exist, so it cannot notice such gaps, whereas the queries of QCover point the refiner to them. The unit of refinement also differs. Each judg-ment of GraphRefine sees only the document of a single triple, so it cannot relate facts about the same entity that appear in different documents, whereas QCover passes the triples and passages of a whole region to a single call, so the refiner can compare facts across documents, with one call per region instead of one per triple. We separate the contribu-tions of the queries and of region-level refinement by removing query synthesis in Insight #6. 
+
+Insight #4: QCover complements knowledge ex-traction even when both use the same LLM. 
+
+The original KGs are built by 3B extractors (Ap-pendix G), whereas QCover uses DeepSeek-V4.1-Flash, so part of its gains could come from the stronger LLM. We therefore also build each KG with DeepSeek-V4.1-Flash as the extractor, keep-ing the constructor and prompt unchanged. The resulting KGs contain 1.8 to 2.8 times as many triples (Appendix O). We apply QCover to them with region packing and duplicate handling adapted to their size (Table 3). Changing the extractor alone improves F1 by 6.93 points, more than QCover on the original KGs (4.62). QCover further improves the KGs built by DeepSeek-V4.1-Flash by 1.28 points ( p < 0.001 ), with gains of 0.98 to 1.59 points on all four datasets. The gains of QCover thus do not come from a stronger LLM alone. 
+
+5.3 Ablation Study 
+
+We compare QCover with two variants. QCover 
+
+w/o Query Synthesis removes the query synthesis stage, including the second-level partition, so that each call receives only the triples and passages of 7Table 4: Ablations of QCover. F1 (%) is averaged over Subgraph and ToG (top-10). Partition coverage is the share of triples that lie in at least one region. Arrows give the change over QCover.                                       
+
+> Multi-hop QA Conversation QA Overall Variants 2WikiMultihopQA HotpotQA MuSiQue LOCOMO Avg. QCover w/o Query Synthesis 43.21 38.87 14.90 27.15 31.04 ↓1.62
+> QCover w/o Partition 43.60 35.40 14.62 27.32 30.24 ↓2.42
+> QCover 45.90 40.38 16.49 27.88 32.66
+> Partition coverage (%)
+> QCover w/o Partition 55.4 40.4 37.4 53.5 46.7 ↓51.7
+> QCover 97.4 99.1 98.5 98.8 98.4
+
+its region (prompt in Appendix P). Since group an-chors no longer exist, its passages are ordered by the degree of their title entities. QCover w/o Parti-tion replaces the two-level partition with random connected regions, each grown by breadth-first search from random seeds until its load reaches B,with the same number of regions as QCover. Both variants use the same refiner and number of refine-ment batches as QCover. QCover w/o Query Syn-thesis keeps the per-region edit cap of QCover, and QCover w/o Partition applies the same cap formula to the queries of its own regions (Appendix N). We report the average of the two triple retrievers on all questions, as they reflect the changes to the KG most directly (Insight #1). We vary the capacity b
+
+of the second-level partition, which sets how many triples each query group covers, to study how the granularity of query synthesis affects QCover. 
+
+Insight #5: The coverage planned by the partition is essential to the downstream gains. As shown in Table 4, removing the partition causes the largest drop, 2.42 points on average and up to 4.98 on HotpotQA. Random regions cover only 37.4% to 55.4% of the triples, against 97.4% to 99.1% for QCover (Appendix D.1), and many triples fall into several regions. The same budget is thus spent repeatedly on part of the KG, while the rest is never examined. 
+
+Insight #6: The synthesized queries direct refine-ment toward downstream use. As shown in Ta-ble 4, removing query synthesis lowers F1 on all four datasets, by 1.62 points on average, and the drop is significant over all questions of the four datasets (paired permutation test, p < 0.001 ). The variant without queries still improves the original KG on all four datasets, as it refines each region as a whole and can insert facts across documents. The synthesized queries add to this gain: each asks what the KG should be able to answer and serves as an explicit hypothesis about a possibly missing or incorrect fact of the region. Under the same edit cap, the refiner without queries proposes 37% to 67% as many edits (Appendix N): the synthesized queries lead it to edits it would otherwise miss. 
+
+Insight #7: A moderate query granularity works best. As shown in Figure 5 (Appendix G), the default b = 5 performs best on both HotpotQA and 2WikiMultihopQA. On 2WikiMultihopQA, b = 5 
+
+is significantly better than both b = 3 and b = 20 
+
+(p < 0.02 ) and than QCover w/o Query Synthesis 
+
+(p < 0.01 ), whereas on both datasets b = 20 shows no detectable gain over QCover w/o Query Synthe-sis . With b = 3 , each group covers at most three triples, and its queries show no detectable gain over QCover w/o Query Synthesis , as a group this small leaves the synthesizer little to ask about. With 
+
+b = 20 , each group spans many entities, and on HotpotQA the synthesized queries become fewer (81.5k vs. 90.9k) and lead to fewer accepted edits, suggesting that each query is harder to tie to a spe-cific defect. A group must thus be large enough to yield useful queries, yet small enough for each query to target a local defect. 
+
+6 Conclusion 
+
+We propose QCover, a framework for knowledge self-improvement that refines a pre-constructed KB with queries synthesized from the KB and its cor-pus. QCover partitions the KB with a coverage guarantee, reaching over 97% of its facts, and synthesizes defect-oriented queries for its regions, without external queries. Experiments on four benchmarks show consistent downstream gains that carry over to questions unseen during refine-ment, where QCover outperforms strong baselines. QCover further improves KGs extracted by the same LLM, suggesting that extraction and refine-ment are complementary. 8Limitations 
+
+The corpora of the multi-hop benchmarks are built from the passages of their questions, so the KGs are smaller than KBs built from large corpora, and we do not evaluate QCover at a larger scale. QCover also uses more computation than refiners driven by given queries, since it synthesizes its own queries over the whole KG (Appendix K). 
+
+References 
+
+Jiaxin Bai, Wei Fan, Qi Hu, Qing Zong, Chunyang Li, Hong Ting Tsang, Hongyu Luo, Yauwai Yim, Haoyu Huang, Xiao Zhou, Feng Qin, Tianshi Zheng, Xi Peng, Xin Yao, Huiwen Yang, Leijie Wu, Yi Ji, Gong Zhang, Renhai Chen, and Yangqiu Song. 2025. AutoSchemaKG: Autonomous knowledge graph construction through dynamic schema in-duction from web-scale corpora. arXiv preprint arXiv:2505.23628 .Vincent D Blondel, Jean-Loup Guillaume, Renaud Lam-biotte, and Etienne Lefebvre. 2008. Fast unfold-ing of communities in large networks. Journal of Statistical Mechanics: Theory and Experiment ,2008(10):P10008. Antoine Bordes, Nicolas Usunier, Alberto Garcia-Duran, Jason Weston, and Oksana Yakhnenko. 2013. Translating embeddings for modeling multi-relational data. In Advances in Neural Information Processing Systems , volume 26. Curran Associates, Inc. Zihong Chen, Wanli Jiang, Jinzhe Li, Zhonghang Yuan, Huanjun Kong, Wanli Ouyang, and Nanqing Dong. 2025. GraphGen: Enhancing supervised fine-tuning for LLMs with knowledge-driven synthetic data gen-eration. Preprint , arXiv:2505.20416. Prateek Chhikara, Dev Khant, Saket Aryan, Taranjeet Singh, and Deshraj Yadav. 2025. Mem0: Building production-ready AI agents with scalable long-term memory. Preprint , arXiv:2504.19413. Zhuyun Dai, Vincent Y Zhao, Ji Ma, Yi Luan, Jianmo Ni, Jing Lu, Anton Bakalov, Kelvin Guu, Keith Hall, and Ming-Wei Chang. 2023. Promptagator: Few-shot dense retrieval from 8 examples. In The Eleventh International Conference on Learning Representa-tions .DeepSeek-AI, Anyi Xu, B. Li, Bangcai Lin, Bing Xue, BingCheng Xian, Bingzheng Xu, Bochao Wu, Bowei Zhang, Boyi Deng, C. C. Yu, Chao Jin, Chaofan Lin, Chen Dong, Chenbing Wang, Chenfan Feng, Chengda Lu, Chenggang Zhao, Chengqi Deng, and 573 others. 2026. DeepSeek-V4.1-Flash: Push-ing the limits of KV cache compression. Preprint ,arXiv:2609.19969. Na Dong, Natthawut Kertkeidkachorn, Xin Liu, and Kiyoaki Shirai. 2025. Refining noisy knowledge graph with large language models. In Proceedings of the Workshop on Generative AI and Knowledge Graphs (GenAIK) , pages 78–86, Abu Dhabi, UAE. International Committee on Computational Linguis-tics. Darren Edge, Ha Trinh, Newman Cheng, Joshua Bradley, Alex Chao, Apurva Mody, Steven Truitt, Dasha Metropolitansky, Robert Osazuwa Ness, and Jonathan Larson. 2025. From local to global: A graph RAG approach to query-focused summariza-tion. Preprint , arXiv:2404.16130. Miroslav Fiedler. 1973. Algebraic connectivity of graphs. Czechoslovak Mathematical Journal ,23(2):298–305. Huan-ang Gao, Jiayi Geng, Wenyue Hua, Mengkang Hu, Xinzhe Juan, Hongzhang Liu, Shilong Liu, Ji-ahao Qiu, Xuan Qi, Qihan Ren, Yiran Wu, Hongru WANG, Han Xiao, Yuhang Zhou, Shaokun Zhang, Ji-ayi Zhang, Jinyu Xiang, Yixiong Fang, Qiwen Zhao, and 8 others. 2026. A survey of self-evolving agents: What, when, how, and where to evolve on the path to artificial super intelligence. Transactions on Machine Learning Research . Survey Certification. Yunfan Gao, Yun Xiong, Xinyu Gao, Kangxiang Jia, Jinliu Pan, Yuxi Bi, Yi Dai, Jiawei Sun, Meng Wang, and Haofen Wang. 2024. Retrieval-augmented gener-ation for large language models: A survey. Preprint ,arXiv:2312.10997. Michael R. Garey and David S. Johnson. 1979. Com-puters and Intractability: A Guide to the Theory of NP-Completeness . W. H. Freeman, New York. Hussam Ghanem and Christophe Cruz. 2025. Enhanc-ing knowledge graph construction: Evaluating with emphasis on hallucination, omission, and graph simi-larity metrics. Preprint , arXiv:2502.05239. Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav Pandey, Abhishek Kadian, Ahmad Al-Dahle, Aiesha Letman, Akhil Mathur, Alan Schel-ten, Alex Vaughan, Amy Yang, Angela Fan, Anirudh Goyal, Anthony Hartshorn, Aobo Yang, Archi Mi-tra, Archie Sravankumar, Artem Korenev, Arthur Hinsvark, and 542 others. 2024. The Llama 3 herd of models. arXiv preprint arXiv:2407.21783 .Haoyu Han, Yu Wang, Harry Shomer, Kai Guo, Ji-ayuan Ding, Yongjia Lei, Mahantesh Halappanavar, Ryan A. Rossi, Subhabrata Mukherjee, Xianfeng Tang, Qi He, Zhigang Hua, Bo Long, Tong Zhao, Neil Shah, Amin Javari, Yinglong Xia, and Jiliang Tang. 2025. Retrieval-augmented generation with graphs (GraphRAG). Preprint , arXiv:2501.00309. Xanh Ho, Anh-Khoa Duong Nguyen, Saku Sugawara, and Akiko Aizawa. 2020. Constructing a multi-hop QA dataset for comprehensive evaluation of reasoning steps. In Proceedings of the 28th Inter-national Conference on Computational Linguistics ,
+
+9pages 6609–6625, Barcelona, Spain (Online). Inter-national Committee on Computational Linguistics. Haoyu Huang, Jiaxin Bai, Shujie Liu, Yang Wei, Hui-hao Jing, Hong Ting Tsang, Yisen Gao, Zhongwei Xie, Yufei Li, and Yangqiu Song. 2026. DeepRe-fine: Agentic knowledge refinement via reinforce-ment learning. arXiv preprint arXiv:2605.10488 .Bernal Jiménez Gutiérrez, Yiheng Shu, Yu Gu, Michi-hiro Yasunaga, and Yu Su. 2024. HippoRAG: Neu-robiologically inspired long-term memory for large language models. In Advances in Neural Information Processing Systems (NeurIPS) .Bernal Jiménez Gutiérrez, Yiheng Shu, Weijian Qi, Sizhe Zhou, and Yu Su. 2025. From RAG to memory: Non-parametric continual learning for large language models. In International Conference on Machine Learning (ICML) .George Karypis and Vipin Kumar. 1998. A fast and high quality multilevel scheme for partitioning irreg-ular graphs. SIAM Journal on Scientific Computing ,20(1):359–392. Donghyun Kim, Hyeongjun Yang, Seokju Hwang, Kyong-Ho Lee, and Chanhee Lee. 2026. LLMs as knowledge graph refiners: Mitigating factual incon-sistencies in generative knowledge extraction. In 
+
+Proceedings of the 64th Annual Meeting of the As-sociation for Computational Linguistics (Volume 1: Long Papers) , pages 29358–29378. Association for Computational Linguistics. Sukhamay Kundu and Jayadev Misra. 1977. A linear tree partitioning algorithm. SIAM Journal on Com-puting , 6(1):151–154. Patrick Lewis, Ethan Perez, Aleksandra Piktus, Fabio Petroni, Vladimir Karpukhin, Naman Goyal, Hein-rich Küttler, Mike Lewis, Wen-tau Yih, Tim Rock-täschel, Sebastian Riedel, and Douwe Kiela. 2020. Retrieval-augmented generation for knowledge-intensive NLP tasks. In Advances in Neural Infor-mation Processing Systems , volume 33, pages 9459– 9474. Curran Associates, Inc. Zhaoyang Li, Zenghuang Fu, Qiuyuan Ai, Ping Jiang, Haoyu Wu, Minghui Wu, Chenxu Zhao, Jie Song, and Guannan He. 2026. CoEvoKG: Co-evolving knowledge graphs with self-evolving search agents. 
+
+Preprint , arXiv:2608.01904. J. A. Lukes. 1974. Efficient algorithm for the partition-ing of trees. IBM Journal of Research and Develop-ment , 18(3):217–224. Adyasha Maharana, Dong-Ho Lee, Sergey Tulyakov, Mohit Bansal, Francesco Barbieri, and Yuwei Fang. 2024. Evaluating very long-term conversational memory of LLM agents. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 13851– 13870, Bangkok, Thailand. Association for Compu-tational Linguistics. Aishan Maoliniyazi, Chaohong Ma, and Xiaofeng Meng. 2026. KGER: Knowledge graph error de-tection and refinement with reinforcement learning. In ICASSP 2026 - 2026 IEEE International Confer-ence on Acoustics, Speech and Signal Processing (ICASSP) , page 2276–2280. IEEE. Nipun Misra, Vikranth Udandarao, Aanchal Gupta, Yogender Kumar, Manuj Mukherjee, and Raghava Mutharaju. 2026. KGCQual: An interpretable frame-work for evaluating the knowledge graph construc-tion quality from text. Preprint , arXiv:2607.10212. Belinda Mo, Kyssen Yu, Joshua Kazdan, Proud Mpala, Lisa Yu, Charilaos I. Kanatsoulis, and Sanmi Koyejo. 2025. KGGen: Extracting knowledge graphs from plain text with language models. In The Thirty-ninth Annual Conference on Neural Information Process-ing Systems .Heiko Paulheim. 2017. Knowledge graph refinement: A survey of approaches and evaluation methods. Se-mantic Web , 8(3):489–508. Fabio Petroni, Tim Rocktäschel, Sebastian Riedel, Patrick Lewis, Anton Bakhtin, Yuxiang Wu, and Alexander Miller. 2019. Language models as knowl-edge bases? In Proceedings of the 2019 Confer-ence on Empirical Methods in Natural Language Pro-cessing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP) ,pages 2463–2473, Hong Kong, China. Association for Computational Linguistics. Alex Pothen, Horst D. Simon, and Kang-Pu Liou. 1990. Partitioning sparse matrices with eigenvectors of graphs. SIAM Journal on Matrix Analysis and Appli-cations , 11(3):430–452. Preston Rasmussen, Pavlo Paliychuk, Travis Beauvais, Jack Ryan, and Daniel Chalef. 2025. Zep: A tempo-ral knowledge graph architecture for agent memory. 
+
+Preprint , arXiv:2501.13956. Mohammad Javad Saeedizade, Najmeh Torabian, and Behrouz Minaei-Bidgoli. 2022. KGRefiner: Knowl-edge graph refinement for improving accuracy of translational link prediction methods. In Proceed-ings of the Third Workshop on Simple and Efficient Natural Language Processing (SustaiNLP) , pages 10–16, Abu Dhabi, United Arab Emirates (Hybrid). Association for Computational Linguistics. Budhitama Subagdja, D. Shanthoshigaa, Zhaoxia Wang, and Ah-Hwee Tan. 2024. Machine learning for refin-ing knowledge graphs: A survey. ACM Computing Surveys , 56(6):1–38. Jiashuo Sun, Chengjin Xu, Lumingyuan Tang, Saizhuo Wang, Chen Lin, Yeyun Gong, Lionel M. Ni, Heung-Yeung Shum, and Jian Guo. 2024a. Think-on-graph: Deep and responsible reasoning of large language model on knowledge graph. In International Confer-ence on Learning Representations (ICLR) .
+
+10 Kai Sun, Yifan Xu, Hanwen Zha, Yue Liu, and Xin Luna Dong. 2024b. Head-to-tail: How knowledgeable are large language models (LLMs)? A.K.A. will LLMs replace knowledge graphs? In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Hu-man Language Technologies (Volume 1: Long Pa-pers) , pages 311–325, Mexico City, Mexico. Associ-ation for Computational Linguistics. Harsh Trivedi, Niranjan Balasubramanian, Tushar Khot, and Ashish Sabharwal. 2022. MuSiQue: Multi-hop questions via single-hop question composition. 
+
+Transactions of the Association for Computational Linguistics , 10:539–554. Hong Ting Tsang, Jiaxin Bai, Haoyu Huang, Qiao Xiao, Tianshi Zheng, Baixuan Xu, Shujie Liu, and Yangqiu Song. 2025. AutoGraph-R1: End-to-end re-inforcement learning for knowledge graph construc-tion. arXiv preprint arXiv:2510.15339 .Yizhong Wang, Yeganeh Kordi, Swaroop Mishra, Alisa Liu, Noah A. Smith, Daniel Khashabi, and Hannaneh Hajishirzi. 2023. Self-instruct: Aligning language models with self-generated instructions. In Proceed-ings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) ,pages 13484–13508, Toronto, Canada. Association for Computational Linguistics. Wujiang Xu, Zujie Liang, Kai Mei, Hang Gao, Juntao Tan, and Yongfeng Zhang. 2025. A-Mem: Agentic memory for LLM agents. In The Thirty-ninth An-nual Conference on Neural Information Processing Systems .Chang Yang, Chuang Zhou, Yilin Xiao, Su Dong, Luyao Zhuang, Yujing Zhang, Zhu Wang, Zijin Hong, Zheng Yuan, Zhishang Xiang, Shengyuan Chen, Huachi Zhou, Qinggang Zhang, Ninghao Liu, Jinsong Su, Xinrun Wang, Yi Chang, and Xiao Huang. 2026. Graph-based agent memory: Taxonomy, techniques, and applications. Preprint ,arXiv:2602.05665. Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William Cohen, Ruslan Salakhutdinov, and Christo-pher D. Manning. 2018. HotpotQA: A dataset for diverse, explainable multi-hop question answering. In Proceedings of the 2018 Conference on Empiri-cal Methods in Natural Language Processing , pages 2369–2380, Brussels, Belgium. Association for Com-putational Linguistics. Liang Yao, Chengsheng Mao, and Yuan Luo. 2019. KG-BERT: BERT for knowledge graph completion. 
+
+Preprint , arXiv:1909.03193. Bowen Zhang and Harold Soh. 2024. Extract, define, canonicalize: An LLM-based framework for knowl-edge graph construction. In Proceedings of the 2024 Conference on Empirical Methods in Natural Lan-guage Processing , pages 9820–9836, Miami, Florida, USA. Association for Computational Linguistics. Andrew Zhao, Yiran Wu, Yang Yue, Tong Wu, Quentin Xu, Yang Yue, Matthieu Lin, Shenzhi Wang, Qingyun Wu, Zilong Zheng, and Gao Huang. 2025a. Absolute zero: Reinforced self-play reasoning with zero data. In The Thirty-ninth Annual Conference on Neural Information Processing Systems .Xinkui Zhao, Haode Li, Yifan Zhang, Guanjie Cheng, and Yueshen Xu. 2025b. TRAIL: Joint inference and refinement of knowledge graphs with large language models. Preprint , arXiv:2508.04474. 
+
+11 Appendix of QCover 
+
+A NP-Hardness of the Partition Problem 12 
+
+B Hub Rule . . . . . . . . . . . . . . . . 12 
+
+C Proof of Theorem 1 . . . . . . . . . . 13 C.1 Capacity Condition . . . . . . . . 13 C.2 Notation . . . . . . . . . . . . . . 13 C.3 Structure after Peeling . . . . . . 14 C.4 Optimal Tree Partitioning . . . . . 15 C.5 Lower Bound for Any Feasible Partition . . . . . . . . . . . . . . 15 C.6 Feasibility and Cut of Algorithm 1 16 C.7 Proof of Theorem 1 . . . . . . . . 17 C.8 Remarks . . . . . . . . . . . . . . 17 
+
+D Partition Algorithm . . . . . . . . . . 18 D.1 Comparison of Partition Algorithms 18 
+
+E The Second Layer . . . . . . . . . . . 19 
+
+F Refinement Details . . . . . . . . . . . 19 
+
+G Datasets . . . . . . . . . . . . . . . . . 20 
+
+H Baselines . . . . . . . . . . . . . . . . 21 
+
+I Significance Tests . . . . . . . . . . . . 21 
+
+J Coverage in Practice . . . . . . . . . . 21 J.1 Entities Covered and Edited . . . 21 
+
+K Cost Analysis . . . . . . . . . . . . . . 22 
+
+L Seen and Edited Parts of the KG . . . 22 
+
+M Quality of Edits . . . . . . . . . . . . 22 
+
+N Edit Budget in the Ablations . . . . . 23 
+
+O KGs Built by DeepSeek-V4.1-Flash . 23 
+
+P Prompts . . . . . . . . . . . . . . . . . 23 
+
+A NP-Hardness of the Partition Problem 
+
+Proposition 2. The problem of Section 3 is NP-hard, even when all edge weights are 1 and B = 3 .Proof. We reduce from P ARTITION INTO TRIAN - 
+
+> GLES
+
+(Garey and Johnson, 1979, GT11): given a simple graph G = ( V, E ), decide whether V can be partitioned into sets of three nodes that each induce a triangle. We use the same graph with 
+
+we = 1 for all e ∈ E and B = 3 , and ask whether some feasible partition P covers at least |V | triples, i.e., whether max P Cov( P ) ≥ | V |/w (E).For every region S with load( S) = |E[S]| ≤ 3,we have |E[S]| ≤ | S|, with equality only if S
+
+induces a triangle: if |S| = 1 , then |E[S]| = 0 ,if |S| = 2 , then |E[S]| ≤ 1, if |S| = 3 , then 
+
+|E[S]| ≤ 3, with equality exactly for a triangle, if |S| ≥ 4, then |E[S]| ≤ 3 < |S|. Summing over the regions of a feasible partition P gives ∑︁  
+
+> S∈P
+
+|E[S]| ≤ ∑︁ S∈P |S| = |V |, with equality only if every region induces a triangle. If V can be partitioned into triangles, this par-tition is feasible (each load is 3) and covers |V |
+
+triples. Conversely, if a feasible partition covers at least |V | triples, equality holds above, so every re-gion is a triangle. The reduction takes polynomial time, so the problem is NP-hard. 
+
+B Hub Rule 
+
+The hub set H is fixed from the KG alone, before query synthesis, refinement, and evaluation. It is the union H = Hrel ∪ Hlit of relational hubs and literal hubs. 
+
+Hubs in the partition. Hub nodes denote a gen-eral category or a literal value, and they connect nodes that are unrelated to each other. For exam-ple, in 2WikiMultihopQA the entity film director 
+
+is linked to 121 triples, so directors with no actual relation sit two hops apart. To simplify the KG structure and tighten the guarantee, we fix a hub set H in advance and partition only G′ = G − H.A hub triple is still accounted for: it is charged to the region holding its non-hub endpoint through the hub load h(x), the number of triples between 
+
+x and H. Hubs are thus treated as attribute values rather than as entities to be refined: a triple be-tween x and a hub is examined as a fact about 
+
+x in the region holding x, and triples between two hubs are left out of the coverage objective. The load of a region S ⊆ V \ H is therefore 
+
+load( S) = w(E[S]) + ∑︁ x∈S h(x), and the cover-age denominator becomes m′, the total number of triples minus those with both endpoints in H:
+
+Cov( P ) = ∑︁ S∈P load( S)
+
+m′ .
+
+This refines Cov( P ) and load( S) of Section 3. Re-moving hubs shrinks the core from 6,497 to 3,926 12 triples on 2WikiMultihopQA, and from 4,794 to 1,944 on HotpotQA, and by 56% on MuSiQue and 97% on LOCOMO. 
+
+Relational hubs. A node is in Hrel if it is the object of a type relation and its weighted degree in 
+
+G, the total weight of its edges, is at least a thresh-old. The threshold is the 99th percentile of the weighted degree over all nodes of G: 15 on 2Wiki-MultihopQA and 10 on HotpotQA. A relation is a type relation if its string, lowercased and stripped, falls into one of four families. The extractor emits free-form relation strings, so each family covers several surface forms: • is-a : a form of be (is , are , was , were ) followed by a or an , optionally separated by a space or a hyphen, isa , instance of , type of , or a alone, • occupation : strings containing occupation ,
+
+profession , worked as , works as , career , or 
+
+job ,• genre : genre , or strings containing genres ,• role : strings containing served as , acts as ,
+
+role , position , or title held .
+
+Literal hubs. A node is in Hlit if its whole name, after stripping, is a literal value: a year (three or four digits, optionally preceded by c. , ca. , or circa 
+
+and optionally followed by s), a date (day–month– year, month–day–year, month–year, or numeric for-mats such as 1943-10-24 and 24/10/1943), a range of two years joined by and , to , until , or a dash, or a number, with optional thousands separators and decimals. Names that contain digits along with other words, such as Apollo 11 or 1911 Revolu-tion , are not literals. Literal hubs have no degree threshold. 
+
+Scope of the threshold. The degree threshold ap-plies only to the candidates of Hrel . Taking every node whose weighted degree reaches the 99th per-centile as a hub gives a different H. The rule is syn-tactic and needs no manual labeling. In exchange, it misses a few nodes that act as hubs semantically. The largest hub load among non-hub nodes is 16, on the HotpotQA node Year (weighted degree 20), which is neither the object of a type relation nor a literal. The search for B starts from the largest hub load (Section 4.1), so such nodes still satisfy 
+
+h(x) ≤ B.
+
+Entities excluded from anchors. Anchors (Sec-tion 4.2) are not taken from the set N of the objects of type relations, with no degree threshold, and of nationality relations. A relation is a national-ity relation if its string contains nationalit , citizen ,
+
+ethnic , country of origin , or country of birth , or equals is from or hails from . Strings longer than 40 characters, country of release , and country of residence are excluded. Unlike hubs, the entities of 
+
+N that are not hubs stay in the partition. They are too generic to serve as the focus of a query. 
+
+C Proof of Theorem 1 
+
+C.1 Capacity Condition 
+
+The guarantee holds for any core partitioner A
+
+whose groups M1, . . . , M t satisfy, for every group 
+
+Mj , the capacity condition 
+
+w(E(C) ∩ E[Mj ]) + ∑︂ 
+
+> x∈Mj
+
+res( x) ≤ B, (⋆)where res( x) is the load of the forest block left at core node x (Algorithm 1, line 17). Recursive spectral bisection satisfies ( ⋆) (Proposition 15 in Appendix C.8). 
+
+C.2 Notation 
+
+We use the definitions of Sections 3 and 4.1: the hub set H, G′ = G − H, the hub load h(x), the denominator m′, the load load( S) = w(E[S]) + ∑︁  
+
+> x∈S
+
+h(x), the capacity B, the core C, the at-tached trees Tr, Topt (T ), res( x), and condition ( ⋆). Below, E[S] denotes the edges of G′ with both endpoints in S.
+
+Partitions and coverage. A partition P = {Si}
+
+is a partition of V \ H into regions. Regions need not be connected. P is feasible if load( S) ≤ B for every S ∈ P , and Cut( P ) is the set of edges of 
+
+G′ whose endpoints lie in different regions. Every edge of G′ lies either in E[S] for exactly one S ∈
+
+P or in Cut( P ), and every hub triple (x, y ), y ∈
+
+H, is counted in the load of the region holding x.Hence ∑︁ S∈P load( S) = m′ − w(Cut( P )) , and 
+
+Cov( P ) = 1 − w(Cut( P )) 
+
+m′ .
+
+Cov OPT is the maximum of Cov( P ) over feasible partitions. It is defined for the fixed H and the accounting above. 13 Core–periphery decomposition. We take the 2-core of G′, obtained by repeatedly deleting nodes with at most one neighbor. What remains is the part of the graph that contains all its cycles, which we call the core C, with core edges E(C). The other edges form a forest: trees attached to the core and tree components without core nodes. A 
+
+tree component is a connected component of G′
+
+that contains no node of C. Isolated nodes are tree components. A periphery node is a node outside 
+
+C in a component that contains a core node. For a core node r, the attached tree Tr consists of r and the periphery nodes attached to r, rooted at r. The core edges at r are not in Tr (Lemma 7 makes this precise). 
+
+Tree partitioning. An instance of the tree parti-tioning problem TP is a tree T with node weights 
+
+h(v) ≥ 0, edge weights we ≥ 1, and capacity B.A cut set F ⊆ E(T ) splits T into blocks, the con-nected components of T − F . The load of a block 
+
+Y is 
+
+load T (Y ) = ∑︂ 
+
+> v∈Y
+
+h(v) + w(ET (Y )) ,
+
+where ET (Y ) is the set of tree edges with both endpoints in Y : nodes count only their hub load, and an edge counts only if it is kept. F is feasible if every block has load at most B, and Topt (T ) is the minimum of w(F ) over feasible F . For an attached tree Tr, the root r has weight h(r).
+
+Components. Let K1, . . . , K p be the connected components of G′, with load( K) = w(E(K)) + ∑︁  
+
+> x∈K
+
+h(x). A component is large if load( K) >B and small otherwise. L is the set of large com-ponents. For a component K, CK , Ttot (K), and 
+
+m′(K) are the 2-core, the sum of Topt (T ) over the tree components and attached trees, and the number of triples ( w(E(K)) + ∑︁ x∈K h(x)), all computed on G′[K]. Thus CL =⋃︁ K∈L CK . The split of 
+
+K is the output of the branch of Algorithm 1 for large components, run on G′[K]. The proofs below apply it to any component. 
+
+Lemma 3 (Tree fact) . Let F be a cut set of a tree 
+
+T . If e ∈ F , the endpoints of e lie in different blocks of T − F . Equivalently, a tree edge with both endpoints in one block is not in F .Proof. A tree has a unique path between any two nodes. For the endpoints of e, this path is e itself, which T − F does not contain. 
+
+C.3 Structure after Peeling Proposition 4 (Peeling) . Let X ⊆ V (G′) be such that every node of G′[X] has at least two neighbors in G′[X]. Then X ⊆ C, for any order of deleting nodes with at most one neighbor. Proof. Suppose the peeling deletes a node of X,and let x be the first such node. When x is deleted, it has at most one neighbor. No node of X has been deleted yet, so the at least two neighbors of x in 
+
+G′[X] are still present, a contradiction. 
+
+Corollary 5 (Order independence) . Peeling in two different orders leaves the same node set. Hence C
+
+is well defined. Proof. Let the two orders leave C1 and C2. Peeling stops when no node has at most one neighbor, so every node of G′[C1] has at least two neighbors in 
+
+G′[C1]. Proposition 4 applied to the second order gives C1 ⊆ C2, and symmetrically C2 ⊆ C1.
+
+Corollary 6 (Tree components) . Every connected component of G′ without a core node is a tree. Proof. If such a component contained a cycle Z,every node of G′[V (Z)] would have at least two neighbors, and Proposition 4 would give V (Z) ⊆
+
+C, a contradiction. 
+
+Lemma 7 (Structure) . Let K be a connected com-ponent of G′ that contains a core node, and J aconnected component of K − C. Then J is a tree and has exactly one edge to C. Consequently: (i) every periphery node belongs to exactly one Tr, (ii) all neighbors of a periphery node lie in its Tr, (iii) 
+
+E(G′) is the disjoint union of E(C), the edge sets 
+
+E(Tr), and the edge sets of the tree components. Proof. (a) J is a tree. If J contained a cycle Z,then in G′[C ∪ V (Z)] the nodes of Z have two neighbors on Z, and the core nodes keep their at least two neighbors in G′[C]. Proposition 4 gives 
+
+V (Z) ⊆ C, contradicting Z ⊆ J.
+
+(b) J has at least one edge to C. J is a whole component of K − C, so every edge between J
+
+and the rest of K ends in C. Since K is connected and contains a core node, there is at least one such edge. 
+
+(c) J has at most one edge to C. Suppose there are two different edges (q1, c 1) and (q2, c 2) with 
+
+qi ∈ J and ci ∈ C. Take a path π from q1 to q2 in J
+
+(a single node if q1 = q2) and form c1−q1−π−q2−
+
+c2. If c1̸ = c2, this is a path whose internal nodes, those of π, have two neighbors on it. If c1 = c2,14 the two edges differ, so q1̸ = q2 and it is a cycle on which every node of π has two neighbors. In both cases every node of G′[C ∪ V (π)] has at least two neighbors, and Proposition 4 gives V (π) ⊆ C,contradicting π ⊆ J.By (a)–(c), each J is joined by a single edge 
+
+(q, r ) to a single core node r, and Tr is r together with all components J joined to r and their joining edges. Tr is a tree, since trees each joined to r by one edge form no cycle. (i) Each periphery node lies in exactly one J, hence in exactly one Tr. (ii) A neighbor of a periphery node v ∈ J lies in J or in 
+
+C, and by (c) the only core neighbor is r. (iii) Let 
+
+e = ( u, v ) ∈ E(G′). If u, v ∈ C, then e ∈ E(C).If one endpoint is a periphery node, e lies in the unique Tr of that node by (ii). Otherwise e lies in a tree component. The three classes are disjoint. By Corollary 6 and Lemma 7, every input to TREE DP is a tree, and the edges outside E(C)
+
+form a forest. 
+
+C.4 Optimal Tree Partitioning Lemma 8 (Exact tree DP) . Suppose h(v) ≤ B
+
+for every node v of a tree T . TREE DP computes 
+
+Topt (T ) and a feasible cut set that attains it, in 
+
+O(nB 2) time for a tree with n nodes. Proof. TREE DP is the tree knapsack of Lukes (1974). Root T at a node ρ (ρ = r for Tr). For a node v with children u1, . . . , u d, let T (i) 
+
+> v
+
+be v
+
+together with the subtrees of its first i children, and let f (i) 
+
+> v
+
+(β), for β ∈ { 0, . . . , B }, be the minimum 
+
+w(F ) over cut sets F of T (i) 
+
+> v
+
+such that the block of v has load exactly β and every block has load at most B (∞ if none exists). Initially f (0)  
+
+> v
+
+(h(v)) = 0 
+
+and f (0)  
+
+> v
+
+(β) = ∞ otherwise. Adding the child 
+
+u = ui, joined by an edge of weight w, with 
+
+g = f (du) 
+
+> u
+
+, where du is the number of children of u:
+
+f (i) 
+
+> v
+
+(β) = min (︂ f (i−1)  
+
+> v
+
+(β) + w + min  
+
+> β′
+
+g(β′),
+
+min  
+
+> β1+w+β2=β
+
+f (i−1)  
+
+> v
+
+(β1) + g(β2))︂ ,
+
+where the first term cuts (v, u ) and the second keeps it. The answer is Topt (T ) = min β f (d) 
+
+> ρ
+
+(β).A cut set of T (i) 
+
+> v
+
+decomposes uniquely into a cut set of T (i−1)  
+
+> v
+
+, a cut set of the subtree of u, and the choice for (v, u ). If (v, u ) is cut, the blocks are those of the two parts. If it is kept, the blocks of v
+
+and u merge into one block of load β1 + w + β2,since a kept edge counts toward the load. In both cases, the cut set is feasible exactly when both parts are feasible and the block of v has load at most B. The total cut weight is the sum of the two subproblem costs, plus w if (v, u ) is cut. The parts interact only through β1 and β2, so the recursion is exact. Backtracking recovers an optimal cut set. Each of the n − 1 merges takes O(B2) time. 
+
+C.5 Lower Bound for Any Feasible Partition Lemma 9 (Restriction) . Let P be a feasible parti-tion and T an attached tree or a tree component. Then w(Cut( P ) ∩ E(T )) ≥ Topt (T ).Proof. Let F = Cut( P ) ∩ E(T ), the edges of T
+
+whose endpoints lie in different regions. We show that F is a feasible cut set of T . Let Y be a block of T − F .(1) Y lies in a single region S. Any two nodes of Y are joined by a path in E(T ) \ F , and each edge on it has both endpoints in one region. (2) load T (Y ) ≤ load( S). Since Y ⊆ S,
+
+ET (Y ) ⊆ E[S], and all weights are nonnegative, we have 
+
+load T (Y ) ≤ load( S) ≤ B. 
+
+(3) By (2), F is feasible, so w(F ) ≥ Topt (T ).If T = Tr and r ∈ Y , h(r) appears on both sides, since r ∈ S. The core edges of r are not in load T (Y ) but may be in load( S), which only enlarges the right-hand side. A region may contain several blocks of T . The proof uses only that each block lies in one region. 
+
+Proposition 10 (Upper bound) . Suppose h(x) ≤
+
+B for every x ∈ V \ H. Then for every feasible partition P ,
+
+w(Cut( P )) ≥∑︂ 
+
+> T
+
+Topt (T ),
+
+where T ranges over the tree components and the attached trees of G′. Hence Cov OPT ≤ 1 −∑︁  
+
+> T
+
+Topt (T )/m ′.Proof. Each node in a region of its own has load 
+
+h(x) ≤ B, so a feasible partition exists. There are finitely many, so the optimum exists. By 15 Lemma 7 (iii), the edge sets of the trees are pair-wise disjoint, so by Lemma 9 
+
+w(Cut( P )) ≥∑︂ 
+
+> T
+
+w(Cut( P ) ∩ E(T )) 
+
+≥∑︂ 
+
+> T
+
+Topt (T ).
+
+This holds for every feasible P , in particular for an optimal one. 
+
+C.6 Feasibility and Cut of Algorithm 1 Lemma 11 (Component additivity) . (i) C ∩
+
+K = CK for every component K. (ii) Ev-ery tree component and every attached tree lies within one component, so ∑︁ T Topt (T ) =∑︁  
+
+> K
+
+Ttot (K), w(E(C)) = ∑︁ K w(E(CK )) , and 
+
+m′ =∑︁ K m′(K). (iii) For every partition P ,
+
+w(Cut( P )) = ∑︁ K w(Cut( P ) ∩ E(K)) .Proof. (i) Whether a node is deleted depends only on its current neighbors, which lie in its compo-nent. Peeling G′ is thus a union of peelings of the 
+
+G′[K], interleaved in some order. By Corollary 5 the order does not matter, so C ∩ K = CK . (ii) A tree component is itself a component. An at-tached tree Tr consists of r and nodes connected to r, so it lies in the component of r. By (i), the attached trees computed on G′[K] are those com-puted on G′. Core edges, all other edges, and each 
+
+h(x) belong to one component. (iii) There are no edges between components, and the sets E(K) are pairwise disjoint. 
+
+Lemma 12 (Small components) . If load( K) ≤ B,then Ttot (K) = 0 .Proof. Let T be a tree component or an attached tree in K, and take F = ∅. The whole tree is one block of load ∑︁ v∈T h(v) + w(E(T )) . The nodes of T lie in K and its edges are edges of G′[K],so these terms appear, distinct, in load( K) =
+
+w(E(K)) + ∑︁ x∈K h(x), whose other terms are nonnegative. Hence the load is at most load( K) ≤
+
+B, F = ∅ is feasible, and Topt (T ) = 0 . For Tr, the core edges of r are not in Tr but are in load( K),which only enlarges the right-hand side. 
+
+Lemma 13 (Split of a component) . Let K be a component with h(x) ≤ B for every x ∈ K, and let A satisfy (⋆). The split of K is a feasible parti-tion of K, and the weight of its cut edges is at most 
+
+Ttot (K) + w(E(CK )) . The singleton partitioner 
+
+Asingle , which puts every core node in a group of its own, satisfies (⋆).Proof. We work in G′[K]. By Lemma 11, its core, attached trees, and loads are those of G′ restricted to K. If CK = ∅, K is a tree (Corollary 6), and Steps 3 and 5 below apply with T = K.
+
+Step 1: res( x) ≤ B. If trees are attached to 
+
+x, Rx is a block of a feasible cut set of Tx, and 
+
+res( x) = load( Rx) = load Tx (Rx) ≤ B: by Lemma 7 (ii), (iii) and Lemma 3, the edges of 
+
+G′ inside Rx are exactly ETx (Rx). Otherwise 
+
+res( x) = h(x) ≤ B. Hence Asingle satisfies ( ⋆): a singleton group has no core edge, and its left-hand side is res( x) ≤ B.
+
+Step 2: the output partitions K. By Lemma 7 (i), every node lies in exactly one of: a tree component, a block of some Tr not containing r, or some Rx.Each Rx lies in exactly one group Mj .
+
+Step 3: blocks not containing a core node are feasible. Let a region S be a block Y of a tree com-ponent, or a block Y of an attached tree Tr with r / ∈
+
+Y , and let T be that tree. By Lemma 7 (ii) and (iii), the edges of E[S] are edges of T , and by Lemma 3 those with both endpoints in Y are not cut, so 
+
+E[S] = ET (Y ) and load( S) = load T (Y ) ≤ B.
+
+Step 4: core regions are feasible. Let Sj =⋃︁  
+
+> x∈Mj
+
+Rx and e = ( u, v ) ∈ E[Sj ]. If u, v ∈ C,then e ∈ E(C) ∩ E[Mj ]. If u is a periphery node, then by Lemma 7 (ii) e ∈ E(Tr) for the attached tree Tr of u, so v ∈ V (Tr). The only nodes of Tr in core regions are those of Rr, so u, v ∈ Rr and r ∈
+
+Mj , and by Lemma 3 e ∈ ETr (Rr). Conversely, the edges of E(C) ∩ E[Mj ] and of ETr (Rr), r ∈
+
+Mj , all lie in E[Sj ], and these sets are pairwise disjoint (Lemma 7 (iii)). Hence 
+
+load( Sj ) = w(E(C) ∩ E[Mj ]) + ∑︂ 
+
+> x∈Mj
+
+res( x)
+
+≤ B, 
+
+by ( ⋆). For a core node x without attached trees, 
+
+Rx = {x} and res( x) = h(x).
+
+Step 5: the cut. Let e be a cut edge. By Lemma 7 (iii), e ∈ E(CK ) or e is an edge of a tree T . In the latter case, if e /∈ FT , the cut set T REE DP returns for T , then both endpoints of e lie in one block, and a block always lies in one region, a contradiction. So the cut edges lie in E(CK ) ∪⋃︁ T FT , and their weight is at most w(E(CK )) + ∑︁ T w(FT ) = w(E(CK )) + 
+
+Ttot (K), since each FT is optimal (Lemma 8). 
+
+Lemma 14 (Algorithm 1) . Suppose h(x) ≤ B for every x ∈ V \ H and A satisfies (⋆). The output 
+
+16 P1 of Algorithm 1 is a feasible partition, and 
+
+w(Cut( P1)) ≤∑︂ 
+
+> K∈L
+
+(︁ 
+
+Ttot (K) + w(E(CK )) )︁ .
+
+Proof. Step 1: partition. Every node lies in exactly one component. A large component is partitioned by its split (Lemma 13), and a small component goes whole into exactly one bin. 
+
+Step 2: regions of large components are fea-sible. For a region S of the split of K ∈ L,
+
+S ⊆ K, so the edges of G′ inside S are edges of G′[K] and load( S) is the same in G′ and in 
+
+G′[K]. h(x) depends only on the edges between x
+
+and H. Lemma 13 gives load( S) ≤ B.
+
+Step 3: bins are feasible. A bin is a union S =
+
+Kj1 ∪ · · · ∪ Kjq of whole small components. There are no edges between components, so E[S] = ⋃︁  
+
+> ℓ
+
+E(Kjℓ ) and load( S) = ∑︁ ℓ load( Kjℓ ) ≤ B,by the first-fit rule. First fit always succeeds: each small component has load at most B and fits at worst into a new bin. 
+
+Step 4: the cut. A cut edge lies in some component K, since no edges join components. A small component lies whole in one bin, so 
+
+K ∈ L, and the edge is cut by the split of 
+
+K. By Lemmas 11 (iii) and 13, w(Cut( P1)) = ∑︁  
+
+> K∈L
+
+w(Cut( P1)∩ E(K)) ≤∑︁ K∈L(Ttot (K)+ 
+
+w(E(CK ))) .
+
+C.7 Proof of Theorem 1 
+
+In Theorem 1, Ttot sums Topt (T ) over the trees passed to T REE DP, namely the tree components and attached trees of the large components, so 
+
+Ttot =∑︁ K∈L Ttot (K). By Lemmas 11 (ii) and 12, the trees of small components contribute zero, so 
+
+Ttot =∑︁ T Topt (T ) over all tree components and attached trees of G′. Also w(E(CL)) =∑︁  
+
+> K∈L
+
+w(E(CK )) , since no edges join compo-nents. 
+
+Proof of Theorem 1. Left inequality. By Lemma 14, w(Cut( P1)) ≤∑︁ K∈L Ttot (K) + ∑︁  
+
+> K∈L
+
+w(E(CK )) = Ttot + w(E(CL)) . Mid-dle inequality. P1 is feasible (Lemma 14), so Cov( P1) ≤ Cov OPT . Right inequality. 
+
+By Proposition 10 and the identity above, 
+
+Cov OPT ≤ 1 − Ttot /m ′. Regions need not be connected, so the bins of Algorithm 1 are regions of a feasible partition, and the bound applies to P1
+
+as well. The gap between the two sides is w(E(CL)) /m ′,and it comes from the cores of the large com-ponents only. Bin packing neither tightens nor loosens the upper bound, which depends only on 
+
+H, B, and the graph. It reduces the number of regions without cutting any triple. 
+
+C.8 Remarks Recursive spectral bisection satisfies (⋆). The core partitioner of Algorithm 1 runs on the core of one component, with res( x) as node weights. It keeps a stack of groups, starting from the whole core, and repeats on each group M : if M is dis-connected in G′[C], it is replaced by its connected components. Otherwise, if w(E(C) ∩ E[M ]) + ∑︁  
+
+> x∈M
+
+res( x) ≤ B or |M | = 1 , M is output. Oth-erwise M is bisected by a sweep over its Fiedler vector (Fiedler, 1973; Pothen et al., 1990), which puts at least one node on each side. 
+
+Proposition 15. If h(x) ≤ B for every node x of the component, recursive spectral bisection termi-nates, and its groups partition the core and sat-isfy (⋆).Proof. Each replacement splits a group into nonempty proper subsets that partition it, so the groups always partition the core, every step shrinks a group, and the procedure terminates. A non-singleton group is output only if it satisfies ( ⋆). For a singleton group {x}, the left-hand side re-duces to res( x) ≤ B by Step 1 of the proof of Lemma 13. 
+
+Trees at one attachment point must be merged. 
+
+TREE DP solves Tr with all trees attached to r at once. If each tree attached to r were solved sep-arately, each root block would have load at most 
+
+B, but all of them contain r and must go into the same region, and their union may exceed B. Step 4 of Lemma 13 would then fail. The merging is thus needed for feasibility. For the upper bound, Lemma 9 also holds for each tree separately, but the sum of the separate optima is at most the op-timum of the merged tree, since a feasible cut set of the merged tree restricts to a feasible cut set of each tree. The bound remains valid but is looser. 
+
+Why not Kundu–Misra. One could fold each tree edge into the weight of its child, c(v) =
+
+w(v, parent( v)) + h(v), and apply the tree parti-tioning algorithm of Kundu and Misra (1977). This charges every block not containing the root with the edge to its parent, which is cut and does not count toward any region load. The resulting constraint is stricter than the true one: a cut set feasible under 17 c is truly feasible, but not conversely. The lower bound therefore remains valid, but the upper bound does not. For example, take the path 3 − 1 − 0 − 2
+
+with unit edge weights, h(v) = 0 , and B = 1 . The partition {{ 3, 1}, {0, 2}} is feasible and cuts one of three edges, so Cov OPT = 2 /3. Rooted at 0,
+
+c(1) = c(3) = 1 , so the block {3, 1} has weight 
+
+2 > B under c, and the optimum under c cuts two edges, giving the invalid upper bound 1/3.
+
+D Partition Algorithm 
+
+In this appendix, we present the full algorithm that partitions a KG with a coverage guarantee. The algorithm works in three steps: we first move hub nodes out of the partition, then separate the tree-like part of the remaining graph from its core, and finally partition each connected component. Af-ter removing hubs, G′ breaks into connected com-ponents. Large components ( load( K) > B ) go through the algorithm below. Small components are packed together by first-fit bin packing, which cuts nothing and brings the number of non-empty regions close to the budget. Within each large component, we use dynamic programming (Lukes, 1974) to obtain an optimal partition of the forest part, and split the core with recursive spectral bi-section (Fiedler, 1973; Pothen et al., 1990). The forest part is thus solved exactly, and only the core is handled heuristically. Figure 3 illustrates the resulting regions. We prove that the coverage of Algorithm 1 is bounded from above and below (Theorem 1, Ap-pendix C). Equivalently, its gap to the optimum is bounded by the weight of the core edges of the large components. 
+
+D.1 Comparison of Partition Algorithms 
+
+We compare our partition with three standard par-titioners on the KGs of the four datasets: METIS (Karypis and Kumar, 1998), with triple counts as edge weights and loads as vertex weights, Louvain community detection (Blondel et al., 2008), whose oversized communities are split recursively and then packed by first-fit decreasing, and greedy BFS growth from high-degree seeds, followed by the same packing. All methods share the same hub handling and capacity B, so the comparison iso-lates the partitioner, and we tune each baseline so that its number of non-empty regions lies within 5% of the target N whenever possible. Table 5 reports two budgets, and Figure 4 varies N from 
+
+Algorithm 1 Capacity-bounded KG partition                                                                                                                            
+
+> Input: G, hub set H, capacity B, core partitioner A
+> Output: partition P1of V\H
+> 1: G′←G−H,h(x)←weight of edges between xand
+> H
+> 2: P1← ∅ ,Bins ← ∅
+> 3: for each connected component Kof G′do
+> 4: if load( K)≤Bthen ▷small: keep whole 5: place Kinto Bins by first fit 6: else ▷large: split 7: C←2-core of G′[K]
+> 8: if C=∅then ▷ K is a tree 9: F←TREE DP (K, h, B ), add the blocks of
+> K−Fto P1
+> 10: else
+> 11: for each core node rwith trees of G′[K]−C
+> attached do
+> 12: Tr←rtogether with all trees attached to
+> r
+> 13: F←TREE DP (Tr, h, B )▷forest: exact 14: add the blocks of Tr−Fto P1, except the block Rrcontaining r
+> 15: end for
+> 16: Rx← { x}for every other core node x
+> 17: res( x)←load( Rx)for every x∈C
+> 18: M1, . . . , M t←A(C, res , B )▷core: satisfies ( ⋆)19: add ⋃︁ x∈MjRxto P1, for j= 1 , . . . , t
+> 20: end if
+> 21: end if
+> 22: end for
+> 23: return P1∪Bins
+
+500 to 4,000. QCover attains the highest coverage in all 16 settings. In five of them, N exceeds the number of regions that our partition can form under the hub loads, so it uses fewer regions than the base-lines. At N ≈ 500 on the three multi-hop datasets, METIS trails ours by 0.2 to 0.4 points, Louvain by 1.0 to 2.3 points, and greedy BFS by 3.5 to 9.4 points. METIS, however, cannot meet small capacities near the target: in 7 of the 16 settings, it needs 46% to 294% more regions than N , and its coverage drops to 47.5% on 2WikiMultihopQA at N = 4 ,000 . At N ≈ 2,000 on the three multi-hop datasets, greedy BFS trails ours by 5.5 to 11.0 points and METIS needs 46% to 62% more re-gions than N , while Louvain trails by 0.4 to 0.6 points. Since these KGs are nearly tree-structured, standard partitioners also cover most triples. The distinct properties of ours are that it never exceeds the budget by more than 1% and certifies its gap to the optimum through Theorem 1. On LOCOMO, all three baselines fall below this lower bound, and greedy BFS falls below it on all four datasets. 18 Table 5: Coverage (%) of partition algorithms at two budgets, with the number of non-empty regions in parentheses. 
+
+> †
+
+: more than 5% above the target N , as METIS cannot meet the capacity with fewer regions. LOCOMO admits at most 657 regions under our partition, so only N ≈ 500 is shown. The last row is the lower bound of Theorem 1 for our partition.                                                              
+
+> 2WikiMultihopQA HotpotQA MuSiQue LOCOMO Method N≈500 N≈2,000 N≈500 N≈2,000 N≈500 N≈2,000 N≈500
+> Ours 97.4 (500) 93.1 (1,995) 99.1 (473) 97.2 (2,008) 98.5 (501) 96.4 (1,984) 98.8 (500) METIS 97.0 (475) 85.7 (2,924 †)98.9 (485) 94.6 (3,246 †)98.2 (475) 93.5 (2,983 †)95.6 (1,591 †)Louvain + FFD 95.1 (499) 92.6 (2,037) 98.0 (500) 96.6 (2,005) 97.5 (502) 96.0 (1,972) 98.5 (497) Greedy BFS + FFD 88.0 (499) 82.2 (1,954) 95.6 (501) 91.7 (2,026) 93.2 (500) 90.4 (2,039) 97.7 (492) Lower bound (Thm. 1) 90.8 89.0 96.2 95.2 95.6 94.7 98.7 S1S2S3
+> hub
+> cut edge
+> hub triples
+
+Figure 3: Partition. Entities are assigned to disjoint regions. Cut edges between regions are left uncovered, and hub nodes are removed before partitioning, with their triples counted toward the region of the non-hub endpoint. 
+
+E The Second Layer 
+
+The second layer partitions each region of P1 into groups (Section 4.2) with capacity b ≤ B.
+
+Hub-load truncation. At capacity b, a node may carry more than b hub triples. We fix in advance a rule that keeps b designated hub triples of every node with h(x) > b . Let hb(x) = min( h(x), b ).
+
+Algorithm. Let G′ 
+
+> 1
+
+be G′ with the edges of 
+
+Cut( P1) removed, that is, the union of the G′[S]
+
+for S ∈ P1. The second layer runs the split branch of Algorithm 1, with capacity b and node weights 
+
+hb(x), on every connected component of G′
+
+> 1
+
+, and outputs all resulting groups as P2. Groups from different components are never merged. Every com-ponent of G′ 
+
+> 1
+
+lies in one region, so P2 is nested in 
+
+P1. The edges of Cut( P1) are not counted in any group load. Triples cut between groups are given to the synthesizer as triples of both groups. 
+
+No packing at the second level. Components are not packed together at this level: a group is the unit of query synthesis, and a group spanning un-connected components would mix unrelated knowl-edge into one query. Each group receives one an-chor. If unconnected components were packed into one group, the anchor would lie in one of them, and the others would have no anchor. The first level has no such issue: a region is only the unit of a refinement call, and anchors are chosen per group. 
+
+Anchors and passage order. The anchor of a group, the entity carrying the most triples of the group (its edges inside the group plus its hub triples), orders the passages and receives a fallback question (Section 4.2). Passages enter a region through their title entities. The focus passage of an anchor is the passage titled by it or, if there is none, the passage from which the most region triples were extracted. Passages are ordered with the focus passages of the anchors first, in group order, followed by the other passages of the region in corpus order, and are added in this order while the total stays within 1,500 words. A passage that would exceed the limit is skipped. On LOCOMO, a passage enters the regions of the triples extracted from it, and the source passages of the anchors’ triples come first. 
+
+F Refinement Details 
+
+Retrieval and answerability. The partition al-ready fixes the scope of each call, so retrieval is redundant. The answerability judgment is made per query against the subgraph retrieved for that query, which does not fit a batch in which all queries share one scope and one call. 
+
+One fact per edit. We ask for one fact per triple, with an entity or a normalized value as the object. 
+
+Insertion into a linked entity pair. The graph stores at most one edge per ordered entity pair. 19 Figure 4: Coverage of partition algorithms against the number of non-empty regions (log scale) as the target N
+
+> varies from 500 to 4,000. The dashed line is the lower bound of Theorem 1 for our partition, and the shaded area lies below it. Arrows mark METIS points below the plotted range, with their coverage.
+
+An inserted triple is skipped if its two entities are already linked, in either direction, by the same re-lation after normalization. If the existing edge in the same direction carries a different relation, an LLM judge checks whether the source passages of the region support the existing triple. If they do, the two relations are merged into one label (“old; new”). Otherwise, i.e., when the passages contra-dict the existing triple or are insufficient to verify it, the new relation overwrites the old one. In both cases, the embedding of the edge is recomputed. 
+
+Source passages of new entities. When an edit creates a new entity, we record its source passage using the best information each method provides: for QCover, the passage cited by the edit, for Deep-Refine, whose edits cite no passage, the passage in the question’s context that mentions the entity (or all context passages if none does), and for GraphRe-fine, the source passage of the judged triple. 
+
+Edit cap. Every edit must cite a passage of 
+
+Π( S) as evidence, and we accept at most 
+
+min(240 , max(30 , n )) edits per batch, where n is the number of queries in the batch. 
+
+Coverage of the refiner’s input. Because ev-ery covered triple lies in exactly one region, every covered triple of a region with queries is placed be-fore the refiner in exactly one batch. Whether the queries of that region actually check it is a separate matter, measured in Section 5.2. 
+
+Order of regions and repeated calls. Regions are refined in a fixed order, and the calls of later regions are sent in advance on the current KG so that they run in parallel. Before the edits of a re-gion are written back, its input is rebuilt from the updated KG. If the edits of earlier regions have changed it, the region is asked again on the new input and the earlier reply is discarded. The edits of each region thus come from one reply, given on the KG as updated by the regions before it. This happens for 2, 3, 5, and 103 regions on 2WikiMulti-hopQA, HotpotQA, MuSiQue, and LOCOMO, re-spectively. On MuSiQue, 3 calls are also repeated after a truncated output could not be parsed. The discarded calls are included in the call and token counts of Table 9. Calls that fail in transport are retried and not counted. The judgment calls, for 
+
+replace_edge() and for insertions into a linked entity pair, are counted in a separate row and in-cluded only in the total. 
+
+G Datasets 
+
+Table 6 gives the statistics of the four datasets, their KGs, and the first-level partitions of QCover. We set the hub threshold to the 99th percentile of the weighted degree. On LOCOMO, we addi-tionally treat the speakers as hubs, since most of its triples (86.2%) involve one of them. The re-finement calls use an output limit of 32,768 tokens. We set b = 5 using 122 questions from the seen half of 2WikiMultihopQA. They are half, drawn at random, of the 244 questions that fail on the origi-nal KG because a needed fact is missing from it or wrong, while their supporting sentences state every needed fact. Among b ∈ { 3, 5, 10 }, we chose the value for which the entity of a missing fact is most often the anchor of its group (84, 84, and 80 of 122, ties go to the larger b). No unseen question was used. The reader is Llama-3.1-8B-Instruct as served by DeepInfra (Meta-Llama-3.1-8B-Instruct-Turbo). When the reader’s output contains no answer, we ask it once more for a final answer, for all KGs 20 Figure 5: Downstream gain of QCover over the orig-inal KG (F1, mean of the two triple retrievers) under different group capacities b. The dashed line marks the default b = 5 . Dotted lines: QCover w/o Query Synthe-sis .
+
+alike. A retriever call that fails is scored 0. 
+
+H Baselines 
+
+DeepRefine. We run the official implementation of DeepRefine (Huang et al., 2026) with its own prompts (Appendix P) and DeepSeek-V4.1-Flash, without fine-tuning, whereas the original policy is trained with reinforcement learning. For each question, the model judges whether the question is answerable from the top-10 retrieved triples. If it is, the KG is left unchanged. Otherwise, the sub-graph is expanded and judged again, for up to three rounds in total with at most 10, 30, and 50 triples, and the model then analyzes the errors and gen-erates actions. The actions are inserting an edge, deleting an edge, and replacing a node. An inser-tion between two entities that are already linked leaves the KG unchanged, as in the original imple-mentation. The prompt asks for at most 10 actions, and we execute the first five, the default of the of-ficial evaluation script. Besides the question and the retrieved triples, the model receives the source text that comes with the question: its candidate passages on the three multi-hop datasets, and its annotated evidence turns on LOCOMO. It does not receive the answer. We process all questions of the seen half in file order, each on the KG edited by the previous ones, whereas the original work selects a subset of the benchmark questions. Inserted edges are embedded in the same way as the edges of the original KG. After a node replacement, we drop index entries of edges no longer in the graph. 
+
+GraphRefine. We reimplement GraphRe-fine (Kim et al., 2026) with its refiner prompt (Appendix P) and DeepSeek-V4.1-Flash, without fine-tuning, whereas the original work fine-tunes Llama-2-7B. Each triple of the original KG that links two different entities is judged in one call, with the passages it was extracted from, up to 8,000 characters, and without any benchmark question. The model returns one of four operations: keep the triple, delete it, fix its meaning, or rewrite its wording. No operation adds a triple. All judgments are made on the original KG, and their results are written back together. An entity in the output is mapped to the existing entity of the same name, or added if there is none. As the KG stores one edge per ordered entity pair, an output whose pair is already taken is dropped (572 outputs on 2WikiMultihopQA, 831 on HotpotQA, 950 on MuSiQue, and 339 on LOCOMO). A triple whose response cannot be parsed is kept. 
+
+I Significance Tests 
+
+Table 7 compares QCover with both baselines and with the original KG by paired permutation tests over questions, for each retrieval setting and dataset and for the questions of the four datasets pooled. 
+
+J Coverage in Practice 
+
+The guarantees above concern partition coverage. Two losses separate it from realized query coverage. First, the anchor candidates exclude the entities of 
+
+N (Appendix B), so a group whose entities all lie in 
+
+N has no eligible anchor. Second, the synthesizer may return no question for a group with an anchor. Table 8 reports the first level and both losses. 
+
+J.1 Entities Covered and Edited 
+
+Table 2 counts entities of the original KG. For DeepRefine, the entities covered are the head and tail entities of the original triples whose source pas-sages include a gold passage of one of its queries. For QCover, they are the head and tail entities of the original triples whose source passages include a passage that the synthesizer returned as supporting one of its queries. The entities edited are the orig-inal entities among the endpoints of the accepted edits. Both percentages are taken over all entities of the original KG. The two methods use the same number of refinement units: 500/500 on 2Wiki-MultihopQA, 472/473 on HotpotQA, 500/501 on MuSiQue, and 500/499 on LOCOMO (DeepRe-fine/QCover). On LOCOMO, one region holds a single entity that cannot serve as an anchor, so it receives no query and no call. 21 Table 6: Statistics of the datasets, their KGs, and the first-level partitions. Corpus passages: distinct passage IDs. The LOCOMO corpus consists of 5,882 dialogue turns, 272 observations, and 272 session summaries. Questions: distinct evaluation questions. The 1,000 evaluation rows of HotpotQA contain duplicated IDs, and on LOCOMO we use the first 1,000 of its 1,533 questions. A / B: the two halves of Section 5.1. DeepRefine refines the KG with A. On 2WikiMultihopQA, the 244 questions that fail on the original KG because a needed fact is missing from it or wrong, while their supporting sentences state every needed fact, are split evenly between the halves, and the other 756 questions are assigned at random. On the other datasets, the halves are a random split (seed 2026 throughout). Triples: w(E), without self-loops. Hub threshold: the 99th percentile of the weighted degree. On LOCOMO, the 18 speakers are also hubs.                                             
+
+> 2WikiMultihopQA HotpotQA MuSiQue LOCOMO Corpus passages 6,119 9,221 11,655 6,424 Evaluation questions 1,000 944 1,000 1,000 A / B 500 / 500 472 / 472 500 / 500 500 / 500 KG extraction model Qwen2.5-3B-Instruct AutoGraph-R1 (Tsang et al., 2025) AutoGraph-R1 Qwen2.5-3B-Instruct Triples 38,600 42,248 50,480 7,619 Hub threshold 15 10 10 6
+> N500 472 500 500 Capacity B123 111 149 16 Non-empty regions 500 473 501 500
+> Cov( P1)0.9742 0.9909 0.9847 0.9880
+
+K Cost Analysis 
+
+Table 9 reports the cost of QCover, DeepRefine, and GraphRefine, estimated from the token counts of logged calls with the same throughput constants for all methods. Query synthesis accounts for most of the tokens of QCover, as it issues one call per group with the context of the whole region. Since regions are disjoint, the calls of QCover can run in parallel, and we estimate its time for 128 parallel calls, whereas DeepRefine processes questions se-quentially as its edits accumulate, and GraphRefine judges each triple independently. QCover synthe-sizes 14,937 to 98,044 queries per dataset. 
+
+L Seen and Edited Parts of the KG 
+
+Table 10 reports how much of the KG each method sees and edits. A triple is seen by DeepRefine if it appears in the KG context of one of its calls, and by QCover if it lies in the region of a refinement call. Each triple shown in a call is matched to the original KG by the names of its head, relation, and tail, or else by the names of its head and tail. Triples that match none, such as those added by earlier edits, are not counted. The entities seen are the endpoints of the matched triples, and the entities edited are the original entities among the endpoints of the net changes to the KG. DeepRefine sees 18.6% to 48.6% of the entities, more than its query coverage in Table 2, as retrieval also returns triples from other passages, and edits 1.5% to 2.1% of the entities on the multi-hop datasets and 16.5% on LOCOMO. QCover sees 96.8% to 99.99% of the entities and edits 27.6% to 37.7%. 
+
+M Quality of Edits 
+
+We sample edits and synthesized questions and label them with an LLM judge (Claude Opus 5.5, temperature 0). The judge prompts are shown in Figures 12 and 13. 
+
+Edits. For each dataset, we sample 50 edits that write a triple into the KG from QCover and from DeepRefine (seed 2026). The judge receives the edit and the passages the refiner saw when making it, Π( S) for QCover and the context paragraphs of the question for DeepRefine, without marking the passage the edit cites. It labels the edit as sup-ported if a passage states the fact, possibly in other words, unsupported if no passage states it, and con-tradicted if a passage states an incompatible fact. As shown in Table 11, 90.0% of the edits of QCover are supported and none is contradicted, against 68.5% supported for DeepRefine. A fre-quent error of DeepRefine is to write content of the question into the KG: asked what James did on 16 March 2022, it inserts this date, while the passage says only “yesterday”. QCover withholds the answers of the synthesizer from the refiner (Sec-tion 4.2), and none of its sampled edits writes con-tent of a question into the KG. 
+
+Questions. We also sample 50 defect questions per dataset and give the judge the question with the triples and passages of its region, without the an-22 swer of the synthesizer. Of these questions, 86.0% can be answered from the passages, and 56.5% target a fact that is missing from or incorrect in the triples while the passages state it. Most of the remaining questions ask for facts that the triples already state. 
+
+Case study. Table 12 shows two edits in an exam-ple region of 2WikiMultihopQA, which contains the musician Keith Emerson. Before refinement, the triples state that he reunited with his bandmate Greg Lake but not when, and they attach a descrip-tion of his band, Emerson, Lake & Palmer, to Emer-son himself. Among the questions synthesized for this region, one asks “When did Keith Emerson reunite with Greg Lake for a duo tour?”, and an-other asks “What relation does the triple ‘Keith Emerson | was one of the best-known progressive rock groups of | the era’ incorrectly state?” The re-finer inserts the year 2010, citing the sentence “He reunited with ELP bandmate Greg Lake in 2010 for a duo tour, culminating in a one-off ELP re-union show in London to celebrate the band’s 40th anniversary.” It also moves the description to the band, citing “Emerson, Lake & Palmer were com-mercially successful through much of the 1970s, becoming one of the best-known progressive rock groups of the era.” 
+
+N Edit Budget in the Ablations 
+
+QCover w/o Query Synthesis receives in every re-gion the same edit cap as QCover, computed from the number of queries QCover synthesizes for that region. Under this budget, it proposes 37% to 67% as many edits as QCover, and the cap truncates 2.0% to 9.6% of its proposals, against 3.3% to 9.8% for QCover. The drop in Table 4 thus does not stem from a smaller budget: without queries, the refiner finds fewer edits to make. QCover w/o Partition 
+
+applies the same cap formula to its own regions, whose overlapping queries give it a budget 6% to 85% larger than that of QCover. On LOCOMO, where passages enter a region through the triples extracted from them, QCover w/o Query Synthesis 
+
+orders the source passages of the region triples by the largest within-region degree of an endpoint of the triples they support, instead of by title entity. 
+
+O KGs Built by DeepSeek-V4.1-Flash 
+
+Extraction. We build the KG of each dataset with DeepSeek-V4.1-Flash as the extractor, through the same constructor and prompt as the original KGs. Only the extraction model changes. Table 13 gives the sizes of the original KGs and of the KGs built by DeepSeek-V4.1-Flash (DeepSeek KGs below). 
+
+Setup of QCover. QCover uses the same hub rule, b = 5 , and the capacities B of the original KGs, except on LOCOMO. On the DeepSeek KG of LOCOMO, an entity that is not a hub has hub load 17, above B = 16 , so following Section 4.1 we take the smallest B that satisfies the premise of Theorem 1, B = 17 . We make two changes. First, the regions that the partition cuts from large com-ponents are packed together with the small compo-nents by the bin packing of Section 4.1. This only repacks blocks that are already cut, so no further edge is cut. Second, the write-back follows two more rules: an entity created by an edit is linked to an existing entity with the same normalized name, and an insertion is skipped when the two entities, or entities with the same normalized names, are already linked by an equivalent relation. Table 13 also gives the number of regions and the write-back statistics. Between 48.3% and 80.1% of valid edits are skipped because an equivalent relation already exists. 
+
+Results. As in the ablations, we report the two triple retrievers, which reflect the changes to the KG most directly. ToG retrieves the top 20 paths on both the original and the DeepSeek KGs, as the latter are larger. Table 14 gives their F1 on the original and DeepSeek KGs without and with QCover, on all questions. Averaged over the two, QCover improves F1 by 4.62 points on the original KGs and by 1.28 points on the DeepSeek KGs (both p < 0.001 ). On the DeepSeek KGs, the gain is 1.43 points with Subgraph ( p = 0 .002 ) and 1.12 points with ToG ( p = 0 .044 ). On the original KGs, it is 3.53 and 5.70 points (both p < 0.001 ). 
+
+Cost. Table 15 gives the calls, tokens, and cost of QCover on the DeepSeek KGs, at the list price of DeepSeek-V4.1-Flash ($0.20 and $0.60 per million input and output tokens). These costs are upper bounds, as cached input tokens are billed at a lower price that the logs do not record. Evaluation calls are not included. 
+
+P Prompts 
+
+QCover uses the prompts of Figures 6 (query syn-thesis), 7 (refinement), and 8 (judgment of existing triples), and QCover w/o Query Synthesis refines with that of Figure 9. Figure 10 gives the prompts 23 Table 7: Paired permutation tests (10,000 random sign flips, two-sided) for the six retrieval settings of Table 1. Each cell shows the F1 difference between QCover and a baseline or the original KG in percentage points, with the 
+
+p-value in parentheses. Positive values favor QCover. Bold marks p < 0.05 . Pooled tests all questions of the four datasets together. The p-values are not corrected for multiple comparisons. 
+
+Split Retrieval setting Pooled 2WikiMultihopQA HotpotQA MuSiQue LOCOMO 
+
+QCover vs. DeepRefine 
+
+Unseen Subgraph +4.95 ( <.001) +4.06 (.019) +6.87 ( <.001) +2.11 (.096) +6.87 ( <.001) 
+
+ToG +3.82 ( <.001) +3.97 (.0505) +7.18 ( <.001) +0.44 (.745) +3.87 (.010) 
+
+HippoRAG +2.44 (.009) +3.41 (.095) +4.92 (.019) −0.73 (.694) +2.29 (.156) HippoRAG2 +0.34 (.670) +0.52 (.764) +1.99 (.238) −2.65 (.102) +1.60 (.252) ToG (top-20) +3.10 ( <.001) +2.65 (.186) +5.77 (.007) −0.65 (.665) +4.80 (.002) 
+
+Subgraph (2-hop) +4.93 ( <.001) +3.24 (.101) +10.51 ( <.001) −0.80 (.605) +7.06 ( <.001) 
+
+Seen Subgraph −2.56 (.003) −2.30 (.201) −4.30 (.027) −3.92 (.013) +0.18 (.907) ToG −6.98 ( <.001) −7.52 ( <.001) −10.32 ( <.001) −10.45 ( <.001) +0.19 (.897) HippoRAG −5.05 ( <.001) −1.09 (.629) −6.97 ( <.001) −8.55 ( <.001) −3.69 (.013) 
+
+HippoRAG2 −3.01 ( <.001) +0.89 (.607) −3.89 (.030) −5.74 (.001) −3.33 (.025) 
+
+ToG (top-20) −5.80 ( <.001) −4.74 (.034) −4.50 (.034) −12.56 ( <.001) −1.32 (.376) Subgraph (2-hop) −8.57 ( <.001) −6.53 (.002) −13.41 ( <.001) −15.22 ( <.001) +0.62 (.719) 
+
+QCover vs. GraphRefine 
+
+Unseen Subgraph +3.00 ( <.001) +1.74 (.335) +5.82 (.005) +1.19 (.314) +3.40 (.012) 
+
+ToG +4.05 ( <.001) +2.81 (.178) +7.08 ( <.001) +3.64 (.005) +2.84 (.051) HippoRAG +3.44 ( <.001) +5.32 (.008) +4.22 (.063) +2.78 (.117) +1.47 (.312) HippoRAG2 +0.84 (.291) −0.16 (.932) +1.54 (.330) −0.14 (.934) +2.15 (.115) ToG (top-20) +3.97 ( <.001) +4.42 (.041) +4.14 (.042) +3.63 (.009) +3.72 (.012) 
+
+Subgraph (2-hop) +3.12 ( <.001) +1.44 (.496) +5.79 (.007) +0.74 (.542) +4.64 (.001) 
+
+Seen Subgraph +2.65 ( <.001) +1.98 (.237) +2.58 (.188) +2.28 (.064) +3.74 (.004) 
+
+ToG +4.43 ( <.001) +3.55 (.087) +5.29 (.008) +2.75 (.076) +6.15 ( <.001) 
+
+HippoRAG +3.53 ( <.001) +5.42 (.013) +3.28 (.113) +5.89 (.001) −0.49 (.722) HippoRAG2 +0.77 (.338) +1.97 (.286) −0.44 (.767) −1.33 (.407) +2.82 (.044) 
+
+ToG (top-20) +5.11 ( <.001) +3.47 (.121) +9.04 ( <.001) +3.51 (.018) +4.64 ( <.001) 
+
+Subgraph (2-hop) +4.73 ( <.001) +6.05 (.002) +6.55 (.002) +1.21 (.379) +5.20 ( <.001) 
+
+QCover vs. the original KG 
+
+Unseen Subgraph +3.63 ( <.001) +3.48 (.045) +6.32 ( <.001) +3.10 (.004) +1.78 (.181) ToG +4.84 ( <.001) +4.25 (.037) +7.51 ( <.001) +4.09 ( <.001) +3.66 (.011) 
+
+HippoRAG +3.27 ( <.001) +4.37 (.035) +4.20 (.052) +4.19 (.019) +0.36 (.805) HippoRAG2 +1.28 (.112) −0.13 (.940) +1.14 (.494) +2.12 (.202) +1.96 (.158) ToG (top-20) +4.40 ( <.001) +2.81 (.162) +6.79 (.001) +3.45 (.011) +4.68 ( <.001) 
+
+Subgraph (2-hop) +5.39 ( <.001) +3.23 (.114) +10.63 ( <.001) +4.30 ( <.001) +3.69 (.007) 
+
+Seen Subgraph +3.43 ( <.001) +1.94 (.254) +5.44 (.002) +2.58 (.034) +3.86 (.001) 
+
+ToG +4.88 ( <.001) +5.05 (.022) +4.32 (.027) +3.96 (.004) +6.16 ( <.001) 
+
+HippoRAG +4.18 ( <.001) +6.17 (.009) +5.35 (.009) +5.36 (.003) −0.10 (.947) HippoRAG2 +1.18 (.119) +2.51 (.136) −0.75 (.627) +0.77 (.602) +2.08 (.139) ToG (top-20) +7.00 ( <.001) +6.04 (.004) +13.62 ( <.001) +4.51 (.002) +4.19 (.003) 
+
+Subgraph (2-hop) +5.75 ( <.001) +6.64 ( <.001) +8.35 ( <.001) +3.23 (.020) +4.94 ( <.001) 
+
+of DeepRefine, Figure 11 that of GraphRefine, and Figures 12 and 13 those of the LLM judges (Ap-pendix M). Names in blue are filled in for each call. 24 Table 8: Partition coverage and the losses of query synthesis. On LOCOMO, most triples involve a speaker and are hub triples, which are not edges of G′.
+
+2Wiki HotpotQA MuSiQue LOCOMO 
+
+First level 
+
+Capacity B 123 111 149 16 Non-empty regions 500 473 501 500 
+
+Cov( P1) 0.9742 0.9909 0.9847 0.9880 Lower bound, Theorem 1 0.9082 0.9620 0.9556 0.9873 Upper bound, Theorem 1 0.9999 0.9999 1.0000 0.9917 Forest edges / edges of G′ 87.8% 94.5% 93.9% 96.1% Forest edges / m′ 73.4% 80.0% 78.0% 13.1% Gap w(E(CL)) /m ′ 0.0916 0.0379 0.0444 0.0044 
+
+Query synthesis 
+
+Groups without an eligible anchor 3 28 41 33 Anchored groups with no question 100 1,196 2,898 3Non-empty regions with a query 500 / 500 473 / 473 501 / 501 499 / 500 
+
+Table 9: Cost of QCover, DeepRefine, and GraphRefine. Times are estimated from the token counts of logged calls with the same throughput constants for all methods, for 128 parallel calls. DeepRefine runs sequentially, as its edits accumulate question by question. The refinement calls of QCover include discarded calls (Appendix F). 
+
+Dataset Method Calls Input tokens (M) Output tokens (M) Time (s) 2WikiMultihopQA QCover: synthesis 6,371 25.40 4.21 442 QCover: refinement 502 2.39 4.10 278 QCover: judgment 5,065 9.27 0.19 105 QCover: total 11,938 37.06 8.51 824 DeepRefine 1,869 1.93 0.12 1,787 GraphRefine 38,600 16.50 0.96 221 HotpotQA QCover: synthesis 16,924 73.27 7.77 610 QCover: refinement 476 3.45 8.69 473 QCover: judgment 8,647 18.77 0.32 133 QCover: total 26,047 95.49 16.78 1,216 DeepRefine 1,879 2.00 0.16 1,992 GraphRefine 42,248 16.69 0.90 236 MuSiQue QCover: synthesis 22,313 108.53 8.96 800 QCover: refinement 509 3.70 8.95 438 QCover: judgment 7,218 15.72 0.27 170 QCover: total 30,040 127.95 18.18 1,408 DeepRefine 1,917 2.37 0.19 2,196 GraphRefine 50,480 19.07 1.05 280 LOCOMO QCover: synthesis 6,010 6.64 0.85 164 QCover: refinement 602 1.01 1.42 228 QCover: judgment 3,000 2.41 0.10 32 QCover: total 9,612 10.06 2.37 424 DeepRefine 1,727 1.28 0.13 1,720 GraphRefine 7,619 2.88 0.16 43 
+
+25 Table 10: Gold-passage shares and the part of the KG seen and edited by each method (counts and percentages). 
+
+2WikiMultihopQA HotpotQA MuSiQue LOCOMO Questions (all / seen half) 1,000 / 500 944 / 472 1,000 / 500 1,000 / 500 Corpus passages 6,119 9,221 11,655 6,424 Gold passages / corpus (all questions) 2,339 (38.23%) 1,870 (20.28%) 1,456 (12.49%) 918 (14.29%) Gold passages / corpus (seen half) 1,189 (19.43%) 936 (10.15%) 873 (7.49%) 559 (8.70%) Triples in the original KG, w(E) 38,600 42,248 50,480 7,619 Triples from gold passages / w(E) (all questions) 19,609 (50.80%) 7,956 (18.83%) 6,452 (12.78%) 1,064 (13.97%) Triples from gold passages / w(E) (seen half) 10,283 (26.64%) 3,982 (9.43%) 3,927 (7.78%) 672 (8.82%) Entities in the original KG 37,662 52,356 63,373 6,918 Refinement units of DeepRefine (questions) 500 472 500 500 Refinement units of QCover (batches) 500 473 501 499 Triples seen by DeepRefine / w(E) 12,682 (32.85%) 12,618 (29.87%) 11,013 (21.82%) 3,589 (47.11%) Triples seen by QCover / w(E) 37,604 (97.42%) 41,477 (98.18%) 49,266 (97.60%) 7,481 (98.19%) Entities seen by DeepRefine / entities 12,654 (33.60%) 13,699 (26.17%) 11,792 (18.61%) 3,365 (48.64%) Entities seen by QCover / entities 37,659 (99.99%) 50,661 (96.76%) 61,632 (97.25%) 6,888 (99.57%) Entities edited by DeepRefine / entities 565 (1.50%) 1,111 (2.12%) 1,070 (1.69%) 1,144 (16.54%) Entities edited by QCover / entities 11,597 (30.79%) 19,738 (37.70%) 20,096 (31.71%) 1,907 (27.57%) 
+
+Table 11: Quality of edits and of synthesized questions, labeled by an LLM judge on 50 sampled edits per dataset and method and 50 sampled questions per dataset. Defect real: the question targets a fact that is missing from or incorrect in the triples while the passages state it. Answerable: the question can be answered from the passages. 
+
+Multi-hop QA Conversation QA Overall 2WikiMultihopQA HotpotQA MuSiQue LOCOMO All 
+
+Supported edits (%) 
+
+QCover 90.0 86.0 92.0 92.0 90.0 DeepRefine 78.0 84.0 62.0 50.0 68.5 
+
+QCover questions (%) 
+
+Defect real 46.0 60.0 68.0 52.0 56.5 Answerable 84.0 82.0 80.0 98.0 86.0 
+
+Table 12: Two edits in an example region of 2WikiMultihopQA. Triples are written as head | relation | tail. 
+
+insert_edge() : a missing fact Before Keith Emerson | reunited with ELP bandmate | Greg Lake Added Keith Emerson | reunited with Greg Lake for a duo tour in | 2010 
+
+replace_edge() : an incorrect fact Before Keith Emerson | was one of the best-known progressive rock groups of | the era After Emerson, Lake & Palmer | was one of the best-known progressive rock groups of | the era 
+
+Table 13: Sizes of the original and DeepSeek KGs, the partition of QCover on the DeepSeek KGs, and its write-back. Triples and entities are counted on the exported KGs (relation edges and entity nodes), so the triple counts of the original KGs differ slightly from Table 6. On LOCOMO, the speakers are also hubs. Valid edits: edits that pass the evidence, format, and edit-cap checks. Skipped: insertions whose two entities are already linked by an equivalent relation. New edges: insertions written as a new edge. 
+
+2WikiMultihopQA HotpotQA MuSiQue LOCOMO Triples, original KG 38,667 44,723 53,032 7,635 Triples, DeepSeek KG 70,185 125,879 139,225 18,190 Entities, original KG 37,662 52,356 63,373 6,918 Entities, DeepSeek KG 57,294 105,573 122,330 15,675 Hub threshold 22 18 16 10 Capacity B 123 111 149 17 Regions 530 1,038 865 974 Valid edits 67,179 120,885 120,820 30,529 Skipped 49,325 (73.4%) 93,926 (77.7%) 96,759 (80.1%) 14,753 (48.3%) New edges 12,343 19,484 16,802 9,229 
+
+26 Table 14: F1 (%) of Subgraph (top-k = 10 ) and ToG (top-k = 20 ) on the original and DeepSeek KGs without and with QCover, on all questions. Bold: the difference from the KG above has p < 0.05 (paired permutation test, not corrected for multiple comparisons). 
+
+Retriever KG 2WikiMultihopQA HotpotQA MuSiQue LOCOMO Subgraph Original 40.26 35.09 13.46 25.53 Original + QCover 42.97 40.97 16.30 28.36 
+
+DeepSeek 44.43 42.60 18.38 30.41 DeepSeek + QCover 45.33 43.90 20.06 32.24 
+
+ToG Original 45.89 31.62 12.81 24.29 Original + QCover 50.32 41.83 16.79 28.73 
+
+DeepSeek 50.67 46.78 22.60 29.01 DeepSeek + QCover 52.56 47.42 23.19 30.36 
+
+Table 15: Cost of QCover on the DeepSeek KGs, at list price (upper bounds). Judgment: the judgment of existing relations (Appendix F). 
+
+Dataset Part Calls Input tokens (M) Output tokens (M) Cost ($) 2WikiMultihopQA Synthesis 12,907 50.60 10.44 16.38 Refinement 546 3.77 7.36 5.17 Judgment 5,364 8.91 0.21 1.91 HotpotQA Synthesis 24,562 84.93 18.99 28.38 Refinement 1,072 6.41 13.23 9.22 Judgment 7,156 10.20 0.27 2.20 MuSiQue Synthesis 42,945 135.67 16.80 37.21 Refinement 907 6.91 13.92 9.73 Judgment 7,051 12.23 0.27 2.61 LOCOMO Synthesis 10,542 12.58 2.78 4.18 Refinement 1,129 2.09 2.65 2.01 Judgment 6,354 5.73 0.22 1.28 
+
+27 Prompt Template for Query Synthesis System: 
+
+You check a knowledge graph against source passages and write questions about its defects. You use only the triples and passages given, not outside knowledge. 
+
+User: 
+
+Knowledge-graph triples of this part of the graph (subject | relation | object): 
+
+{TRIPLES} 
+
+Source passages: 
+
+{PASSAGES} 
+
+This group (work on this group only): Anchor: {ANCHOR} 
+
+Entities of the group: 
+
+{ENTITIES} 
+
+Triples of the group (those with a group entity as subject or object): 
+
+{GROUP_TRIPLES} 
+
+Find every defect of the triples about this group's entities. Go through the group's entities one by one, every entity listed, not only the anchor: for each entity, compare what the passages state about it with the triples about it, and find every fact about it that the passages state and the triples miss (missing) or state wrongly (wrong). For each defect, write one question that the passages answer but the triples cannot answer or answer wrongly; give its short answer, the ids of the passages it rests on, and the defect type (missing / wrong). There is no limit on the number of questions. Only if you truly find no defect for this group, write one ordinary question about the anchor that the passages answer, and mark it "none". List each defect exactly once. Never output a question you have already written in this response, and never restate the same defect in different words. When you have listed every defect you can find, stop immediately and close the list. Return JSON only: {"questions": [ {"question": "question text", "answer": "short answer", "passages": ["P2"], "defect": "missing"} ]} 
+
+Output: 
+
+{"questions": [ {"question": "question text", "answer": "short answer", "passages": ["P2"], "defect": "missing"} ]} 
+
+Figure 6: Prompt for defect-oriented query synthesis (Section 4.2), sent once per group. 
+
+28 Prompt Template for Region-Batched Refinement System: 
+
+You check a knowledge graph against source passages for a batch of questions. You judge only from the triples and passages given, not from outside knowledge. 
+
+User: 
+
+Knowledge-graph triples of this part of the graph (subject | relation | object): 
+
+{TRIPLES} 
+
+Source passages: 
+
+{PASSAGES} 
+
+Questions: 
+
+{QUERIES} 
+
+List the edits that would let the triples answer the questions. Two operations: - insert: a fact the passages state explicitly that none of the triples gives. - replace: a triple of the list above that the passages contradict; give the old triple exactly as listed and the corrected triple, which keeps at least one of the old triple's two entities. Use replace only when the passages contradict the old triple. Do not use it to reword a triple, or to add more specific information (add that with insert). Rules for every triple you write: - One triple states one fact. If a sentence gives several facts, write several triples. - The object is an entity or a canonical value (a date, a place, a number, a nationality, a name), not a descriptive phrase. - When you refer to an entity that already appears in the triples, use its name exactly as written there. - Do not propose a triple the list above already contains. Every edit names the question it is for, the passage it rests on (its id, such as P2) and quotes, word for word, the sentence of that passage that supports it. At most {MAX_EDITS} edits. If nothing needs changing, give an empty list. Return JSON only: {"edits": [ {"qid": "Q2", "op": "insert", "triple": ["subject", "relation", "object"], "passage": "P1", "evidence": "quoted sentence"}, {"qid": "Q3", "op": "replace", "old": ["subject", "relation", "object"], "triple": ["subject", "relation", "object"], "passage": "P2", "evidence": "quoted sentence"} ]} 
+
+Output: 
+
+{"edits": [ {"qid": "Q2", "op": "insert", "triple": ["subject", "relation", "object"], "passage": "P1", "evidence": "quoted sentence"}, {"qid": "Q3", "op": "replace", "old": ["subject", "relation", "object"], "triple": ["subject", "relation", "object"], "passage": "P2", "evidence": "quoted sentence"} ]} 
+
+Figure 7: Prompt for region-batched refinement (Section 4.3), sent once per region with all its queries. 
+
+29 Prompt Template for Judging an Existing Triple System: 
+
+You check edits made to a knowledge graph against the source passages the editor was given. You judge only from the passages, not from outside knowledge. 
+
+User: 
+
+An editing system changed a knowledge graph while working on this question: 
+
+{QUESTION} 
+
+The edit: 
+
+{EDIT} 
+
+Source passages: 
+
+{PASSAGES} 
+
+Judge the edit against the passages: - "correct": the passages support the edit. An inserted fact is stated in the passages (the wording may differ); a deleted fact is wrong according to the passages, or repeats a fact that is stated better elsewhere; a replaced entity name and its new name refer to the same entity. - "incorrect": the passages contradict the edit, or the edit is plainly wrong: an inserted fact the passages state differently, a deleted fact the passages state, a replacement that merges two different entities. - "unknown": the passages do not say enough to tell. Return JSON only: {"verdict": "correct" or "incorrect" or "unknown", "reason": "one short sentence"} 
+
+Output: 
+
+{"verdict": "correct" or "incorrect" or "unknown", "reason": "one short sentence"} 
+
+Figure 8: Prompt for judging an existing triple during refinement, sent before a replacement removes the triple and when an insertion meets an edge with a different relation (Appendix F). The edit filled in is the existing triple, written as an insertion. 
+
+30 Prompt Template for Refinement without Query Synthesis System: 
+
+You check a knowledge graph against source passages. You judge only from the triples and passages given, not from outside knowledge. 
+
+User: 
+
+Knowledge-graph triples of this part of the graph (subject | relation | object): 
+
+{TRIPLES} 
+
+Source passages: 
+
+{PASSAGES} 
+
+List the edits to the triples. Two operations: - insert: a fact the passages state explicitly that none of the triples gives. - replace: a triple of the list above that the passages contradict; give the old triple exactly as listed and the corrected triple, which keeps at least one of the old triple's two entities. Use replace only when the passages contradict the old triple. Do not use it to reword a triple, or to add more specific information (add that with insert). Rules for every triple you write: - One triple states one fact. If a sentence gives several facts, write several triples. - The object is an entity or a canonical value (a date, a place, a number, a nationality, a name), not a descriptive phrase. - When you refer to an entity that already appears in the triples, use its name exactly as written there. - Do not propose a triple the list above already contains. Every edit names the passage it rests on (its id, such as P2) and quotes, word for word, the sentence of that passage that supports it. At most {MAX_EDITS} edits. If nothing needs changing, give an empty list. Return JSON only: {"edits": [ {"op": "insert", "triple": ["subject", "relation", "object"], "passage": "P1", "evidence": "quoted sentence"}, {"op": "replace", "old": ["subject", "relation", "object"], "triple": ["subject", "relation", "object"], "passage": "P2", "evidence": "quoted sentence"} ]} 
+
+Output: 
+
+{"edits": [ {"op": "insert", "triple": ["subject", "relation", "object"], "passage": "P1", "evidence": "quoted sentence"}, {"op": "replace", "old": ["subject", "relation", "object"], "triple": ["subject", "relation", "object"], "passage": "P2", "evidence": "quoted sentence"} ]} 
+
+Figure 9: Prompt for the refinement of QCover w/o Query Synthesis (Section 5.3), sent once per region. 
+
+31 Prompt Template for DeepRefine 
+
+System: 
+
+As an advanced judgement assistant, your task is to judge whether the given question is answerable based on the provided KG context. Evaluate whether the given question is answerable based on the provided KG context. Output your judgment in the following format: 
+
+<judge> Yes </judge> or <judge> No </judge> 
+
+**Important:** You must think carefully about the question and the KG context before making your judgment. And output your judgment result directly in the specified format. 
+
+User (first turn, answerability judgment): 
+
+Question: {question} 
+
+Knowledge Graph (KG) context: {triples_string} User (second and third turns, judgment after expansion): 
+
+Additional Knowledge Graph (KG) context: 
+
+{triples_string} 
+
+Using the original question and all KG context in this conversation, judge answerability again. Output only <judge> Yes </judge> or <judge> No </judge> .
+
+User (error abduction): 
+
+As an advanced error abduction assistant, your task is to analyze the error reasons based on the given interaction history. Analyze the reasons of the unanswerable questions based on the given interaction history from the incompleteness, incorrectness, and redundancy perspectives. Output your analysis in the following format: 
+
+<abduction> ... </abduction> 
+
+**Important:** You must think carefully about the interaction history before making your analysis. And output your analysis result directly in the specified format. The KG expansion stage is complete. Using the original question, all KG context, and judgement results already present in this conversation, analyze why the question was initially unanswerable. 
+
+User (action generation): 
+
+As an advanced knowledge graph refinement assistant, your task is to generate a series of actions (**within 10 actions**) to refine the given KG to make it more suitable for answering the given question. Based on the given KG and the analysed error reasons, refine the given KG to make it more easily for retrieval and answering the given question. You have the following three types of actions to conduct: - insert_edge(subject, relation, object): Insert a new edge into the KG to complete the missing information. - delete_edge(subject, relation, object): Delete an edge from the KG to remove the redundant information or conflicting information. - replace_node(old_entity, new_entity): Replace an entity in the KG to correct the errors or deal with disambiguation. Output a series of actions (**within 10 actions**) in the following format: 
+
+<refinement> insert_edge("...", "...", "...")|delete_edge("...", "...", "...")|replace_node("...", "...")|... </refinement> 
+
+**Important:** You must think carefully about the given KG and the analysed error reasons before making your refinement. DO NOT DELETE ANY IRRELEVANT TRIPLES FROM THE ORIGINAL KG. TRY TO KEEP THE ORIGINAL KG AS MUCH AS POSSIBLE. DO NOT GENERATE TOO MANY ACTIONS. And output your refinement result directly in the specified format. Given the Original Text: 
+
+{original_text} 
+
+Using the original question, accumulated KG context, and the abduction immediately above, generate the graph refinement actions. 
+
+User (format retry, if the response cannot be parsed): 
+
+Your previous output could not be parsed. You MUST wrap your refinement actions inside <refinement> ... </refinement> tags. Use ONLY the following functions, separated by |: insert_edge("subject", "relation", "object") delete_edge("subject", "object") replace_node("old_entity", "new_entity") Example: 
+
+<refinement> insert_edge("Albert Einstein", "born_in", "Ulm") | delete_edge("Albert Einstein", "Berlin") </refinement> 
+
+Try again. Output ONLY the <refinement> ... </refinement> block. 
+
+Output: 
+
+<judge>Yes</judge> or <judge>No</judge> <abduction>...</abduction> <refinement>insert_edge("...", "...", "...")|delete_edge("...", "...", "...")|replace_node("...", "...")|...</refinement> 
+
+Figure 10: Prompts of the DeepRefine baseline (Appendix H), sent as the turns of one conversation per question. 
+
+32 Prompt Template for GraphRefine User: 
+
+Given a source document and a candidate triple extracted from it, decide how to refine the triple based only on the document. Choose exactly one operation: KEEP, DELETE, FIX, or REWRITE. - KEEP: The triple is supported by the document and its representation is appropriate; keep it unchanged. - DELETE: The triple is not supported by the document or is factually wrong; remove it. - FIX: The document supports a similar fact, but the candidate triple's meaning is incorrect (e.g., wrong entity or relation); correct it to match the document. - REWRITE: The fact is supported, but the triple's representation is ambiguous, imprecise, or verbose; rewrite it to a clearer and more consistent form without changing the meaning. Return ONLY one item in the exact format: ['OPERATION', ['ENTITY 1', 'RELATIONSHIP', 'ENTITY 2']] If OPERATION is DELETE, return: ['DELETE', ['NULL', 'NULL', 'NULL']] Do not output any additional text. Do not explain your decision. document: {TEXT} 
+
+triple: {TRIPLE} 
+
+output: 
+
+Output: 
+
+['OPERATION', ['ENTITY 1', 'RELATIONSHIP', 'ENTITY 2']] 
+
+Figure 11: Prompt of the GraphRefine baseline (Appendix H), sent once per triple without a system prompt. 
+
+33 Prompt Template for Judging an Edit System: 
+
+You check edits made to a knowledge graph against the text the editor could read. Judge only from the passages and triples given. Do not use outside knowledge. 
+
+User: 
+
+A knowledge graph was edited. Decide whether the passages support the new triple. ## Edit Operation: {OP} 
+
+New triple: {NEW}{OLD} 
+
+## Passages the editor could read 
+
+{PASSAGES} 
+
+## Other triples in the final graph that contain the head entity " {HEAD} " (the new triple itself is left out) 
+
+{EXISTING} 
+
+## Label the new triple (choose one) - supported: some passage states the fact in the new triple. A paraphrase or an equivalent wording counts. A fact that can only be reached by further inference or calculation does not count. - unsupported: no passage states the fact, even if you believe it is true in reality. - contradicted: a passage states something that conflicts with the fact. If the head or the tail is a vague expression (such as "the person" or "the city") that the passages do not tie to one specific entity, label it unsupported. Read the triple from head to tail. The relation may be a verb phrase ("A | founded | B": A founded B) or the name of an attribute of the head ("A | spouse | B": the spouse of A is B). If the only sensible reading has head and tail swapped, or the relation is attached to the wrong entity, the fact is not supported. Awkward wording alone is not an error. ## Further questions - redundant: answer only if the label is supported. "yes" if one of the other triples in the final graph expresses the same fact, possibly in other words; otherwise "no". Use null if the label is not supported. - old_wrong: answer only for a replace operation. "yes" if the passages contradict the old triple; otherwise "no". Use null for an insert. Reply with one JSON object and nothing else: {"evidence": "<the sentence of the passages that decides the label, copied word for word, or an empty string>", "reason": "<one or two sentences>", "label": "supported | unsupported | contradicted", "redundant": "yes | no" or null, "old_wrong": "yes | no" or null} 
+
+Output: 
+
+{"evidence": "<the sentence of the passages that decides the label, copied word for word, or an empty string>", "reason": "<one or two sentences>", "label": "supported | unsupported | contradicted", "redundant": "yes | no" or null, "old_wrong": "yes | no" or null} 
+
+Figure 12: Prompt of the LLM judge for edits (Appendix M). The fields redundant and old_wrong are not used. 
+
+34 Prompt Template for Judging a Question System: 
+
+You check questions written about one part of a knowledge graph. Judge only from the triples and passages given. Do not use outside knowledge. 
+
+User: 
+
+Below are a question, the knowledge-graph triples of one region, and the passages of that region. ## Question 
+
+{QUESTION} 
+
+## Triples of the region 
+
+{TRIPLES} 
+
+## Passages of the region 
+
+{PASSAGES} 
+
+## Decide two things independently - answerable: "yes" if the question can be answered from the passages alone; otherwise "no". - defect_real: "yes" if both hold: (1) a fact needed to answer the question is missing from the triples or stated wrongly in them, and (2) the passages state that fact correctly. Otherwise "no". A fact counts as present only if a triple, or several triples together, express all of it, possibly in other words. If the triples give only part of the answer, the fact counts as missing. Reply with one JSON object and nothing else: {"needed_fact": "<the fact needed to answer the question>", "evidence": "<the sentence of the passages that states it, copied word for word, or an empty string>", "triple": "<the id of the triple that already states it or states it wrongly, or an empty string>", "reason": "<one or two sentences>", "answerable": "yes | no", "defect_real": "yes | no"} 
+
+Output: 
+
+{"needed_fact": "<the fact needed to answer the question>", "evidence": "<the sentence of the passages that states it, copied word for word, or an empty string>", "triple": "<the id of the triple that already states it or states it wrongly, or an empty string>", "reason": "<one or two sentences>", "answerable": "yes | no", "defect_real": "yes | no"} 
+
+Figure 13: Prompt of the LLM judge for synthesized questions (Appendix M). 
+
+35

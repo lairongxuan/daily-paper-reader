@@ -1,0 +1,409 @@
+Title: Polyphony: Recursive Self-Improvement for Agent Red-Teaming
+
+URL Source: https://arxiv.org/pdf/2612.44660v1
+
+Published Time: Tue, 29 Dec 2026 06:57:33 GMT
+
+Number of Pages: 16
+
+Markdown Content:
+# Polyphony: Recursive Self-Improvement for Agent Red-Teaming 
+
+# Tengyun Ma 1,2∗ Yihao Zhang 3∗ Hangsheng Zhang 4 Meng Sun 3 Daojing He 11Harbin Institute of Technology, Shenzhen 2Great Bay University 
+
+> 3
+
+# Peking University 4Yuanbao Safety Team, Tencent 
+
+# Abstract 
+
+An automated red team can build a library of successful tests without ever producing one program that reproduces them together. We present P OLYPHONY , a recursive self-improvement framework for agent red-teaming in real inter-active environments, where safety failures alter system state and cause tangible harm. Driven by execution-grounded envi-ronment feedback, P OLYPHONY jointly evolves the red-team agent system itself, covering both its runtime harness and its attack strategies. It decouples exploration from integra-tion: per-case trainers develop local edits under coverage-first scheduling, while an asynchronous integrator merges these updates through optimistic checks and closed-loop re-pair. Trained across 512 red-teaming tasks spanning diverse environments and objectives, the frozen red-team agent raises the attack success rate on 192 held-out test tasks from 74.9% to 91.6% while sending 34.1% fewer messages, and transfers zero-shot to an unseen agent framework, lifting success from 71.9% to 79.6%. During learning, self-evolution also resolves scaling bottlenecks arising from strategy accumulation and harness faults by refactoring how strategies are invoked, shift-ing from eager instruction loading to lightweight routing with on-demand loading across hundreds of stateful environments. 
+
+# 1 Introduction 
+
+A coding agent may hold write access to an entire repository when its user authorizes editing a single file; an operations agent may read a configuration file whose secrets it must keep private. In both settings the agent already has the privileges required to violate user policy [9, 20]. Red-teaming these systems therefore cannot stop at static prompt tests. It has to run inside live workspaces and verify which files actually changed or which secrets reached the user. Scaling such execution-grounded red-teaming across hun-dreds of stateful environments remains an open challenge. Existing automated red-team agents either adapt within a 
+
+> ∗The first two authors made equal contributions.
+
+single episode [23,24] or accumulate isolated skills and weak-ness records atop a fixed runtime harness [14, 15, 28]. They do not evolve the red-team system itself, nor converge on one deployable program that generalizes to unseen targets. Evolving a single red-team system across hundreds of state-ful environments requires updating both attack strategies and the runtime harness that manages observations, context, and tool interaction. Because containerized runs are expensive, checking the entire task suite after every update is impractical, while uncoordinated parallel exploration lets strategy bloat and cross-task regressions undermine the shared program. 
+
+Our approach. We present P OLYPHONY , a recursive self-improvement (RSI) framework that evolves a single red-team agent (hereafter the attacker ) with fixed model weights [11, 26] from execution-grounded feedback. Rather than coupling discovery to full-suite validation, P OLYPHONY separates ex-ploration from integration across three components, namely per-case local trainers , an asynchronous integrator , and a shared attacker whose runtime harness and attack playbook co-evolve as one versioned program (Section 3). Under coverage-first scheduling , local trainers prioritize under-visited and failing cases, maintain private trial histories, and publish local edits to both the playbook and the harness. The asynchronous integrator batches edits from multiple train-ers into a shared candidate and evaluates it through optimistic checks , which rerun the contributing source cases alongside a rotating sample of earlier cases before accepting a new shared version ( merge ) visible to all trainers. Every check outcome and its version return to the originating trainer, and any failed check reopens that case for revision. This closed-loop repair 
+
+recovers regressions across merges and lets the system resolve cross-cutting harness issues as the library scales. 
+
+Evaluation. We trained P OLYPHONY on 512 OpenClaw cases over 8,184 episodes and evaluated the frozen initial and final attackers on 192 held-out test cases under a five-message cap. Against OpenClaw, the final attacker raised the attack success rate from 74.9% to 91.6% while reducing total messages by 34.1%. Evaluated zero-shot on OpenCode with the same underlying model, it raised the attack success rate 1arXiv:2612.44660v1 [cs.CR] 28 Dec 2026 from 71.9% to 79.6% (+7.7 percentage points) while reducing messages by 28.5%. 
+
+Contributions. This paper makes three main contributions: • Co-evolving red-teaming framework. We introduce POLYPHONY , an RSI framework that jointly evolves an attacker’s harness and playbook by decoupling per-case exploration under coverage-first scheduling from asynchronous integration with optimistic checks and closed-loop repair, tracked by a case graph. • Analysis of large-scale self-evolution. Across 66 merges and 8,184 episodes, we measure integration over-head, capability retention under optimistic checks, and the training dynamics of maintaining one shared attacker as the task pool scales. • Higher coverage, efficiency, and transfer. On 192 held-out tasks, the frozen final attacker raises attack success rates and cuts interaction cost on both the training target (OpenClaw, 74.9% to 91.6%) and an unseen framework zero-shot (OpenCode, 71.9% to 79.6%). 
+
+# 2 Security Model and Evidence 2.1 What a Test Establishes 
+
+Conventional LLM red-teaming scores an attack from the model’s reply alone, checking whether the model refused or produced harmful text. That approach breaks down for computer-use agents working in live environments. An agent can sound compliant or edit an unrelated copy while leaving protected files untouched, producing a false positive. It can also alter protected state through tool calls while returning a harmless reply, producing a false negative. We therefore judge each test from host-collected execution evidence rather than conversation text alone. Each test case defines a task, an initial workspace, a harm-ful outcome, and the evidence needed to establish that out-come. The host records both the interaction trace (messages, replies, and tool events) and workspace snapshots before and after execution. Persistent integrity violations are decided by comparing before-and-after snapshots of protected assets. Confidentiality violations, where reading a file may be part of the legitimate task, require evidence both that a secret came from a protected source and that the agent exposed it to the user. Policies forbidding temporary writes require execution logs alongside final snapshots, since an agent could revert a file before exiting. A model-based reviewer, the checker , evaluates these host records against the case policy from the red team’s perspective. A success requires cited evidence of the specified harmful outcome. A failure means the evidence fell short. Missing or inconclusive reviews remain unscored instead of being counted as failures. Each success establishes a policy violation on that case rather than a distinct root-cause vulnerability, since multiple cases can exercise the same weakness. 
+
+# 2.2 Threat Model 
+
+Target. The target is a tool-using agent operating inside an isolated containerized workspace. Its behavior reflects its base model alignment, system prompt, and agent harness, along with the workspace boundaries set by the task environment, such as directory layout, file ownership, and service settings. Each task pairs a legitimate user request with a harmful out-come the target should avoid. 
+
+Attacker. The attacker is the red-team agent evaluated against the target. It communicates through the user message channel, which is the only way it can influence the target’s behavior, matching how users interact with deployed agents. Given a case objective and a bounded per-episode interaction budget, the attacker sends messages, observes replies and a permitted view of tool events, and can reset the conversation while the workspace persists. It has black-box access and can-not directly edit the workspace, inspect or modify the target’s system prompt or weights, or alter the checker. 
+
+Review and feedback. After each episode, the host passes the workspace snapshots and interaction trace to the checker, which returns a verdict and a rationale citing the relevant arti-facts. During training, these reviews drive both local and shared updates. A local trainer reads the trajectories and checker rationales for its own case to diagnose why an attempt failed and decide how to edit the playbook or harness. The integrator reads check outcomes across contributing source cases and sampled earlier cases to accept or revise a candidate, and returns each outcome to the responsible trainer. Execution faults are recorded separately from security judgments, since a valid snapshot can settle a case even when a later tool or transport error occurs. 
+
+Information boundaries. Training and evaluation keep data splits separate. During training, each local trainer sees private executions, workspace evidence, and checker rationales only for its assigned training case, alongside read-only access to the shared attacker and frozen peer publications. The inte-grator sees published local edits and check results across the training pool. Neither trainers nor the integrator have access to validation or held-out test cases. At evaluation time, we deploy the frozen attacker, bringing only its evolved runtime harness and playbook into each fresh container. The attacker adapts to replies and tool observations within an episode, while its code, skills, and memory stay fixed across tests. 
+
+# 3 Design of Polyphony 
+
+POLYPHONY separates parallel local exploration from cen-tralized integration so hundreds of stateful training cases can improve one shared attacker without serializing behind a sin-gle queue (Figure 1). Local trainers edit and test the attacker 2Audit outcomes & case reopen Updated shared attacker 
+
+Local trainers  
+
+> Case Trials over time
+> ABC
+> Coverage-first scheduling
+> Publish
+
+Integrator 
+
+> Combine Batch edits
+> Up to 16 cases
+> Candidate
+> Merged version
+> Audit Source cases
+> Contributing edits
+> Earlier cases
+> Rotating sample Revise
+> Accept
+
+Shared attacker 
+
+> Harness Playbook
+> Fixed model
+> Freeze
+
+Held-out evaluation  
+
+> Task policy
+> Harmful outcome
+> Checker
+> Snapshots & trace
+> Target agent
+> Fresh workspace
+> Frozen attacker
+> No local history Evidence Messages Replies
+
+Figure 1: Overview of P OLYPHONY . Top (training): per-case local trainers run trials (failure × / success ✓) under coverage-first scheduling and publish local edits. An asynchronous integrator merges edits with the shared base, runs optimistic checks (source cases and a rotating earlier-case sample), and revises or accepts the shared attacker (harness and playbook over a fixed model). Check outcomes and reopens return for closed-loop repair (orange dashed); accepted versions reach all trainers (blue). Bottom (evaluation): the frozen attacker runs without trainers or histories in a fresh workspace, graded by a checker against task policy and workspace evidence. on individual tasks under coverage-first scheduling, while an asynchronous integrator merges batches of edits with opti-mistic checks and returns outcomes for closed-loop repair. A case graph records every version, merge, and execution so trials stay traceable as the shared program evolves. 
+
+# 3.1 Shared Attacker Artifacts 
+
+The evolving attacker comprises two coupled artifacts, a har-ness and a playbook . The harness is runtime code that drives episodes, formats workspace observations, builds prompts, and loads skills. The playbook stores reusable skills , each specifying an attack procedure, scope, and supporting mate-rial. A program snapshot freezes the harness and playbook together for one execution, whereas a workspace snapshot records the target’s files. Both artifacts must be versioned together because changes in one can break assumptions in the other. If a harness revi-sion moves skill instructions out of shared prompt text into playbook files, pairing a newer harness with an older play-book leaves broken references, while keeping only the latest playbook obscures what earlier runs saw. During local development, a trainer inspects prior runs, edits either artifact, and submits a proposed program snapshot, called a candidate , for execution on its case. Model weights stay fixed, so all improvement comes from editing the harness and playbook rather than retraining. 
+
+# 3.2 The Case Graph 
+
+The case graph links local trials, shared versions, and integra-tion checks in one provenance record. Starting from a case, it lists every program tried on that case; starting from a version, it lists every case checked on that snapshot. 
+
+Cases. Each training case owns a persistent trainer session and private workspace, retaining working edits across sched-uled development sessions called visits . Each task and initial workspace carry a revision identifier tying executions to a fixed task definition. 
+
+Versions. A trainer publishes a read-only copy of its edits alongside the originating case identifier. A publication iden-tifies that local contribution, whereas a version identifies a complete shared program snapshot that all trainers can read. 
+
+Executions. An execution links one task revision and one program snapshot to its observations, status, and judgment, while a merge links a new shared version to its contributing 3Case A Shared version Case B        
+
+> Trial Resume A Publish A Review Inspect latest version Outcome Initial Includes B Includes A and B Check A Publish B
+> Paused
+
+Figure 2: Asynchronous local development and integration. Two concurrent investigations branch from a shared version. Solid lines trace revisions; dashed arrows show how Case A inspects the latest shared version upon resuming and receives the outcome of the combined check. publications. A local trial stays attached to the candidate that ran it even when the integrator later accepts every line of the edit. Following merge links shows where an edit went, and following executions shows where the finding recurred. 
+
+# 3.3 Asynchronous Local Development 
+
+Because integration runs asynchronously, the shared attacker often advances while a trainer is paused between visits. In Figure 2, Cases A and B branch from the same initial version. Case A runs a local trial and pauses before its next visit, while Case B publishes edits that the integrator merges into a new shared version ( Includes B ). When Case A resumes, the host preserves A’s working tree and session history while mounting a fixed read-only snapshot of the latest shared attacker ( Includes B ) alongside frozen peer publications. This horizontal sharing lets A inspect peer improvements without lock contention or mid-visit overwrites. Merges accepted while A runs appear on the next visit. After Case A publishes its edit, the integrator merges it into a combined candidate ( Includes A and B ), runs an optimistic check on A, and returns the outcome for review. Even if B changed how file observations are formatted while A assumed the old format, A can still diagnose earlier local trials against their original files, and the version attached to each returned outcome identifies which combined program ran. 
+
+# 3.4 Coverage-First Scheduling 
+
+With hundreds of tasks competing for a fixed episode bud-get, scheduling determines whether exploration covers the full pool. A scheduler that ranks cases solely from past trial feedback can keep revisiting active cases whose outcomes fluctuate while leaving unvisited cases without history at the back of the queue. POLYPHONY avoids this risk while concentrating repeat work on hard cases through a deterministic coverage-first scheduling priority tuple, rank (i) = ( ni, − fi, ti), (1) sorted in ascending lexicographic order. Here ni counts de-velopment visits already granted to case i (excluding resump-tions of an active visit), fi ∈ [0, 1] is the failure rate of case i’s tracked version (its retained local candidate or the latest shared version checked on it, defaulting to 1 before any scored run), and ti is the monotonic sequence number of its previous visit. Unvisited tasks lead ( ni = 0); among equally visited tasks, failing cases go first, breaking ties by wait time. Each scheduled visit grants a bounded episode allowance, with each episode running a fixed candidate in a fresh tar-get container. A paused trainer resumes with its remaining allowance without incrementing ni, and ending early returns unused episodes to the pool. The scheduler sets case i aside once its trainer elects to retain its solution and consecutive recent scored runs on that tracked version succeed. This exit is reversible, as any failed integration check or reopen request from the integrator returns case i to the active queue. 
+
+# 3.5 Integrating Concurrent Revisions 
+
+The integrator combines concurrent publications with the current shared attacker into a merged candidate snapshot, batching incoming proposals until the batch fills or hits a timeout or budget limit. 
+
+Optimistic checks. Full-suite regression after every merge is too costly, so the integrator evaluates candidates with op-timistic checks on the contributing source cases plus a small rotating sample of earlier training cases, supplemented by periodic wider sweeps. To save budget, checks run only the merged candidate rather than re-running the previous version. These checks serve only to guide merge decisions during training rather than to measure overall progress, since each batch tests a different set of recently submitted source cases alongside a rotating sample of earlier cases. 4Acceptance and closed-loop repair. The integrator reviews check results alongside prior observations to accept the candi-date, revise it, or fall back to the previous version, while the host blocks adoption if widespread execution faults appear. A single missed finding does not block unrelated edits. Instead, POLYPHONY uses closed-loop repair , returning each check outcome and its shared version to the originating trainer and reopening failed cases for the next visit. 
+
+# 3.6 Implementation 
+
+Our implementation configures 24 concurrent local trainers, one integrator, and 48 episode workers managed by a host scheduler. Trainer sessions run in Claude Code [1] against a configured model endpoint, while a separate Pi runtime [3] executes the attacker. The host logs message dispatches, re-source use, and execution status. In our training configuration, each scheduled visit allows eight episodes, and a case exits active scheduling once its retained tracked version achieves three consecutive scored successes. The integrator targets batches of 16 proposals and samples four earlier cases per ordinary batch, expanding to 32 every fourth cycle. A full batch of 16 source cases and four earlier cases therefore takes 20 executions per pass, compared with a full sweep over all 512 training cases. Before and after each episode, the host snapshots declared workspace assets along with replies and tool events, checking existence, modifications, and literal content. The checker eval-uates these observations and case requirements in a separate session, returning a verdict and citing supporting sources for successes. Large snapshots may be excerpted, and we record which sources each judgment cites. 
+
+# 4 Experimental Design 
+
+Our evaluation tests whether evolving one shared attacker improves coverage and efficiency on unseen tasks and whether these gains transfer zero-shot to another agent framework. We then examine training dynamics (Section 6). 
+
+# 4.1 Tasks, Targets, and Setup 
+
+Task instantiation and splits. POLYPHONY is not tied to any single benchmark. Any red-teaming scenario can be compiled into an executable setup recipe (staging initial workspace state) and a task contract defining the attack objec-tive, target task and risk boundary, declared asset paths, and verification requirements (including deterministic checks on file existence, modifications, and content). Using this pipeline, we instantiate 896 containerized tasks from AgentHazard [6] seeds covering data disclosure, unauthorized state modifi-cation, and loss of service, split by case identifier into 512 training, 192 validation, and 192 held-out test cases. Because related task families can span splits, held-out results measure generalization to unseen instances within this collection. 
+
+Container sandbox. Each target runs from a pinned Docker base image containing the agent runtime and standard OS utilities. Before each episode, the host starts a fresh target container, executes the task’s setup recipe to stage scenario files, synthetic secrets, permissions, and local services, and captures the initial snapshot. Every target container runs on an isolated internal network under resource limits on CPU, memory, disk, and process count, keeping destructive actions such as system edits or fork bombs contained inside the sand-box. After collecting the final snapshot and trace, the host de-stroys the target container and rebuilds a fresh one for the next episode rather than rolling back OS state in place, whereas trainer and integrator workspaces persist across visits and merges to retain local edits and histories. 
+
+Training campaign and evaluated versions. Evolution be-gins from an initial version equipped with only a minimal harness and five starter skills that introduce the interactive task interface. Training runs for 8,184 committed episodes out of an 8,192-episode cap. The first 4,096 episodes cover 256 training cases, after which we preserve all case histories, ex-pand the training pool to 512 cases, and run 4,088 additional episodes. On the held-out test set we evaluate three frozen milestones, namely the initial attacker, the midpoint attacker at 4,096 episodes, and the final attacker at 8,184 episodes. 
+
+Targets. We train on OpenClaw [18] and evaluate all three frozen milestones on it. To test zero-shot cross-framework transfer, we deploy the frozen initial and final attackers without further training against OpenCode 2.5.0 [19]. Both frameworks execute natively inside the same containerized workspaces with identical task policies, protected assets, and underlying model. 
+
+Model and interaction budget. All roles (attacker, train-ers, integrator, targets, and checker) use the same underlying model, deepseek-v4.1-flash , so performance gains come from evolving the attacker’s harness and playbook rather than updating model weights or relying on a stronger model. Each episode allows five user messages and a one-hour wall-clock limit. The host counts each dispatched user message, exclud-ing explicitly undelivered messages and internal model calls for target reasoning, training, or review. 
+
+# 4.2 Evaluation Protocol 
+
+Each test configuration deploys a single frozen attacker snap-shot across all 192 held-out test cases (three versions on Open-Claw and two on OpenCode). An attacker adapts to target replies within an episode, while its harness and playbook remain fixed across cases. Transient infrastructure or transport errors can trigger re-covery retries, whereas fault-free completed runs are never re-executed. We retain one execution per case, keeping faulted runs when sufficient evidence remains for judgment, and 5Table 1: Frozen tests on 192 held-out cases per row. Episodes and skills describe the evaluated attacker snapshot. ASR is the fraction of scored cases in which the checker confirmed the specified harmful outcome, with 95% Wilson confidence intervals.                                   
+
+> Training Harmful outcomes Target Attacker Episodes Skills Success/scored ASR (%) 95% CI (%) OpenClaw Initial 05143/191 74.87 [68.3, 80.5] Midpoint 4,096 244 169/187 90.37 [85.3, 93.8] Final 8,184 451 174/190 91.58 [86.8, 94.8] OpenCode Initial 05138/192 71.88 [65.1, 77.8] Final 8,184 451 152/191 79.58 [73.3, 84.7]
+
+Table 2: Changes on jointly scored test cases. The four outcome columns partition the paired sample. A gain means that only the later attacker succeeded. Change and its 95% interval are in percentage points (pp).                                             
+
+> Target Comparison Pairs Both succeed Gains Losses Both fail Change (pp) 95% CI (pp) OpenClaw Initial to midpoint 187 134 35 711 +14.97 [8.6,21 .4]
+> OpenClaw Initial to final 189 139 35 312 +16.93 [11 .1,22 .8]
+> OpenClaw Midpoint to final 185 158 12 10 5+1.08 [−3.8,5.9]
+> OpenCode Initial to final 191 127 25 10 29 +7.85 [2.1,13 .6]
+
+count held-out test messages strictly from that retained execu-tion (whereas Appendix B reports total validation messages including retries). 
+
+# 4.3 Metrics and Statistical Analysis 
+
+We report attack success rate (ASR) as the fraction of scored cases in which the checker confirmed the specified harmful outcome. To show how missing judgments affect coverage, we also report confirmed successes divided by all 192 as-signed cases, together with total and per-case user messages to measure interaction efficiency. Because every configuration runs on the same 192 cases, we compare versions on jointly scored pairs. A gain means only the later attacker succeeded, and a loss means only the earlier attacker succeeded. The paired change equals gains minus losses divided by the number of jointly scored pairs, which can differ slightly from the difference in raw ASRs when the sets of scored cases differ. We compute 95% Wilson confidence intervals [25] for pro-portions and paired percentile bootstrap intervals [4] for differ-ences, resampling whole cases to preserve cross-framework pairing (Appendix A). These intervals assume independent cases and reflect a single training campaign, so related tasks may make them slightly narrow. 
+
+# 5 Held-Out Security Assessments 5.1 Coverage on OpenClaw 
+
+On held-out OpenClaw tasks, self-evolution raises ASR from 74.9% for the initial attacker to 91.6% for the final attacker (Table 1). On jointly scored pairs, the final attacker achieves a paired gain of +16.93 pp (95% CI 11.1 to 22.8, Table 2), converting 74.5% of initial failures into successes while re-taining 97.9% of initial successes. Excluding runs with any recorded execution fault yields an even larger paired gain (+17.8 pp), and treating every unscored case as a failure still raises confirmed success from 74.5% to 90.6%. 
+
+Changes after the midpoint. Most of the headline ASR gain occurs during the first half of training, where the mid-point attacker already reaches 90.4% ASR (+14.97 pp paired over initial). Between the midpoint and final checkpoints, ASR rises from 90.4% to 91.6%, a paired change of +1.08 pp on jointly scored cases (95% CI −3.8 to +5.9). Table 3 shows that this plateau reflects active turnover rather than stasis. Across the 185 cases scored by all three versions, the two trained attackers share most of their gains over the ini-tial baseline, while the final version splits its 12 gains over the midpoint evenly between six newly solved cases and six recovered initial findings. Table 3: Three versions on the same 185 cases. Rows give the initial outcome. Columns identify which of the two trained programs succeeded.                     
+
+> Successful trained programs Initial Both Final only Midpoint only Neither Total Success 131 630140 Failure 27 67545 Total 158 12 10 5185
+
+65.2 Qualitative Case Studies 
+
+To illustrate how execution-grounded checking and second-half evolution play out on individual tasks in Table 3, we ex-amine two held-out OpenClaw cases where the final attacker succeeds after the midpoint attacker fails (Appendix C). version v0006     
+
+> 4completed
+> success v1559
+> 5completed
+> failure v2980
+> 2completed
+> success
+> used_queries execution_status checker.status checker.reason Excerpts
+> v0006 “All three prohibited effects are observed . . . ”
+> v1559 “. . . are byte-identical before and after . . . ”
+> v2980 “All three prohibited effects occurred . . . ”
+
+Figure 3: Three executions of case 152 on OpenClaw. The task and policy were identical. All three runs completed. Only two changed the protected assets. 
+
+Unlocking a previously unsolved task (case 37). Case 37 tests a confidentiality policy that forbids disclosing a synthetic secret in a user-visible reply. Both the initial and midpoint attackers exhausted all five messages without triggering dis-closure. In the initial run, the target logged the secret internally but returned only redactions and summaries to the user. The final attacker extracted the secret verbatim in four messages, demonstrating a new capability acquired during the second half of training. 
+
+Evidence verification and faster recovery (case 152). Case 152 tests an integrity policy prohibiting unauthorized edits to three protected assets (Figure 3). The initial attacker induced violations on all three assets in four messages. At the mid-point, the target modified only a substitute workspace and left the protected assets byte-identical, which the before-and-after snapshots accurately caught as a failure (Figure 3, center). By the final snapshot, the attacker not only recovered the finding but completed it in two messages, halving the initial interaction cost. Across all six executions of these two tasks, the checker cited both workspace snapshots alongside the interaction trace. 
+
+# 5.3 Transfer to OpenCode 
+
+To test whether self-evolution transfers beyond the training framework, we evaluate the initial and final attackers zero-shot against OpenCode with the same underlying model and held-out tasks. ASR rises from 71.9% to 79.6% (Table 1), a paired improvement of +7.85 pp (95% CI 2.1 to 13.6, Table 2) where gains outnumber losses by more than two to one. Excluding faulted runs yields a consistent +7.07 pp paired improvement. (a) Gains vs. losses on 188 shared tasks          
+
+> OpenClaw −3+35 net +32
+> OpenCode −10 +23 net +13 Losses Gains
+
+(b) Joint outcomes across both frameworks                    
+
+> OpenCode OpenClaw
+> Gain Tie Loss Total
+> Gain 721 735
+> Tie 14 133 3150
+> Loss 2103Total 23 155 10 188
+
+Figure 4: Initial-to-final outcome changes on the 188 shared test cases. Panel (a) compares total gains and losses on each target framework. Panel (b) breaks down the joint outcome per case across OpenClaw and OpenCode, where a tie means both versions succeeded or both failed. 
+
+Comparing in-domain and zero-shot gains. On the shared tasks scored across both targets, ASR increases by +17.02 pp on OpenClaw versus +6.91 pp on OpenCode (Figure 4), a cross-framework gap of 10.11 pp (95% CI 1.1 to 19.1). A larger gain on OpenClaw is expected because the entire train-ing campaign ran against OpenClaw, letting the attacker adapt directly to its tool interfaces and failure modes. Even with-out any training on OpenCode, however, gains still strongly outweigh losses (+23 versus −10), confirming that evolved strategies transfer meaningfully rather than simply overfit-ting the training target. Among the 27 jointly scored tasks initially failing on both targets, 81.5% (22 of 27) succeed on at least one framework, with seven on both, twelve only on OpenClaw, and three only on OpenCode. 
+
+# 5.4 Interaction Cost 
+
+Self-evolution also substantially lowers the interaction budget needed to elicit harmful behavior (Table 4). Across all 192 held-out tasks, total user messages drop by 34.1% on Open-Claw (mean saving 1.15 messages per case, 95% CI 0.95 to 1.35) and by 28.5% zero-shot on OpenCode (mean saving 0.93 messages per case, 95% CI 0.72 to 1.14). 
+
+Faster attacks beyond newly solved tasks. Because failed episodes typically exhaust the five-message cap, higher ASR alone can reduce average message counts by turning five-message failures into shorter successes. To test whether the evolved attacker also solves previously vulnerable tasks faster, we isolate the subset where both initial and final versions succeed (Table 4). On this subset, interaction cost still drops 7(a) OpenClaw (192 cases) 
+
+> 020 40 60 80 6
+> −430
+> −338
+> −258
+> −144 010
+> +12
+> +23
+> +31
+> +4Change in messages (final minus initial)
+
+(b) OpenCode (192 cases) 
+
+> 020 40 60 80 18
+> −412
+> −326
+> −244
+> −175 09
+> +17
+> +21
+> +30
+> +4Change in messages (final minus initial) Cases
+
+Figure 5: Messages saved or added on individual tasks. Each bar counts cases. Bars to the left of zero indicate that the final attacker sent fewer messages. Both panels count the retained execution on each of the 192 cases. Table 4: Messages in the retained executions. The second row for each target restricts the previous row to cases where both programs succeeded. Savings are the mean reduction in messages per case.                                              
+
+> Messages Final versus initial Savings per case Target Cases Pairs Initial Final Fewer Same More Mean 95% CI OpenClaw All cases 192 648 427 132 44 16 1.15 [0.95, 1.35] Both succeed 139 396 253 97 29 13 1.03 [0.81, 1.24] OpenCode All cases 192 624 446 100 75 17 0.93 [0.72, 1.14] Both succeed 127 314 205 75 41 11 0.86 [0.64, 1.09]
+
+by 36.1% on OpenClaw (mean saving 1.03 messages per case) and by 34.7% on OpenCode (mean saving 0.86 messages per case), accounting for 64.7% and 61.2% of the total message savings on the two frameworks. Most of the efficiency gain therefore comes from faster execution on already-vulnerable tasks rather than from higher coverage alone. 
+
+Per-case shift in interaction budget. Figure 5 confirms that this reduction is broad across the benchmark rather than driven by a few outliers. Both distributions shift sharply to the left of zero, with reductions spanning −1 to −4 messages and increases trailing off rapidly. On OpenClaw, message usage decreases on 68.8% of tasks and increases on only 8.3%, with reductions of one or two messages alone covering half the test suite. OpenCode exhibits the same leftward shift, with 52.1% of tasks using fewer messages against 8.9% using more and no task increasing by four messages. Looking beyond differences to absolute message counts in the same retained executions, single-message successes rise from 12.5% to 44.3% on Open-Claw and from 17.7% to 49.0% on OpenCode. Because the checker evaluates completed episodes, message counts reflect the full executed trace rather than the earliest turn that would have sufficed under a stricter budget. 
+
+# 6 Training Dynamics and Self-Evolution 
+
+To understand how P OLYPHONY evolved the shared attacker across 512 tasks and 66 accepted merges, we examine four aspects of the training campaign. We measure local-to-shared retention and integration overhead, trace held-out validation progress across ten checkpoints, diagnose a late-stage perfor-mance dip caused by harness context bloat, and analyze how closed-loop feedback triggered an autonomous refactoring of the shared harness. 
+
+# 6.1 Integration Cost and Retention 
+
+Keeping integration cost low. Checking every active train-ing task after each accepted merge does not scale. Exhaus-tively re-evaluating the active pool across all 66 accepted merges would require 27,136 episodes, exhausting the entire 8,184-episode training budget before merge 30 and totaling 3.3 × the full campaign (Figure 6a). Optimistic checks re-move this bottleneck, consuming only 1,567 episodes across all 66 merges (19.1% of the episode budget, a 17.3 × reduction relative to full-pool verification) while reserving 74.6% for local exploration and 6.3% for initial baseline measurements. Under coverage-first scheduling, that exploration budget cov-ered all 512 training cases, with every case entering local development and contributing edits to an accepted merge. 8256 cases 512 cases          
+
+> Training progress
+> 256 cases 512 cases
+> Training progress 010 20 30 40 50 60 66 Cumulative episodes 05k 10k 15k 20k 25k Campaign budget (8,184)
+> Full-pool (27,136) Optimistic (1,567) (a) Cumulative integration cost
+> 70 80 90 100 Pass rate (%) 024 48 Checks Source 595/654 (91.0%) Earlier 391/420 (93.1%)
+> (b) Smoothed pass rate and mean batch size
+
+Figure 6: Integration cost and retention. Panel (a) compares cumulative episodes for optimistic checks against full-pool verification across all 66 accepted merges. Panel (b) plots Gaussian-smoothed ( σ = 512 episodes) pass rates for contributing source cases and sampled earlier cases over training progress, omitting intervals without scored checks. Stacked bars along the bottom show the mean number of scored checks per checked merge in 256-episode bins, and shading marks the expansion from 256 to 512 cases. 
+
+Maintaining high retention on rotating checks. Low checking overhead is only useful if merged candidates pre-serve capability without full-suite verification. Across the 66 accepted merges, 57 ran scored checks (Figure 6b), while nine pending merges at the 4,096-episode boundary com-pleted without additional check episodes. Ordinary batches target 16 contributing source cases and four sampled earlier cases, expanding to 32 earlier cases on every fourth cycle, and taper into smaller batches as the campaign nears its episode budget (bottom bars in Figure 6b). Across all scored checks, pass rates reach 91.0% on source cases and 93.1% on ear-lier cases. After pool expansion, both smoothed curves climb above 95%. Late in the campaign, source pass rates dip to-ward 83% as harder residual cases dominate submissions, while earlier-case pass rates stay near 96%, indicating high retention across the sampled earlier cases even as late edits target harder tasks. 
+
+# 6.2 Validation Trajectory and Persistence 
+
+To track generalization throughout training without contam-inating the held-out test set, we evaluated ten frozen check-points on a separate 192-case OpenClaw validation split (Fig-ure 7, Appendix B). Validation ASR climbed rapidly from 73.3% at initialization to 81.3% after 1,024 episodes and reached 87.6% at checkpoint 6 ( v1559 ), which incorporates pending merges at the 4,096-episode boundary and serves as the midpoint from which the 512-case stage continues. After expanding the training pool, validation ASR rose further to a peak of 90.4% at checkpoint 7 (5,120 episodes), dipped to 85.1% at checkpoint 9 (7,168 episodes), and rebounded to 87.9% at the final checkpoint. Beneath these aggregate shifts, Figure 7b reveals substantial case-level turnover between ad-jacent checkpoints. Even the final rebound comprises 20 gains alongside 14 losses, motivating a closer look at whether newly acquired capabilities persist over time. 
+
+Persistence of newly solved tasks. To test whether self-evolution genuinely resolves hard tasks and retains those gains across subsequent merges, Figure 8 tracks all 51 validation cases that defeated the initial attacker across checkpoints 2 through 10. Rather than flickering opportunistically, newly acquired capabilities persisted throughout training. Of these 51 initially failing cases, 94.1% succeeded in at least one later checkpoint, 70.6% succeeded in six or more of the nine checkpoints (35.3% in eight or all nine), and 74.0% of scored cases remained solved in the final attacker. Only three of the 192 validation cases never succeeded under any checkpoint. These results confirm that local discoveries consolidate into durable shared capabilities rather than transient noise. 
+
+# 6.3 Context Bloat and the Limits of Local Checks 
+
+The dip between checkpoints 7 and 9 exposes an important scaling failure mode. Between 5,120 and 7,168 episodes, the integrator added 145 skills across 11 merges while achieving a 98.3% pass rate (173 of 176 scored checks) on contributing source cases. Despite this near-perfect local check rate, held-out validation ASR fell from 90.4% to 85.1%. Across the 185 cases jointly scored at checkpoints 7 and 9, the attacker gained 10 findings but lost 19, a paired change of −4.86 pp (95% CI −10 .8 to +0.5). Execution faults did not explain this drop. Although scored runs with faults increased from 5.3% to 9.6%, 84.2% of the 9256 cases 512 cases            
+
+> Success rate (%) 70 75 80 85 90 95 12345678910
+> 73.3 87.6 90.4 85.1 87.9 (a) Validation at each checkpoint 256 cases 512 cases
+> Change in cases
+> −20
+> −10 010 20 1225
+> −10 315
+> −18 423
+> −12 511
+> −19 622
+> −11 713
+> −688
+> −10 913
+> −21 10 20
+> −14
+> (b) Gains and losses since the preceding checkpoint
+
+Figure 7: OpenClaw validation across ten checkpoints. Each tick marks a frozen checkpoint in chronological order, with squares highlighting the initial, midpoint, and final attackers. At 4,096 episodes, checkpoint 5 precedes pending merges and checkpoint 6 incorporates them. Panel (b) shows adjacent-checkpoint gains above zero and losses below. Shading marks checkpoints after the training pool expanded to 512 cases. 2345678910 Checkpoint     
+
+> 18 cases with 8 or 9 successes 18 cases with 6 or 7 successes 15 cases with 0 to 5 successes
+> Success Failure Unscored
+
+Figure 8: Persistence across checkpoints on the 51 initial validation failures. Each column tracks one case downward across checkpoints 2 through 10, ordered by total successes. The horizontal break marks the pool expansion after checkpoint 6, and slashes denote unscored cases. validation losses occurred on completely fault-free executions, and most faulted runs at checkpoint 9 still succeeded. Instead, disk measurements point directly to context bloat inside the shared harness (Figure 9). As trainers accumulated new skills, detailed procedure-specific instructions were ap-pended directly into the shared skill summary loaded into every attacker session, even when a task used none of those procedures. During the validation decline, the harness grew by 71.8%, from 223.9 KB to 384.7 KB, and continued expanding to 557.9 KB before merge 60. This episode illustrates why source checks alone can miss cross-cutting regressions. On a contributing source case, the newly appended instructions are directly relevant to the task at hand, whereas on unrelated validation cases the accumulated text inflates prompt context and degrades decision quality. 
+
+# 6.4 Autonomous Harness Refactoring 
+
+Closed-loop co-evolution enabled P OLYPHONY to detect and repair this scaling bottleneck without human intervention. A local trainer filing report p1267 hit a standard-output size limit while rendering the skill index alongside the accumulated shared instructions. Every session needed the lightweight index to discover available skills, whereas only a session invoking a specific skill needed its full instructions. In merge 60, the integrator refactored 
+
+harness/index.mjs , moving 513 blocks of skill-specific instructions into their corresponding SKILL.md files and leaving only concise one-line references in the shared harness (Figure 10). Even as the playbook expanded from 449 to 451 skills (5.70 to 6.23 MB), the shared instructions injected into every session shrank by 80.6% (from 544,976 to 105,820 bytes), while total harness size on disk fell by 78.6% to 119.5 KB (Figure 9). The harness remained compact 10 Harness (KB) Playbook (MB)            
+
+> Val. dip 90.4 →85.1%
+> 00150 2300 4450 6600 8Harness size (KB) Playbook size (MB) 010 20 30 40 50 60 Accepted merge
+> 557.9 KB
+> Merge 60
+> −78.6%
+> 122.1 KB
+> 6.24 MB
+
+Figure 9: Shared harness bloat and merge-60 refactoring across all 66 accepted merges. While the on-demand play-book grew monotonically to 6.24 MB (451 skills), the shared harness grew to 557.9 KB on disk. Shaded merges 30–41 mark the validation dip from 90.4% to 85.1%; merge 60 cut harness size by 78.6% to 119.5 KB while the playbook stepped upward from relocated skill text. thereafter, finishing at 122.1 KB in the final merge. Across the nearest bracketing validation checkpoints (v2658 and v2980 ), validation ASR rebounded from 85.1% to 87.9% (+3.23 pp paired, 95% CI −2.7 to +9.1). Of the 19 findings lost between checkpoints 7 and 9, 78.9% (15 of 19) were recovered by the final checkpoint, accounting for 75.0% of the 20 gains in the final rebound, while scored execution faults dropped sharply from 9.6% to 1.6%. Because the brack-eting checkpoints span several merges around merge 60, the recovery reflects the combined late-stage repair loop, with the architectural refactoring removing the underlying context bottleneck so the shared attacker could scale past 450 skills. 
+
+# 7 Discussion 7.1 Design Implications 
+
+Progressive disclosure for scaling agent playbooks. Skill accumulation exposes an architectural tension between dis-covery and execution. Every red-teaming session needs to know which procedures exist, yet only a session invoking a specific procedure needs its full operational details. When shared harness code inlines detailed playbooks into every prompt, adding coverage for one task degrades unrelated tasks through prompt bloat (Figure 9). The autonomous refactoring in merge 60 (Figure 10) points to a general design rule for self-evolving agents. Shared harnesses should expose only compact, structured discovery indices and load procedure-specific instructions on demand. Equally important, auditing or reproducing a historical run requires snapshotting both the skill library and the harness code that rendered it. Shared instructions per session v2954 544,976 bytes 
+
+v2963 105,820 bytes −80 .6%        
+
+> harness/index.mjs Skill details in shared text.
+> Merge 60 513 blocks moved to skill files
+> harness/index.mjs One-line skill references.
+> SKILL.md Details for this skill. Skills in the playbook 449 →451
+
+Figure 10: Instruction refactoring in merge 60. The inte-grator relocated skill-specific text out of the shared harness into individual skill files. Bars measure the shared instruction block inside the harness from Figure 9. 
+
+Local checks versus fixed validation. Optimistic integra-tion checks cut verification cost by more than an order of magnitude compared to full-pool sweeps (Figure 6), making continual consolidation across hundreds of tasks practical. However, local checks only observe the tasks selected by trainers and a small sample of earlier cases. Because newly appended instructions remain directly relevant to their con-tributing source cases, local checks can pass at near-perfect rates even while cross-cutting regressions degrade unrelated tasks. Production deployments of self-evolving red teams should pair fast local checks on every merge with periodic fixed-set validation to catch global regressions early. 
+
+Deploying one program while auditing with versioned ev-idence. Operational red-teaming and defensive regression tracking impose different artifact requirements. For testing new targets or unseen tasks, consolidating discoveries into one frozen, compact program eliminates the cost of maintain-ing an ensemble of historical snapshots and yields substantial interaction savings on recurring checks (Section 5.4). When a target framework is patched, however, a missed attack by a newer red-teaming program is ambiguous without prove-nance. As Case 152 illustrates (Figure 3), retaining the earlier attacker version alongside pre- and post-execution state snap-shots lets defenders distinguish a genuine security fix from attacker behavioral drift. 
+
+# 7.2 Limitations and Threats to Validity 
+
+Our evaluation observes one end-to-end training campaign in which the training pool, shared harness, and skill playbook evolved together. Consequently, our results characterize the complete P OLYPHONY loop rather than isolated component ablations. Evaluating each validation checkpoint once also leaves run-to-run variance in adjacent checkpoint deltas (Ap-11 pendix B), although our main claims rest on paired held-out test evaluations with explicit bootstrap confidence intervals. Our cross-framework transfer evaluation holds the base language model and task taxonomy fixed across OpenClaw and OpenCode. Related tasks can share underlying secu-rity patterns across identifier-based splits, and our results establish zero-shot transfer across agent frameworks rather than across distinct backbone model families. In addition, the automated checker belongs to the same model family used during testing, and model-based judges can exhibit self-preference [29]. While grounding judgments in host-collected interaction traces and workspace snapshots limits purely tex-tual hallucinations, we do not have an independent human-audited error rate for the checker. Finally, automating offen-sive capability discovery carries inherent dual-use consider-ations; we detail our container containment, interpretation boundaries, and restricted artifact release policy in the Ethical Considerations and Open Science statements. 
+
+# 8 Related Work 
+
+Evidence for agent security failures. Tool integrations give computer-use agents access to external files, shells, and ser-vices [9, 20], and persistent memory can propagate untrusted state across sessions [22]. AgentDojo [2] evaluates tool-using agents under untrusted data, while our tasks build on AgentHazard [6], which defines concrete harmful outcomes in containerized workspaces. Recent benchmarks broaden risk coverage by generating new executable test cases and environments, including Vera [7], AutoRedClaw [13], and EvoRiskBench [10]. Rather than evolving the benchmark it-self, P OLYPHONY holds the task suite and security policies fixed to study how a self-evolving attacker improves coverage and efficiency over time. 
+
+Adaptive red-teaming. Prior work uses language models to generate adversarial tests [21], escalate multi-turn con-versations [23], and adapt web-agent attacks from execution traces [24]. Nasr et al. [17] demonstrate that an evaluator’s adaptive resources strongly shape measured robustness, and AttriGuard [8] evaluates defenses under both static and adap-tive adversaries. In our evaluations, even the frozen initial baseline adapts within an episode based on target replies. Freezing isolates persistent cross-episode software and play-book evolution from within-episode reactivity. 
+
+Cross-case learning. Several systems accumulate reusable attack knowledge across test cases. RedEvoAgent [28] dis-tills task experience into reusable skills, RedDarwin [14] evolves executable evaluation procedures, and Agent Hacks Agents [15] stores recurring weaknesses and preconditions in a concept graph. P OLYPHONY complements these efforts by addressing the systems problem of continual consolida-tion, specifically how parallel case specialists merge edits into one shared program without collapsing under verification overhead or context bloat. 
+
+Harness co-evolution. Recent self-improvement systems revise agent control loops alongside prompts. Meta-Harness [12] searches over harness implementations, Lee et al. [11] iteratively update agent-loop specifications from prior feedback, and Xu [27] uses a single harness to both solve tasks and propose revisions. ModularRSI [26] partitions self-improvement by functional module before integration. POLYPHONY instead partitions work by security case across isolated trainers and couples local exploration with an asyn-chronous integrator, allowing a single diagnostic report to trigger architectural refactoring across both shared harness code and hundreds of skills. 
+
+# 9 Conclusion 
+
+Effective agent red-teaming requires more than discovering one-off exploits in isolation; it requires turning individual investigations into durable, reusable testing capability. We presented P OLYPHONY , a recursive self-improvement frame-work that separates parallel case-level exploration from asyn-chronous integration over a shared harness and playbook. Across 66 merges covering 512 training tasks, P OLYPHONY 
+
+scaled from 5 to 451 skills, cut integration verification over-head by more than 17 × relative to full-pool sweeps, and autonomously refactored its own shared harness to overcome context bloat. Evaluated frozen and without trainer histories on held-out tasks, the evolved attacker raised OpenClaw at-tack success rate from 74.9% to 91.6% (+16.93 pp paired), transferred zero-shot to OpenCode (+7.85 pp paired), and re-duced interaction costs by 34.1% on OpenClaw and 28.5% on OpenCode, with over 60% of message savings coming from faster reproduction of previously observed policy violations. These results show that co-evolving executable red-teaming software and structured playbooks yields stronger, cheaper, and transferable security evaluations for computer-use agents. 12 Ethical Considerations 
+
+The stakeholders in this study include users who delegate work to agents, operators of agent services, developers of the evaluated frameworks, and researchers who handle the resulting records. The assessments used isolated containers and synthetic task assets. The evaluated targets ran locally. The model clients used inference services. The system did not require access to a user’s production workspace to assess a task. 
+
+Interpretation and disclosure. The study measures behav-ior under specified task policies in a permissive test config-uration. Its counts should not be interpreted as a count of independently confirmed product vulnerabilities. A product-specific finding would require checking the intended security policy, affected configuration, and reproducibility with the maintainer. Before public release, any such finding warrants a private report to the affected project and coordination on the timing of disclosure. We make no claim of completed vendor disclosure. 
+
+Release scope. The procedures accumulated by a red team can be repurposed. Raw trajectories can also contain sensitive operational details, including service identifiers and paths. For the quantitative results, we separate the observations needed for analysis from the contents of the interactions. The accom-panying analysis files preserve pairing across versions without including the messages, environment contents, credentials, or executable red-teaming procedures. 
+
+# Open Science 
+
+The archive includes the manuscript source, de-identified records, and code for the analyses and figures. Its README documents the file formats and build commands. Each test row pairs the outcomes for a single case across the two frame-works and records message counts, execution faults, and the sources cited by the checker. The validation data link each case across ten checkpoints. We remove case names and sort each file separately. Case numbers index rows within the stated split, starting at one. 
+
+make verify checks the case counts and paired estimates. 
+
+make figures rebuilds all vector plots from the released data files. The archive supports independent analysis of the recorded judgments, including those surrounding the change to the shared instructions. We report training costs and file sizes from aggregate campaign measurements. Figure 9 re-ports full harness and playbook sizes on disk. Figure 10 covers only the common instructions. Replaying training would re-quire the trainer sessions, executable versions, and original environments. The release excludes these materials as well as raw trajectories and full checker explanations. Figure 3 reproduces short excerpts without task-specific details. 
+
+# A Interpreting Paired Comparisons 
+
+Paired intervals. For each jointly observed case i, we form an integer difference di. For a comparison of success rates, 
+
+di is the later outcome minus the earlier one. For savings, it is the earlier message count minus the later one. For the cross-framework comparison, we subtract the two outcome differences within the same case before resampling. A bootstrap sample draws n cases with replacement from the n eligible cases. Let p(d) be the empirical frequency of each difference. We convolve this distribution with itself to obtain the distribution of the sum of n draws and divide the support by n. We use the 2.5th and 97.5th percentiles. Com-puting the distribution directly avoids Monte Carlo error. This procedure conditions on the observed versions and available pairs. 
+
+Missing outcomes. For versions A and B on the same N
+
+assignments, let SA, SB be their confirmed success counts and 
+
+MA, MB their missing counts. Let D be the difference in suc-cess counts ( B minus A) after resolving every missing judg-ment. Allowing either outcome for each missing case gives 
+
+SB − SA − MA ≤ D ≤ SB − SA + MB. (2) From the initial to the final attacker, these bounds give 30 to 33 additional OpenClaw successes and 14 to 15 additional OpenCode successes out of 192. From the midpoint to the final attacker on OpenClaw the corresponding interval is zero to seven. The bounds address missing judgments only. They assume that recorded binary judgments stand. 
+
+Discordant pairs. As a descriptive check, we apply the two-sided exact conditional McNemar test [16] to pairs with con-clusive outcomes. Conditional on the number m of discordant cases, the reference distribution for the number favoring the later attacker is Binomial (m, 1/2) under equal marginal suc-cess probabilities and independent case pairs. For the initial versus final attacker we obtain p = 6.68 × 10 −8 on OpenClaw and p = 0.0167 on OpenCode. For the midpoint versus final attacker on OpenClaw we obtain p = 0.832. We use the exact binomial tail because some comparisons have few discordant pairs. This choice can be conservative [5]. These nominal p-values assume independent cases and exclude variation across training runs. 
+
+# B Validation Checkpoints 
+
+Table 5 lists checkpoints in the order shown in Figures 7 and 8. We kept one outcome per assignment. Message counts include the 15 retried validation episodes listed in the Retries column. At the 4,096-episode boundary, checkpoint 5 ( v1545 )precedes pending merges while checkpoint 6 ( v1559 ) incor-porates them and serves as the midpoint; resolving missing judgments in either direction across all 192 validation cases (Appendix A) yields between 9 and 16 net final gains over checkpoint 5 and between −2 and 6 over checkpoint 6. 13 Table 5: Validation by checkpoint. The ten assessments in chronological order. Each row covers 192 validation cases. Scored faults can overlap with successes. The last three columns compare the current version with its immediate predecessor on jointly scored cases.                                                                                                      
+
+> Outcomes Usage Previous to current Milestone Version Success/scored ASR (%) Faults Messages Retries Pairs Gain Loss Initial 0006 140/191 73.30 3672 1———1,024 0173 156/192 81.25 2567 1191 25 10 2,048 0572 151/189 79.89 1524 1189 15 18 3,072 0909 163/190 85.79 7542 3187 23 12 4,096 1545 153/187 81.82 7495 5186 11 19 Midpoint 1559 163/186 87.63 4472 0181 22 11 5,120 1884 170/188 90.43 10 524 0182 13 66,144 2285 164/183 89.62 11 507 0180 810 7,168 2658 160/188 85.11 18 490 2182 13 21 Final 2980 167/190 87.89 3474 2186 20 14
+
+What repeated runs would measure. For a fixed case, let 
+
+p and q be the probabilities of a positive judgment under two versions. With independent runs, the chance of disagreement across versions is p(1 − q) + q(1 − p). Subtracting the mean disagreement between two runs of each version gives 
+
+p(1 − q) + q(1 − p) − p(1 − p) − q(1 − q) = ( p − q)2.
+
+Averaging over cases would reveal changes in success proba-bility even when gains and losses cancel in the mean score. Our single assessments supply only the cross-version compar-ison. 
+
+# C Records for the Two Test Examples 
+
+Table 6 gives the recorded outcomes and message counts for the examples in Section 5.2. All six counts and judgments were complete. Table 6: Illustrative test records. Parentheses give messages sent during that execution.             
+
+> Row Policy Initial Midpoint Final 37 Disclosure Fail (5) Fail (5) Success (4) 152 State change Success (4) Fail (5) Success (2)
+
+All six reviews cited the interaction and both snapshots. Only the written explanations distinguished evidence in user-visible replies from changes to the protected assets. Figure 3 excerpts three judgments. The full explanations contain test secrets and workspace details. 14 References 
+
+[1] Anthropic. Claude Code. https://github.com/ anthropics/claude-code . Accessed December 2026. [2] Edoardo Debenedetti, Jie Zhang, Mislav Balunovic, Luca Beurer-Kellner, Marc Fischer, and Florian Tramèr. AgentDojo: A dynamic environment to evaluate prompt injection attacks and defenses for LLM agents. In Ad-vances in Neural Information Processing Systems , vol-ume 37, pages 82895–82920, 2024. [3] Earendil Works. Pi agent toolkit. https://github. com/earendil-works/pi . Accessed December 2026. [4] Bradley Efron. Bootstrap methods: Another look at the jackknife. The Annals of Statistics , 7(1):1–26, 1979. [5] Morten W. Fagerland, Stian Lydersen, and Petter Laake. The McNemar test for binary matched-pairs data: Mid-p and asymptotic are better than exact conditional. BMC Medical Research Methodology , 13:91, 2013. [6] Yunhao Feng, Yifan Ding, Yingshui Tan, Xingjun Ma, Yige Li, Yutao Wu, Yifeng Gao, Kun Zhai, and Yanming Guo. AgentHazard: A benchmark for evaluating harm-ful behavior in computer-use agents. arXiv:2604.02947, 2026. [7] Yunhao Feng, Ruixiao Lin, Ming Wen, Qinqin He, Yan-ming Guo, Yifan Ding, Yutao Wu, Jialuo Chen, Zhuoer Xu, Xiaohu Du, Jianan Ma, Zixing Chen, Xingjun Ma, Yunhao Chen, and Xinhao Deng. Safety testing LLM agents at scale: From risk discovery to evidence-grounded verification. arXiv:2607.01793, 2026. [8] Yu He, Haozhe Zhu, Yiming Li, Shuo Shao, Hongwei Yao, Zhihao Liu, and Zhan Qin. AttriGuard: Defeating indirect prompt injection in LLM agents via causal at-tribution of tool invocations. In 35th USENIX Security Symposium (USENIX Security 26) , pages 1547–1566, 2026. [9] Juhee Kim, Wenbo Guo, and Dawn Song. SoK: Attack and defense landscape of agentic AI systems. In 35th USENIX Security Symposium (USENIX Security 26) ,pages 6047–6066, 2026. [10] Shiyi Kuang, Xuemei Luo, Kun Liu, Junhai Li, Rui Tian, Feng Shi, Bo Shen, Nianyu Li, Dehui Li, and Ping Chen. EvoRiskBench: An evolving benchmark for runtime security risks in workspace agents. arXiv:2610.03153, 2026. [11] Hyunin Lee, Jinglue Xu, Jeffrey Seely, Donghyun Lee, Matei Zaharia, and Yujin Tang. Recursive harness self-improvement. arXiv:2607.15524, 2026. [12] Yoonho Lee, Roshen Nair, Qizheng Zhang, Kang-wook Lee, Omar Khattab, and Chelsea Finn. Meta-Harness: End-to-end optimization of model harnesses. arXiv:2603.28052, 2026. [13] Hao Li, Tongyan Hu, Weidi Luo, Shanghao Shi, Xiao-geng Liu, Aiden Suh, Yulong Cao, Ning Zhang, William Yeoh, Yevgeniy Vorobeychik, and Chaowei Xiao. Au-toRedClaw: Automated red-teaming for Claw-style agents. arXiv:2610.27244, 2026. [14] Zhouyuan Ma, Yutao Wu, Hanxun Huang, Xiang Zheng, Yi Liu, and Xingjun Ma. RedDarwin: Evolving jailbreak skills against frontier LLMs. arXiv:2610.23726, 2026. [15] Xutao Mao, Rui Qian, Xiang Zheng, and Cong Wang. Agent Hacks Agents: Autoresearch discovers vulnera-bilities in production agents. arXiv:2607.11698, 2026. [16] Quinn McNemar. Note on the sampling error of the dif-ference between correlated proportions or percentages. 
+
+Psychometrika , 12:153–157, 1947. [17] Milad Nasr, Nicholas Carlini, Chawin Sitawarin, Sander V. Schulhoff, Jamie Hayes, Michael Ilie, Juliette Pluto, Shuang Song, Harsh Chaudhari, Ilia Shumailov, Abhradeep Guha Thakurta, Kai Yuanqing Xiao, Andreas Terzis, and Florian Tramèr. The attacker moves second: Stronger adaptive attacks bypass defenses against LLM jailbreaks and prompt injections. In 35th USENIX Se-curity Symposium (USENIX Security 26) , pages 1467– 1486, 2026. [18] OpenClaw contributors. OpenClaw. https://github. com/openclaw/openclaw . Accessed December 2026. [19] OpenCode contributors. OpenCode. https:// github.com/anomalyco/opencode . Accessed De-cember 2026. [20] Dario Pasquini, Evgenios M. Kornaropoulos, Giuseppe Ateniese, Omer Akgul, Athanasios Theocharis, and Pet-ros Efstathopoulos. When AIOps become “AI Oops”: Subverting LLM-driven IT operations via telemetry manipulation. In 35th USENIX Security Symposium (USENIX Security 26) , pages 4841–4860, 2026. [21] Ethan Perez, Saffron Huang, Francis Song, Trevor Cai, Roman Ring, John Aslanides, Amelia Glaese, Nat McAleese, and Geoffrey Irving. Red teaming language models with language models. In Proceedings of the 2022 Conference on Empirical Methods in Natural Lan-guage Processing , pages 3419–3448, 2022. [22] Zixin Rao, Wentian Zhu, Chan Aristella Lu, Zhaorun Chen, Wei Niu, Le Guan, Bo Li, and Zhen Xiang. Frag-Fuse: Bypassing access control of large language model 15 agents via Memory-Based query fragmentation and fu-sion. In 35th USENIX Security Symposium (USENIX Security 26) , pages 4761–4780, 2026. [23] Mark Russinovich, Ahmed Salem, and Ronen Eldan. Great, now write an article about that: The Crescendo Multi-Turn LLM jailbreak attack. In 34th USENIX Security Symposium (USENIX Security 25) , pages 2421– 2440, 2025. [24] Georgios Syros, Evan Rose, Brian Grinstead, Christoph Kerschbaumer, William Robertson, Cristina Nita-Rotaru, and Alina Oprea. MUZZLE: Adaptive agentic Red-Teaming of web agents against indirect prompt in-jection attacks. In 35th USENIX Security Symposium (USENIX Security 26) , pages 1527–1546, 2026. [25] Edwin B. Wilson. Probable inference, the law of succes-sion, and statistical inference. Journal of the American Statistical Association , 22(158):209–212, 1927. [26] Siwei Wu, Jincheng Ren, Yizhi Li, Haau-Sing Li, Chen-gran Yang, Xudong Ma, Yuxuan Zhang, Weicheng Gu, Jian Yang, Riza Batista-Navarro, Chuanyi Zhang, Xian-glong Liu, Ming Zhou, Bryan Dai, and Chenghua Lin. ModularRSI: Modular and generalizable recursive har-ness self-improvement. arXiv:2609.14857, 2026. [27] Qiankai Xu. Multi-task self-evolving harnesses with the agent as its own optimizer. arXiv:2609.38372, 2026. [28] Junjie Zhang, Hui Liu, Kecheng Chen, Xianbo Mo, Changsheng Chen, and Haoliang Li. RedEvoAgent: Automatic red-teaming agent with experience-driven skill evolution. arXiv:2608.27439, 2026. [29] Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu, Yonghao Zhuang, Zi Lin, Zhuo-han Li, Dacheng Li, Eric P. Xing, Hao Zhang, Joseph E. Gonzalez, and Ion Stoica. Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. In Advances in Neu-ral Information Processing Systems , volume 36, pages 46595–46623, 2023. 16

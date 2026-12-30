@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-29</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-30</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 10 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>5</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>10</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-29 02:11:11 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-30 00:30:13 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日完成 10 篇论文筛选（5 篇精读、5 篇速读），聚焦 Web Agent 与企业遗留软件基准、以及让 Agent 从失败中自我改进两条主线。最值得看的是《W3B》用真实遗留企业软件重建高难度 Web Agent 基准（9.0/10）与《Self-Improving Skills from Failure》提出的“恢复—记忆—进化”技能学习框架（9.0/10）。普通读者可先读这两篇精读，再按兴趣扫一眼《BeliefGraph》关于长期记忆冲突消解与《ETHOGRAM》工具调用轨迹聚类的思路。</p>
+<p>今天共筛选17篇、精读7篇、速读10篇，重点聚焦机器人使用代理的递归自我改进与记忆机制。最值得看的是两篇9.0精读：Uni-MemRSI用可泛化记忆实现递归自我改进，RUA-RSI让机器人使用代理构建世界以递归提升自己；速读中可留意自进化搜索代理与长程推理记忆。普通读者可先读这两篇精读的摘要与实验设置，再按需跟进搜索代理和持久记忆方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">5 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="W3B: Recreating Legacy Enterprise Software to Benchmark Web Agents">W3B: Recreating Legacy Enterprise Software to Benchmark Web Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Self-Improving Skills from Failure: Learning to Recover, Remember, and Evolve">Self-Improving Skills from Failure: Learning to Recover, Remember, and Evolve</span></li><li><span class="dpr-home-dashboard-paper-title" title="IFRoboEval: Compositional Evaluation of Fine-Grained Instruction Following in Robotic Manipulation">IFRoboEval: Compositional Evaluation of Fine-Grained Instruction Following in Robotic Manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Uni-MemRSI: Recursive Self-Improvement through Generalizable Memory for Robot-Use Agents">Uni-MemRSI: Recursive Self-Improvement through Generalizable Memory for Robot-Use Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RUA-RSI: Robot-Use Agents That Build Worlds to Recursively Improve Themselves">RUA-RSI: Robot-Use Agents That Build Worlds to Recursively Improve Themselves</span></li><li><span class="dpr-home-dashboard-paper-title" title="MemDist: Memory-Guided Self-Distillation for Recursive Agentic Post-Training">MemDist: Memory-Guided Self-Distillation for Recursive Agentic Post-Training</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>5</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">5 篇</strong>
+    <strong class="dpr-home-dashboard-count">10 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="TailNLG: A Multilingual Benchmark Addressing Verbalization of Long-Tail Entities">TailNLG: A Multilingual Benchmark Addressing Verbalization of Long-Tail Entities</span></li><li><span class="dpr-home-dashboard-paper-title" title="ETHOGRAM: Clustering Tool-Use Traces by Executable Behavior">ETHOGRAM: Clustering Tool-Use Traces by Executable Behavior</span></li><li><span class="dpr-home-dashboard-paper-title" title="BeliefGraph: Query-Independent Conflict Detection and Resolution for Long-Term Agent Memory">BeliefGraph: Query-Independent Conflict Detection and Resolution for Long-Term Agent Memory</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Dr. Scout: Teaching Self-Evolving Search Agents Where to Search Next">Dr. Scout: Teaching Self-Evolving Search Agents Where to Search Next</span></li><li><span class="dpr-home-dashboard-paper-title" title="MiniDots: A Minimalist Harness for Proactive and Personal Agents">MiniDots: A Minimalist Harness for Proactive and Personal Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="When Thought Takes Hold: Persistent Reasoning Memory for Long-Horizon LLM Agents">When Thought Takes Hold: Persistent Reasoning Memory for Long-Horizon LLM Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>3</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>9</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
 </section>
 </div>
 

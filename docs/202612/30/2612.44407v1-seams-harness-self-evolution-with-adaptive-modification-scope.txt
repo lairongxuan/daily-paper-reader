@@ -1,0 +1,1159 @@
+Title: SEAMS: Harness Self-Evolution with Adaptive Modification Scope
+
+URL Source: https://arxiv.org/pdf/2612.44407v1
+
+Published Time: Tue, 29 Dec 2026 06:28:07 GMT
+
+Number of Pages: 29
+
+Markdown Content:
+# SEAMS: Harness Self-Evolution with Adaptive Modification Scope 
+
+Xiaoyang Weng 1*, Baibei Ji 1*, Juntao Li 1†
+
+> 1
+
+Soochow University 
+
+{xyweng35, bbji}@stu.suda.edu.cn , ljt@suda.edu.cn 
+
+ Code: https://github.com/7Spike35/SEAMS 
+
+Abstract 
+
+An agent harness orchestrates prompts, tools, memory, and execution logic, making it a key determinant of task performance—yet also dif-ficult to optimize. Harness self-evolution auto-mates this optimization through execution feed-back, but a fixed, predefined modification scope can easily exceed the evolver’s capabilities or restrict its ability to explore new opportunities as the harness evolves. To address this limita-tion, we propose SEAMS (Self-Evolution with Adaptive Modification Scope), which jointly evolves the harness and its modification scope. SEAMS proceeds through three stages: 1) 
+
+atomic decomposition defines fine-grained ed-itable targets; 2) initial probe selects an ini-tial modification scope through independent probes; and 3) scope-adaptive self-evolution 
+
+freezes or unfreezes components in response to editing feedback and repair needs. Across three backbone models, SEAMS improves Terminal-Bench 2.1 Pass@1 by 3.37–4.49 percentage points over the strongest evaluated baseline, maintains its advantage under matched opti-mization token budgets, and yields more stable evolution trajectories. Without further adap-tation, the evolved harnesses also outperform all evaluated baselines on out-of-distribution SWE-bench Verified tasks. 
+
+1 Introduction 
+
+Harness Self-Evolution has emerged as a core fo-cus in the field of Self-Evolving Agents. Current research on inference-time learning and adaptation extends well beyond the static distillation of con-text or the simple self-correction of outputs (Khat-tab et al., 2023; Snell et al., 2024). Recent method-ologies dynamically evolve external environments by directly rewriting agents’ execution workflow and skill libraries through empirical feedback (Lin et al., 2026a; Zhang et al., 2026a). This paradigm  
+
+> *
+
+Equal contribution.  
+
+> †
+
+Corresponding author. All components editable Partial components editable     
+
+> Memory Skill Tool
+> Middleware
+> Unfreeze Freeze
+> Temporarily Frozen
+> Plan Subagent
+> Prompt Context Workflow
+> Skill Prompt
+> Subagent Memory Plan
+
+Figure 1: Harness self-evolution with and without adaptive modification scope. Left: Unrestricted edit-ing could exceed the model’s modification capabilities and introduce harmful changes. Right: Adaptive modi-fication makes edits more controllable. 
+
+is particularly transformative in the domain of au-tonomous coding agents. In complex software engi-neering tasks, such as repository-level code genera-tion and iterative debugging, agents autonomously optimize their tool chains, test-case generators, and code-retrieval structures (Huang et al., 2026; Lee et al., 2026). As the harness becomes a holistically optimizable target, the editable surface expands substantially. However, this unbounded access in-troduces significant systemic vulnerabilities. Erro-neous changes to core control flow or evaluation an-chors during self-evolution can undermine system reliability. As shown in Figure 1, the lack of scope control leads to blind trial-and-error and evolution-ary drift, resulting in performance collapse (Lin et al., 2026c; Xia et al., 2026b). Therefore, dynamically determining which components are editable and which should re-main frozen is essential during harness self-evolution. The appropriate modification scope de-pends on the capabilities of the model driving self-evolution (Zhang et al., 2026a; Xia et al., 2026b). Recent work distinguishes two self-evolution capa-bilities: harness-updating and harness-benefit (Lin 1arXiv:2612.44407v1 [cs.AI] 28 Dec 2026 et al., 2026b). Modifying components beyond a model’s capabilities may trigger evolutionary insta-bility and catastrophic performance collapse (Lin et al., 2026b,c). Consequently, during harness self-evolution, a broader modification scope does not necessarily translate to greater performance gains. To achieve robust self-evolution, an agent must dynamically align its modification scope with its intrinsic ca-pabilities, thereby maximizing evolutionary gains while preventing systemic collapse. To this end, we propose SEAMS (Self-Evolution with Adaptive Modification Scope). SEAMS ex-plicitly maintains the current harness configuration alongside a cross-turn editable components set. We deconstruct evolvable components into a series of atomic modification units, each assigned an "ed-itable" or "frozen" state to dictate its editability at any given evolutionary timestamp. During the evolution cycle, the framework tracks the modifi-cation scope targeted by candidate harnesses and determines whether to retain or roll back the ed-its based on validation assessments. Crucially, the framework dynamically calibrates its scope based on this evaluation feedback—shrinking the mod-ification scope when performance regresses, and tentatively unfreezing eligible components when new repair needs arise. Experiments demonstrate that our scope-aware harness self-evolution system yields significantly more stable evolutionary trajec-tories and a higher performance upper bound. Our contributions are: • We propose SEAMS (Self-Evolution with Adap-tive Modification Scope), which enables a more stable and reliable harness self-evolution process. • We decompose the harness into atomic compo-nents, establish a modification scope through ini-tial probe, and adapt this scope during evolution based on editing feedback and repair needs. • Experiments across three backbones and two seed harnesses show that SEAMS outperforms all baselines under both matched iteration and matched token budgets with more stable evolution trajectories, generalizes to held-out Terminal-Bench and OOD SWE-bench Verified tasks without adaptation. 
+
+2 Preliminary 
+
+We study harness self-evolution, in which an agent system autonomously refines its harness through +Context +Tool +Middleware Full                 
+
+> 020 40 60
+> Score
+> Qwen3-32B-thinking
+> 75.43 53.40 9.98 12.29
+> +Context +Tool +Middleware Full
+> 015 30 45 Llama3.3-70B-Instruct
+> 37.35 37.35 23.72 21.41
+> +Context +Tool +Middleware Full
+> 55 60 65 70
+> Score
+> gpt-oss-120b-high
+> 59.49 69.46 64.72 63.75
+> +Context +Tool +Middleware Full
+> 86 90 94 98 DeepSeek-V4-Flash
+> 95.26 95.01 98.18 98.91
+> Modification Scope
+> Fixed Editable
+
+Figure 2: Performance of Harness Self-Evolution un-der different modification scopes on ALFWorld. The settings progressively expose context, tools, middleware, and the full editable workspace. Light lines represent individual trials, and shading indicates their value range. 
+
+an iterative feedback loop to improve task perfor-mance. We organize this process around two roles: an executor that performs tasks by interacting with the task environment through the current harness, and an evolver that proposes harness modifications based on execution trajectories and evaluation feed-back. Task outcomes are evaluated against pre-defined metrics and subsequently fed back to the evolver alongside the execution trajectories. In our experimental setting, the executor and evolver share one backbone model, whose parameters re-main frozen throughout the evolution process. Execution traces and task feedback provide ev-idence for harness improvement, but translating the evidence into effective modifications depends on both the model’s ability to diagnose failures, devise repairs, and implement changes, and the modification scope. This space governs accessible components, viable repair strategies, and interac-tion complexity. 
+
+Effect of Modification Scope Size in Self-Evolution. Representative approaches organize optimization around editable targets. ACE in-crementally updates contextual strategies (Zhang et al., 2026d), whereas AHE allows broad ex-ploration within a designated editable harness workspace (Lin et al., 2026a). To investigate the impact of scope size on har-ness self-evolution, we cumulatively expand the modification scope within ALFWorld (Shridhar et al., 2021). ALFWorld is a text-based environ-ment in which an agent follows a natural-language instruction to complete a household task by issu-ing text commands. Specifically, we progressively grant modification access in an additive sequence: starting with context, expanding to include tools, 2H0 H4 H8    
+
+> -15 -10 -5 0+5 +10 +15
+> Score change (pp)  Qwen3-32B-thinking
+> H0H4H8
+> 0+2 +4 +6
+> DeepSeek-V4-Flash
+> Harness State
+> Context Tool Middleware
+
+Figure 3: Performance of fixed modification scope across different stages. Within each model, the same component patch is independently applied to H0, H4,and H8. Gains are measured against the corresponding unmodified harness in percentage points (pp). 
+
+then middlewares, and ultimately granting full mu-tability across all components. As shown in Figure 2, moving from context-only editing to full access reduces mean scores for Qwen3-32B (Qwen Team, 2025) and Llama3.3-70B-Instruct (Meta, 2024), whereas gpt-oss-120B (OpenAI, 2025b) peaks at an intermediate scope and DeepSeek-V4-Flash (DeepSeek-AI et al., 2026) performs best with full access. These obser-vations reveal different responses to scope expan-sion across models, and that optimal modification scopes vary across models. An expansive scope allows for a broader modification space but places greater demands on the model’s intrinsic capabil-ities. Conversely, a restricted scope, while nar-rowing the search space, risks precluding optimal structural adjustments otherwise executable by the model. This trade-off motivates our examination of the compatibility between model capabilities and the modification scope in harness self-evolution. 
+
+Effects of a Fixed Modification Scope Across Self-Evolution Stages. To further investigate whether a static scope remains effective throughout the entire evolutionary trajectory, we apply a fixed modification scope across distinct stages of each model’s evolution and evaluate the corresponding performance gains. As shown in Figure 3, tool and middleware edits transition from negative to positive gains for Qwen3. For DeepSeek, context edits exhibit diminishing returns, while middle-ware edits become more beneficial at later stages. These findings show that a modification’s efficacy is highly dependent on the current harness state. Figure 4 illustrates this dependence through an ob-served interaction between Skill and Middleware. Initially, Skill provides only a coarse procedure, and generic middleware reminders lack concrete Task: place a heated apple in the fridge 
+
+Early harness H₂ 
+
+> Skill State
+
+Pick up → Heat → Place 
+
+> no explicit preconditions or recovery rules
+> Middleware Update
+> repeated heating triggers “avoid repetition”
+> generic reminder without a recovery procedure
+
+Task Fail 
+
+Later harness H₈ 
+
+> Skill State
+> Before Heating: check inventory and location
+> confirm success; apply recovery rules if stalled
+> Middleware Update
+> detect stalled heating and retrieve the Skill
+> inject recovery checks before the next decision
+
+Task Success 
+
+Harness Evolve 
+
+> checks and recovery rules accumulate
+
+Figure 4: Inter-component dependencies. The Mid-dleware remains fixed during Skill refinement and is updated later using the accumulated recovery rules to intervene when execution stalls. 
+
+recovery guidance. As Skill accumulates explicit execution conditions and recovery rules, a later middleware edit injects the relevant rules when exe-cution stalls, guiding corrective actions and improv-ing task performance. Refining one component can thus create new repair opportunities elsewhere in the harness. A scope fixed at initialization may miss these opportunities. 
+
+3 Method 
+
+In this section, we introduce SEAMS (Self-Evolution with Adaptive Modification Scope), which operates in three stages: decomposing the harness into atomic components, probing the initial modification scope, and performing scope-adaptive self-evolution. 
+
+3.1 Components Atomization 
+
+An adaptive scope requires editable targets that can be located, checked, and associated with feedback across iterations. To avoid additional modification difficulty arising from component complexity, we decompose the harness into atomic components 
+
+based on behavioral responsibilities and runtime contracts. For example, a tool’s schema, descrip-31 Atomization 2 Initial Probe 3 Scope Adaptive Evolution  
+
+> Decomposition
+> Atomic Components
+> Current S ₜUpdated S ₜ₊₁
+> Unfreeze
+
++
+
+> Freeze
+
+−        
+
+> Execute Evolve Scope Review Paired Evaluate
+> Harness Evolution
+> Probe 1
+> −Gain < 0
+> Probe 2
+> ✓Gain ≥ 0
+> Probe 3
+> ×Crash
+> t₁
+> schema
+> Tool t₃
+> create
+> t₂
+> desc
+> t₄
+> impl
+> Frozen Editable Fixed
+
+S₀                                
+
+> Frozen Fixed Editable
+> p₁p₂t₂t₄
+> p₃p₄w₁w₃
+> t₁t₃m₁m₂
+> p₁p₂t₂t₄
+> p₃p₄w₁w₃
+> t₁t₃m₁m₂
+> −++
+> Prompt
+> p₁p₂
+> p₃p₄
+> Tools t₁t₂
+> t₃t₄
+> Memory m₁m₂
+> m₃m₄
+> Middleware
+> w₁w₂
+> w₃w₄
+> Scope Controller
+> Check & Update
+> Prompt Skills Subagents
+> Memory Tools Middleware
+> Updated Harness
+
+Figure 5: Overview of SEAMS. Atomic decomposition and initial probe establish the modification scope at the beginning. During evolution, the Scope Controller freezes or unfreezes atomic components. Frozen components may be reopened, whereas fixed components remain permanently excluded. pi, t i, m i, w i denote atomic components of prompts, tools, memory, and middleware, respectively, where i indexes components within each category. 
+
+tion, creation permission, and implementation are separate edit targets. Let U denote the set of all atomic components; each atomic component has a persistent identity and a separately identifiable implementation region. We also introduce an additional atomic compo-nent for each existing component that supports cre-ating new components of the same type, enabling the agent to construct tools tailored to environmen-tal requirements during self-evolution. More de-tails are provided in Appendix C.4. 
+
+3.2 Initial Probe 
+
+Task performance often varies with the model and the initial modification scope, as shown in Figure 2. To select a suitable initial scope, we define three states for each component: editable components permit modification, frozen components are tem-porarily outside the scope, and fixed components remain permanently excluded. SEAMS conducts multiple independent probes to determine which components should be editable and which should be frozen or fixed. Each probe examines a small subset of atomic components, and results are ag-gregated to broaden coverage until all components are covered or the probe budget is exhausted. Each probe starts from the seed harness H0, exe-cutes realistic tasks, and uses execution traces and feedback to evolve. We then evaluate the modified harness on the same tasks to assess the efficacy of the candidate changes. A modified component qualifies for admission only if its corresponding probe passes performance checks, avoids execution crashes (details in Appendix A.2), and yields a non-negative gain. We denote the set of all qualified components as the initial scope S0. Formal evolu-tion starts from the original H0 with S0. Additional probing rules are specified in Appendix C.1. Moreover, to prevent probes from repeatedly fo-cusing on the same few components, we limit the maximum number of probe modifications for each component. Once the limit is reached, the com-ponent is omitted from subsequent probe objects, directing exploration toward less-covered regions. 
+
+3.3 Self-Evolution with Adaptive Scope 
+
+As shown in Figures 3 and 4, patches on the same atomic component can yield different gains as the harness evolves, and the accumulated refinements can enable new interventions. We therefore adapt the modification scope using execution feedback and repair needs. The evolution loop processes candidates within the current scope, contracts the scope based on accumulated feedback, and expands it to support newly identified repairs. 
+
+Candidate processing. As shown in Figure 5, the Scope Controller identifies modified atomic com-ponents from each candidate’s difference against the current harness and verifies that all changes fall within the current modification scope. We perform paired evaluation by running the current and candidate harnesses on the same task batch with the same model and evaluation settings. The paired gain is the mean per-task score difference, 4computed as the candidate score minus the current score. SEAMS retains candidates that satisfy scope and structural constraints and undergo valid evalu-ation, even when the paired gain is negative. Mean-while, hard execution crashes trigger immediate rollback and freezing with cooldown. Evaluation and recovery rules are detailed in Appendix C.1. 
+
+Scope contraction. For each modified compo-nent, the controller maintains a window of recent distinct edits. Positive, zero, and negative paired gains contribute +1 , 0, and −1, respectively; their sum defines the net feedback score of the candi-dates. Periodic checks freeze eligible atomic com-ponents when repeated negative outcomes and a sufficiently negative net score meet the freezing criteria. Frozen components enter cooldown and lose write access. This contraction restricts future modifications while preserving retained implemen-tations, allowing harness implementations to accu-mulate independently of permission changes. De-tailed feedback and freezing criteria are provided in Appendix C.1. 
+
+Scope expansion. After candidate processing and any scheduled freezing, the read-only Scope Reviewer uses the evolution report, controller-confirmed outcome, and component inventory sup-plied in its prompt to propose repairs requiring access beyond the current scope. Together with contraction, these transitions determine St+1 , the next iteration’s modification scope. Detailed un-freezing criteria are provided in Appendix C.1. 
+
+4 Experiments 
+
+Our experiments are around 4 research questions:  
+
+> RQ1
+
+Effectiveness  
+
+> Is our method effective, stable, and generalizable?
+> RQ2
+
+Attribution  
+
+> How much does each design choice contribute?
+> RQ3
+
+Efficiency  
+
+> How efficient is SEAMS?
+> RQ4
+
+Scope Dynamics 
+
+> How does the modification scope evolve?
+
+4.1 Settings Benchmarks & Models. We evolve the harness on Terminal-Bench 2.1 (Merrill et al., 2026) and evaluate out-of-distribution (OOD) generalization on SWE-bench Verified (Jimenez et al., 2024). All evolution methods start from the same NexAU-based (Nex-AGI, 2025; AGI Team et al., 2025) seed harness. We run harness on DeepSeek-V4-Flash-0731 (DeepSeek-AI et al., 2026), Muse-Glimmer-30B-high-reasoning (Meta Superintelligence Lab, 2026), and Qwen3.5-35B-A3B-thinking (Qwen Team, 2026). The same model serves as the ex-ecutor, evolver, and reviewer. Model parameters remain fixed, and reasoning settings are held con-stant across methods. 
+
+Baselines & Budget. We compare SEAMS against the un-evolved Seed Harness , ACE (Zhang et al., 2026d), and AHE (Lin et al., 2026a) under the same backbone, seed harness, and tasks, as well as two human-designed harnesses, Codex CLI (OpenAI, 2025a) and OpenCode CLI (Anomaly, 2025) (Appendix B). AHE and SEAMS run for at most 60 evolution iterations; ACE runs for at most 60 build iterations, stopping early if its playbook reaches its official capacity limit (Appendix B). 
+
+Evaluation protocol. We report the Pass@1 score over tasks. In the main comparison (Ta-ble 1), evolution and checkpoint selection use all 89 Terminal-Bench 2.1 tasks: for AHE and SEAMS, we evaluate one harness per 10-iteration block on all 89 tasks (Appendix B) and report the selected checkpoint’s mean Pass@1 over three full runs, then evaluate it on SWE-bench Verified without adaptation. To separate optimization from gener-alization and test robustness, we further evaluate a held-out Terminal-Bench split, three-seed inde-pendent runs, a matched 1.5B-token budget, and an alternative seed harness ( mini-swe-agent ) with full tables provided in Appendices D.6–D.10. 
+
+4.2 Main Results (RQ1) Overall performance. As shown in Table 1, SEAMS achieves the highest Terminal-Bench 2.1 Pass@1 score across all three backbone models, exceeding the strongest evaluated baseline for each model by 3.37–4.49 percentage points. Across the three backbone models, the SEAMS-evolved har-ness also outperforms both Codex and OpenCode, improving Pass@1 by 5.61–6.74 percentage points over the stronger human-designed baseline. 
+
+Evolution stability. As shown in Figure 6, Har-nesses evolved with SEAMS generally maintain more stable performance than their AHE counter-parts. With Qwen3.5, the SEAMS-evolved har-5Qwen3.5-35B-A3B-thinking Muse-Glimmer-30B-high DeepSeek-V4-Flash-0731 Method Pass@1 ↑ Evo-Tok. ↓ Exe-Tok. ↓ Pass@1 ↑ Evo-Tok. ↓ Exe-Tok. ↓ Pass@1 ↑ Evo-Tok. ↓ Exe-Tok. ↓                                                      
+
+> OpenCode 26.97 —3.32 41.57 —1.80 51.69 —1.59
+> Codex 22.47 —4.54 40.45 —4.75 62.92 —2.08
+> Seed Harness 24.72 —1.39 35.96 —2.63 58.43 —1.94
+> ACE 28.09 94.27 1.67 39.33 124.83 3.02 65.17 83.85 1.99
+> AHE 26.97 69.13 1.42 43.82 79.93 2.63 66.29 54.74 2.31
+> Ours 32.58 73.87 1.28 47.19 88.81 2.99 69.66 61.64 1.51
+
+Table 1: The Pass@1 score (%) and token consumption on Terminal-Bench 2.1 across three backbone models. Evo-Tok. denotes mean token consumption per evolution iteration; Exe-Tok. denotes mean execution tokens per task during evaluation. Both token metrics are reported in millions. Bold marks the best reported value in each column. 1 10 20 30 40 50 60 
+
+Iterations 
+
+> 010 20 30 40
+> Pass@1
+
+Qwen3.5-35B-A3B-thinking       
+
+> AHE Ours Seed Harness
+> 110 20 30 40 50 60
+
+Iterations 
+
+> 10 20 30 40 50
+
+Muse-Glimmer-30B-high       
+
+> AHE Ours Seed Harness
+> 110 20 30 40 50 60
+
+Iterations 
+
+> 40 50 60 70 80 90
+
+DeepSeek-V4-Flash-0731 
+
+> AHE Ours Seed Harness
+
+Figure 6: Evolution trajectories. The Pass@1 scores on Terminal-Bench 2.1 for Qwen3.5 (left), Muse (middle), and DeepSeek (right). Blue and orange curves denote SEAMS and AHE, respectively; black horizontal lines mark seed-harness scores. Curves show five-iteration moving averages of Pass@1 on 20-task evolution batches, with shaded bands indicating the corresponding minimum–maximum ranges. 
+
+ness maintains higher scores over most iterations, whereas the AHE-evolved harness undergoes pro-longed near-zero performance and recovers only partially. With DeepSeek, the SEAMS-evolved harness achieves higher scores during much of the early and middle stages of evolution. With Muse, it avoids the sharp score drops observed under AHE around iterations 25 and 40, maintaining steadier performance through these periods. These trajec-tories support more within-run stable harness self-evolution with SEAMS across different backbone models. More details about across-run variability and periodic full-benchmark evaluations are pro-vided in Appendices D.7 and D.1. 
+
+Generalization. We evaluate generalization along three dimensions. (i) Within-benchmark generalization. As shown in the left panel of Figure 7, we evaluate SEAMS on 30 held-out Terminal-Bench 2.1 tasks. SEAMS outperforms the strongest baseline by 3.33 pp on Qwen3.5 and 6.67 pp on DeepSeek, while incurring the lowest execution token cost. (ii) Out-of-distribution (OOD) generalization. We report the transfer results on SWE-bench Verified without further adaptation in Table 2. SEAMS achieves the highest score across all three models. We also provide paired comparisons with 95% confidence intervals in Appendix D.8. (iii) Generalization across seed harnesses. We report results using 
+
+mini-swe-agent as the shared seed harness in the right panel of Figure 7. SEAMS achieves the highest Pass@1 on DeepSeek (30.34%) and ties AHE for the highest Pass@1 on Qwen3.5 (67.42%), while consuming the fewest execution tokens on both backbones. Detailed results are provided in Appendices D.6 and D.10. 
+
+4.3 Analysis 
+
+In this section, we conduct ablation studies and analyze token efficiency and modification scope dynamics. For brevity, we use DeepSeek, Muse, and Qwen3.5 to denote the corresponding model configurations in Table 1. 
+
+4.3.1 Ablation Studies (RQ2) 
+
+We ablate each design choice on Qwen3.5 and DeepSeek while keeping all other settings fixed 6Seed Harness ACE AHE Ours (SEAMS) Exe-Tok. (M) 
+
+Held-out Split 
+
+> 020 40 60 80
+> Pass@1 (%)
+> 16.7
+> 1.42
+> 23.3
+> 1.75
+> 23.3
+> 1.71
+> 26.7
+> 1.54
+
+Qwen3.5 
+
+> 43.3
+> 1.88
+> 50.0
+> 2.01
+> 56.7
+> 2.23
+> 63.3
+> 1.68
+
+DeepSeek 
+
+mini-swe-agent Seed 
+
+> 0.0 1.0 2.0 3.0 4.0
+> Exe-Tok. (M)
+> 29.2
+> 2.98
+> 24.7
+> 2.21
+> 27.0
+> 2.37
+> 30.3
+> 2.19
+
+Qwen3.5 
+
+> 59.6
+> 2.29
+> 58.4
+> 2.68
+> 67.4
+> 2.27
+> 67.4
+> 2.18
+
+DeepSeek Figure 7: Generalization on Terminal-Bench 2.1. Held-out 30-task split (left) and mini-swe-agent seed (right). Bars show Pass@1 (% ↑, left axis); dashed lines show mean execution tokens per task (Exe-Tok., M ↓, right axis). 
+
+(Table 3). Every variant degrades Pass@1 on both models, with model-dependent magnitudes. 
+
+Atomic decomposition & initial probe. Using the original coarse-grained components as mod-ification units reduces Pass@1 by 10.11 pp on Qwen3.5 and 1.12 pp on DeepSeek. Replacing the initial probe with random scope initialization leads to drops of 4.49 pp and 1.12 pp, respectively. The performance decline in both models indicates the value of atomic decomposition and initial probe. 
+
+Adaptive scope & feedback-driven policy. 
+
+Keeping the scope fixed at S0 reduces Pass@1 by 2.24 pp on Qwen3.5 and 5.62 pp on DeepSeek. During evolution, SEAMS enables edits to short-term memory and the shell input schema on Qwen3.5, as well as the stopping tool, prompts, and middleware on DeepSeek. We further exam-ine whether the policy governing scope updates matters. Starting from the same S0, a budget-matched random freezing and reopening policy re-duces Pass@1 to 22.47% on Qwen3.5 and 64.04% on DeepSeek, corresponding to drops of 10.11 pp and 5.62 pp, respectively. 
+
+Rollback on negative paired gain. Both SEAMS and this ablation roll back hard execu-tion crashes, but SEAMS retains valid, runnable edits even with negative paired gain and updates future permissions instead. Immediately reverting any negative-gain candidate ( Rollback on negative paired gain ) reduces Pass@1 by 3.37 pp on both models, supporting the separation of implementa-tion retention from permission updates so interme-diate edits can be refined. We provide additional sensitivity analyses of the initial probe size and freezing threshold in Ap-pendix D.11. 
+
+4.3.2 Cost and Efficiency (RQ3) Task-execution cost. As shown in Tables 1 and 2, SEAMS achieves the highest Pass@1 score and                                       
+
+> Qwen3.5 Muse DeepSeek Method Score ↑Tok. ↓Score ↑Tok. ↓Score ↑Tok. ↓
+> Seed Harness 59.4 1.48 44.6 5.06 88.2 1.06 ACE 51.6 1.46 46.2 5.94 79.8 2.19 AHE 57.6 1.68 47.2 5.15 80.4 1.42
+> Ours 60.0 1.46 48.4 5.57 88.6 0.94
+
+Table 2: OOD evaluation on SWE-bench Verified. Qwen3.5, Muse, and DeepSeek are shorthand for the corresponding model configurations in Table 1. Evolved methods use their best harness selected on Terminal-Bench 2.1; Seed Harness is evaluated without evolution. Score is the resolution rate (%); Tok. denotes mean execution tokens per task during evaluation (millions).               
+
+> Variant Qwen3.5 Pass@1 ↑
+> DeepSeek Pass@1 ↑
+> Ours 32.58 69.66
+> w/o Atomic Decomposition 22.47 68.54 w/o Initial Probe 28.09 68.54 w/o Adaptive Scope 30.34 64.04 Random Freezing & Unfreezing 22.47 64.04 Rollback on Negative Paired Gain 29.21 66.29
+
+Table 3: Ablation results on Terminal-Bench 2.1. Model configurations follow Table 1. 
+
+the lowest mean execution token consumption on both benchmarks with DeepSeek and Qwen3.5 as the backbone models. On Terminal-Bench 2.1, SEAMS is more token-efficient than Codex across all three models and OpenCode on DeepSeek and Qwen3.5. On Muse, SEAMS achieves the highest Pass@1 while using more tokens than Seed, AHE, and OpenCode, but fewer than ACE and Codex. 
+
+Evolution cost and matched-budget comparison. 
+
+SEAMS uses fewer tokens per iteration than ACE on all models, and 6.9–12.6% more than AHE (Ta-ble 1). Per-iteration breakdown in Appendix D.2 shows that execution and paired evaluation dom-inate (64.36–75.30%) and candidate generation takes 18.01–20.91%, whereas scope review adds only 0.17–0.48% and amortized initial probing ac-7Init. 10 20 30 40 50 60         
+
+> Iterations
+> 04812 16 20
+> Scope Size  21 22 20 621 17 353
+> DeepSeek Muse Qwen3.5 Figure 8: Scope dynamics. Number of editable atomic components over 60 evolution iterations. Init. denotes the initial scope; markers indicate the initial state and subsequent scope changes.
+
+counts for 6.52–14.25%. Under a strictly matched 1.5B-token total optimization budget, SEAMS still leads on DeepSeek and Qwen3.5. More details are provided in Appendix D.9. 
+
+4.3.3 Scope Dynamics (RQ4) 
+
+We track the editable scope size |St| over 60 itera-tions. As shown in Figure 8, Qwen3.5 maintains a narrow scope of 3–5 components. DeepSeek begins with a broad scope, progressively freezes components, and later unfreezes components grad-ually. Muse increases its scope from 6 to 21 com-ponents before reducing it to 17. Across all runs, scope expansion both unlocks initially excluded components and readmits frozen components (5 of 13 freezes readmitted and edited). These tra-jectories show distinct patterns of permission allo-cation across models and suggest potential bene-fits from dynamically adjusting the modification scope in response to repair needs and execution feedback. Moreover, multi-component patches are rare (6.98% on DeepSeek, 3.77% on Muse, 0% on Qwen3.5), mitigating attribution ambiguity. Full permission timelines and more details appear in Appendices D.4 and D.5. 
+
+5 Related Work 
+
+Agent Harness. Harness engineering treats the infrastructure surrounding a model—including its instructions, tools and interfaces, memory, execu-tion constraints, and feedback mechanisms—as an integral part of agent design (Rajasekaran, 2026; Lopopolo, 2026; Trivedy, 2026; Anthropic, 2025; OpenAI, 2025a; Anomaly, 2025). This infrastruc-ture connects model reasoning to environmental interaction: tool-augmented methods interleave reasoning, actions, and observations (Yao et al., 2022), where coding agents support these inter-actions through interfaces for repository naviga-tion, file editing, and command execution (Yang et al., 2024; Wang et al., 2025). Scaffold tax-onomies and empirical studies characterize how such mechanisms are organized within broader agent architectures (Rombaut, 2026; Xia et al., 2025). Component-based frameworks make these designs composable: AgentScope abstracts mes-sages, model interfaces, memory, and tools into foundational components with unified interfaces for agent construction (Gao et al., 2025). We fur-ther decompose the harness into atomic compo-nents to enable finer-grained edits and permission control during self-evolution. 
+
+Agent Self-Evolution. Agent self-evolution uses experience and feedback to improve subsequent behavior. At the level of behavioral guidance, methods use self-critique and reflection (Madaan et al., 2023; Shinn et al., 2023), distill reusable knowledge across tasks (Zhao et al., 2024), and optimize prompts and instructions (Khattab et al., 2023; Zhang et al., 2026d; Agrawal et al., 2026; Opsahl-Ong et al., 2024). Optimization also ex-tends to executable skills, workflows, and agent programs (Wang et al., 2023; Xia et al., 2026a; Novikov et al., 2025; Hu et al., 2025; Zhang et al., 2025; Zhou et al., 2024; Zhang et al., 2026b), and ultimately to the broader harness that governs ex-ecution (Lou et al., 2026; Lin et al., 2026a; Lee et al., 2026). As modifications span more com-ponents, controlling their effects becomes central to reliable evolution. Existing approaches regu-late candidate generation and validation through regression screening (Zhang et al., 2026a), sepa-rate optimization of structural and guidance com-ponents (Zhang et al., 2026c), explicit editable and forbidden targets (Chen et al., 2026), or annealed edit budgets (Xia et al., 2026b). Studies of for-getting and failure amplification further motivate controls on continued updates (Kang et al., 2026; Lin et al., 2026c). SEAMS further adaptively up-dates the modification scope throughout evolution. 
+
+6 Conclusion 
+
+We propose SEAMS, a framework that jointly adapts harness implementations and modification scopes. Across three backbone models and two seed harnesses, SEAMS improves Terminal-Bench 2.1 performance and evolution stability under both matched iteration and matched token budgets, gen-eralizes to held-out Terminal-Bench tasks, and transfers to SWE-bench Verified without adapta-tion. Ablations, random-scope baselines, and scope 8dynamics highlight modification scope as a key de-sign variable for reliable harness self-evolution. 
+
+Limitations 
+
+Our study has three limitations that motivate further investigation: • Evaluation Scope. Our main experiments cover three backbone models and two benchmarks, with evolution methods sharing a NexAU-based seed harness. Evaluation across additional task domains and seed architectures would further characterize the method’s applicability. • Evolution Overhead. SEAMS incurs upfront evaluation costs during the initial probe stage and per-iteration costs for scope review. Budget-aware probe allocation and review scheduling are potential directions for reducing this overhead. • Feedback Granularity. Scope updates use paired outcomes of joint component edits on task batches. This feedback supports decisions about the edited set but does not separately estimate each component’s contribution. Finer-grained credit assignment may improve scope selection when component interactions affect editing out-comes. 
+
+References 
+
+AGI Team, Yuxuan Cai, Lu Chen, Qiaoling Chen, Yuyang Ding, Liwen Fan, Wenjie Fu, Yufei Gao, Honglin Guo, Pinxue Guo, Zhenhua Han, Zhengfu He, Hanglei Hu, Kai Hu, Shengjia Hua, Tianyu Huai, Baodai Huang, Li Ji, Zhen Jiang, and 46 others. 2025. Nex-n1: Agentic models trained via a unified ecosystem for large-scale environment construction. 
+
+Preprint , arXiv:2512.04987. Lakshya A Agrawal, Shangyin Tan, Dilara Soylu, Noah Ziems, Rishi Khare, Krista Opsahl-Ong, Arnav Singhvi, Herumb Shandilya, Michael J Ryan, Meng Jiang, Christopher Potts, Koushik Sen, Alexandros G. Dimakis, Ion Stoica, Dan Klein, Matei Zaharia, and Omar Khattab. 2026. Gepa: Reflective prompt evolu-tion can outperform reinforcement learning. Preprint ,arXiv:2507.19457. Anomaly. 2025. Opencode: The open source coding agent. Anthropic. 2025. Claude-Code. Software. Mengzhuo Chen, Junjie Wang, Zhe Liu, Yawen Wang, Haiming Zheng, and Qing Wang. 2026. From failed trajectories to reliable llm agents: Diagnos-ing and repairing harness flaws. arXiv preprint arXiv:2606.06324 .DeepSeek-AI, Anyi Xu, Bangcai Lin, Bing Xue, Bingx-uan Wang, Bingzheng Xu, Bochao Wu, Bowei Zhang, Chaofan Lin, Chen Dong, Chenchen Ling, Chengda Lu, Chenggang Zhao, Chengqi Deng, Chengyu Hou, Chenhao Xu, Chenze Shao, Chong Ruan, Conner Sun, and 300 others. 2026. Deepseek-v4: Towards highly efficient million-token context intelligence. 
+
+Preprint , arXiv:2606.19348. Dawei Gao, Zitao Li, Yuexiang Xie, Weirui Kuang, Li-uyi Yao, Bingchen Qian, Zhijian Ma, Yue Cui, Hao-hao Luo, Shen Li, Lu Yi, Yi Yu, Shiqi He, Zhiling Luo, Wenmeng Zhou, Zhicheng Zhang, Xuguang He, Ziqian Chen, Weikai Liao, and 4 others. 2025. AgentScope 1.0: A developer-centric framework for building agentic applications. arXiv preprint arXiv:2508.16279 .Harbor Framework Team. 2026. Harbor is a framework for running agent evaluations and creating and using rl environments. Shengran Hu, Cong Lu, and Jeff Clune. 2025. Auto-mated design of agentic systems. In International Conference on Learning Representations , volume 2025, pages 21344–21377. Yue Huang, Wenjie Wang, Han Bao, Yuchen Ma, Xi-aonan Luo, Yi Nian, Haomin Zhuang, Zheyuan Liu, Yue Zhao, and Xiangliang Zhang. 2026. Memohar-ness: Agent harnesses that learn from experience. 
+
+arXiv preprint arXiv:2607.14159 .Carlos E Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik Narasimhan. 2024. Swe-bench: Can language mod-els resolve real-world github issues? In International Conference on Learning Representations , volume 2024, pages 54107–54157. Borui Kang, Jinrui Gu, Junhan Lv, Wenbin Li, Lei Wang, and Yang Gao. 2026. Harness continual learn-ing: Continual adaptation beyond model parameters. 
+
+arXiv preprint arXiv:2608.19013 .Omar Khattab, Arnav Singhvi, Paridhi Maheshwari, Zhiyuan Zhang, Keshav Santhanam, Sri Vard-hamanan, Saiful Haq, Ashutosh Sharma, Thomas T Joshi, Hanna Moazam, et al. 2023. Dspy: Compiling declarative language model calls into self-improving pipelines. arXiv preprint arXiv:2310.03714 .Yoonho Lee, Roshen Nair, Qizheng Zhang, Kangwook Lee, Omar Khattab, and Chelsea Finn. 2026. Meta-harness: End-to-end optimization of model harnesses. 
+
+arXiv preprint arXiv:2603.28052 .Jiahang Lin, Shichun Liu, Chengjun Pan, Lizhi Lin, Shihan Dou, Zhiheng Xi, Xuanjing Huang, Hang Yan, Zhenhua Han, Tao Gui, et al. 2026a. Agentic harness engineering: Observability-driven automatic evolution of coding-agent harnesses. arXiv preprint arXiv:2604.25850 .Minhua Lin, Juncheng Wu, Zijun Wang, Zhan Shi, Yisi Sang, Bing He, Zewen Liu, Tianxin Wei, Zongyu 
+
+9Wu, Zhiwei Zhang, et al. 2026b. Harness updating is not harness benefit: Disentangling evolution capa-bilities in self-evolving llm agents. arXiv preprint arXiv:2605.30621 .Ruixiao Lin, Xinhao Deng, Qingming Li, Jianan Ma, Yunhao Feng, Yuqi Qing, Zhenyuan Li, Yechao Zhang, Shiwen Cui, Changhua Meng, Tianwei Zhang, Xingjun Ma, Qi Li, Ke Xu, and Shouling Ji. 2026c. Safety in self-evolving llm agent systems: Threats, amplification, and case studies. Preprint ,arXiv:2606.23075. Ryan Lopopolo. 2026. Harness engineering: Leverag-ing Codex in an agent-first world. OpenAI engineer-ing blog. Xinghua Lou, Miguel Lázaro-Gredilla, Antoine Dedieu, Carter Wendelken, Wolfgang Lehrach, and Kevin P. Murphy. 2026. Autoharness: improving llm agents by automatically synthesizing a code harness. 
+
+Preprint , arXiv:2603.03329. Aman Madaan, Niket Tandon, Prakhar Gupta, Skyler Hallinan, Luyu Gao, Sarah Wiegreffe, Uri Alon, Nouha Dziri, Shrimai Prabhumoye, Yiming Yang, Shashank Gupta, Bodhisattwa Prasad Majumder, Katherine Hermann, Sean Welleck, Amir Yazdan-bakhsh, and Peter Clark. 2023. Self-refine: Itera-tive refinement with self-feedback. In Thirty-Seventh Conference on Neural Information Processing Sys-tems .Mike Merrill, Alexander Shaw, Nicholas Carlini, Box-uan Li, Harsh Raj, Ivan Bercovich, Lin Shi, Jeong Shin, Thomas Walshe, E Kelly Buchanan, et al. 2026. Terminal-bench: Benchmarking agents on hard, re-alistic tasks in command line interfaces. In Inter-national Conference on Learning Representations ,volume 2026, pages 40903–40986. Meta. 2024. Build the future of ai with meta llama 3. Meta Superintelligence Lab. 2026. Muse Glimmer-30B model card. Nex-AGI. 2025. Nexau (au for agent universe), a general-purpose agent framework for building intelli-gent agents with tool capabilities. Alexander Novikov, Ngân V˜ u, Marvin Eisenberger, Em-ilien Dupont, Po-Sen Huang, Adam Zsolt Wagner, Sergey Shirobokov, Borislav Kozlovskii, Francisco J. R. Ruiz, Abbas Mehrabian, M. Pawan Kumar, Abi-gail See, Swarat Chaudhuri, George Holland, Alex Davies, Sebastian Nowozin, Pushmeet Kohli, and Matej Balog. 2025. Alphaevolve: A coding agent for scientific and algorithmic discovery. Preprint ,arXiv:2506.13131. OpenAI. 2025a. Codex CLI. Software. OpenAI. 2025b. gpt-oss-120b & gpt-oss-20b model card. Preprint , arXiv:2508.10925. opensandbox-group. 2026. OpenSandbox: Secure, fast, and extensible sandbox runtime for AI agents. GitHub repository. Krista Opsahl-Ong, Michael J Ryan, Josh Purtell, David Broman, Christopher Potts, Matei Zaharia, and Omar Khattab. 2024. Optimizing instructions and demon-strations for multi-stage language model programs. In Proceedings of the 2024 Conference on Empiri-cal Methods in Natural Language Processing , pages 9340–9366, Miami, Florida, USA. Association for Computational Linguistics. Qwen Team. 2025. Qwen3 technical report. Preprint ,arXiv:2505.09388. Qwen Team. 2026. Qwen3.5: Towards native multi-modal agents. Prithvi Rajasekaran. 2026. Harness design for long-running application development. Benjamin Rombaut. 2026. Inside the scaffold: Asource-code taxonomy of coding agent architectures. 
+
+Preprint , arXiv:2604.03515. Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. 2023. Re-flexion: language agents with verbal reinforcement learning. In Advances in Neural Information Process-ing Systems , volume 36, pages 8634–8652. Curran Associates, Inc. Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté, Yonatan Bisk, Adam Trischler, and Matthew Hausknecht. 2021. ALFWorld: Aligning Text and Embodied Environments for Interactive Learning. In Proceedings of the International Conference on Learning Representations (ICLR) .Charlie Snell, Jaehoon Lee, Kelvin Xu, and Aviral Ku-mar. 2024. Scaling llm test-time compute optimally can be more effective than scaling model parameters. 
+
+arXiv preprint arXiv:2408.03314 .Vivek Trivedy. 2026. Improving deep agents with har-ness engineering. Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Man-dlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar. 2023. Voyager: An open-ended embodied agent with large language models. (arXiv:2305.16291). Xingyao Wang, Boxuan Li, Yufan Song, Frank F Xu, Xiangru Tang, Mingchen Zhuge, Jiayi Pan, Yueqi Song, Bowen Li, Jaskirat Singh, et al. 2025. Open-hands: An open platform for ai software developers as generalist agents. In International Conference on Learning Representations , volume 2025, pages 65882–65919. Chunqiu Steven Xia, Yinlin Deng, Soren Dunn, and Lingming Zhang. 2025. Demystifying llm-based software engineering agents. Proc. ACM Softw. Eng. ,2(FSE):FSE037:801–FSE037:824. 
+
+10 Peng Xia, Jianwen Chen, Hanyang Wang, Jiaqi Liu, Kaide Zeng, Yu Wang, Siwei Han, Yiyang Zhou, Xujiang Zhao, Haifeng Chen, Zeyu Zheng, Cihang Xie, and Huaxiu Yao. 2026a. Skillrl: Evolving agents via recursive skill-augmented reinforcement learning. (arXiv:2602.08234). Peng Xia, Rujun Han, Zifeng Wang, Yanfei Chen, Yufan Zhuang, Yoonho Lee, Chengsong Huang, Han Yu, Zhongying CuiZhu, Yifei Ming, Huaxiu Yao, Burak Gokturk, Tomas Pfister, and Chen-Yu Lee. 2026b. Rrsi: Regularized recursive self-improvement of agent harnesses. Preprint , arXiv:2609.24972. John Yang, Carlos Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan, and Ofir Press. 2024. Swe-agent: Agent-computer interfaces enable automated software engineering. Advances in Neural Information Processing Systems , 37:50528– 50652. Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao. 2022. React: Synergizing reasoning and acting in language models. arXiv preprint arXiv:2210.03629 .Hangfan Zhang, Shao Zhang, Kangcong Li, Chen Zhang, Yang Chen, Yiqun Zhang, Lei Bai, and Shuyue Hu. 2026a. Self-harness: Harnesses that im-prove themselves. arXiv preprint arXiv:2606.09498 .Jenny Zhang, Shengran Hu, Cong Lu, Robert Tjarko Lange, and Jeff Clune. 2026b. Darwin gödel machine: Open-ended evolution of self-improving agents. In The Fourteenth International Conference on Learning Representations .Jiayi Zhang, Jinyu Xiang, Zhaoyang Yu, Fengwei Teng, XiongHui Chen, Jiaqi Chen, Mingchen Zhuge, Xin Cheng, Sirui Hong, Jinlin Wang, Bingnan Zheng, Bang Liu, Yuyu Luo, and Chenglin Wu. 2025. Aflow: Automating agentic workflow generation. In Inter-national Conference on Learning Representations ,volume 2025, pages 34040–34077. Luan Zhang, Ruochen Zhou, Dandan Song, Zhengyu Chen, Yuhang Tian, Jun Yang, Huipeng Ma, Chenhao Li, Guangyuan Feng, Xudong Li, et al. 2026c. Har-nesscompass: Guiding automatic harness evolution toward generalizable and effective agent harnesses. 
+
+arXiv preprint arXiv:2608.01918 .Qizheng Zhang, Changran Hu, Shubhangi Upasani, Boyuan Ma, Fenglu Hong, Vamsidhar Kamanuru, Jay Rainton, Chen Wu, Mengmeng Ji, Hanchen Li, et al. 2026d. Agentic context engineering: Evolving contexts for self-improving language models. In In-ternational Conference on Learning Representations ,volume 2026, pages 86069–86100. Andrew Zhao, Daniel Huang, Quentin Xu, Matthieu Lin, Yong-Jin Liu, and Gao Huang. 2024. ExpeL: LLM agents are experiential learners. In Proceedings of the AAAI Conference on Artificial Intelligence ,volume 38, pages 19632–19642. Wangchunshu Zhou, Yixin Ou, Shengwei Ding, Long Li, Jialong Wu, Tiannan Wang, Jiamin Chen, Shuai Wang, Xiaohua Xu, Ningyu Zhang, Huajun Chen, and Yuchen Eleanor Jiang. 2024. Symbolic learning enables self-evolving agents. (arXiv:2406.18532). 
+
+11 A Preliminary Experimental Details 
+
+This appendix provides the setup and results for the modification-scope comparison, edit-induced exe-cution failures, and fixed-patch replay in our pre-liminary study. The two quantitative experiments examine how editing outcomes vary across models and how the gain from a fixed patch changes with the harness state. 
+
+A.1 Modification-Scope Comparison Settings. We evaluate Qwen3-32B, Llama3.3-70B-Instruct, DeepSeek-V4-Flash, and gpt-oss-120B on ALFWorld. For each model, the executor and evolver use the same model with fixed parame-ters. Under each modification scope, we conduct three independent single-step optimization trials using execution traces from the seed harness, then reevaluate each candidate on the tasks that pro-vided its feedback. Every trial starts from the seed harness rather than a previously modified candi-date. Standard denotes the unmodified seed, whose recorded score serves as the shared baseline for all three trials. 
+
+Modification scopes. The four settings define nested modification scopes: Context permits edits to contextual instructions and strategies; +Tool ad-ditionally permits tool-related edits; +Middleware 
+
+adds middleware; and Full includes all remaining eligible harness regions. Each setting contains the preceding scope. These settings specify editing permissions, not separate optimization methods; Context therefore does not represent the complete ACE method. In all settings, model parameters, the task environment, and evaluation infrastructure remain fixed. 
+
+Metrics and aggregation. Let s(r) 
+
+> m,b
+
+∈ [0 , 1] 
+
+be the recorded task success rate for model m,scope b, and trial r. We report percentage scores 
+
+S(r) 
+
+> m,b
+
+= 100 s(r)
+
+> m,b
+
+. With R = 3 , the mean and sam-ple standard deviation are 
+
+Sm,b = 1
+
+R
+
+> R
+
+∑︂ 
+
+> r=1
+
+S(r)
+
+> m,b
+
+,
+
+SD m,b =√︄∑︁ 
+
+> Rr=1
+
+(S(r) 
+
+> m,b
+
+− Sm,b )2
+
+R − 1 .
+
+(1) As shown in Figure 2, the shaded bands span the observed minimum and maximum across trials; they do not represent standard deviations or confi-dence intervals. We retain all recorded zero scores, which may reflect either unsuccessful task execu-tion or an execution crash. Because candidates are reevaluated on the feedback tasks, this compari-son measures adaptation to those tasks rather than generalization to unseen tasks. 
+
+Observed pattern. As shown in Tables 4 and 5, harnesses optimized with Qwen3 attain their high-est mean success rate under Context, while those optimized with Llama tie under Context and +Tool. Harnesses optimized with DeepSeek perform best under Full, and those optimized with gpt-oss per-form best under +Tool. For DeepSeek, the mean success rate does not increase monotonically as the scope broadens. These results indicate that the effect of modification scope depends on the model; the seed harness’s task performance alone does not characterize the underlying model’s editing capa-bility. 
+
+A.2 Edit-Induced Execution Crashes 
+
+With all eligible harness regions open, model-generated edits can violate runtime interfaces and prevent valid task execution. The following cases concern changes to middleware and its configura-tion. 
+
+Qwen3-32B. In evolution on ALFWorld, Qwen3-32B modified action-validation and completion-detection middleware together with their YAML registrations. The registered keyword arguments were incompatible with the generated constructors, causing all evaluation cases to fail during agent ini-tialization, before model invocation or environment interaction. 
+
+Qwen3.5-35B-A3B. In evolution on Terminal-Bench 2.1, Qwen3.5-35B-A3B modified verification-enforcement middleware. Incorrect module references, state management, and assump-tions about framework message types triggered repeated runtime errors, interrupting the harness execution chain. These crashes arose from implementation errors in model-generated edits, indicating limitations in preserving runtime compatibility within the per-mitted regions. The cases motivate aligning the modification scope with demonstrated editing ca-pability, since successful task execution does not by itself establish the ability to modify the harness reliably. 12 Model Standard Context +Tool +Middleware Full                                                     
+
+> Qwen3-32B 55.47 75 .43 ±2.01 53 .40 ±2.64 9.98 ±17 .28 12 .29 ±21 .28
+> Llama3.3-70B-Instruct 30.66 37 .35 ±4.07 37 .35 ±1.80 23 .72 ±20 .57 21 .41 ±18 .67
+> DeepSeek-V4-Flash 92.34 95 .26 ±1.93 95 .01 ±1.47 98 .18 ±0.64 98 .91 ±1.10
+> gpt-oss-120B 64.96 59 .49 ±0.37 69 .46 ±1.17 64 .72 ±2.43 63 .75 ±4.41
+
+Table 4: ALFWorld success rates (%) under nested editable scopes. Candidate results are mean ± sample SD across three single-step optimization trials. Standard reports the seed-harness score. Bold marks the highest candidate mean for each model, including ties.                                        
+
+> Context +Tool +Middleware Full Qwen3-32B
+> 74.45 54.74 0.00 0.00 74.09 55.11 29.93 36.86 77.74 50.36 0.00 0.00
+> Llama3.3-70B-Instruct
+> 35.77 36.50 36.50 29.93 34.31 39.42 0.00 34.31 41.97 36.13 34.67 0.00
+> DeepSeek-V4-Flash
+> 96.71 96.71 97.81 100.00 95.99 94.16 97.81 97.81 93.07 94.16 98.91 98.91
+> gpt-oss-120B
+> 59.12 68.61 62.04 67.15 59.49 70.80 66.79 58.76 59.85 68.98 65.33 65.33
+
+Table 5: ALFWorld success rates (%) from three inde-pendent samples per model and editable scope. Each column within a model group lists the three single-step optimization results underlying Table 4. Zeros are ob-served outcomes, not missing values. 
+
+A.3 Fixed-Patch Replay across Harness States 
+
+For Qwen3-32B and DeepSeek-V4-Flash, we re-play Context, Tool, and Middleware patches on 
+
+H0, H4, and H8. Within each model and com-ponent, the patch remains fixed across the three harness states and is applied independently to each snapshot. Patches are not shared across models or components. For a patch P , we measure its gain against the unmodified harness at the same checkpoint on the same evaluation tasks: 
+
+∆m,P (t) = Sm(P (Ht); D) − Sm(Ht; D), (2) where Sm is the task success rate expressed as a percentage for model m, Ht is the harness at checkpoint t, and D is the shared evaluation task set. The gain ∆m,P (t) is expressed in percentage points (pp). Each comparison measures the change relative to the corresponding unmodified snapshot, rather than comparing absolute scores across snap-                     
+
+> Patch H0H4H8
+> Qwen3-32B-thinking
+> Context +14 .60 +6 .93 +5 .11
+> Tool −12 .04 −2.92 +1 .82
+> Middleware −14 .23 −6.57 +2 .92
+> DeepSeek-V4-Flash
+> Context +3 .28 +2 .55 +1 .82
+> Tool +1 .09 +1 .82 +2 .92
+> Middleware +0 .68 +4 .01 +5 .78
+
+Table 6: Paired gains (pp) from replaying a fixed patch per model and component, relative to each unmodified checkpoint. Green positive values indicate improve-ments; red negative values indicate declines. 
+
+shots. As shown in Table 6, the Tool and Middleware patches yield negative gains on the initial Qwen3 harness but positive gains on its later snapshot. For DeepSeek, the Context patch yields smaller gains at later checkpoints, whereas the Middleware patch yields a larger gain at the final checkpoint. A patch’s outcome on the seed harness therefore need not predict its outcome throughout evolution. These changes arise under fixed model parameters and indicate that editing outcomes depend on the current harness implementation. 
+
+B Detailed Experimental Configuration 
+
+Seed agent. The seed harness is built on NexAU and provides the task executor with a shell tool. Middleware, skill, and subagent registries are ini-tially empty. 
+
+Human-designed harnesses. We use Codex CLI version 0.116.0 and OpenCode CLI version 
+
+1.18.35 . Both baselines retain their respective har-ness implementations and are evaluated directly on Terminal-Bench 2.1 without harness evolution. 
+
+Runtime infrastructure. Within each evolution run, the task executor, Evolve Agent, and Scope Re-viewer use the same backbone model, with param-13 eters fixed throughout evolution. Harbor (Harbor Framework Team, 2026) dispatches and verifies tasks, OpenSandbox (opensandbox-group, 2026) provides isolated execution environments, and In-MemoryTracer records trajectories. 
+
+Evolution schedule. AHE and SEAMS run for at most 60 evolution iterations. The 89 Terminal-Bench 2.1 tasks are traversed cyclically in a fixed manifest order, with 20 tasks per iteration. 
+
+ACE construction and evaluation. Starting from the shared seed harness, ACE runs for at most 60 build iterations and stops earlier if its play-book reaches the official capacity limit of 80,000 to-kens. We then evaluate the final harness on the full Terminal-Bench 2.1 benchmark using the repeated-evaluation protocol below. Because ACE does not use the iteration-level paired-evaluation, we report the Pass@1 score of its final harness rather than an intermediate trajectory based on a different evalua-tion procedure. 
+
+Periodic full-benchmark evaluation. The evo-lution curves summarize the Pass@1 score on each iteration’s task batch. To assess performance on the complete task set, we evaluate one selected harness from each of AHE and SEAMS on the full Terminal-Bench 2.1 benchmark every 10 evo-lution iterations. At each evaluation checkpoint, we select a retained harness using a moving aver-age of the Pass@1 score within the current, non-overlapping 10-iteration block (1–10, 11–20, . . . ,51–60). Both the selection statistics and eligible harness versions are restricted to that block. We report the Pass@1 score from each full-benchmark evaluation in Table 12. For the main comparison and OOD evaluation, we use the harness with the highest full-benchmark Pass@1 score among the evaluated checkpoints for each evolution method and backbone model. 
+
+Main-result evaluation. For each method and backbone model, we evaluate the selected har-ness configuration three times on the full Terminal-Bench 2.1 benchmark, using one rollout per task in each run. We report the mean Pass@1 score across these three runs in Table 1. 
+
+Hyperparameters. We summarize role-specific limits and execution budgets in Table 7 and scope-control hyperparameters in Table 8.                 
+
+> Hyperparameter Value Task executor
+> Maximum generation per turn 32,000 tokens Maximum model turns 300
+> Evolve Agent
+> Maximum generation per turn 8,192 tokens Maximum model turns 500
+> Scope reviewer
+> Maximum generation per turn 8,192 tokens Maximum model turns 40
+> Evolution and evaluation
+> Maximum evolution iterations 60 Tasks per batch 20 Rollouts per task per evaluation run 1Full-benchmark runs for Table 1 3Concurrent task rollouts 10 Executor / verifier timeout 3,600 / 900 s Full-pool evaluation interval 10 iterations
+> Table 7: Agent and runtime settings .Model-turn limits apply per agent invocation. Timeouts are effective wall-clock limits.
+
+C Implementation Details 
+
+C.1 Scope Controller 
+
+The Scope Controller coordinates implementation and permission updates through deterministic rules. It maintains the current harness, a stable index of atomic components, scope states, and feedback history. At each iteration, the controller verifies and evaluates the candidate, records feedback, ap-plies scheduled freezing, and processes unfreezing requests from the Scope Reviewer. Editable com-ponents permit modification, frozen components remain eligible for subsequent readmission, and fixed components are permanently excluded. Bud-gets and thresholds are specified in Appendix B. 
+
+Initial probe. During the initial probe stage, im-plemented as the selected phase, each trial starts from an independent copy of H0 and permits edits to the currently eligible atomic components. Sug-gested targets encourage coverage without restrict-ing edits to those targets. The controller compares each candidate with H0 on the same four tasks and associates the paired outcome with the compo-nents identified from the actual diff. Components modified by valid probes with no hard execution failure and nonnegative paired gains qualify for initial admission. We aggregate these components across probes; a subsequent hard execution failure overrides earlier admission evidence and marks the affected components as fixed. Dependency closure 14 Hyperparameter Value Initial scope selection                   
+
+> Evolvable atomic components 25 Maximum isolated probes 25 Concurrent probes 5Tasks per probe 4Suggested frontier size 3 atomic components Maximum attempts per atomic component 2Paired-gain admission threshold ≥0
+> Dynamic Scope
+> Recent distinct-edit window 5Minimum negative outcomes 3Contraction score threshold ≤ − 2
+> Contraction check interval 3 iterations Expansion limit per review 3 units Contraction limit per update 1 unit Cooldown duration 2 updates Inactivity penalty Disabled Automatic probation expiry Disabled
+> Candidate retention
+> Retention policy Cumulative Rollback on hard execution crashes Enabled
+
+Table 8: Scope settings . Expansion and contraction limits count dependency units; cooldown counts scope updates. 
+
+and permanent exclusions jointly determine S0.
+
+Probe coverage and stopping. An atomic com-ponent is considered covered only after it is mod-ified in a probe with a recorded outcome; listing, reading, or recommending it does not count. Each component participates in at most two completed probe modifications, including positive, tied, nega-tive, and hard-error outcomes. Reaching this limit removes the component from subsequent probes while preserving its existing admission status. Prob-ing stops when the entire evolvable inventory is covered or the probe budget is exhausted. For-mal evolution begins if the resulting initial scope is nonempty, even when coverage is incomplete; otherwise, the run terminates without formal evolu-tion. 
+
+Editable states and initialization. Editable atomic components have two internal states: pro-bationary and active . During formal evolution, a frozen atomic component first becomes probation-ary when it is unfrozen, receiving trial write access. It is promoted to active when a subsequent valid edit involving it yields a positive paired gain; a tie leaves it probationary. Both states permit modifica-tion and remain subject to freezing. All probe implementations are discarded. For-mal evolution starts from (H0, S 0), with compo-nents selected by the initial probe already active and the probationary set empty. Probe results re-main as selection evidence, while feedback win-dows for formal evolution start afresh. 
+
+Candidate verification. Before and after editing, the controller snapshots file contents and maps their differences to the stable index of atomic compo-nents. It checks atomic component permissions together with file-level coverage. An out-of-bound edit, a protected structural change, or unmapped content causes the entire candidate to be rejected and the input snapshot restored. The controller generates the change manifest from these differ-ences, independently of the agent’s report or Git working-tree status; an agent-created commit there-fore cannot conceal a modification. 
+
+Paired evaluation and retention. The input and candidate harnesses are evaluated on identical tasks with the same rollout count per task. The con-troller verifies task identities, outcome complete-ness, and score consistency. Formal evolution re-tains runnable, scope-compliant candidates under valid evaluation even when their paired gains are negative, preserving changes for subsequent re-finement. Harness loading failures or batch-wide execution failures unrelated to timeouts trigger rollback and freezing with cooldown for the af-fected editable components. Ordinary task failures and budget exhaustion remain valid evaluation out-comes. Infrastructure failures or incomplete results invalidate the comparison: the implementation and controller state are restored, and no negative com-ponent feedback is recorded. 
+
+Recent feedback and freezing. For each modi-fied atomic component, the controller records feed-back of +1 , 0, or −1 for a positive, tied, or negative paired gain, respectively, alongside the co-edited components and evaluation outcomes. This feed-back describes the joint candidate. The controller retains up to five recent distinct edits per compo-nent, identified by their before-and-after content fingerprints; a repeated observation replaces the earlier vote. A component qualifies its dependency unit for freezing when its window contains at least three negative outcomes and a net feedback score of at most −2. Every three formal iterations, the controller freezes at most one eligible unit, priori-tizing the unit with the lowest qualifying member score. Freezing revokes future write access while 15 preserving retained code. Hard execution failures bypass the window and schedule, immediately trig-gering rollback and freezing with cooldown for the affected components. 
+
+Unfreezing, cooldown, and readmission. After feedback collection and any scheduled freezing, the Scope Reviewer may request access to up to three dependency units for the next iteration. Unfreezing is considered after each iteration, independently of the periodic freezing schedule. The controller completes implementation and registration depen-dencies and rejects units containing fixed members or members in cooldown. For example, introduc-ing middleware requires both creation permission and access to its registration domain. Cooldown lasts two scope updates; expiry restores eligibility for review without automatically restoring write access. Admission under a new repair rationale places newly editable components in the probation-ary state and resets their recent feedback windows and net scores while preserving historical records. This procedure delays readmission after freezing and allows a new attempt when the current harness supports a revised repair rationale. 
+
+C.2 Evolve Agent Evidence-guided diagnosis. The Evolve Agent receives the current harness, scope state, batch out-comes, and query interfaces over execution traces. It first inspects batch coverage, then retrieves rele-vant successful, failed, or exceptional trajectories to examine concrete model and tool events. Same-task trajectory comparisons are available when ap-plicable. Inspection of atomic components exposes current source locations and permissions, while tool-contract inspection grounds changes in the actual runtime interface. The prompt requires ver-ifiable evidence, an expected repair mechanism, alternative explanations, and potential interactions between changes. 
+
+Editing interface. The agent uses 
+
+edit_atomic_leaf for localized changes and file-editing tools for coherent changes span-ning multiple authorized atomic components. New capabilities must account for implementation, registration, interfaces, and usage instructions. When a required dependency is closed, the agent reports the blocked repair for subsequent scope review. Its prompt requests configuration, import, and runtime-contract checks and permits abstention when evidence is insufficient. A final report records the hypotheses, changed files, and validation results; the controller independently verifies the actual changes. Model configuration, verifiers, evaluation artifacts, and controller state remain outside the editable workspace. We present core excerpts from the Evolve Agent’s system prompt and dynamically assem-bled iteration query in Table 9. The excerpts follow the paper’s terminology while retaining implemen-tation names for tools and schema keys. Runtime fields are replaced with placeholders, and headings organize the excerpts for readability. 
+
+C.3 Scope Reviewer Review context. During formal evolution, the Scope Reviewer runs after candidate verification, paired evaluation, and any scheduled freezing. Its prompt supplies the evolution report, the controller-confirmed retention or rollback outcome, and the in-ventory of editable and eligible frozen components. The reviewer bases its decision on this supplied context and does not independently retrieve raw tra-jectories or source files. The controller-confirmed outcome identifies the changes present in the work-ing harness. Using this evidence, the reviewer iden-tifies repairs that require access beyond the current scope and proposes the permissions needed to at-tempt them. A previously unexplored region does not require prior positive editing feedback for its first admission. 
+
+Read-only unfreezing decisions. The re-viewer submits atomic component identifiers and a rationale through its sole permitted tool, 
+
+submit_boundary_expansion , requesting per-mission to unfreeze selected components for the next iteration. It returns an empty set when the current scope suffices or evidence is weak. The controller checks eligibility, cooldown and permanent exclusions, dependency closure, and the unfreezing budget. Admission authorizes future edits and cannot retroactively validate an out-of-bound candidate. No additional query, filesystem, or shell tools are used during review, and workspace snapshots additionally verify that review preserves the implementation. Incomplete or unparseable reviews produce no unfreezing. Within each run, the executor, Evolve Agent, and Scope Reviewer share the same fixed backbone model; distinct tool permissions and output contracts separate editing from review. We show the review-specific instructions in Ta-16 Evolve Agent SYSTEM PROMPT + ITERATION QUERY 
+
+Role and runtime contract 
+
+You are a Harness Evolution Agent. Your job is to improve an Actor’s reusable execution Harness through complete, testable improvements. The Actor, benchmark, tool set, and runtime may vary between experiments; discover their real contracts from the current workspace and iteration query instead of assuming a particular benchmark or container layout. 
+
+{{ ws }}/ is the only writable Harness workspace. runs/ ,evaluation artifacts, controller state, verifiers, model settings, and infrastructure are read-only. Inspect {{ ws }}/code_agent.yaml and its referenced files before proposing a capability. Never assume that a tool, middleware hook, skill loader, or sub-agent exists merely because another Harness used it. 
+
+Evidence standard 
+
+Every modification starts as a falsifiable hypothesis, not a conclusion. 1. Identify concrete failed tasks and the earliest trace event that supports a reusable failure pattern. 2. Verify quoted goals, actions, observations, errors, and tool names against raw artifacts before relying on them. 3. Treat the raw batch trajectory environment as authoritative. If any prior prose summary conflicts with a raw trace, discard the summary. 4. State a counterfactual: what paired probation outcome should change if the suspected Harness atomic component is causal? 5. Record disconfirming evidence and plausible alternative causes. When evidence is insufficient, make no workspace change. It is better to abstain than to turn an unsupported diagnosis into a global Harness rule. 
+
+Inspect before editing 
+
+Call inspect_atomic_leaf before recommending or modifying an atomic component. It is the authoritative view of source location and current scope status. Before recommending or modifying a tool description, parameter guidance, or implementation, call 
+
+inspect_tool_usage_contract for that tool. 
+
+Atomic change policy 
+
+When the query contains an enforced dynamic modification scope St, modify only its active or probationary atomic component IDs. Several supported hypotheses and cross-component changes may be implemented together when the query permits them. Explain each hypothesis and validate interactions; do not split a working capability into unusable partial edits. Include the implementation, registration, schema, and instructions required by a capability. If a required atomic component is frozen, describe the missing dependency for the scope review instead of substituting another prompt reminder. Do not encode task IDs, withheld answers, benchmark-instance paths, or trajectory-specific solutions. 
+
+Iteration query: scope and retention 
+
+[Batch outcomes and trajectory locations] [Active / probationary atomic components and feedback] [Authoritative controller state] 
+
+This is a write-permission scope, not merely a suggestion. Only the active and probationary atomic component IDs below may be modified. Cumulative evolution: runnable, scope-valid edits are retained, including ties and performance declines, so the next iteration can repair or extend them. Only invalid edits or execution outages roll back immediately. Paired delta updates scope evidence independently. If the best implementation needs a frozen atomic component, do not edit it. The Harness runs a separate read-only scope review after this candidate is checked; that review can unfreeze the required components for the next round. A no-edit result is valid. Do not force an unrelated edit merely because the trace implicates a frozen atomic component. 
+
+Final report 
+
+Return prose containing: – evaluation interpretation, including whether comparisons are paired; – verified failure evidence and any evidence you rejected; – hypotheses, counterfactuals, and interactions between changes; – files changed and why this component level was selected; – expected probation improvements and regression risks; – validations run, or the reason you abstained from changing the workspace. 
+
+Table 9: Evolve Agent prompt excerpts for formal evolution. System instructions are combined with an iteration-specific query. Wording is aligned with the paper; implementation identifiers are unchanged. General instructions are omitted, and blue italic brackets denote runtime context. 
+
+17 ble 10. The reviewer reuses the shared system prompt with evolution_mode=scope , which acti-vates a read-only phase override, and receives a separate unfreezing query. 
+
+C.4 Atomic Component Decomposition 
+
+Model parameters and configuration, task verifiers, and evaluation infrastructure remain fixed. Evolv-able content includes system instructions, tools, middleware, skills, subagent configurations, and memory policies. Transient state produced within a task is excluded from evolution across tasks. Our decomposition is designed to be harness-agnostic, defining atomic components through behavioral responsibilities and runtime contracts. 
+
+Decomposition procedure. We construct the in-dex once from H0, using component categories as ownership namespaces and separately locatable behavioral responsibilities and runtime contracts as edit units. An entire tool or middleware com-ponent is therefore not automatically treated as one atomic component. Explicitly marked behav-ioral regions take precedence. For unannotated con-tent, deterministic rules partition Markdown into heading-delimited sections, Python into top-level functions, classes, and contiguous module-level segments, and YAML into top-level configuration domains. Heading-free Markdown is retained as a 
+
+root section. Classes remain intact by default be-cause their methods typically share state; an input schema likewise constitutes one interface contract rather than independently editable fields. The ex-perimental seed contains no explicit region markers, so its inventory follows these structural rules. For example, the shell tool is decomposed into usage guidance, an input contract, command execution, output truncation, and module-level configuration. The heading-free seed system prompt remains one atomic component. An atomic component is thus a checkable unit of editing and feedback, not a claim of irreducible semantics or independent behavioral effects. Each atomic component records a stable iden-tifier, a source selector, and a content fingerprint. Unannotated identifiers combine the component namespace, relative path, and selector. Subse-quent iterations refresh source locations and fin-gerprints without redefining the permission dimen-sions. Writable source ranges must not overlap, and protected residual structure is not exposed as an edit target. The controller checks both atomic component diffs and file-level diffs to detect unauthorized ed-its, changes to protected structure, and unmapped content. Candidate admission requires compliance with the current modification scope and structural constraints. An atomic component for creation 
+
+create( c) governs assets in category c that are ab-sent from the initial index, including their sub-sequent modification and deletion. New content therefore does not require extending U.
+
+Experimental inventory. We list all 25 evolv-able atomic components of the NexAU seed used in our Terminal-Bench 2.1 experiments in Table 11: 
+
+17 correspond to initial implementation regions and 
+
+8 govern asset creation. The seed contains no skill, middleware, or subagent assets; their creation per-missions and initially empty registration domains support subsequent introduction. Memory-file sec-tions contain evolvable policies or knowledge and are distinct from transient memory generated dur-ing task execution. 
+
+C.5 Overall Algorithm 
+
+We summarize initial probing and formal evolution in Algorithm 1. Here, τ denotes execution traces, δ
+
+the paired gain, and o the candidate outcome after verification and evaluation. Operations follow the controller rules in Appendix C.1. An invalid evalu-ation restores the input state and ends the current probe or iteration without updating scope feedback. 
+
+D Further Analysis 
+
+D.1 Evolution Trajectory Details Trajectory interpretation. We compare the tra-jectories of harnesses evolved with SEAMS and AHE under each of the three backbone models in Figure 6. Each iteration uses 20 tasks, and the curves summarize the Pass@1 score on the corre-sponding task batches. The periodic evaluations below assess selected harnesses on the complete benchmark, complementing the batch-level trajec-tories. 
+
+Periodic full-benchmark results. We report the Pass@1 score on the full benchmark for each selected harness in Table 12, following the se-lection protocol in Appendix B. Iteration labels identify evaluation checkpoints, which may differ from the iterations that produced the selected har-nesses. For each backbone model, we compare AHE- and SEAMS-evolved harnesses at the same 18 Scope Reviewer READ -ONLY PHASE + UNFREEZING QUERY 
+
+System prompt: read-only phase override 
+
+The normal evolution invocation has already finished. This second invocation cannot edit the completed candidate and cannot retroactively legalize any write. Inspect its result, the current batch evidence, atomic_leaves.json , and 
+
+modification_boundary.json . Decide whether the next iteration needs zero, one, or multiple currently frozen atomic components in probationary ST . Finish by calling 
+
+submit_boundary_expansion exactly once. An empty 
+
+leaf_ids list is a valid decision when the current boundary is sufficient. Do not call complete_task .This is the only unfreezing path; freezing and atomic component scores are owned by the controller. Positive, tied, and negative paired outcomes update a touched atomic component by +1 , 0, and −1 respectively. The controller may require repeated negative results within a recent window before freezing; use the published 
+
+contraction_evidence and policy instead of treating a lifetime score as an immediate verdict. A Harness crash freezes affected atomic components immediately. This read-only rule overrides the modification workflow below. 
+
+Review query: authoritative context 
+
+This is a read-only controller review, not a second evolution pass. If more detail is needed, inspect the batch trajectory environment provided in EVOLVE_BATCH_ENVIRONMENT ; do not ask for the original evolution prompt. The authoritative boundary state below embeds the complete active, probationary, and currently eligible frozen atomic component inventory. Frozen atomic components still in cooldown are summarized by count and intentionally have no selectable IDs. Do not search the filesystem for a second copy of that inventory. The evolve attempt returned: 
+
+[Evolution report: first 8,000 characters] 
+
+The controller then enforced the boundary and paired validation. This outcome is authoritative about the workspace that actually survived: 
+
+[Controller outcome JSON] 
+
+The controller has also applied atomic component scores and deterministic freezing. The current accumulated boundary below is authoritative: 
+
+[Current boundary JSON] 
+
+Review query: incremental unfreezing 
+
+Do not describe attempted changes as applied when the controller restored the Champion or when 
+
+post_check_changed_paths is empty. Do not modify the workspace and do not replace or reselect 
+
+ST . Select only the frozen components to unfreeze for the next iteration, denoted by ∆B+. Existing active or probationary atomic components remain editable and must not be submitted again. Select the dependencies needed to test the supported improvement hypotheses. Repeated failure of an active prompt rule can justify a runtime mechanism in a frozen component; a new component cannot have positive paired evidence before its first admission. A create:<component> atomic component is a normal operation type; when a new capability also requires registration or description changes, select the complete coherent set. The only valid tool in this review is 
+
+submit_boundary_expansion ; do not call 
+
+edit_atomic_leaf , write_file , or any general filesystem exploration tool. 
+
+Review query: submission 
+
+Call submit_boundary_expansion exactly once with zero through [max_leaves] IDs from the frozen list below; every listed ID is currently eligible. Active, probationary, cooldown, unknown, and structural IDs are invalid. Select an empty set when the current boundary is sufficient or the evidence is weak. There is no target size to fill, and unrelated atomic components must not be bundled together. 
+
+Termination tool schema 
+
+submit_boundary_expansion( leaf_ids: list[str], reason: str) leaf_ids : selected atomic component identifiers. 
+
+reason : the unfreezing rationale. 
+
+Table 10: Scope Reviewer prompt and submission interface. The phase override and review query use the paper’s terminology, retaining implementation identifiers and replacing runtime values with placeholders. Shared system instructions are omitted. The tool schema specifies the structured submission. 
+
+19 No. Source Selector / category Editable responsibility 
+
+System rules and registration (system_rules ; 6 atomic components) 01 systemprompt.md root Task instructions and shell-use conventions. 02 code_agent.yaml $.tools Tool registration and implementation bindings. 03 code_agent.yaml $.middlewares Middleware registration and configuration. 04 code_agent.yaml $.skills Skill registration and configuration. 05 code_agent.yaml $.sub_agents Subagent registration and configuration. 06 code_agent.yaml $.stop_tools Tool calls that terminate the execution loop. 
+
+Tool interfaces (tool_descriptions ; 2 atomic components) 07 Shell specification $.description Usage guidance and documented return behavior. 08 Shell specification $.input_schema Argument definitions, descriptions, and constraints. 
+
+Tool implementation (tool_implementations ; 5 atomic components) 09 Shell implementation run_shell_command Command execution, timeouts, and result construction. 10 Shell implementation _truncate_shell_output Output truncation and truncation notices. 11 Shell implementation module_contract Imports, default timeout, and output-size thresholds. 12 Tools package module_contract Package initialization (initially comments only). 13 Shell package module_contract Shell-tool imports and public exports. 
+
+Long-term memory (long_term_memory ; 2 atomic components) 14 LongTermMEMORY.md long-term-memory Guidance on persistent knowledge and retention. 15 LongTermMEMORY.md agent-added-memories Persistent knowledge text (initially empty). 
+
+Short-term memory (short_term_memory ; 2 atomic components) 16 ShortTermMEMORY.md short-term-memory Guidance on task state and session context. 17 ShortTermMEMORY.md agent-added-memories Workspace memory text (initially empty). 
+
+Creation permissions (create:<category> ; 8 atomic components) 18 create system_rules New system-rule content. 19 create tool_descriptions New tool specifications. 20 create tool_implementations New tool implementations. 21 create middleware New middleware assets. 22 create skills New skill assets. 23 create sub_agents New subagent assets. 24 create long_term_memory New long-term memory content. 25 create short_term_memory New short-term memory content. 
+
+Table 11: Complete inventory of evolvable atomic components for the NexAU-based seed harness. Rows 1–17 identify initial implementation regions; rows 18–25 govern new content and its subsequent modification or deletion. Implementation IDs take the form namespace:path#selector ; creation IDs are create:category . Required registration dependencies coordinate permissions without merging atomic component identities. 
+
+checkpoints, with the seed harness and final ACE harness as fixed references. 
+
+D.2 Evolution Token Breakdown 
+
+We decompose SEAMS’s average per-iteration to-ken consumption by stage in Table 13. Execution accounts for the largest individual share, at 43.89– 46.28%. Together, execution and paired evalua-tion account for 64.36–75.30%, while the Evolve Agent consumes 18.01–20.91% to generate candi-date modifications. Scope review contributes only 0.17–0.48%. The initial probe stage accounts for an amortized 6.52–14.25%, with the largest share in the Muse run. Thus, task execution, candidate gen-eration, and validation dominate token consump-tion, whereas ongoing scope review adds a small direct token cost. 
+
+D.3 Evolved Harness Changes DeepSeek-V4-Flash-0731. The selected SEAMS-evolved harness for DeepSeek modifies five existing files and adds seventeen relative to the seed. We summarize the component-level changes in Table 14. The system prompt specifies deliv-erable requirements, specification priorities, and verification procedures; the shell adds command-length and output limits, timing feedback, and finalization checks. The configuration registers eleven middleware components for empty-response recovery, context management, loop detection, time-budget warnings, and deliverable checks, together with a new finish_task stopping tool. These changes coordinate instructions, executable logic, and runtime registration to address recurring execution problems at multiple levels. As shown 20 Algorithm 1 Harness Self-Evolution with Adaptive Modification Scope 
+
+Require: Fixed model M , seed harness H0, probe budget K, evolution budget T .
+
+Ensure: Evolved harness HT and modification scope ST .
+
+Initial probe  
+
+> 1:
+
+U ← Decompose( H0); S0, L ← ∅ 
+
+> 2:
+
+for p = 1 , . . . , K do  
+
+> 3:
+
+E ← Eligible( U, L ); D ← ProbeBatch( p) ▷ Exclude fixed/capped components  
+
+> 4:
+
+(y, τ ) ← Execute( H0, D )
+
+> 5:
+
+˜︁ H ← Evolve(Copy( H0), τ, E ) ▷ Fresh H0 per probe  
+
+> 6:
+
+(C, δ, o ) ← AssessProbe( H0,˜︁ H, D, E, y ) ▷ Actual diff; paired evaluation  
+
+> 7:
+
+if o = hardError then L ← L ∪ C; S0 ← S0 \ C ▷ Permanent exclusion  
+
+> 8:
+
+else if o = valid and δ ≥ 0 then S0 ← S0 ∪ C ▷ Admit nonnegative gains  
+
+> 9:
+
+end if  
+
+> 10:
+
+RecordProbe( C, o ); Discard( ˜︁ H) ▷ Keep evidence, discard code  
+
+> 11:
+
+if Covered( U) or p = K then break  
+
+> 12:
+
+end for  
+
+> 13:
+
+assert S0 \ L̸ = ∅ ▷ Require an admitted component  
+
+> 14:
+
+S0 ← cl( S0) \ L ▷ Start evolution from H0
+
+Adaptive Scope evolution  
+
+> 15:
+
+for t = 0 , . . . , T − 1 do  
+
+> 16:
+
+Dt ← NextBatch(); (yt, τ t) ← Execute( Ht, D t)
+
+> 17:
+
+˜︁ Ht ← Evolve( Ht, τ t, S t) ▷ Edit within St 
+
+> 18:
+
+(Ct, δ t, o t) ← Assess( Ht,˜︁ Ht, D t, S t, y t) ▷ Check Ct ⊆ St; paired feedback  
+
+> 19:
+
+Ht+1 ← RetainOrRestore( Ht,˜︁ Ht, o t) ▷ Keep runnable edits even if δt < 0 
+
+> 20:
+
+UpdateFeedback( Ct, δ t, o t) 
+
+> 21:
+
+Rt ← Freeze( St) ▷ Crash/repeated harm; cooldown  
+
+> 22:
+
+Qt ← Review( Ht+1 , τ t, o t, S t \ Rt) ▷ Read-only unfreezing review  
+
+> 23:
+
+E+ 
+
+> t
+
+← Admit( Qt) ▷ Eligibility and dependencies  
+
+> 24:
+
+St+1 ← (St \ Rt) ∪ E+ 
+
+> t
+
+▷ Probationary access  
+
+> 25:
+
+end for  
+
+> 26:
+
+return (HT , S T )
+
+Iteration Method 10 20 30 40 50 60 DeepSeek-V4-Flash-0731 
+
+Seed Harness 58.43 ACE 65.17 AHE 56.18 57.30 62.92 66.29 64.04 60.67 
+
+Ours 59.55 62.92 62.92 69.66 66.29 62.92 Muse-Glimmer-30B-high 
+
+Seed Harness 35.96 ACE 39.33 AHE 43.82 43.82 40.45 42.70 39.33 39.33 Ours 42.70 44.94 47.19 47.19 43.82 39.33 Qwen3.5-35B-A3B-thinking 
+
+Seed Harness 24.72 ACE 28.09 AHE 12.36 26.97 12.36 15.73 25.84 24.72 
+
+Ours 22.47 29.21 32.58 30.34 29.21 30.34 
+
+Table 12: The Pass@1 score (%) on the full Terminal-Bench 2.1 benchmark at successive evaluation check-points. Seed Harness and ACE are fixed references. Bold marks the higher value between AHE and SEAMS for the same model and checkpoint, including ties. Harness-selection details are provided in Appendix B. 
+
+Stage DeepSeek Qwen3.5 Muse 
+
+Execution 45.13 43.89 46.28 Evolve 20.72 18.01 20.91 Scope review 0.22 0.17 0.48 Paired evaluation 22.89 31.41 18.08 Initial probe (amortized) 11.04 6.52 14.25 
+
+Table 13: Stage-wise shares (%) of SEAMS’s average token consumption per evolution iteration. The cost of the initial probe stage is amortized across evolution iterations. We use the model configurations specified in Table 1. 
+
+in Tables 1 and 2, this harness achieves the highest Pass@1 score on Terminal-Bench 2.1 and the highest resolution rate on SWE-bench Verified among the compared harnesses using DeepSeek, with the lowest execution token consumption on both benchmarks. The lower Pass@1 score under the fixed-scope ablation further supports the value of adapting edit access during this evolution process. 
+
+Muse-Glimmer-30B-high. The selected SEAMS-evolved harness for Muse modifies five existing files—the system prompt, both memory files, the shell tool description, and the 21 DeepSeek-V4-Flash-0731 Atomic component Git diff          
+
+> create:middleware +2353 / -0 create:tool_descriptions +34 / -0 create:tool_implementations +25 / -0 code_agent.yaml#$.middlewares +66 / -1 code_agent.yaml#$.stop_tools +1 / -1 code_agent.yaml#$.tools +3 / -0 systemprompt.md#root +49 / -2 run_shell_command.tool.yaml #$.description +53 / -5 run_shell_command.tool.yaml #$.input_schema +70 / -1 tools/shell_tools/__init__.py #module_contract +2 / -1 run_shell_command.py #_truncate_shell_output +16 / -19 run_shell_command.py#module_contract +12 / -5 run_shell_command.py #run_shell_command +263 / -9
+> Total: 13 atomic components +2947 / -44
+
+Table 14: Atomic component changes in the selected SEAMS-evolved harness for DeepSeek relative to the seed. Git diff reports added ( +) and deleted ( −) lines. 
+
+shell implementation—without adding files. We summarize these changes in Table 15. Prompts and memory templates emphasize targeted reads, pagination, small batches, and compact summaries. The shell strengthens output truncation and revises foreground and background result handling. For multiline outputs exceeding 100,000 characters, the truncation function retains at most the last 50 lines, each limited to 200 characters; a separate foreground-return branch replaces outputs ex-ceeding 1,000 characters with a placeholder. The instructions guide selective retrieval, while the tool implementation constrains the volume returned by individual calls. As shown in Tables 1 and 2, this harness incurs more execution tokens than the seed and AHE-evolved harnesses, while achieving the highest Pass@1 score on Terminal-Bench 2.1 and the highest resolution rate on SWE-bench Verified. 
+
+Qwen3.5-35B-A3B-thinking. The selected SEAMS-evolved harness for Qwen3.5 mod-ifies five atomic components spanning 
+
+systemprompt.md , the shell tool description and input schema, ShortTermMEMORY.md , and newly created system rules ( create:system_rules ), as detailed in Table 16. It preserves the seed’s shell implementation and agent runtime configuration. The prompt, system rules, and tool specification        
+
+> Muse-Glimmer-30B-high Atomic component Git diff
+> LongTermMEMORY.md#agent-added-memories +15 / -0 ShortTermMEMORY.md #agent-added-memories +10 / -0 ShortTermMEMORY.md#short-term-memory +15 / -1 systemprompt.md#root +24 / -7 run_shell_command.tool.yaml #$.description +1 / -20 run_shell_command.py #_truncate_shell_output +9 / -6 run_shell_command.py#module_contract +8 / -4 run_shell_command.py#run_shell_command +20 / -15
+> Total: 8 atomic components +102 / -53
+
+Table 15: Atomic component changes in the selected SEAMS-evolved harness for Muse relative to the seed. Git diff reports added ( +) and deleted ( −) lines. 
+
+guide repeated-command detection, failed-approach logging, strategy switching, polling limits, background execution, and completion verification, while the short-term memory template tracks the task goal, progress, next actions, and unsuccessful approaches. These changes refine tool-use guidance and task-state tracking within a focused set of instructional, schema, and memory components. As shown in Table 3, SEAMS achieves a higher Pass@1 score than the variants without initial probe or with a fixed scope under the same Qwen3.5 model. The selected harness also improves task performance and reduces execution token consumption relative to the Qwen3.5 seed harness on both benchmarks.      
+
+> Qwen3.5-35B-A3B-thinking Atomic component Git diff
+> create:system_rules +456 / -0 ShortTermMEMORY.md#short-term-memory +23 / -1 systemprompt.md#root +25 / -4 run_shell_command.tool.yaml #$.description +241 / -0 run_shell_command.tool.yaml #$.input_schema +6 / -4
+> Total: 5 atomic components +751 / -9
+
+Table 16: Atomic component changes in the selected SEAMS-evolved harness for Qwen3.5 relative to the seed. Git diff reports added ( +) and deleted ( −) lines. 
+
+D.4 Scope Dynamics 
+
+We detail the permission updates underlying Fig-ure 8. Within the editable scope, atomic compo-22 nents are either probationary or active . When a frozen atomic component is unfrozen, it first be-comes probationary, receiving trial write access; it is promoted to active when a subsequent valid edit involving it yields a positive paired gain. A tie does not trigger promotion. Both states permit modification, so promotion does not change scope size. Init. denotes the scope selected by the initial probe, whose components start as active. States are reported after each update through iteration 60. In the tables, Unfreeze grants probationary access, Freeze temporarily revokes access, and Promote changes probationary status to active. 
+
+DeepSeek-V4-Flash-0731. The initial probe stage selects 21 of the 25 atomic components listed in Table 11, all initially active. These comprise 14 existing regions: the system prompt; middleware, skill, subagent, and tool registration fields; both long-term memory sections; the shell description and input schema; and all five atomic components of the tool implementation. The remaining seven permissions govern creation of long-term memory assets, middleware, skills, subagents, system rules, tool descriptions, and tool implementations. We summarize the subsequent permission up-dates in Table 17. At iteration 11, the controller grants probationary access to the stop_tools field in code_agent.yaml to address repeated tool calls after task completion, increasing the scope to 22 atomic components. Successive freezes reduce it to 17 by iteration 45. Later updates restore access to selected regions in response to new repair needs. At iteration 50, positive paired feedback promotes the stopping-tool registration component to active status, while the system-prompt root is unfrozen to reconcile existing instructions with finish_task .At iteration 57, the prompt root becomes active, and middleware creation and registration are jointly un-frozen to permit further runtime refinement, includ-ing context management. The run ends at iteration 60 with 18 active and two probationary compo-nents. This trajectory illustrates how SEAMS reallo-cates edit access as the harness evolves. Middle-ware creation and registration are frozen and un-frozen together, coordinating implementation and integration permissions. Freezing preserves exist-ing middleware and restricts only subsequent edits. Although the final scope contains one fewer com-ponent than the initial scope, its composition dif-fers: stopping-tool configuration becomes editable,                                        
+
+> Iter. Permission update AP|St|
+> Init.–10 Initial scope 21 021 11 Unfreeze stopping-tool registration 21 122 21 Freeze shell description 20 121 24 Freeze system-prompt root 19 120 33 Freeze shell module contract 18 119 45 Freeze middleware creation and registration 16 117 50 Promote stopping-tool registration; unfreeze prompt root 17 118 57 Promote prompt root; unfreeze middleware creation and registration 18 220 58–60 Unchanged 18 220
+> Table 17: DeepSeek scope updates through iteration 60. A and P count active and probationary atomic com-ponents after each update; |St|= A + P . Promotion changes status without enlarging the editable scope.
+
+while the shell description and module contract remain frozen. The prompt and middleware re-gions regain access when new coordination needs arise. As shown in Table 3, SEAMS also achieves a higher Pass@1 score than its fixed-scope vari-ant with DeepSeek. The ablation and permission records jointly support adapting scope to execution feedback and the current implementation. 
+
+Muse-Glimmer-30B-high. The initial probe stage selects six of the 25 atomic components listed in Table 11, all initially active: the agent-added sec-tions of long- and short-term memory, the main short-term memory section, the system-prompt root, the shell tool description, and the shell module contract. This initial scope covers instructional text, memory, and existing module-level configuration, while leaving creation permissions, runtime regis-tration fields, and the two shell functions outside the scope. We report the subsequent permission updates in Table 18. At iteration 2, the controller unfreezes the shell output-truncation and command-execution functions to explore runtime controls on context growth. Both become active following posi-tive paired feedback at iteration 10. The scope also expands to include long-term memory, the shell input schema, registration fields, and creation per-missions for middleware, skills, tools, subagents, and system rules. By iteration 27, it contains 21 atomic components: eight active and thirteen pro-bationary. The probationary components provide opportunities for further editing, with promotion contingent on subsequent positive paired feedback. The later trajectory shows selective freezing and unfreezing. At iteration 30, the controller freezes 23 the atomic component for agent-added short-term memory: three of the four recent distinct candi-dates involving this atomic component have nega-tive paired outcomes, yielding a net feedback score of −2. This evidence concerns candidate edits involving the atomic component, rather than its isolated causal effect. The system-prompt root is frozen at iteration 37, unfrozen at 42, and frozen again at 49. Tool registration is frozen at itera-tion 40, followed by middleware registration at 55. The scope then remains at 17 atomic components through iteration 60.                                                    
+
+> Iter. Permission update AP|St|
+> Init.–1 Initial scope 6062Unfreeze shell truncation and execution functions 6284Unfreeze long-term memory main section and shell input schema 6410 9Unfreeze middleware and tool registration 6612 10 Promote both shell functions; unfreeze middleware creation and skill registration 8614 20 Unfreeze skill creation and stopping-tool registration 8816 25 Unfreeze tool-description and tool-implementation creation 810 18 27 Unfreeze subagent creation and registration, and system-rule creation 813 21 30 Freeze short-term memory agent-added section 713 20 37 Freeze system-prompt root 613 19 40 Freeze tool registration 612 18 42 Unfreeze system-prompt root 613 19 49 Freeze system-prompt root 612 18 55–60 Freeze middleware registration at 55; unchanged thereafter 611 17
+
+Table 18: Muse scope updates through iteration 60. A and P count active and probationary atomic components after each update; |St| = A + P .
+
+The Muse run illustrates progressive scope ex-pansion followed by feedback-based restriction. Edits involving the newly unfrozen shell functions receive positive paired feedback, whereas repeated negative outcomes involving short-term memory lead to freezing of the corresponding component. The prompt root’s repeated freezing and unfreezing demonstrate that restored access remains subject to reassessment. As shown in Table 15, the selected harness’s retained changes remain concentrated in instructions, memory, and shell behavior despite access to additional component types during evolu-tion. The scope records describe the available edit targets, while the harness diff identifies the changes retained in the selected configuration. 
+
+Qwen3.5-35B-A3B-thinking. The initial probe stage selects three of the 25 atomic com-ponents listed in Table 11, all initially ac-tive: the root section of systemprompt.md , the 
+
+create:system_rules permission, and the shell tool description. This initial scope concentrates edits on system instructions and tool-use guidance and remains unchanged through iteration 7. We summarize the subsequent permission up-dates in Table 19. At iteration 8, the controller grants probationary access to the main short-term memory section in ShortTermMEMORY.md , increas-ing the scope to four components. This component is frozen at iteration 11 and unfrozen at iteration 12. At iteration 20, the shell input schema receives probationary access, bringing the scope to its maxi-mum of five components: three active and two pro-bationary. The input schema is frozen at iteration 35, followed by the system-prompt root at itera-tion 50. Through iteration 60, system-rule creation and the shell description remain active, while the short-term memory section remains probationary. Neither newly admitted component is promoted to active status in this trajectory.                              
+
+> Iter. Permission update AP|St|
+> Init.–7 Initial scope 3038Unfreeze short-term memory main section 31411 Freeze short-term memory main section 30312 Unfreeze short-term memory main section 31420 Unfreeze shell input schema 32535 Freeze shell input schema 31450–60 Freeze system-prompt root at 50; unchanged thereafter 213
+
+Table 19: Qwen3.5 scope updates through iteration 60. A and P count active and probationary atomic compo-nents after each update; |St| = A + P .
+
+In the Qwen3.5 run, SEAMS maintains a fo-cused scope covering instructions, memory, and tool interfaces. Although the initial and final scopes both contain three components, short-term memory replaces the system-prompt root in the final com-position. As shown in Table 16, the five compo-nents that become editable during the run coincide with those modified in the selected harness; shell implementation and runtime registration remain outside the scope. Subsequent freezing restricts further modification without removing retained ed-24 its. Together with the initial-probe and fixed-scope ablations reported in Table 3, these records sup-port a focused but adjustable modification scope for evolution with Qwen3.5. 
+
+D.5 Component Readmission Statistics 
+
+We summarize component freezing and readmis-sion events across the 60-iteration runs in Table 20. Across all three backbones, 5 of 13 freezing events are followed by readmission within the 60-iteration horizon. All five readmitted components are sub-sequently edited, yielding zero paired gain in three cases, negative gain in one case, and positive gain (promotion to active status) in one case. Separately from readmission after freezing, initial scope ex-pansion also unlocks components excluded by the initial probe (such as Muse’s shell functions and DeepSeek’s stopping-tool registration), which are subsequently promoted after positive paired gains.             
+
+> Backbone Freeze Reopened Promoted
+> DeepSeek 531Muse 510Qwen3.5 310
+> Table 20: Frequency and outcomes of freezing and sub-sequent readmission across the 60-iteration runs.
+
+D.6 Within-Benchmark Held-Out Generalization 
+
+To separate in-benchmark optimization from within-benchmark generalization, we split the 89 Terminal-Bench 2.1 tasks into 59 tasks for prob-ing, evolution, and checkpoint selection, and 30 held-out tasks for final evaluation. As shown in Table 21, SEAMS exceeds the strongest baseline on the held-out split by 3.33 percentage points on Qwen3.5 and 6.67 percentage points on DeepSeek while achieving the lowest execution token cost among evolved methods. 
+
+D.7 Independent Multi-Seed Evolution Runs 
+
+To assess run-to-run variability across indepen-dently evolved harnesses, we repeat the full evolu-tion procedure three times with different random seeds for each method on Qwen3.5 and DeepSeek. Table 22 reports means and sample standard devia-tions across runs. SEAMS attains the highest mean Pass@1 on both backbones (31.09% on Qwen3.5 and 68.16% on DeepSeek) alongside the lowest execution token cost. 
+
+D.8 Paired Transfer Analysis on SWE-bench Verified 
+
+To quantify uncertainty on SWE-bench Verified, we compare SEAMS and the seed harness on the exact same 500 issues and compute paired boot-strap 95% confidence intervals for the resolution-rate difference (Table 23). On Muse, SEAMS solves 23 issues missed by the seed harness ver-sus 4 solved only by the seed (+3.8 pp, 95% CI 
+
+[1 .8, 5.8] ); compared against AHE (the strongest baseline on Muse), SEAMS solves 8 exclusive is-sues versus 2 for AHE (+1.2 pp, 95% CI [0 .0, 2.4] ). On DeepSeek and Qwen3.5, net gains over the seed harness are smaller (+0.4 pp and +0.6 pp), whereas both ACE and AHE regress substantially below the seed harness (Table 2). 
+
+D.9 Matched-Budget and Cumulative-Cost Comparisons 
+
+Table 24 compares ACE, AHE, and SEAMS under an equal total optimization budget of 1.5B tokens per method and backbone, where SEAMS’s ini-tial probing, paired evaluations, and scope reviews are all counted toward the budget. SEAMS out-performs the strongest matched-budget baseline by 2.24 percentage points on DeepSeek and 4.49 per-centage points on Qwen3.5. Table 25 additionally reports the estimated cumulative evolution tokens consumed through the checkpoint at which AHE and SEAMS achieved their best full-benchmark Pass@1 in the main runs. 
+
+D.10 Alternative Seed Harness (mini-swe-agent )
+
+To test whether SEAMS generalizes beyond the NexAU seed harness, we repeat the Terminal-Bench 2.1 comparison using mini-swe-agent 
+
+as the shared seed harness for ACE, AHE, and SEAMS. As shown in Table 26, SEAMS achieves the highest Pass@1 on DeepSeek, ties AHE for the highest Pass@1 on Qwen3.5, and uses the fewest execution tokens on both backbones. 
+
+D.11 Hyperparameter Sensitivity Analysis 
+
+We evaluate SEAMS’s sensitivity to the initial probe size and the component-freezing net-score threshold. Table 27 shows that using four tasks per probe yields initial scope sizes close to those obtained with eight or sixteen tasks at substantially lower evaluation cost. Table 28 shows that while evolution performance is sensitive to the freezing 25 Qwen3.5-35B-A3B-thinking DeepSeek-V4-Flash-0731 Method Pass@1 (%) ↑ Evo-Tok. ↓ Exe-Tok. ↓ Pass@1 (%) ↑ Evo-Tok. ↓ Exe-Tok. ↓                        
+
+> Seed Harness 16.67 —1.42 43.33 —1.88 ACE 23.33 89.36 1.75 50.00 79.73 2.01 AHE 23.33 66.27 1.71 56.67 61.59 2.23
+> Ours 26.67 75.15 1.54 63.33 63.04 1.68
+
+Table 21: Within-benchmark generalization on the 30 held-out Terminal-Bench 2.1 tasks. Evo-Tok. and Exe-Tok. are reported in millions.                                      
+
+> Qwen3.5-35B-A3B-thinking DeepSeek-V4-Flash-0731 Method Pass@1 (%) ↑Evo-Tok. ↓Exe-Tok. ↓Pass@1 (%) ↑Evo-Tok. ↓Exe-Tok. ↓
+> Seed Harness 24.34 ±0.65 —1.35 ±0.11 56.93 ±1.30 —1.94 ±0.03 ACE 28.46 ±1.72 89.18 ±4.82 1.67 ±0.01 62.55 ±2.83 82.96 ±1.54 1.96 ±0.08 AHE 27.34 ±0.65 71.85 ±4.71 1.42 ±0.03 61.80 ±5.15 53.59 ±2.86 2.34 ±0.07
+> Ours 31.09 ±1.72 73.13 ±1.28 1.28 ±0.01 68.16 ±2.59 62.11 ±1.50 1.62 ±0.10
+
+Table 22: Independent multi-seed evolution results on Terminal-Bench 2.1 (mean ± sample std over 3 random seeds). Evo-Tok. and Exe-Tok. are reported in millions.                       
+
+> Backbone SEAMS only Seed only Net Diff. (pp) [95% CI]
+> DeepSeek 53+2 +0.4 [−0.6,1.6]
+> Muse 23 4+19 +3.8 [1 .8,5.8]
+> Qwen3.5 41+3 +0.6 [−0.2,1.6]
+
+Table 23: Issue-level paired comparison between SEAMS and the seed harness across all 500 SWE-bench Verified tasks.         
+
+> Method DeepSeek Qwen3.5
+> ACE 61.80 24.72 AHE 62.92 26.97
+> Ours 65.17 31.46
+
+Table 24: Terminal-Bench 2.1 Pass@1 (%) under a matched 1.5B-token total optimization budget (includ-ing initial probing, paired evaluations, and scope re-views for SEAMS).                     
+
+> Qwen3.5 Muse DeepSeek Method Pass@1 Tot. Evo Pass@1 Tot. Evo Pass@1 Tot. Evo
+> AHE 26.97 2.16B 43.82 2.42B 66.29 2.08B
+> Ours 32.58 2.25B 47.19 2.66B 69.66 2.06B
+
+Table 25: Best full-benchmark Pass@1 (%) and esti-mated cumulative evolution tokens (Tot. Evo) through the corresponding evaluation checkpoint in the main runs. 
+
+threshold, the default threshold ( ≤ − 2) achieves the highest Pass@1 on both backbones. 
+
+E Case Studies 
+
+We present three retained harness revisions from SEAMS evolution. The cases illustrate readmission of a frozen region, scope expansion into tool im-plementation, and refinement within an initially ed-itable instruction component. In the figures, green denotes additions or replacements, while red de-notes removed content or unsuccessful execution. 
+
+E.1 DeepSeek-V4-Flash-0731: Adding Stack-Aware Interpreter Guidance The edit. As shown in Figure 9, the retained DeepSeek revision adds guidance to the system-prompt root for implementing an evaluator within a host interpreter. The rule addresses stack ampli-fication, where a single interpreted step consumes multiple host stack frames. It recommends a mini-mal lambda-call test, iterative or trampolined eval-uation, and flat environment chains. Two accom-panying rules require a margin below evaluation thresholds and native service-configuration checks. The complete revision modifies only the prompt-root atomic component. 
+
+Execution evidence. On schemelike-metacircular-eval , the rollout under the input harness repeatedly exhausts the host recur-sion budget and produces a solution passing 17 of 63 verifier tests. Under the revised harness, the rollout accounts for stack overhead, compares 26 DeepSeek-V4-Flash-0731 Qwen3.5-35B-A3B-thinking Method Pass@1 (%) ↑ Evo-Tok. ↓ Exe-Tok. ↓ Pass@1 (%) ↑ Evo-Tok. ↓ Exe-Tok. ↓
+
+Seed Harness 29.21 — 2.98 59.55 — 2.29 ACE 24.72 127.81 2.21 58.43 95.51 2.68 AHE 26.97 83.71 2.37 67.42 77.21 2.27 
+
+Ours 30.34 90.93 2.19 67.42 79.33 2.18 
+
+Table 26: Terminal-Bench 2.1 results using mini-swe-agent as the common seed harness. Evo-Tok. and Exe-Tok. are reported in millions. 
+
+01 DeepSeek-V4-Flash-0731 Prompt addition Edited atomic component: systemprompt.md#root 
+
+PRELUDE Why the prompt root was readmitted 1 Negative feedback 
+
+Paired-gain signs across five recent edits: 
+
+− 0 − − 0
+
+Three decreases 
+
+⇓ Prompt root frozen .Retained instructions stay in place. 
+
+2 Stopping tool added 
+
++ finish_task.py + finish_task.tool.yaml 
+
+Registered in tools and 
+
+stop_tools .The completion mechanism changes while the prompt root remains frozen. 
+
+3 New coordination need 
+
+The old prompt still says: “Your only tool is 
+
+run_shell_command ”and instructs text-only com-pletion. 
+
+Conflict: the instructions do not match the new stopping tool. 
+
+⇓ Readmit prompt root on probation to align completion instructions. Further refinement in the reopened region leads to the retained edit below. 
+
++ Added instruction Interpreters under a host interpreter: keep per-step stack depth minimal. When your deliverable is an interpreter or evaluator that runs under a host interpreter with a fixed recursion limit [. . . ], every language-level step consumes several host frames, so a naive recursive evaluator can hit the host’s recursion guard on even trivial programs (a single lambda call). Prefer iterative or trampolined evaluation and flat environment chains; before writing the full evaluator, run the smallest program (e.g. ((lambda (x) x) 1) ) through the host to measure how much host depth one language step costs, and design for a large safety factor. 
+
+BEFORE Recursive evaluation fails Task: schemelike-metacircular-eval . The submitted eval.scm runs through interp.py .
+
+F1 Nested evaluation repeatedly hits the host recursion guard. 
+
+F2 Recursion limit exceeded .
+
+Verifier: 17/63 tests pass. AFTER Stack-aware construction and checks P1 The rollout explicitly considers host-stack amplification. 
+
+P2 Reference-output comparisons report ALL 32 MATCH .
+
+Verifier: 63/63 tests pass. Paired Evaluation 14 /20 → 19 /20 +25 pp 5 recoveries / 0 regressions 
+
+Figure 9: DeepSeek: from contraction to renewed refinement. The prelude shows why the frozen prompt root becomes relevant after stopping-tool creation. The excerpt and results concern a later retained prompt revision, distinct from the tool-creation candidate. Brackets mark an omission. 
+
+27 Backbone Size=2 Size=4 Size=8 Size=16                      
+
+> DeepSeek 14 21 19 20 Qwen3.5 8353
+> Table 27: Number of atomic components admitted to the initial scope S0as a function of the number of tasks per initial probe.
+> Backbone ≤ − 1≤ − 2(default) ≤ − 3
+> DeepSeek 66.29 69.66 67.42 Qwen3.5 29.21 32.58 22.47
+> Table 28: Terminal-Bench 2.1 Pass@1 (%) across component-freezing net-score thresholds.
+
+reference outputs, and produces a solution passing all 63 tests. The Pass@1 score on the shared batch increases from 14/20 to 19/20. The earlier permission history explains how this region became available: three of five recent candidates modifying the prompt root had negative paired gains, triggering freezing while preserving the existing instructions. During this period, 
+
+finish_task was created and registered, but the prompt continued to prescribe shell-only interaction and text-only completion. The resulting inconsistency motivated probationary readmission, followed by revisions with tied paired outcomes and then the three-rule revision reported here. This case illustrates the benefit of SEAMS’s adaptive scope control: components associated with earlier negative outcomes can be revisited as repair needs change, preserving opportunities for beneficial revisions throughout harness evolution. 
+
+E.2 Muse-Glimmer-30B-high: Adding a Guard on Model-Facing Shell Output The edit. As shown in Figure 10, the retained Muse revision adds a size check before foreground shell output enters the model context. Outputs ex-ceeding 2,000 characters are replaced with a short notice; smaller outputs remain visible. The same revision lowers the general truncation threshold from 4,000,000 to 200,000 characters and retains at most 200 lines of 500 characters each. The fore-ground check therefore constrains model-facing output even when its size is below the general trun-cation threshold. 
+
+Execution evidence. The trace for 
+
+reshard-c4-data confirms that the guard is exercised: a listing returns a notice reporting an 8,732-character output, after which the agent nar-rows its inspection and uses a file-count query. The rollout under the input harness produces a directory with 331 entries, exceeding the limit of 30; the roll-out under the candidate harness produces a valid hierarchy and passes reconstruction checks for all 9,898 files. This revision follows earlier changes within the six initially editable components. At iteration 2, a candidate adding bounded-reading and compact-memory guidance improves the Pass@1 score from 5/20 to 7/20, while remaining large outputs motivate unfreezing the truncation and execution functions. The iteration-10 revision uses this access to enforce an output limit at the tool interface. The Pass@1 score increases from 8/20 to 9/20 for the complete candidate, which also modifies prompt, memory, tool-description, and module-contract components. This case illustrates how accumulated harness refinements can create new editing opportunities in atomic components outside the initial scope. SEAMS accommodates these opportunities through adaptive unfreezing, enabling a subsequent revision that builds on earlier improvements and achieves a positive paired gain. 
+
+E.3 Qwen3.5-35B-A3B-thinking: Shortening Loop Recovery from Five Steps to Three The edit. As shown in Figure 11, the retained Qwen3.5 revision reduces the system prompt’s loop-recovery procedure from five steps to three. It preserves the initial STOP instruction, replaces detailed documentation with a one-line record of the failed approach, removes the additional counter update from this branch, and directs the agent to switch strategies immediately after-ward. Separate attempt tracking remains in place with shorter logging instructions. The revision changes only added prompt sections governed by 
+
+create:system_rules , one of the three initially editable components. 
+
+Execution evidence. In polyglot-c-py , the agent repeatedly writes code that exposes the C 
+
+main declaration to Python, causing a syntax error. With the revised harness, it recovers from similar errors by using C preprocessing and Python triple-quoted strings to separate language-specific code. It checks Fibonacci outputs in both modes and passes the official verifier. Pass@1 on the shared batch rises from 2/20 to 4/20. The DeepSeek revi-sion requires reopening the prompt root, and the Muse revision requires extending the scope to shell functions. Qwen3.5 improves by refining an ini-tially editable instruction, leaving tools and runtime settings unchanged. 28 02 Muse-Glimmer-30B-high Tool implementation File: tools/shell_tools/run_shell_command.py 
+
+6 initial components −→ admit both shell functions −→ implement and retain PATCH Foreground-return branch Actual code diff 
+
+- llm_parts.append(f"Output: {output if output else '(empty)'}") + if output and output.strip(): + if len(output) > 2000: + llm_parts.append(f"Output: [truncated {len(output)} chars, see returnDisplay]") + else: + llm_parts.append(f"Output: {output if output else '(empty)'}") + else: + llm_parts.append(f"Output: '(empty)'") 
+
+Also changed: general truncation threshold 4,000 ,000 → 200 ,000 characters; retained lines 1,000 → 200 ; line width 
+
+1,000 → 500 .
+
+LIVE TRACE The new guard is exercised on reshard-c4-data 
+
+1 find /app -maxdepth 2 -type f -o -type d | head -n 200 
+
+↪→ Output: [truncated 8732 chars, see returnDisplay] 
+
+2 After narrower listings also exceed the limit: find /app/c4_sample -type f | wc -l → 9898 .
+
+3 The candidate constructs a bounded directory hierarchy; the verifier confirms all 9,898 files match their original hashes. 
+
+Paired Evaluation 8/20 → 9/20 +5 pp 2 recoveries / 1 regression 
+
+Figure 10: Muse: an output guard and its observed execution. The diff normalizes common indentation. An 8,732-character output triggers the new 2,000-character check and is replaced with a notice. The batch gain is measured for the complete seven-component candidate. 
+
+03 Qwen3.5-35B-A3B-thinking Instruction rewrite Edited component: create:system_rules Initially editable Shared step 1, unchanged: “STOP – Do not write another thought about the same approach.” 
+
+– Before: four more recovery steps 2 Document : Write clearly: “LOOP DETECTED: I’ve tried [X, Y, Z] and they failed because [A, B, C]” 
+
+3 Record attempt count : Run [. . . ] 
+
+4 Mark the dead end : Write /app/dead_end.md 
+
+with what you will NOT try again 
+
+5 Switch strategies : Choose ONE of these fundamentally different approaches: [. . . ] 
+
++ After: record, then switch 2 WRITE DEAD END – Immediately write to 
+
+/app/dead_end.txt :
+
+ABANDONED: [what] - failed because [why] 
+
+3 SWITCH – Choose ONE fundamentally different approach: 
+
+Simplify / Different tool / Local first / Skip TASK CHECK polyglot-c-py 
+
+Before: three identical final file-writing commands; Python rejects the exposed C main declaration. 
+
+After: C preprocessing and Python triple-quoted strings separate language-specific code. Both modes return 
+
+0, 1, 1, 5, 610 on inputs 0, 1, 2, 5, 15 ; the official verifier passes. 
+
+Paired Evaluation 2/20 → 4/20 +10 pp 3 recoveries / 1 regression 
+
+Figure 11: Qwen3.5: the recovery instructions before and after revision. Excerpts preserve the action wording; brackets mark omissions and alternative labels omit their explanations. The task trace verifies a working alternative construction, not execution of every prescribed recovery action. 
+
+29
