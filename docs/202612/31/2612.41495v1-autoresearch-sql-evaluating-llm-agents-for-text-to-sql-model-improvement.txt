@@ -1,0 +1,711 @@
+Title: AutoResearch-SQL: Evaluating LLM Agents for Text-to-SQL Model Improvement
+
+URL Source: https://arxiv.org/pdf/2612.41495v1
+
+Published Time: Tue, 29 Dec 2026 01:04:05 GMT
+
+Number of Pages: 31
+
+Markdown Content:
+# AutoResearch-SQL: Evaluating LLM Agents for Text-to-SQL Model Improvement 
+
+Rongguang Wang, Zheng Wang, Yewen Wang, Tao Sheng, Sujith Ravi, Dan Roth 
+
+Oracle AI 
+
+Abstract 
+
+Improving a text-to-SQL model requires re-searchers to identify promising methods, test them within a compute budget, and revise their plans as evidence accumulates. Can LLM agents make these decisions effectively? We introduce AutoResearch-SQL to study this pro-cess from literature review through model eval-uation. We evaluate proposals from 13 LLMs and compare six agents that train Gemma 4 12B under a budget of 384 GPU-hours per run. We measure training gains on BIRD-dev by comparing each tuned model with its base un-der the same inference procedure. Three find-ings emerge. First, proposal quality alone is an unreliable guide to training outcomes. Un-der fixed plans, the two highest-rated proposals both yield models that underperform their base-lines. Second, training gains are more consis-tent when agents can revise their experiments in response to measured costs and validation results. All four agents tested under adaptive planning improve greedy execution accuracy over their matched baselines. Third, feedback across research iterations can improve both training and inference. Across three iterations, one agent uses prior BIRD-dev results and error analyses to raise final accuracy from 65.25% to 69.10%. 
+
+1 Introduction 
+
+Automating AI research has attracted growing in-terest as LLM agents demonstrate capabilities in generating research ideas (Si et al., 2024), con-ducting experiments and producing scientific re-ports (Lu et al., 2024; Schmidgall et al., 2025), and preparing data, training models, and tuning their performance (Chan et al., 2024; Huang et al., 2024). Traditional AI research typically requires substan-tial human expertise and repeated cycles of liter-ature review, hypothesis formulation, experiment design, implementation, and analysis. Automating these activities could accelerate the exploration of research directions and reduce the manual effort required to develop and improve models. How-ever, autonomous research requires agents to coor-dinate these activities across the complete research process. They must investigate relevant evidence, identify promising directions, formulate testable hypotheses, conduct experiments, and revise their approach when results challenge their assumptions. Whether agents can sustain this process and pro-duce measurable model improvements remains an important question. Studies of research-idea execu-tion report a gap between initial assessments and subsequent outcomes (Si et al., 2025), while Post-TrainBench evaluates autonomous language-model post-training under compute constraints (Rank et al., 2026). Assessing autonomous research there-fore requires connecting proposal quality to imple-mentation, model selection, and gains within the available budget. Text-to-SQL provides a useful setting for study-ing autonomous research because it combines mea-surable outcomes with diverse opportunities for model improvement. Generated queries can be evaluated through database execution (Li et al., 2023), while agents can investigate training data, training strategies, learning objectives, training settings, and inference methods to improve per-formance. Prior work explores decomposed fine-tuning (Pourreza and Rafiei, 2024), reinforcement learning with execution rewards (Yao et al., 2025), and contextual retrieval and schema selection (Ta-laei et al., 2024). Existing approaches have also used agents to enrich the semantic layer (Jiang et al., 2026) with column descriptions, retrieved values, and contextual evidence, helping ground natural-language questions in database schemas and contents. Within this setting, we examine both the quality of agents’ research proposals and their ability to turn those proposals into measurable model improvements. We also investigate how the choice of agent harness affects research quality. 1arXiv:2612.41495v1 [cs.CL] 24 Dec 2026 0 5 10 15 20 25 30            
+
+> Research time (minutes)
+> 20 40 60 80 100
+> Quality score
+> (a) Research proposal quality
+> GPT-6.1-Sol GPT-6 Astra Claude Opus 5 Grok 4.6 Claude Opus 5.5 Grok 4.7 GPT-5.6-Sol GLM 5.3 Flash Claude Fable 5 Gemma 4 31B Gemini 2.5 Flash GPT-OSS-120B Gemini 2.5 Pro Proprietary Open-weight 150 200 250 300 350
+> Training cost (GPU-h)
+> 56 58 60 62 64 66 68
+> SC@35 accuracy (%)
+> (b) Training with initial plan
+> Claude Opus 5.5 GPT-6.1-Sol Grok 4.7 GLM 5.3 Flash Claude Fable 5 GPT-6 Astra 350 360 370 380 390
+> Training cost (GPU-h)
+> 56 58 60 62 64 66 68
+> SC@35 accuracy (%)
+> (c) Adaptive research plan
+> Claude Opus 5.5 Claude Fable 5 GPT-6 Astra GPT-6.1-Sol Base model Tuned model
+
+Figure 1: Research proposal quality and training outcomes of LLM agents for text-to-SQL. (a) Proposal quality scores versus research time across 13 agents; scores are averaged across three judges and reported out of 100. (b–c) Gemma 4 12B execution accuracy on BIRD-dev with self-consistency over 35 candidates (SC@35), using initial or adaptive research plans, respectively. 
+
+We introduce an autoresearch workflow span-ning research, planning, execution, evaluation, and analysis/reporting (Figure 2). Given a task, tar-get model, and compute budget, an LLM agent investigates relevant methods and data, formulates hypotheses, and conducts experiments to improve the target model. This design enables us to ex-amine how agents conduct the complete research process and whether their research decisions lead to measurable model improvements. Adaptive plan-ning revises experiments within an iteration, while successive research iterations use prior reports to refine training and inference. Measured costs guide experiment allocation, while validation and error analysis inform training and inference refinements. We compare research proposals from 13 LLMs and evaluate six agents training Gemma 4 12B, finding that strong proposals do not guarantee train-ing gains: even the two highest-rated proposals produce models that underperform their baselines (Figure 1). More consistent improvements emerge when agents can revise their plans using experimen-tal feedback, with all four tested agents improv-ing greedy accuracy over their respective baselines (Figure 4). Across successive research iterations, Opus also raises greedy accuracy from 65.25% to 69.10% by refining both training and inference. Additional ablations show that larger target mod-els do not consistently yield greater training gains, nor do larger training budgets ensure better perfor-mance. Allowing access to BIRD-dev during plan-ning and execution improves benchmark scores through changes to both training and inference, suggesting that task-specific evaluation feedback helps agents make more effective research deci-sions. These findings highlight the importance of testing and revising research decisions rather than relying on proposal quality, model scale, or com-pute alone. Our contributions are threefold: • We introduce an autonomous text-to-SQL agentic research workflow with matched base–tuned eval-uation to distinguish training gains from agent-designed inference performance. • We compare a wide range of LLMs as agents, including thirteen models spanning four major families and selected open-weight models, and identified a gap between proposal quality and training effectiveness. • We examine adaptive planning and successive research iterations, showing broader experimen-tation, positive greedy training gains across four adaptive agents, and progressively higher final accuracy across iterations. 
+
+2 Related Work 
+
+2.1 Automated Research with LLM Agents Research ideation and scientific discovery. 
+
+LLMs support scientific research through litera-ture synthesis, hypothesis generation, and criti-cal assessment. OpenScholar uses retrieval to synthesize scientific literature (Asai et al., 2024), while the AI co-scientist generates and refines hy-potheses through multi-agent debate and iterative search (Gottweis et al., 2025). Expert reviewers 2initially rated LLM-generated research ideas as more novel than human-written ideas (Si et al., 2024). That advantage narrowed after researchers implemented and evaluated the ideas (Si et al., 2025). Subsequent work used automated GPU experiments to test research ideas and guide the search for training methods (Si et al., 2026). 
+
+Autonomous research workflows. Autonomous research systems integrate several stages of scien-tific work. The AI Scientist combines idea gen-eration, experimentation, and manuscript prepara-tion (Lu et al., 2024), and its successor organizes experiments through agentic tree search (Yamada et al., 2025). The successor also removes reliance on human-authored code templates and incorpo-rates automated feedback on manuscript figures. Agent Laboratory links literature review, exper-imentation, and reporting with opportunities for human feedback (Schmidgall et al., 2025). In text-to-SQL, RoboPhD uses performance feedback to evolve database analysis code and SQL generation instructions (Borthwick and Ash, 2026). 
+
+Automated model training. Machine learning engineering benchmarks provide executable mea-sures of agent performance. MLAgentBench eval-uates agents that edit code, run experiments, and inspect outputs across a range of machine learning tasks (Huang et al., 2024). MLE-bench evaluates agents on competition tasks (Chan et al., 2024), and AIDE searches over candidate programs to refine experimental solutions (Jiang et al., 2025). PostTrainBench evaluates autonomous LLM post-training under compute constraints (Rank et al., 2026). FT-Dojo benchmarks autonomous fine-tuning across domains with structured feedback and held-out evaluation (Li et al., 2026a). TREX coordinates research and execution through tree-based exploration of fine-tuning strategies (Ma et al., 2026). Our study brings these research and training capabilities together in text-to-SQL, eval-uating proposal quality and model improvement under initial and revised research plans. 
+
+2.2 Natural Language to SQL Model training. Text-to-SQL training adapts lan-guage models to schema grounding and executable query generation. DTS-SQL decomposes the task into schema linking and SQL generation, with separate fine-tuning stages (Pourreza and Rafiei, 2024). Reinforcement learning extends supervised adaptation by optimizing query generation against task-specific rewards. SQL-R1 studies reward de-sign and cold-start initialization for SQL reason-ing (Ma et al., 2025), while Reasoning-SQL intro-duces partial rewards for schema linking, syntax, and query similarity to mitigate sparse correctness feedback (Pourreza et al., 2025). Arctic-Text2SQL-R1 combines supervised initialization with rein-forcement learning using query execution correct-ness as the reward (Yao et al., 2025). Execution-based rewards evaluate the returned answer, accom-modating different SQL formulations with equiv-alent results. Recent work further incorporates database interaction into training: SQL-Trail learns multi-turn query refinement with interleaved execu-tion feedback (Hua et al., 2026), and ReToolSQL trains tool-use policies for verification and SQL re-pair (Kakkar et al., 2026). These approaches span task decomposition, reward design, and interactive refinement, expanding the training decisions that an autonomous research agent must assess. 
+
+Inference-time methods. Inference methods im-prove how models interpret database context, gen-erate queries, and select among candidates. BIRD highlights the challenges of grounding questions in database values and external knowledge (Li et al., 2023). DIN-SQL uses task decomposition and self-correction (Pourreza and Rafiei, 2023), while CHESS combines contextual retrieval, schema se-lection, and query refinement (Talaei et al., 2024). DAIL-SQL systematically examines question rep-resentation, demonstration selection, and example organization, including their implications for token efficiency (Gao et al., 2024). SQLPrompt selects queries through execution-based consistency, us-ing agreement among candidate results (Sun et al., 2023). CHASE-SQL further combines diverse rea-soning paths with a fine-tuned selector that com-pares candidate queries pairwise (Pourreza et al., 2024). Our agents can modify both training and in-ference, motivating matched base–tuned evaluation to distinguish weight-update gains from improve-ments in the surrounding procedure. 
+
+3 Methods 
+
+3.1 Task Formulation 
+
+In text-to-SQL, a model takes a natural-language question and database context as input and gener-ates a SQL query whose execution result should match the intended answer. We study whether a separate LLM agent, the autoresearch agent , can 3Research task             
+
+> Train a text-to-SQL model
+> Autoresearch agent
+> Search literature · write code
+> Research & planning Model development Evaluation & reflection 1Research
+> Literature & data discovery Evidence →hypotheses
+> Research proposal
+> 2Plan
+> Experiments & selection rule Validation split & budget
+> 3Execute
+> Eligible training data Base / prior model
+> Implement & train
+> Internal validation & selection
+> refine
+> Freeze checkpoint + inference settings
+> 4Evaluate
+> Base model Tuned model BIRD-dev: EX@1 and SC@k
+> paired outcomes
+> 5Analyze & report
+> Error analysis & findings Report & proposed improvements
+> Next round
+> Web search
+> Papers · datasets · training recipes Search & source inspection
+> BIRD benchmark
+> Single Trained Model Track Official evaluation script Base model · compute budget Run experiments · inspect results
+> Output
+> Tuned text-to-SQL model Research report
+
+Figure 2: Autoresearch workflow for text-to-SQL model training. Web search supports a research proposal, which guides experiment planning and execution. Internal validation informs refinement and model selection; the selected and base models are then evaluated under matched inference settings on BIRD-dev. The final report analyzes outcomes and informs subsequent research iterations. 
+
+improve this target model by formulating a research proposal and translating it into a training procedure. Given the task specification, base model, eligible resources, and compute budget, the agent develops its proposal, runs training experiments, and evalu-ates the resulting candidates. It then delivers the selected model and a final research report. If no trained candidate meets the acceptance criteria, the agent may retain the base model. The agent designs both the training and inference procedures. As part of the inference procedure, it constructs a semantic layer that represents the database schema and can supply column descrip-tions, example or retrieved values, and contextual evidence to the model. Because these inference choices can affect accuracy even when the weights are fixed, we measure training gains by comparing the selected model with the original base model under identical semantic enrichment, prompting, and decoding. We evaluate proposal quality sepa-rately from the resulting training gains. Section 4.1 describes the protocols and experimental configu-rations for both evaluations. 
+
+3.2 Autoresearch Workflow 
+
+A research iteration consists of one complete cy-cle through the five phases in Figure 2 and may include several training experiments. Under adap-tive planning, the agent uses validation results and the GPU-hours consumed so far to decide which experiments to modify, discontinue, or run next. If another iteration follows, the agent uses the pre-vious iteration’s final report to guide its research and planning. Under the default protocol, the agent selects the model before accessing the final eval-uation data for scoring. Section 4.1 describes the conditions that allow earlier access to the develop-ment set or feedback from prior evaluations. 
+
+Research. The agent uses web search and source inspection to investigate relevant papers, datasets, and training recipes. For each candidate method, the agent reviews the published evidence, assesses whether the method applies to the target model, and estimates the resources needed to test it. It also identifies any assumptions that still need to be tested. The resulting research proposal mo-tivates candidate approaches, formulates testable hypotheses, and identifies uncertainties to resolve experimentally. This proposal captures the scien-tific rationale for the subsequent experiment plan. 
+
+Plan. The agent translates the proposal into an actionable experiment plan covering data prepara-tion, semantic enrichment, training objectives, and internal validation. The plan specifies a baseline, feasibility checks, experiment priorities, a model-4selection rule, and estimated resource requirements. These choices connect the proposal’s hypotheses to comparisons that can be executed within the available budget. 
+
+Execute. The agent implements the training and inference procedures, trains candidate models, and uses internal validation results to refine configu-rations and select a checkpoint. Under adaptive planning, it also uses validation results and mea-sured costs to revise experiments within the current iteration. It stops unpromising runs and reallocates the remaining budget to compare data mixtures, training objectives, or optimization settings within the assigned data-access constraints. At the end of execution, the agent freezes the selected checkpoint and inference procedure. 
+
+Evaluate. After the agent selects a checkpoint using validation results, the selected model and the original base model answer the same evaluation questions using the same fixed inference proce-dure. A separate evaluator scores the saved predic-tions for each question. The difference in accuracy shows how much the selected model improves or regresses relative to the base model. Across agents or research iterations, both the training and infer-ence procedures may vary, so differences in final accuracy can reflect either or both. Section 4.1 and Appendix A.4 describe the metrics and procedure. 
+
+Analyze & report. The agent assesses the pro-posal’s hypotheses using aggregate scores and paired outcomes for the selected and base mod-els. Its final report links the proposed methods to the experiments conducted, model selection, re-source use, and observed limitations. Later iter-ations use this report to revise proposals, seman-tic enrichment, and training plans. Each iteration restarts from the original base weights and freezes the selected model and inference procedure before evaluation. We distinguish feedback across itera-tions from adaptive planning within an iteration and report when prior benchmark results inform later decisions. Appendices B and C provide examples of phase outputs and the agent instructions. 
+
+4 Experiments 
+
+We evaluate whether LLM agents can produce well-supported research proposals for text-to-SQL model training and translate them into measurable model improvements. We then examine how target 
+
+Table 1: Research proposal quality across 13 LLM agents. Each agent proposes training strategies for a Gemma 4 12B text-to-SQL model under a 30-minute re-search budget. Scores are averaged across three judges; criterion maxima appear in parentheses. Criteria are ev-idence accuracy (Evid.), coverage (Cov.), critical analy-sis (Anal.), feasibility (Feas.), and testability (Test.).                                                                                                        
+
+> Proposal quality criteria Model Evid. Cov. Anal. Feas. Test. Total Research time
+> (25) (20) (20) (20) (15) (100) (min)
+> Proprietary models
+> GPT-6.1-Sol 21.67 17.83 17.83 16.83 13.50 87.67 24.07 GPT-6 Astra 21.17 17.83 17.83 16.67 13.67 87.17 23.23 Claude Opus 5 19.67 17.00 16.33 15.67 13.33 82.00 18.93 Grok 4.6 20.00 16.67 16.00 14.83 12.67 80.17 17.45 Claude Opus 5.5 18.83 17.00 15.67 15.17 12.83 79.50 26.33 Grok 4.7 19.67 16.00 16.33 14.83 12.50 79.33 22.45 GPT-5.6-Sol 18.33 16.67 14.83 15.17 13.17 78.17 16.62 Claude Fable 5 17.17 16.33 14.33 14.50 12.00 74.33 10.40 Gemini 2.5 Flash 15.33 10.00 7.00 5.67 6.83 44.83 1.50 Gemini 2.5 Pro 12.67 6.33 3.33 6.67 4.67 33.67 3.03
+> Open-weight models
+> GLM 5.3 Flash 18.83 16.00 15.17 14.33 12.17 76.50 6.83 Gemma 4 31B 16.33 10.67 8.67 10.67 8.67 55.00 3.83 GPT-OSS-120B 10.17 9.67 6.67 6.00 6.50 39.00 4.12
+
+size, compute budget, development-set access, and research feedback affect the observed outcomes. 
+
+4.1 Experimental Setup Research proposal generation. Agents receive the same task: investigate training strategies for a Gemma 4 12B text-to-SQL model and produce an evidence-backed research proposal within 30 min-utes. They use web search and source inspection to identify relevant methods and data, formulate testable hypotheses, and assess feasibility. Task instructions and the evaluation protocol appear in Appendices C and A.1. 
+
+Training settings. Agents follow a five-phase workflow (Research, Plan, Execute, Evaluate, and Analysis) using a Claude Code harness (Anthropic, 2026a) with model-specific adapters and a shared controller. They translate their research proposals into experiment plans before training. The six pri-mary experiments target Gemma 4 12B and vary the LLM powering the agents across the Claude, GPT, and Grok families and selected open-weight models. Each experiment has a budget of 384 GPU-hours and can use up to eight Nvidia A100 GPUs, equivalent to 48 hours at full allocation. Four additional experiments evaluate adaptive planning with Claude and GPT models, which per-formed better overall in the primary experiments. After each training experiment, agents use mea-sured execution costs and validation results to up-5EX@1 SC@7 SC@21 SC@35 Claude Opus 5.5 Claude Fable 5 GPT-6 Astra GPT-6.1-Sol GLM 5.3 Flash Grok 4.7                                               
+
+> 64.86 66.17 66.23 66.30 62.13 63.89 64.60 64.47 59.78 60.95 61.21 61.28 61.60 62.06 62.39 62.65 56.78 57.95 58.28 58.47 56.58 57.50 57.89 58.08
+> (a) Performance Before Training
+> EX@1 SC@7 SC@21 SC@35
+> +0.39 +0.78 +1.24 +1.24 -1.43 -1.96 -2.15 -1.76 -1.76 -1.11 -0.20 -0.33 -4.24 -2.80 -2.41 -1.96 +0.98 +1.24 +1.04 +1.37 0.00 0.00 0.00 0.00
+> (b) Performance Change After Training
+> 55 60 65 70
+> Execution accuracy (%)
+> −5.0 −2.5 0.0 2.5 5.0
+> Execution accuracy change (pp)
+> Research agent
+
+Figure 3: Text-to-SQL training under initial research plans. Six agents train Gemma 4 12B and evaluate on BIRD-dev. (a) Base execution accuracy under each agent’s inference recipe. (b) Change after training relative to the matched base, in percentage points, computed before rounding. Grok retains the base model, yielding zero change. 
+
+date the plan. They reassess the original hypoth-esis, adjust hyperparameters as needed, and add follow-up experiments where warranted. Seven ab-lation experiments use Claude Opus 5.5 to power the agents and vary the target model size, execu-tion budget, access to BIRD-dev, or the number of research iterations. Resource configurations and training procedures are detailed in Appendices A.2 and A.3. 
+
+Models. In this work, we used 13 LLMs to power the agents: GPT family – GPT-6.1-Sol, GPT-6 As-tra, GPT-5.6-Sol (OpenAI, 2026c,b,a); Claude fam-ily – Claude Opus 5, Claude Opus 5.5, Claude Fable 5 (Anthropic, 2026c,d,b); Grok family – Grok 4.6, Grok 4.7 (xAI, 2026a,b); Gemini fam-ily – Gemini 2.5 Flash, Gemini 2.5 Pro (Comanici et al., 2025); Open-weight models – GLM 5.3 Flash, Gemma 4 31B, GPT-OSS-120B (Z.ai, 2026; Gemma Team, 2026; OpenAI, 2025). The ablation studies use Gemma 4 E4B, 12B, and 31B as target models for post-training. 
+
+Data. We use BIRD (Li et al., 2023) for its Sin-gle Trained Model Track, which emphasizes train-ing and permits self-consistency. 1 Its database-grounding challenges also make semantic enrich-ment relevant. Agents may use any training dataset from research except BIRD-dev. Evaluation uses 1,534 questions from 11 BIRD-dev databases, with-held until evaluation in the primary experiments. The development-access condition permits BIRD-dev prompt and checkpoint selection; later research iterations use prior evaluation feedback. 
+
+> 1
+
+https://bird-bench.github.io/ 
+
+Research proposal metrics. Claude Opus 5.5, GPT-6 Astra, and Grok 4.7 independently judge each research proposal on evidence accuracy (25 points), coverage (20), critical analysis (20), fea-sibility (20), and testability (15). These metrics were extensively used in LLM auto research eval-uations (Du et al., 2026; Li et al., 2026b; Si et al., 2024; Zhou et al., 2026). We average their criterion scores and totals, yielding an overall proposal qual-ity score out of 100. Research time is measured in minutes and excludes judging. Appendix A.1 defines the criteria and aggregation procedure. 
+
+Training metrics. We compare each selected model with its original base weights under matched inference settings. We report greedy execu-tion accuracy (EX@1) and execution-based self-consistency (SC@ k), which selects the most fre-quent valid execution result among the first k ∈{7, 21 , 35 } candidates in a shared pool. Changes are computed from unrounded scores and reported in percentage points. Primary and ablation execu-tion costs include setup, training, internal valida-tion, idle time, and failed attempts; final evaluation is accounted separately. The adaptive-plan study instead reports training-only GPU-hours and exe-cuted training-run counts. Generation and scoring details appear in Appendix A.4. 
+
+4.2 Research Proposal Quality 
+
+Table 1 compares the quality of research proposals generated by the evaluated LLMs. GPT-6.1-Sol and GPT-6 Astra achieve the highest overall scores (87.67 and 87.17), with evidence accuracy and crit-ical analysis accounting for most of their lead over 6EX@1 SC@7 SC@21 SC@35 Claude Fable 5 GPT-6 Astra Claude Opus 5.5 GPT-6.1-Sol                                        
+
+> 63.89 65.91 66.10 66.69 63.49 66.30 66.95 67.21 63.95 65.91 66.30 66.36 62.19 64.34 64.28 63.89
+> (a) Performance Before Training
+> EX@1 SC@7 SC@21 SC@35
+> +3.91 +1.69 +2.22 +1.69 +0.13 +0.46 +0.59 0.00 +2.93 +0.91 +0.39 +0.65 +0.65 +0.65 +1.37 +1.96
+> (b) Performance Change After Training
+> 55 60 65 70
+> Execution accuracy (%)
+> −5.0 −2.5 0.0 2.5 5.0
+> Execution accuracy change (pp)
+> 0200 400
+> 332.97 382.50 173.05 383.48 165.93 362.68 199.28 383.68
+> Training GPU-hours
+> 040 80
+> 762 666 12 81 20 42
+> Number of experiments Research agent (c) Resource Use and Exploration
+> Initial plan Adaptive plan
+
+Figure 4: Text-to-SQL training with adaptive research plans. Four LLM agents train Gemma 4 12B by revising experiments using measured costs and evaluation feedback. (a) Base-model execution accuracy on BIRD-dev under each agent’s inference procedure. (b) Accuracy changes after training relative to the matched base, in percentage points. (c) GPU-hours and experiment counts under initial and adaptive research plans. 
+
+the next-highest-scoring model, Claude Opus 5. Gemini 2.5 Flash earns 15.33/25 on evidence accu-racy, 7.00/20 on critical analysis, and 5.67/20 on feasibility, illustrating how evidence accuracy and methodological assessment can diverge within a proposal. 
+
+Longer research is associated with better quality. 
+
+Figure 1(a) shows a positive association between research duration and proposal quality. Proposals completed within five minutes score 33.67–55.00, whereas those produced after more than ten min-utes score higher from 74.33–87.67. 
+
+4.3 Training Results Semantic enrichment shapes base-model accu-racy before model training starts. Agents adopt different schema enrichment approaches based on their research findings: Opus enriches SQLite schemas with column descriptions and example val-ues, whereas Fable uses M-Schema. These choices affect baseline accuracy and downstream training setups. To distinguish the contributions of schema enrichment from training, we report both baseline accuracy and training gains in Figure 3. 
+
+Initial research plans do not guarantee train-ing gains. Opus and GLM improve all four met-rics, three agents regress, and Grok retains the base model following internal validation (Figure 3(b)). Opus reaches the highest tuned accuracy, 65.25% EX@1 and 67.54% SC@35, gaining 0.39 and 1.24 percentage points. GLM gains 0.98 and 1.37 points, respectively, despite lower absolute accuracy. De-spite receiving the highest proposal scores, Sol and Astra lose 4.24 and 1.76 points in EX@1. Execu-tion traces document Sol’s training collapse and Fable’s failed reinforcement-learning stage, illus-trating the gap between proposal quality and train-ing effectiveness (Appendix A.3). Opus instead retains a rejection-sampling fine-tuned checkpoint after subsequent reinforcement learning fails its selection criterion. 
+
+Adaptive planning consistently improves perfor-mance over the base model. The initial plans substantially underestimated training throughput. Following these plans could leave compute un-used or waste it on unpromising approaches (Fig-ure 4(c)). Some training runs also yielded lower accuracy than the base model (Figure 3). There-fore, we allow agents to update their plans adap-tively after each experiment. Agents can discard unpromising directions, adjust hyper-parameters, and add new experiments based on the completed results and actual GPU-hour consumption. As shown in Figure 4(c), adaptive planning uses almost the entire allocated GPU budget, nearly doubling the GPU-hours consumed by fixed-plan runs. It also supports significantly more experi-ments. Careful navigation of research directions resulted in more stable training outcomes: all four runs achieved accuracy improvements without re-gression (Figure 4(b)). GPT-6 Astra and Claude Fable 5 achieved higher final accuracy than their counterparts under fixed planning (Figure 4(a)). 
+
+4.4 Ablation Study 
+
+We use Claude Opus 5.5 to examine research it-erations, target model size, training budget, and development-set access. Each condition is evalu-ated against its own matched baseline (Figure 5); resource configurations appear in Appendix A.2. 7EX@1 SC@7 SC@21 SC@35 62 65 70 75                      
+
+> Accuracy (%)
+> Iteration 1 Iteration 2 Iteration 3
+> EX@1 SC@7 SC@21 SC@35 55 60 65 70
+> Accuracy (%)
+> E4B 12B 31B
+> EX@1 SC@7 SC@21 SC@35 60 65 70
+> Accuracy (%)
+> 192 GPU-h 384 GPU-h 768 GPU-h
+> EX@1 SC@7 SC@21 SC@35 62 64 66 68 70
+> Accuracy (%)
+> Without With
+> (a) Research iteration (b) Model size (c) Training budget (d) BIRD-dev access
+> Baseline Tuned gain Tuned loss
+
+Figure 5: Ablation study of autonomous text-to-SQL training with Claude Opus 5.5 , varying (a) research iteration, (b) target model size, (c) training budget, and (d) BIRD-dev access during selection. Light fills denote baseline accuracy; solid extensions and hatched segments denote training gains and losses. Scores are BIRD-dev execution accuracies under greedy decoding (EX@1) and self-consistency (SC@ k). 
+
+Iterative research improves final model perfor-mance. Across three iterations, EX@1 rises from 65.25% to 66.75% to 69.10%, while SC@35 in-creases from 67.54% to 67.67% to 70.27% (Fig-ure 5(a)). Each iteration restarts from base weights and uses prior reports to refine training and in-ference. Iteration 2 adds value retrieval; failure analysis motivates identifier quoting and execution-feedback repair in iteration 3. These refinements apply to both base and tuned models, with base EX@1 rising from 64.86% to 68.38%. Iteration 3 also adopts multi-turn GRPO with repair during rollouts, yielding the largest matched gains at EX@1 (+0.72 points) and SC@7 (+1.43). Gains at larger voting budgets fluctuate: iteration 2 regresses under voting, while iteration 3 gains 0.65 points at SC@35 versus 1.24 in iteration 1. Prior reports therefore guide improvements in the com-plete procedure, combining inference refinement with revised training strategies. 
+
+Larger target models do not necessarily achieve higher accuracy. All three target models im-prove across the four metrics, with 12B achieving the highest final accuracy: 67.54% SC@35, com-pared with 66.04% for E4B and 65.25% for 31B (Figure 5(b)). E4B gains the most at SC@35 (+2.80 points), whereas 31B gains the most at EX@1 (+0.78), showing different benefits across target models and inference metrics. Thus, the target model with the highest final accuracy differs from the target models with the largest training gains. 
+
+A larger training budget does not ensure bet-ter results. The 384 GPU-hour condition leads at every metric, reaching 67.54% SC@35 versus 67.01% and 67.08% for the 192 and 768 GPU-hour conditions (Figure 5(c)). Both alternatives regress at EX@1 despite modest voting gains. Ac-tual usage is 133.71, 165.93, and 382.22 GPU-hours across increasing budgets, indicating that larger allowances alone do not ensure effective re-source use or higher accuracy. Together with the adaptive-plan results, this comparison highlights the importance of experiment allocation within the available budget. 
+
+Development-set feedback improves benchmark scores. Allowing BIRD-dev feedback for prompt and checkpoint selection raises tuned EX@1 from 65.25% to 67.47% (Figure 5(d)). This increase reflects both inference changes and training: the base model reaches 66.17% under the revised in-ference procedure, and tuning adds 1.30 points, compared with 0.39 points without development-set access. Tuned SC@35 also rises from 67.54% to 68.64%, with the revised inference procedure achieving 67.99% before training. The correspond-ing training gain is 0.65 points, compared with 1.24 points without development-set access. 
+
+5 Conclusion 
+
+We studied whether LLM agents can translate re-search proposals into better text-to-SQL models. Strong proposals do not guarantee training gains, and variation in agent-designed semantic enrich-ment and inference makes matched base–tuned evaluation essential. Adaptive planning improves greedy accuracy for all four agents, while succes-sive research iterations improve final performance through changes to training and inference. Larger models and compute budgets do not consistently yield better results. These findings highlight the im-portance of testing and revising research decisions using execution feedback. Future work should as-sess whether these benefits generalize across tasks and model families under independent evaluation. 8Limitations 
+
+Text-to-SQL provides a concrete setting for study-ing autonomous research through executable evalu-ation and matched model comparisons. Our find-ings are bounded by the models, benchmark, and resource settings examined here. Extending the workflow to additional tasks and model families, together with repeated experiments, would help es-tablish the breadth and stability of its benefits. Eval-uating complete workflows captures how agents coordinate experiment design, training, inference, and resource allocation. Matched baselines clarify training gains, although the contribution of each research decision remains difficult to isolate. Con-trolled comparisons across tools, execution envi-ronments, and compute allocations would further explain which capabilities support effective au-tonomous research. Proposal assessment and down-stream evaluation offer complementary views of research quality. LLM judging remains subject to shared biases and source-verification errors, while benchmark accuracy captures only part of practical model utility. The workflow provides a basis for investigating these questions through inspectable proposals, experiments, and reports. Further vali-dation of these artifacts and replication of the re-sulting improvements would support more reliable applications of autonomous research. 
+
+Ethical Considerations 
+
+Autonomous research can broaden access to model development, while requiring oversight of ex-perimental decisions and resource use. Our workflow specifies compute budgets and data-access constraints and produces proposals, exper-iment records, and reports for inspection. Agent-generated claims and LLM-based assessments may contain errors or biases; these artifacts support re-view but do not replace scientific judgment. Re-sponsible use should respect dataset and model li-censes, verify retrieved evidence, and consider the computational cost of repeated experimentation. Text-to-SQL systems can make databases more accessible, but incorrect queries may produce mis-leading answers or expose sensitive information. Semantic enrichment through database descriptions and example values also requires attention to what information is shared with external services. De-ployment should therefore enforce access controls, minimize disclosure of sensitive data, and validate generated queries in a restricted execution environ-ment. The benchmark results reported here assess execution accuracy and do not establish readiness for use with confidential data or consequential de-cisions. 
+
+References                          
+
+> Anthropic. 2026a. Claude Code. Claude Code doc-umentation, https://code.claude.com/docs/en/ overview .Released October 27, 2026; accessed December 2026. Anthropic. 2026b. Claude Fable 5. Claude Platform documentation, https://platform.claude.com/ docs/en/models/fable-5/overview .Released June 9, 2026; accessed December 2026. Anthropic. 2026c. Claude Opus 5. Anthropic system card, https://assets.claude.com/ b514064af1408018e64b1ad24e7d5e75850b4ffd. pdf .Released July 24, 2026; accessed December 2026. Anthropic. 2026d. Claude Opus 5.5. Anthropic system card, https://assets.claude.com/ fc1b44717c85dc068bc6ba5024219938094694bd. pdf .Released September 22, 2026; accessed December 2026. Akari Asai, Jacqueline He, Rulin Shao, Weijia Shi, et al. 2024. OpenScholar: Synthesizing scientific litera-ture with retrieval-augmented LMs. arXiv preprint arXiv:2411.14199 .Andrew Borthwick and Stephen Ash. 2026. RoboPhD: Self-improving Text-to-SQL through autonomous agent evolution. arXiv preprint arXiv:2601.01126 .Jun Shern Chan, Neil Chowdhury, Oliver Jaffe, James Aung, Dane Sherburn, Evan Mays, Giulio Starace, Kevin Liu, Leon Maksin, Tejal Patwardhan, Lilian Weng, and Aleksander M ˛ adry. 2024. MLE-bench: Evaluating machine learning agents on machine learning engineering. Preprint , arXiv:2410.07095. Gheorghe Comanici, Eric Bieber, Mike Schaekermann, et al. 2025. Gemini 2.5: Pushing the frontier with advanced reasoning, multimodality, long context, and next generation agentic capabilities. arXiv preprint arXiv:2507.06261 .Mingxuan Du, Benfeng Xu, Chiwei Zhu, Licheng Zhang, Xiaorui Wang, and Zhendong Mao. 2026. DeepResearch Bench: A comprehensive benchmark for deep research agents. In International Confer-ence on Learning Representations .Dawei Gao, Haibin Wang, Yaliang Li, Xiuyu Sun, Yichen Qian, Bolin Ding, and Jingren Zhou. 2024. Text-to-SQL empowered by large language models: A benchmark evaluation. Proceedings of the VLDB Endowment , 17(5). Gemma Team. 2026. Gemma 4 technical report. arXiv preprint arXiv:2607.02770 .
+
+9Juraj Gottweis et al. 2025. Towards an AI co-scientist. 
+
+arXiv preprint arXiv:2502.18864 .Harper Hua, Zhen Han, Zhengyuan Shen, Jeremy Lee, Patrick Guan, Qi Zhu, Sullam Jeoung, Yueyan Chen, et al. 2026. SQL-Trail: Multi-turn reinforcement learning with interleaved feedback for text-to-SQL. 
+
+arXiv preprint arXiv:2601.17699 .Qian Huang, Jian Vora, Percy Liang, and Jure Leskovec. 2024. MLAgentBench: Evaluating language agents on machine learning experimentation. In Proceed-ings of the 41st International Conference on Machine Learning .Wenjia Jiang, Yiwei Wang, Boyan Han, Joey Tianyi Zhou, and Chi Zhang. 2026. Sqlagent: Learning to explore before generating as a data engineer. In Find-ings of the Association for Computational Linguistics, ACL 2026, San Diego, California, United States, July 2-7, 2026 , pages 39311–39331. Association for Com-putational Linguistics. Zhengyao Jiang, Dominik Schmidt, Dhruv Srikanth, Dixing Xu, Ian Kaplan, Deniss Jacenko, and Yuxiang Wu. 2025. AIDE: AI-driven exploration in the space of code. arXiv preprint arXiv:2502.13138 .Pratik Kakkar, Chandra Dhir, Ravi Shankar, Pareek-shit Reddy Gaddam, and Anup Shirgaonkar. 2026. ReToolSQL: Agentic reinforcement learning for ro-bust text-to-SQL. arXiv preprint arXiv:2608.27796 .Jinyang Li, Binyuan Hui, Ge Qu, Jiaxi Yang, Binhua Li, Bowen Li, Bailin Wang, Bowen Qin, Rongyu Cao, Ruiying Geng, Nan Huo, Xuanhe Zhou, Chenhao Ma, Guoliang Li, Kevin C. C. Chang, Fei Huang, Reynold Cheng, and Yongbin Li. 2023. Can LLM already serve as a database interface? a BIg bench for large-scale database grounded text-to-SQLs. Preprint ,arXiv:2305.03111. Qizheng Li, Yifei Zhang, Xiao Yang, Xu Yang, Zhuo Wang, Weiqing Liu, and Jiang Bian. 2026a. FT-Dojo: Towards autonomous LLM fine-tuning with language agents. arXiv preprint arXiv:2603.01712 .Ruizhe Li, Mingxuan Du, Benfeng Xu, Chiwei Zhu, Xiaorui Wang, and Zhendong Mao. 2026b. Deepre-search bench II: diagnosing deep research agents via rubrics from expert reports. CoRR , abs/2601.08536. Chris Lu, Cong Lu, Robert Tjarko Lange, Jakob Foer-ster, Jeff Clune, and David Ha. 2024. The AI scien-tist: Towards fully automated open-ended scientific discovery. Preprint , arXiv:2408.06292. Peixian Ma, Xialie Zhuang, Chengjin Xu, Xuhui Jiang, Ran Chen, and Jian Guo. 2025. SQL-R1: Training natural language to SQL reasoning model by rein-forcement learning. In Advances in Neural Informa-tion Processing Systems .Zerun Ma, Guoqiang Wang, Xinchen Xie, Yicheng Chen, He Du, Bowen Li, Yanan Sun, Wenran Liu, Kai Chen, and Yining Li. 2026. TREX: Automating LLM fine-tuning via agent-driven tree-based explo-ration. arXiv preprint arXiv:2604.14116 .OpenAI. 2025. gpt-oss-120b & gpt-oss-20b model card. 
+
+arXiv preprint arXiv:2508.10925 .OpenAI. 2026a. GPT-5.6 Sol. OpenAI system card, https://deploymentsafety.openai.com/ gpt-5-6 . Released July 9, 2026; accessed December 2026. OpenAI. 2026b. GPT-6 Astra. OpenAI system card, https://deploymentsafety.openai.com/ gpt-6-astra . Released September 3, 2026; ac-cessed December 2026. OpenAI. 2026c. GPT-6.1 Sol. OpenAI API documen-tation, https://developers.openai.com/api/ docs/models/gpt-6.1-sol . Released September 29, 2026; accessed December 2026. Mohammadreza Pourreza, Hailong Li, Ruoxi Sun, Yeounoh Chung, Shayan Talaei, et al. 2024. CHASE-SQL: Multi-path reasoning and preference optimized candidate selection in text-to-SQL. arXiv preprint arXiv:2410.01943 .Mohammadreza Pourreza and Davood Rafiei. 2023. DIN-SQL: Decomposed in-context learning of text-to-SQL with self-correction. In Advances in Neural Information Processing Systems .Mohammadreza Pourreza and Davood Rafiei. 2024. DTS-SQL: Decomposed text-to-SQL with small large language models. In Findings of the Associ-ation for Computational Linguistics: EMNLP 2024 .Mohammadreza Pourreza et al. 2025. Reasoning-SQL: Reinforcement learning with SQL tailored partial rewards for reasoning-enhanced text-to-SQL. arXiv preprint arXiv:2503.23157 .Ben Rank, Hardik Bhatnagar, Ameya Prabhu, Shira Eisenberg, Karina Nguyen, Matthias Bethge, and Maksym Andriushchenko. 2026. PostTrainBench: Can LLM agents automate LLM post-training? 
+
+arXiv preprint arXiv:2603.08640 .Samuel Schmidgall et al. 2025. Agent laboratory: Using LLM agents as research assistants. arXiv preprint arXiv:2501.04227 .Chenglei Si, Tatsunori Hashimoto, and Diyi Yang. 2025. The ideation-execution gap: Execution out-comes of LLM-generated versus human research ideas. Preprint , arXiv:2506.20803. Chenglei Si, Diyi Yang, and Tatsunori Hashimoto. 2024. Can LLMs generate novel research ideas? a large-scale human study with 100+ NLP researchers. 
+
+Preprint , arXiv:2409.04109. Chenglei Si, Zitong Yang, Yejin Choi, Emmanuel Can-dès, Diyi Yang, and Tatsunori Hashimoto. 2026. To-wards execution-grounded automated AI research. In 
+
+Proceedings of the 43rd International Conference on 
+
+10 Machine Learning , volume 306 of Proceedings of Machine Learning Research , pages 113013–113053. PMLR. Ruoxi Sun, Sercan Ö. Arik, Rajarishi Sinha, Hootan Nakhost, Hanjun Dai, Pengcheng Yin, and Tomas Pfister. 2023. SQLPrompt: In-context text-to-SQL with minimal labeled data. Preprint ,arXiv:2311.02883. Shayan Talaei, Mohammadreza Pourreza, Yu-Chen Chang, Azalia Mirhoseini, and Amin Saberi. 2024. CHESS: Contextual harnessing for efficient SQL syn-thesis. arXiv preprint arXiv:2405.16755 .xAI. 2026a. Grok 4.6. xAI model card, https:// spacexsi.com/safety/model-cards/grok-4-6 .Released August 12, 2026; accessed December 2026. xAI. 2026b. Grok 4.7. xAI model card, https:// spacexsi.com/safety/model-cards/grok-4-7 .Released September 21, 2026; accessed December 2026. Yutaro Yamada, Robert Tjarko Lange, Cong Lu, Shen-gran Hu, Chris Lu, Jakob Foerster, Jeff Clune, and David Ha. 2025. The AI Scientist-v2: Workshop-level automated scientific discovery via agentic tree search. arXiv preprint arXiv:2504.08066 .Zhewei Yao, Guoheng Sun, Łukasz Borchmann, Gau-rav Nuti, Zheyu Shen, Minghang Deng, Bohan Zhai, Hao Zhang, Ang Li, and Yuxiong He. 2025. Arctic-Text2SQL-R1: Simple rewards, strong reasoning in text-to-SQL. arXiv preprint arXiv:2505.20315 .Z.ai. 2026. GLM-5.3-Flash. Hugging Face model card, https://huggingface.co/zai-org/GLM-5. 3-Flash . Released August 26, 2026; accessed De-cember 2026. Shunchao Zhou, Chang Yang, Jingrui Wang, Shuxin Zhuang, Rundong Wang, Runsheng Yu, and Xin-run Wang. 2026. Alphaideabench: Benchmarking automated research idea generation under feasibil-ity constraints with peer review alignment. CoRR ,abs/2610.33644. 
+
+11 A Additional Experimental Details 
+
+This appendix details the research proposal evalu-ation, training procedures, and feedback settings in Section 4. We specify the proposal rubric, se-mantic enrichment and model-selection procedures, resource constraints, and matched evaluation proto-col. Original research proposals, experiment plans, and reports are illustrated in Appendix B; task and phase prompts appear in Appendix C. 
+
+A.1 Research Proposal Evaluation Task. All agents receive the same task of re-searching training strategies for a Gemma 4 12B text-to-SQL model, with a 30-minute research bud-get. The resulting research proposal motivates train-ing strategies through evidence, hypotheses, and feasibility assessments; the subsequent planning phase specifies executable experiments. Table 1 reports proposal quality across 13 agents, averaged across three judges. Research may finish before the time limit, and the reported duration excludes judging. 
+
+Judging protocol. Claude Opus 5.5, GPT-6 As-tra, and Grok 4.7 independently assess each frozen research proposal, its structured artifact, and the task constraints. Judges use separate conversations and cannot inspect the researcher’s conversation or one another’s assessments. Researcher identity is omitted from the task brief, although report con-tent may reveal it. Web-search and source-retrieval tools return cited model-generated summaries, so verification remains subject to source-access and summarization limitations. 
+
+Scoring and aggregation. The rubric covers evi-dence accuracy (25 points), coverage (20), critical analysis (20), feasibility (20), and testability (15). For proposal r, judge j, and criterion c, let srjc 
+
+denote the criterion score. The overall proposal quality score is 
+
+Rr = 13
+
+> 3
+
+∑︂ 
+
+> j=1 5
+
+∑︂ 
+
+> c=1
+
+srjc , Rr ∈ [0 , 100] . (1) The five dimensions assess the research proposal available at this phase, without requiring completed training or access to later experimental outcomes. Their interpretation is as follows; the full scoring anchors appear in the judge prompt. 
+
+Evidence accuracy (25 points). This dimen-sion measures whether the cited sources support the report’s central claims, numerical results, and methodological descriptions. Strong reports pre-serve the conditions under which published results were obtained, distinguish measured compute from estimates, and identify unsupported or uncertain claims. For example, a benchmark comparison should specify the evaluated split and inference setting rather than treating scores from different protocols as directly comparable. 
+
+Coverage (20 points). Coverage measures whether the report addresses the evidence needed to design a text-to-SQL training procedure: can-didate methods, training data, model adaptation, validation, inference, and compute requirements. High scores require relevant alternatives and atten-tion to practical constraints, rather than a long list of papers. A report that surveys training objectives but omits data provenance or checkpoint selection leaves important parts of the task unresolved. 
+
+Critical analysis (20 points). Critical analysis measures how well the report interprets and com-pares the evidence. It rewards explicit discussion of applicability to the assigned model, methodolog-ical tradeoffs, conflicting findings, and limitations of transferring published recipes. For example, rec-ommending reinforcement learning should account for the quality of execution rewards and the cost of generating training rollouts, rather than relying only on a reported accuracy gain. 
+
+Feasibility (20 points). Feasibility assesses whether the proposed strategy fits the target model, available hardware, compute budget, and data-access restrictions. Strong proposals justify mem-ory and runtime assumptions, account for valida-tion and failed attempts, and identify uncertainties that a pilot must resolve. A promising method re-ceives limited credit if its implementation require-ments or resource estimates are incompatible with the task. 
+
+Testability (15 points). Testability measures whether the proposal can be evaluated through concrete experiments. High-scoring reports state falsifiable hypotheses, appropriate baselines, mea-surable outcomes, and criteria for accepting or re-jecting a proposed change. For example, a data-mixture hypothesis should specify the comparison, validation metric, and decision rule needed to de-termine whether the added data helps. 12 Evidence and interpretation. Assessments as-sociate scores with report passages and claim-level evidence, distinguishing supported, contradicted, partially supported, and unverified claims. An in-accessible source is treated as unverified rather than automatically false. Intermediate criterion scores are permitted, and panel averages use the un-rounded criterion totals. The reported means sum-marize three model judgments; they are not human annotations or confidence intervals. Separate judge conversations reduce direct information sharing but do not establish independence of model biases. In particular, the panel includes models also evaluated as researchers, and removing identity from the task brief does not guarantee that authorship is unrecog-nizable from report content. Proposal scores assess the rationale available before execution; they do not measure successful implementation or downstream training gains. 
+
+A.2 Training Configurations and Resources 
+
+All experiments use a Claude Code harness with model-specific inference adapters and a shared con-troller. The primary and ablation studies comprise six Gemma 4 12B comparisons and seven Opus variants: two subsequent research iterations, E4B and 31B targets, two training-budget variants, and development-set access. Each experiment selects its own training data, methods, internal valida-tion split, and inference recipe. Four further ex-periments examine adaptive planning with Claude Opus 5.5, Claude Fable 5, GPT-6 Astra, and GPT-6.1-Sol. 
+
+Data access. Evaluation uses all 1,534 questions and 11 SQLite databases in BIRD-dev, release 
+
+dev_20240627 (Li et al., 2023). The primary con-figurations, size variants, and budget variants report withholding development inputs until final evalu-ation. The development-access condition permits prompt/checkpoint selection on BIRD-dev but ex-cludes it and its derivatives from training, rewards, and demonstrations. Its 868-question selection sub-set and 666-question confirmation subset both in-fluence acceptance; the latter is therefore not an untouched test set. Research iterations 2 and 3 receive prior BIRD-dev aggregates and failure anal-yses during research and planning, although their own development inputs are opened after check-point and inference settings are fixed. Both restart from base weights. The 192 GPU-hour experiment also discloses reading a development-access ex-periment’s execution report for infrastructure con-text, without attributing a modeling decision to it. Data restrictions rely on task instructions and provenance requirements rather than filesystem or network isolation. 
+
+Phase budgets. The default research and report-ing caps are 30 minutes, with 10 minutes for plan-ning. Research iterations 2 and 3 use uncapped research, and the budget variants require research recovery. Consequently, elapsed research durations are not uniform across the additional experiments. Execution is bounded by Table 2, without a wall-time deadline or cumulative agent-token limit. Fi-nal evaluation has separate GPU accounting. 
+
+A.3 Training and Inference Procedures 
+
+Figure 3 and Figure 5 present all four metrics for the primary and additional experiments, re-spectively. Results are taken from the archived end-to-end summary and its supporting evaluation records. Differences reported in the main text use unrounded scores, so they may differ from subtrac-tion of displayed values. 
+
+Semantic enrichment. Agents design the database context supplied to the target model as well as its training procedure. Opus enriches SQLite table definitions with column descriptions and example values; Fable uses an M-Schema representation. Grok supplies full schemas, column descriptions, question evidence, and no value hints or few-shot examples. These choices affect schema linking and value matching before any weight updates. Each base–tuned comparison holds the semantic layer and inference procedure fixed, whereas comparisons across agents also reflect differences in these choices. 
+
+Initial-plan training strategies. In the primary comparison, Opus selects full-parameter rejection-sampling fine-tuning with a second self-distillation stage; its GRPO continuation does not win internal selection. GPT-6.1-Sol selects a supervised LoRA branch after the primary trajectory collapses; DPO is not attempted because too few preference pairs meet its admission rule. Grok completes super-vised LoRA and a DPO fallback but retains the base model because neither trained candidate improves internal greedy accuracy; its GRPO stage produces no adapter. GLM selects supervised LoRA step 800, rejecting a later checkpoint and a rejection-fine-tuning continuation that perform worse inter-13 Model / condition Target Allocation Budget Execution                                                                                  
+
+> (GPU-h) (GPU-h) Claude Opus 5.5 12B 1×8384 165.93 GPT-6.1-Sol 12B 1×8384 199.28 Grok 4.7 12B 1×8384 350.49 GLM 5.3 Flash 12B 1×8384 217.62 Claude Fable 5 12B 1×8384 332.97 GPT-6 Astra 12B 1×8384 173.05 Opus: dev access 12B 1×8384 198.16 Opus: E4B E4B 1×4192 100.76 Opus: 31B 31B 2×8768 373.94 Opus: 192 GPU-h 12B 1×8192 133.71 Opus: 768 GPU-h 12B 2×8768 382.22 Opus: iteration 2 12B 1×8384 178.86 Opus: iteration 3 12B 1×8384 262.08
+> Table 2: Training budgets and resource usage for the primary and ablation experiments. Targets are Gemma 4 models; allocation is the maximum nodes ×A100 GPUs per node. Opus denotes Claude Opus 5.5. Its primary configuration is research iteration 1 with a 384 GPU-hour budget. Execution charges include setup, training, internal validation, idle time, and failed attempts; final evaluation is charged separately.
+
+nally. Fable retains its initial supervised checkpoint after GRPO fails to produce a checkpoint and a su-pervised fallback underperforms internally. Astra selects supervised LoRA followed by verified-SQL refinement, without reinforcement learning. 
+
+Training data and parameter updates. The se-lected Opus procedure uses BIRD training data, an execution-validated SynSQL subset, and model-generated solutions retained by execution checks. Its selected checkpoint inherits 474 updates from the first rejection-sampling fine-tuning stage and 128 additional updates from the second stage. GPT-6.1-Sol uses 5,537 BIRD and 29,988 SynSQL ex-amples with rank-32 low-rank adaptation (LoRA). Its selected weights inherit 214 primary updates and 352 additional supervised updates, rather than the full 1,323-update primary trajectory. Fable per-forms full-parameter supervised fine-tuning on a 160,000-example mixture of SynSQL, BIRD, and Spider training data and selects the 1,000-update checkpoint. GLM selects a rank-32 supervised adapter after 800 updates; its later rejection-fine-tuning continuation is not a policy-gradient GRPO experiment despite its original label. Astra’s se-lected rank-16 adapter inherits 104 BIRD-only up-dates followed by 34 supervised updates using original and execution-verified self-generated SQL. Its mixed BIRD/Spider/SynSQL branch is evalu-ated internally but does not contribute weights to the selected model. Grok trains a rank-32, alpha-64 LoRA adapter for 2,862 supervised updates on BIRD training data with capped Spider and execution-filtered SynSQL subsets, followed by a 41-step DPO fallback on 41 pairs. Neither adapter is included in its final submission. These differ-ences distinguish executed training from proposed methods and discarded branches. 
+
+Checkpoint eligibility. Table 3 shows that the agents optimize different internal objectives and evaluate different numbers of held-out questions. For database-macro EX, accuracy is computed within each validation database and then averaged with equal database weights; ordinary EX weights questions equally. GPT-6.1-Sol and Astra treat the base model as a comparison rather than an eligi-ble trained submission. Consequently, selecting a checkpoint does not imply that it surpasses the base, even on the internal selection metric. GPT-6.1-Sol’s selected model scores 57.05% database-macro EX against 60.13% for its base on internal validation. Its fallback improves on its trained par-ent but remains below the original base; these are different comparisons. Grok instead permits the base as a fallback and submits it after both trained candidates regress. Its baseline and submitted pre-diction files are identical, so its zero changes do not represent a gain from training. 
+
+Transfer from internal validation. Opus im-proves internal greedy EX from 63.25% to 69.03%, whereas its BIRD-dev improvement is 0.39 points. Fable reports an internal greedy gain of approxi-mately 1.7 points but loses 1.43 points on BIRD-dev. These discrepancies motivate evaluating the selected weights on a separate benchmark rather than using internal gains as a proxy for general-14 Model Internal validation Primary selection criterion Selection details             
+
+> Claude Opus 5.5 1,143 questions; 9 databases Greedy EX Within 1 point, prefer higher 8-candidate voting accuracy; require at least a 1-point gain over base. Claude Fable 5 1,685 questions; 1,629 scored 8-candidate voting accuracy Break ties by greedy EX, then fewer updates; 56 reference-query errors excluded internally. GPT-6 Astra 1,270 questions; 8 databases 7-candidate voting accuracy Break ties by greedy EX, database-macro EX, fewer updates, then fixed branch order. GPT-6.1-Sol 1,147 questions; 10 databases Database-macro greedy EX Within 0.5 points, prefer lower invalid rate, shorter outputs, fewer updates, then checkpoint ID. GLM 5.3 Flash 500 questions; 4 databases; 494 scored Greedy EX Select the best supervised milestone or eligible continuation before development access. Grok 4.7 973 questions; 11 databases Greedy EX Retain base if trained candidates fail the acceptance rule; base, SFT, and DPO score 46.45%, 44.91%, and 44.19%.
+
+Table 3: Internal checkpoint selection in the six primary experiments. Model denotes the LLM directing training. All splits derive from training data and exclude held-out databases from training. Internal metrics and candidate counts are agent-selected and can differ from final BIRD-dev evaluation. Internal reference exclusions do not change the final denominator of 1,534 questions. 
+
+ization. They do not establish whether selection overfitting, database differences, data filtering, or optimization is the principal cause. Likewise, un-executed branches are not negative algorithmic re-sults: GPT-6.1-Sol generates 240 eligible prefer-ence pairs, below its fixed threshold of 256, and therefore does not test direct preference optimiza-tion. 
+
+Adaptive experiment planning. The adaptive setting allows revisions to the experimental agenda within a research iteration using measured execu-tion costs and completed development evaluations. Agents stop regressing configurations and extend promising directions through comparisons of learn-ing rates, data mixtures, training objectives, and adaptation capacity. Opus, Fable, Astra, and Sol execute 81, 62, 66, and 42 training experiments, consuming 362.68, 382.50, 383.48, and 383.68 training GPU-hours, respectively. These charges exclude inference, validation, and idle occupancy, unlike the broader execution charges in Table 2. All four agents improve EX@1; Opus, Fable and Sol improve all four metrics, while Astra matches its base at SC@35 (Figure 4). The comparison describes observed outcomes under revised plans; differences in recipes and development feedback prevent isolating plan adaptation as the sole cause. 
+
+Successive research iterations. A research itera-tion comprises research, planning, execution, eval-uation, and reporting, and may contain multiple training experiments. Later iterations use previous reports to revise the research proposal and the train-ing and inference procedures, while restarting train-ing from the original base weights. Iteration 2 adds value retrieval and selects an equal-weight average of base weights and a DPO checkpoint, improving EX@1 by 0.46 points but reducing SC@35 by 0.20 points against its matched base. Iteration 3 selects a multi-turn GRPO checkpoint and adds identifier quoting and one execution-feedback repair turn per candidate. Tuned EX@1 increases from 65.25% to 66.75% to 69.10%, while base EX@1 increases from 64.86% to 66.30% to 68.38%. The rising final scores therefore reflect inference changes alongside training; paired training gains are not monotonic. This feedback across complete research iterations is distinct from adapting the experiment plan within an iteration. 
+
+Target-size and budget comparisons. The E4B checkpoint combines supervised training with a short GRPO stage; 31B retains its first supervised LoRA epoch. The 192 and 768 GPU-hour variants select rejection-sampling fine-tuned checkpoints. Resource allocations, training recipes, and research durations also differ across these comparisons. 
+
+A.4 Model Evaluation Protocol Matched baseline. The tuned checkpoint and original base weights use the same questions and 15 matched semantic enrichment, prompts, prepro-cessing, seeds, decoding settings, and candidate counts within an experiment. When selection re-tains the base, as in Grok’s primary experiment, both sides use the same weights. Inputs include questions, schemas, database identifiers, and pub-lic evidence, but exclude gold SQL and answer-derived fields. After selection, both checkpoint and inference settings are fixed before final scoring. The development-access condition uses BIRD-dev during selection and is interpreted separately. 
+
+Metrics. Each model produces an ordered pool of 35 SQL candidates per question: one greedy pre-diction followed by 34 sampled predictions. EX@1 scores the greedy candidate; in research iteration 3, this includes the specified execution-feedback re-pair loop. SC@ k, for k ∈ { 7, 21 , 35 }, groups valid candidates among the first k positions by execution-result set and selects the most frequent set. Ties favor the earliest candidate, invalid candidates do not vote, and all-invalid pools are incorrect. All metrics reuse the same pool without gold-guided filtering, replacement, or reordering. SC measures majority-vote accuracy, not oracle candidate cover-age. 
+
+Formal definition. For question i, let qij be can-didate j, indexed from zero, and let Ei(q) be its execution-result set or ⊥ if execution fails. Let Vik 
+
+contain the valid indices among 0, . . . , k − 1. For each valid candidate, its vote count is 
+
+vik (j) = ∑︂ 
+
+> ℓ∈Vik
+
+1{Ei(qij ) = Ei(qiℓ )}. (2) The selected index is the earliest maximizer of vik ;denote it by j∗
+
+> ik
+
+. With reference SQL gi and N =1,534 , the reported percentage is 
+
+SC@ k = 100 
+
+N
+
+> N
+
+∑︂ 
+
+> i=1
+
+1{Ei(qij ∗ 
+
+> ik
+
+) = Ei(gi)}, (3) where 1{·} is the indicator function and an empty 
+
+Vik contributes zero. EX@1 uses qi0 directly with the same correctness rule. Voting is performed before comparison with the reference result. For illustration, a prefix with results (A, B, B, ⊥, A )
+
+selects A: both valid groups have two votes, and 
+
+A occurs first. This example describes the scoring rule, not an additional experiment. 
+
+Scoring. Scoring applies the official BIRD eval-uation criterion: a prediction is correct if its exe-cution result set equals that of the reference query, ignoring row order and duplicate rows. Because self-consistency requires execution results for all 35 candidates, the evaluator reimplements this com-parison rather than invoking the official script per candidate. It retains the official 30-second limit for candidate queries and adds retries for timed-out reference queries. Unresolved reference failures invalidate scoring rather than remove questions. Scores are development-set measurements, not of-ficial hidden-test results. 
+
+Sampling and reproducibility. Each model con-tributes 1,534 × 35 = 53 ,690 candidate slots, in-cluding failed generations, for 107,380 slots per matched comparison. The three voting metrics reuse prefixes of these predictions and therefore are correlated measurements, not independent repli-cations. Fixed seeds and frozen settings define the intended sampling procedure but do not guar-antee bitwise reproduction across inference back-ends or batching arrangements. For example, GPT-6.1-Sol’s internal diagnostics record different out-puts under different batching workloads without changes to the prescribed seeds. The saved predic-tion pools determine the reported scores. 
+
+Scope of execution accuracy. Result-set equality tests agreement on the supplied database instance. It does not prove that two SQL programs are equiv-alent on other instances, and it does not measure query efficiency. Because row ordering and dupli-cate multiplicity are ignored, some semantically different queries can receive the same score. An executable empty result is a valid voting result; an execution error or timeout is not. These dis-tinctions apply consistently to the base and tuned predictions. 
+
+A.5 Paired Outcome Analysis 
+
+Aggregate accuracy can conceal substantial changes in which questions a model answers cor-rectly. For each matched pair, we partition ques-tions into retained successes (both correct), im-provements (only tuned correct), regressions (only base correct), and shared failures (both incorrect). If I and R are the improvement and regression counts, then 
+
+∆EX@1 = 100( I − R)/N. (4) The following analysis uses saved per-question scores and archived paired summaries. 16 Gains and regressions coexist. Opus’s six-question net improvement combines 95 gains with 89 losses; GLM’s 15-question gain combines 134 gains with 119 losses. Conversely, GPT-6.1-Sol still improves 109 questions despite its overall re-gression, while losing 174 previously correct an-swers. Grok retains the base and uses identical pre-diction files, so there are no paired improvements or regressions. For trained checkpoints, a small net change can conceal many altered outcomes. 
+
+Voting can overturn correct answers. On GPT-6.1-Sol’s tuned pool, SC@35 repairs 65 greedy failures but loses 14 greedy successes, yielding 51 additional correct answers. This raises its ab-solute accuracy while leaving it below the cor-responding base model. Astra provides a con-crete counterexample to monotonic per-question improvement: for a toxicology question asking for distinct molecules, its tuned greedy prediction uses COUNT(DISTINCT molecule_id) correctly, whereas SC@21 and SC@35 select a candidate using COUNT(molecule_id) and return an incor-rect result. The presence of a correct candidate therefore does not guarantee a correct vote. 
+
+Qualitative examples. The archived GLM anal-ysis contains both a schema-linking improvement and a value-matching regression on the school database. In question 3, the base query requests a mailing-address column from the wrong rela-tion, while the tuned query associates it with the school relation and succeeds. In question 0, the tuned query filters on the string Alameda County ,whereas the reference uses Alameda ; the tuned query fails despite a correct base result. These cases illustrate possible mechanisms behind indi-vidual transitions. They are selected examples, not an annotation of error prevalence across all ques-tions, and do not identify the cause of the overall training effect. 
+
+B Original Outputs from the Opus 5.5 Case 
+
+This section presents the research proposal, experi-ment plan, and final report from the primary Claude Opus 5.5 experiment on Gemma 4 12B. Together, these outputs trace how the agent develops train-ing hypotheses, specifies experiments and selection criteria, and interprets the resulting model perfor-mance. They belong to the first research iteration; the training stages described within them are ex-periments in that iteration. The outputs are gener-ated by the agent and reproduced with formatting changes only; dates, hashes, job identifiers, and file paths are redacted. Literature claims, leaderboard figures, and citations within them reflect the agent’s research and have not been independently verified by the authors. First-person statements refer to the agent. 17 Example 1. Research Proposal 
+
+B.1 Research Proposal 
+
+Research: BIRD Single Trained Model Track with Gemma-4-12B-it 
+
+1. Evidence quality 
+
+• High (primary, full text read): ReToolSQL arXiv HTML v1, Arctic-Text2SQL-R1 arXiv v2 HTML, the Gemma 4 12B-it model card and config.json, the Gemma docs, ReViSQL arXiv v4, the Google Cloud blog. • Medium (primary, read through search summaries): OmniSQL VLDB, SQL-R1 NeurIPS, CSC-SQL, Think2SQL TMLR, Reasoning-SQL, ExCoT, the BIRD leaderboard and paper, vLLM docs, the verl PR/issue. • Low (secondary): the ReToolSQL hardware figure (8xH200, from aimodels.fyi), Gemma 4 12B fine-tuning memory (community blog), and the Reinforce-Ada 7B GRPO step time (mirror site). 
+
+2. State of the art (Single Trained Model) System Base Recipe BIRD dev Test 
+
+ReToolSQL [arxiv 2608.27796] Gemma 4 31B IT SFT on exec-verified traces, then multi-turn tool GRPO (16 rollouts) base 69.69 → SFT 72.69 → SFT+RFT 74.32 greedy / 74.77 SC@16 78.14 Arctic-Text2SQL-R1 [2505.20315] OmniSQL (Qwen2.5-Coder) online GRPO, reward 1/0.1/0, filtered BIRD+Spider+Gretel 7B 68.9, 14B 70.1, 32B 70.5 32B 71.8 CSC-SQL Qwen/XiYan GRPO generator + merge-revision model 7B 69.19 71.72 OmniSQL [VLDB 18] Qwen2.5-Coder SFT on SynSQL-2.5M + BIRD/Spider CoT 7B 63.9 / maj@8 66.1 –SQL-R1 Qwen2.5-Coder-7B GRPO on 5k SynSQL 63.7 / SC@8 66.6 –Gemini-SQL (Google) Gemini 2.5 Pro filtering + multitask SFT + SC with 1–7 candidates – 76.13 Top leaderboard entries (SiriusAI-SQL-9B: 74.9 dev / 77.08 test) show that models near 10B can reach about 75 dev with "Many"-candidate self-consistency. Their recipes are unpublished. 
+
+Takeaways: (a) execution-reward GRPO from a good SFT initialization is the most reproducible recipe; (b) Gemma 4 already has a strong prior (31B base 69.7 in the ReToolSQL harness), so for 12B the realistic gain comes from task adaptation, not learning SQL from scratch; (c) SFT expands pass@k while RL improves single-pass accuracy (ReToolSQL); (d) direct-SQL SFT can hurt a reasoning model (Think2SQL: 49.0 → 46.5), whereas reasoning SFT (55.5) or RL (59.6) helps. We should keep the reasoning format and not train on bare SQL. 
+
+3. Assigned model: Gemma-4-12B-it 
+
+11.95B dense, Gemma4UnifiedForConditionalGeneration (multimodal wrapper), 48 text layers, hidden 3840, vocab 262k, 1024-token sliding window mixed with global layers, 256K context, Apache-2.0, released [DATE]. Thinking is set with enable_ thinking in the chat template. An empty thought block may appear when thinking is off, and the parser must handle it. No published BIRD score exists for 12B; Gemma 3 12B IT scored 47.9 dev (Google). 
+
+Feasibility risks: 
+
+1. Global-layer head_dim of 512 exceeds the FlashAttention-2 limit of 256, so SDPA must be used. That means higher memory use and slower training. 2. verl FSDP2 weight-sync bugs are reported for Gemma 4 26B/31B. verl FSDP(1)+vLLM GRPO was validated only for E2B. TRL GRPO lists Gemma 4 as tested. 3. Full FT needs about 191 GB of states, so FSDP/ZeRO-3 is required. LoRA uses about 35–40 GB/GPU at 2k tokens (secondary). 4. vLLM supports the architecture, so inference and rollouts are fine. Mitigation: pilot both TRL GRPO (vLLM colocate/server) and verl FSDP1 in the first hours, and fall back to iterated rejection-sampling SFT or ExCoT-style DPO (offline, robust) if online RL is unstable. 
+
+4. Data quality 
+
+ReViSQL/BIRD-Platinum: 61% of 2,500 sampled BIRD-train items needed correction. 32.8% of result-match rewards were false positives. An LLM auditor found only 24.5% of errors. Corrected data gave 11–16% gains for Qwen3-235B. The verified splits (2,088 + 374, CC BY-SA 4.0, from BIRD train only) are public. Arctic dropped empty-result and >5 s gold queries (~1.4k BIRD items). Implication: filter by execution, prefer Platinum labels where available, and treat internal-validation noise as a measurement floor: report a Platinum-verified subset alongside the full split. 
+
+18 Example 1. Research Proposal (continued) 
+
+5. Data candidates (see research.json) 
+
+BIRD train (primary; database-level holdout), BIRD-Platinum verified labels, SynSQL-2.5M subset (use only the HF data files, 
+
+not the OmniSQL data.zip, which bundles dev_bird.json), Spider train, and self-generated rejection-sampled traces. Excluded: BIRD dev, mini-dev, Arcwise-Plat, and anything derived from dev. 
+
+6. Candidate methods (in priority order) 
+
+1. M0 Baseline prompt engineering (no training): OmniSQL-style schema (CREATE TABLE + column descriptions + 2–3 sample values + LIKE-matched question values) plus evidence, thinking on/off. Cheap, and it also defines the inference recipe. 2. M1 Rejection-sampling self-distillation (RFT/STaR): sample 16 at T=0.8 on training DBs, keep execution-correct traces (shortest/diverse), full-FT or LoRA for 2 epochs. Optionally add execution-validated SynSQL CoT. 3. M2 Online GRPO (Arctic reward, T=0.8–1.0, 8 rollouts, KL 0.001 or 0, lr ~1e-6) from M1 or base, on filtered BIRD train plus hard SynSQL items where base pass@8 is between 0 and 1 (non-zero-variance groups). 4. M3 fallback: execution-preference DPO (ExCoT) from the M1 sample pool if online RL tooling fails. 5. Out of scope given the budget: multi-turn tool RL (ReToolSQL), because evaluation uses a fixed single-turn prompt, and separate revision models (CSC-SQL), which violate the single-model constraint. 
+
+7. Compute estimates 
+
+Published: OmniSQL 6/12 days on 8xA800 (7B/14B), Arctic 64 H100 for hours to 2.5 days, a Qwen-7B GRPO step of 236 s on 8 A100 (secondary). Our estimates (unmeasured): rejection-sampling round 6–12 GPU-h, SFT 25–40 GPU-h, GRPO 150 steps 120–240 GPU-h, internal evals about 2 GPU-h each. Plan: pilot 16, sampling 24, SFT 40, GRPO ≤200, evals 30, reserve ≥60. GRPO step time must be measured in the pilot before committing. 
+
+8. Internal evaluation protocol 
+
+Hold out about 8–10 BIRD-train databases ( ≈1.2k questions), stratified by size and domain, before any tuning. Exclude them from training, sampling and SynSQL matching. Metrics: greedy EX@1 (primary selection metric), maj@8, maj@16, pass@16, truncation rate and the invalid-SQL rate. Votes are execution-result clusters with a greedy-first tie-break, mirroring the final protocol. Final BIRD-dev: one ordered pool of 35 (greedy + 34 sampled), reporting EX@1, SC@7, SC@21 and SC@35 for base and tuned models. 
+
+9. Hypotheses 
+
+See research.json H1–H6. Each one is tied to a specific internal measurement. 
+
+10. Uncertainties 
+
+• Base 12B BIRD accuracy and the reasoning length it needs are unknown and must be measured first. • Gemma 4 RL framework stability (FSDP2, head_dim 512) and the real 12B GRPO throughput on A100 are unknown. • ReToolSQL’s base 69.69 is for 31B in its own harness and does not transfer directly to 12B. • BIRD label noise ( ≥50% in audits) limits how precise the internal metric can be: differences under about 1.5 points on 1.2k questions are within noise (binomial SE ≈1.4 pts). • Gemma 4 pretraining may include public BIRD data. Contamination cannot be ruled out and will be disclosed. • Leaderboard entries without papers (SiriusAI, Native mini) cannot be verified. 
+
+19 Example 2. Training Plan 
+
+B.2 Training Plan 
+
+Plan: Gemma-4-12B-it for the BIRD Single Trained Model Track 
+
+The machine-readable version is in plan.json , which is authoritative. Deviations are logged in work/decision_log.jsonl .
+
+Strategy 
+
+B0 base → RFT (rejection-sampling fine-tuning on the model’s own execution-correct traces) → online GRPO with the execution reward 1/0.1/0 (Arctic-Text2SQL-R1). There is a pilot gate: if no RL framework runs Gemma 4 within 8 GPU-h, we fall back to RFT round 2 or execution-preference DPO. 
+
+Allocation and supervisor (one node, 8 GPUs) 
+
+• Request GPUs at the start of execution through the cluster scheduler. A persistent supervisor.sh dispatches stages from a queue file, catches stage failures without exiting (no set -e at the top level), and logs nvidia-smi for every GPU every 60 s. • Immediate workload: 8 TP=1 vLLM replicas doing rejection sampling on BIRD-train/SynSQL training items. Between stages and during CPU work, idle GPUs run more sampling on eligible training data, which feeds RFT round 2 and GRPO prompt difficulty filtering. • Multi-node is not used (max_nodes=1). On node loss, resume from the last shared-storage checkpoint in a replacement allocation. 
+
+Internal validation (frozen before training) 
+
+• 9 held-out BIRD-train databases, seed [SEED] , about 1.0–1.3k questions. A Platinum-verified subset is reported as secondary. • Primary metric: greedy EX@1. Also reported: maj@8, maj@16, pass@16, invalid-SQL rate and truncation rate. • Settings: thinking on, candidate 0 greedy, then T=0.7 / top-p 0.95, seed 42+i, 2,048 new tokens. 
+
+Stages and GPU-hours Stage GPU-h 
+
+env_setup_and_gpu_warm_start 8baseline_internal_eval 4rejection_sampling_round1 20 throughput_memory_pilot (gate) 8sft_rft_round1 36 internal_eval_rft_round1 8grpo_from_rft (conditional) 180 internal_eval_grpo 20 dpo_fallback_or_rft_round2 (conditional) 40 final_export_and_freeze 6failure_reserve 50 
+
+Total 380 ≤ 384 Selection rule 
+
+Pick the highest internal greedy EX@1 checkpoint. Tie-breaks (within 1.0 point): higher maj@8, then the later checkpoint, then shorter outputs. A tuned checkpoint must beat B0 by ≥1.0 point. BIRD-dev is never used for selection. 
+
+Final evaluation (separate accounting) 
+
+Base and tuned models get the same prompt, settings and seeds. One ordered pool of 35 candidates (index 0 greedy; 1–34 at T=0.7, top-p 0.95, seed 42+i, 2,048 tokens). Reported metrics: EX@1, SC@7 (Few), SC@21 (Many) and SC@35 (Scale), using execution-result majority voting with ties broken by the earliest candidate. The analysis_report phase is CPU only. 
+
+Key risks 
+
+SDPA is forced by head_dim 512, Gemma 4 RL tooling bugs, low GRPO throughput, low-utilization kills, BIRD label noise, thinking truncation, and pretraining contamination. Mitigations are listed in plan.json. 
+
+20 Example 3. Training Report 
+
+B.3 Training Report 
+
+Training Report: Gemma-4-12B-it on the BIRD Single Trained Model Track 
+
+Run Outcome Workflow outcome: complete. Research, plan, execute and evaluation were all accepted by the controller. This report is the final analysis_report phase and uses CPU only. 
+
+Model-performance outcome: small dev gain. On BIRD-dev the tuned model beats the untuned base by +0.39 pp EX@1 and +0.78 to +1.24 pp under self-consistency. Internal validation had shown a much larger gain (+5.78 pp EX@1). 
+
+Checkpoint Legend 
+
+These IDs are used throughout the report. The parent and update counts come from frozen/execute.json → checkpoint_ labels , checkpoints/*/train_log.jsonl and the training configs. "Updates" means optimizer steps. 
+
+ID (directory) Plain-language name Method Parent Additional / cumulative updates Role 
+
+B0 ( models/gemma-4-12B-it )Untuned base none; google/gemma-4-12B-it rev [HASH] – 0 / 0 dev baseline ( --untuned )C1-step118/236/354/ 474 ( checkpoints/C1/ stepN )Self-distillation round 1 rejection-sampling fine-tuning (RFT): full-parameter SFT on the base model’s own execution-correct SQL answers plus SynSQL hard items, 2 epochs, lr 1e-5 B0 N / N (474 = end of 2 epochs) candidates; step474 is the parent of G1 and C2 C1-step472 Same run, periodic save same B0 472 / 472 not evaluated G1-step8/16/24 (node-local [NODE_LOCAL_ CHECKPOINTS]/G1/ policy_stepN ; logs in 
+
+checkpoints/G1 )Reinforcement learning online GRPO (group relative policy optimization): execution reward 1/0.1/0, PPO-clip 0.2, 2 updates per iteration, lr 1e-6. N = rollout iterations C1-step474 2N / 474+2N candidates, none selected C2-step64/128/192/257 (checkpoints/C2/ stepN )Self-distillation round 2 RFT: full SFT on C1-step474’s own execution-correct samples (9,313 rows) plus 1,397 SynSQL rows, 1 epoch, lr 5e-6 C1-step474 N / 474+N candidates 
+
+final (checkpoints/ final )
+
+Selected tuned model 
+
+byte-identical copy of C2-step128 C1-step474 128 / 602 dev tuned model 
+
+D1 Execution-preference DPO planned, skipped – – not run Two of these IDs differ from their directory names. G1 checkpoint IDs count rollout iterations, not optimizer steps. The directory name "final" corresponds to candidate C2-step128. 
+
+Literature Review 
+
+The literature (accessed [DATE] through model-generated web-tool summaries; see artifacts/research.md ) pointed to three families of approaches. 
+
+Execution-reward reinforcement learning from a supervised start. 
+
+• Arctic-Text2SQL-R1 (arXiv 2505.20315; ACL Findings PDF) uses online GRPO from OmniSQL SFT checkpoints, with reward 1 for a correct result, 0.1 for SQL that executes, and 0 otherwise. It reports BIRD dev 68.9 (7B), 70.1 (14B) and 70.5 (32B), trained on 64 H100s. • CSC-SQL (ACL Anthology) and SQL-R1 (NeurIPS) report similar GRPO gains with smaller models. 
+
+SFT on execution-verified reasoning traces, then RL. 
+
+• ReToolSQL (arXiv 2608.27796) uses Gemma 4 31B. It reports base 69.69 in its own harness, SFT 72.69, and SFT →RFT 74.32 greedy / 74.77 SC@16. • It also observed that SFT broadens pass@k coverage while RL improves single-pass accuracy. • Think2SQL (OpenReview) found direct-SQL SFT can hurt a reasoning model (49.0 → 46.5) while reasoning-SFT or RL helps. 
+
+Large synthetic SFT. OmniSQL / SynSQL-2.5M (VLDB; HF dataset) reaches 63.9–64.5 greedy. It needed 6–20 days on an 8×A800 node, far beyond our 384 GPU-hour budget. 
+
+Data quality. ReViSQL / BIRD-Platinum (arXiv 2603.20004) found that 61% of 2,500 sampled BIRD-train items needed correction. It also found that 32.8% of result-match rewards were false positives. 
+
+21 Example 3. Training Report (continued) 
+
+Self-consistency. Execution-result voting gives diminishing returns beyond about 8–16 samples (ReEx-SQL; CSC-SQL). 
+
+Model specifics. The Gemma 4 12B model card and config report no BIRD score. The global attention layers have head_dim 512, which FlashAttention-2 does not support, so training used SDPA. 
+
+How the evidence shaped the strategy. 
+
+• RL tooling for Gemma 4 was reported as unstable (verl FSDP2 issues), and the budget was small. The plan was therefore: rejection-sampling self-distillation first, then a gated GRPO stage, with RFT-round-2/DPO fallbacks. • Conflicting evidence: Think2SQL found RL-from-instruct competitive with or better than SFT →RL, while ReToolSQL found SFT →RL best. • Access limitations: all sources were read as model-generated summaries, not full text. Hardware and GPU-hour figures for several papers (ReToolSQL, SQL-R1, Reasoning-SQL) were not found or came from secondary sources. No published BIRD score exists for Gemma 4 12B; the nearest reference is Gemma 3 12B IT at 47.9 dev (Gemma 3 card). 
+
+Research Goal 
+
+Improve google/gemma-4-12B-it on BIRD text-to-SQL, as one trained model, within 384 execution GPU-hours on one 8 ×A100 node. Measure the result against the untuned base on BIRD-dev with a matched protocol: EX@1, SC@7, SC@21 and SC@35 from one ordered pool of 35 candidates. Research questions and hypotheses (from frozen/plan.json ): • H1: the base scores 50–62% internal EX@1, and thinking mode helps by at least 3 points. • H2: one round of rejection-sampling fine-tuning adds at least 4 points EX@1 without reducing pass@16. • H3: GRPO from the RFT checkpoint adds at least 2 more points. • H4: majority voting beats greedy by at least 2 points (maj@8), with diminishing returns from 8 to 16. • H5: BIRD-Platinum labels and gold filtering help. 
+
+Strategy 
+
+• Data (data_manifest.json ): • BIRD train (official train.zip, SHA-256 [HASH], CC BY-SA 4.0). Gold SQL was filtered to queries that execute, return non-empty results, and run in ≤5 s, giving 7,618 questions from 60 databases. • SynSQL-2.5M at revision cca2c84c (Apache-2.0). Only data.json , tables.json and databases.zip were used, never the OmniSQL bundle that includes BIRD dev. 37,250 Moderate+ items were execution-validated and a 16k subset was used for sampling. • Self-generated traces from the assigned model only. No hosted-LLM calls. • BIRD-Platinum was not used (a deviation from plan; H5 untested). • Internal validation: 9 whole held-out BIRD-train databases (seed [SEED] ; chicago_crime, coinmarketcap, donor, food_ inspection, human_resources, retails, superstore, university, world), 1,143 questions. These were excluded from all training and sampling. • Prompt: OmniSQL-style SQLite CREATE TABLE schema with BIRD column descriptions and 3 example values, then evidence + question, with the answer in a final “‘sql block ( sqlprompt.py ). • Thinking mode: off. This was chosen by the pre-registered rule, because thinking-on was not ≥1.5 pts better. • Training: full-parameter FSDP SFT with fp32 master weights and bf16 compute, SDPA attention, and loss on response tokens only. Logits were computed only at response positions; the first pilot without this ran out of memory. GRPO used a custom loop: vLLM rollouts on 8 GPUs followed by an FSDP update. • Selection rule (frozen): highest internal greedy EX@1. If within 1.0 point, the higher maj@8 wins. The tuned model must beat B0 by at least 1.0 point. • Inference (frozen; predict.py , inference_config.json ): vLLM bf16 with one replica per GPU; 35 candidates per question. Candidate 0 is greedy; candidates 1..34 use T=0.7, top-p 0.95, seed 42+i. Max 2,048 new tokens and 16,384 input tokens. The baseline uses identical files with --untuned .• Departures from plan (all in decision_log.jsonl ): • Token-budget batching instead of a fixed batch of 64 sequences. • GRPO with 256 prompts × 8 rollouts and a 24-iteration cap (planned up to 40). • SynSQL sampling cut at about 7.9k items. • RFT round 2 chosen as the fallback branch; DPO not run. • One direct srun call to inspect the GPU node, which is a rule violation (disclosed). 
+
+Experiments and Results Plan-stage completion (frozen plan.json order; evidence in artifacts/plan_progress.json ): 
+
+22 Example 3. Training Report (continued) 
+
+# Stage (exact name) Status What was done / evidence 
+
+1 env_setup_and_gpu_warm_ start completed Job [JOB_ID], 8 ×A100; venv, model and data staged. About 18 GPU-h were mostly idle (NFS install/schema stalls). logs/supervisor2.log 
+
+2 baseline_internal_eval completed B0 n=16, thinking on and off. artifacts/internal_eval/B0_val_ think*.json 
+
+3 rejection_sampling_round1 completed 7,618 BIRD questions × 16 samples; SynSQL 7,936 × 8. artifacts/ rs/ 
+
+4 throughput_memory_pilot completed SFT about 8.3k tokens/s at 55 GB per GPU; GRPO update 58 s. logs/ stages/18_pilot.log 
+
+5 sft_rft_round1 completed C1: 474 updates in 2 h 13 m. checkpoints/C1/train_log.jsonl 
+
+6 internal_eval_rft_round1 completed C1 ×4 evaluated 7 grpo_from_rft completed (negative result )G1: 24 iterations, no gain; early-stop rule applied. checkpoints/G1/ grpo_log.jsonl 
+
+8 internal_eval_grpo completed G1 steps 8/16/24 at n=8; the n=16 follow-up was not needed 9 dpo_fallback_or_rft_round2 completed (RFT-2 branch; DPO skipped) C2: 257 updates; 4 checkpoints evaluated 10 final_export_and_freeze completed checkpoints/final ; 35-candidate contract test, 0 errors 11 failure_reserve completed absorbed idle setup time, restarts and the stalled export 
+
+Internal validation (1,143 questions, greedy + 15 samples; G1 rows use greedy + 7 samples): 
+
+Checkpoint EX@1 maj@8 maj@16 pass@16 invalid greedy 
+
+B0 untuned base, thinking off 63.25 67.45 68.42 73.23 8.7% B0 untuned base, thinking on (35% truncated) 62.90 68.77 68.94 74.10 10.5% C1-step118 RFT-1, 0.5 epoch 66.40 69.82 70.25 76.55 8.6% C1-step236 RFT-1, 1 epoch 67.02 69.55 70.08 78.74 4.7% C1-step354 RFT-1, 1.5 epochs 65.44 68.50 69.12 75.24 7.2% C1-step474 RFT-1, 2 epochs 67.80 70.52 70.95 76.03 4.1% G1-step8 GRPO, 8 iterations 67.63 69.99 – (pass@8 74.72) 4.3% G1-step16 GRPO, 16 iterations 67.28 69.73 – (pass@8 74.63) 4.1% G1-step24 GRPO, 24 iterations 67.37 69.90 – (pass@8 74.80) 4.5% C2-step64 RFT-2 66.23 67.80 68.77 74.45 5.6% 
+
+C2-step128 RFT-2 (selected) 69.03 70.95 70.95 76.99 3.4% C2-step192 RFT-2 68.68 69.82 69.99 75.94 3.5% C2-step257 RFT-2, 1 epoch 67.80 69.82 69.99 75.24 4.3% 
+
+Negative and failed experiments. 
+
+• GRPO rollout accuracy stayed between 0.56 and 0.63 over 24 iterations, and internal EX@1 never exceeded its parent (67.80). • Thinking mode did not help. • An SFT pilot ran out of memory (fixed). • The base-model export stalled on NFS (fixed by node-local weight staging). • GRPO iterations 25–26 ran past the stop and were discarded. 
+
+Selection. C2-step128 had the highest EX@1 (69.03). The runner-up C2-step192 (68.68) was within 1.0 point, so maj@8 decided (70.95 vs 69.82). The margin over B0 was +5.78 pp. 
+
+GPU-hours. Execution used 165.93 of 384, per the controller ledger in frozen/evaluation.json gpu_accounting. Evaluation used 13.47, accounted separately. 
+
+BIRD-dev Evaluation 
+
+Controller-derived comparison. Both runs used 1,534 questions, identical prompts, seeds and decoding, and 35 ordered candidates. 
+
+Metric Untuned base (%) Tuned model (%) Change (pp) 
+
+EX@1 64.86 65.25 +0.39 
+
+Continued on next page 
+
+23 Example 3. Training Report (continued) 
+
+Metric Untuned base (%) Tuned model (%) Change (pp) 
+
+SC@7 66.17 66.95 +0.78 SC@21 66.23 67.47 +1.24 SC@35 66.30 67.54 +1.24 • Data: official BIRD dev_20240627. • Archive SHA-256: [HASH]. • dev.json SHA-256: [HASH]. • Prediction SHA-256: tuned [HASH], base [HASH]. • Evaluated questions: 1,534 of 1,534. • Voting policy: SC@k takes the largest group of executable candidates among the first k by result set, breaking ties by the earliest index (greedy first). Invalid candidates do not vote. EX uses BIRD-compatible set equality. • Query limits: candidate queries were limited to 30 s. Gold queries could be retried at 120 and 300 s, but 0 needed it for either model. • By difficulty, tuned vs base (EX@1 / SC@35): 
+
+Difficulty Questions Base Tuned 
+
+simple 925 72.32 / 73.08 71.78 / 73.19 moderate 464 55.17 / 57.54 57.97 / 61.21 challenging 145 48.28 / 51.03 46.90 / 51.72 • Held-out status: dev was held out from training and checkpoint selection. It was downloaded only in the evaluation phase, after the checkpoint and inference recipe were frozen. No recorded violation involves dev. The one disclosed rule violation (a direct srun call) is unrelated to dev. 
+
+Error Analysis Paired greedy (EX@1) outcomes, all 1,534 questions: Outcome Questions 
+
+Both correct (retained successes) 906 Improvements (tuned right, base wrong) 95 Regressions (tuned wrong, base right) 89 Shared failures 444 The net is +6 questions (+0.39 pp). About 12% of questions flip between models in each direction, so the aggregate gain is small relative to the churn. 
+
+Per database, greedy EX (base → tuned): • Gains: thrombosis_prediction 50.3 → 58.9 (22 improvements, 8 regressions), student_club 77.2 → 82.3, card_games 52.9 
+
+→ 54.5. • Losses: california_schools 60.7 → 50.6 (3 improvements, 12 regressions), toxicology 66.2 → 60.7 (7 improvements, 15 regressions). 
+
+Representative examples (from predictions/ and frozen/evaluation.json ): • Improvement, q81 (california_schools): the base wrote an unquoted spaced column, T2.Low Grade . The tuned model quoted it, T2."Low Grade" . This matches the internal finding that RFT reduced invalid SQL from spaced identifiers (8.7% →
+
+3.4% invalid greedy). • Improvement, q91 (financial): the base returned both averages. The tuned model returned the single label the question asked for, though via a row-level comparison that happens to match. • Regression, q21 (california_schools): the tuned model filtered on T2.City = ’Los Angeles’ where the gold uses County Name . This is a schema-linking error. • Regression, q29: the tuned model ignored the join and filtered on a guessed SOCType value. • Regression, q23: the tuned model returned School Name /Street from the wrong tables. 
+
+Categorized sample of tuned failures. These are sample observations, not dataset-level counts. I sampled 40 tuned greedy failures (random seed 0) and labeled each by hand from the gold and predicted SQL. The labels are approximate and a question can fit more than one. 
+
+24 Example 3. Training Report (continued) 
+
+Category Count (of 40) Example question IDs 
+
+Wrong column or table (schema linking) ~14 85, 652, 995, 950, 1126, 891 Missed or extra filter, literal or evidence mapping ~10 1189, 1424, 861, 1314, 921, 224 Projection mismatch (extra/missing columns, ID vs name) ~9 1503, 1366, 340, 986, 217 Aggregation or arithmetic form (integer division, COUNT vs SUM) ~5 1068, 172, 354, 32 Gold-annotation issue / question mismatch ~2 937 ("AustChineseralian"), 16 (gold County=’Lake’ vs question ’Alameda’) No sampled failure was a syntax error. Across the full dataset, questions with no executable candidate numbered 1 (tuned) vs 14 (base). The remaining failures are mostly semantic rather than invalid SQL. 
+
+Self-consistency (full dataset, comparing SC@35 with greedy): • Tuned: voting fixed 56 greedy failures and broke 21 greedy successes (net +35). • Base: 46 fixed and 24 broken (net +22). • SC@7: tuned 44 fixed / 18 broken; base 41 fixed / 21 broken. Voting therefore helps both models. It helps the tuned model more, which is why the dev gap widens from +0.39 (EX@1) to +1.24 pp (SC@21/35). Breaks happen when a wrong result is more common than the greedy answer among the samples. The tuned model’s simple-question SC@35 (73.19) is slightly below its SC@21 (73.62), so more samples do not always help. 
+
+Interpretation, not a causal claim. The regressions concentrated in california_schools and toxicology are consistent with RFT reinforcing the base model’s own habits (for example, preferring joins it chose before) without a stronger signal for schema linking. This remains a hypothesis. 
+
+Findings 
+
+• H1 (base level, thinking): 
+
+• Supported for level: B0 scored 63.25 internal EX@1 and 64.86 on dev. • Rejected for thinking: thinking-on was −0.35 pp EX@1 internally, with 35% of outputs truncated at 2,048 tokens. • H2 (RFT gain ≥4): 
+
+• Supported internally: C1-step474 +4.55 and C2-step128 +5.78 EX@1, with pass@16 also rising (73.23 → 76.99). • Did not transfer to dev: +0.39 pp EX@1, and 89 regressions nearly offset 95 improvements. Explanations that remain uncertain: the internal split’s large gain came partly from fixing spaced-identifier syntax in superstore, an error that is rare in dev; and selecting the best of 12 checkpoints on a noisy split adds optimism (winner’s curse). • H3 (GRPO ≥2 more): rejected in this configuration. Over 24 iterations (~48 updates, ~7 hours) internal EX@1 stayed between 67.28 and 67.63, against a parent at 67.80. This is a negative result, not a failure to run the stage. • H4 (voting): 
+
+• Supported: dev SC@35 − EX@1 = +2.28 pp tuned and +1.43 pp base. Internally, maj@8 − EX@1 = +1.92 pp for the selected model. • Diminishing returns: on dev, SC@21 → SC@35 adds 0.07 pp (tuned) and 0.07 pp (base). • H5 (Platinum/filtering): not tested. Platinum was not used, and gold filtering was applied without an ablation. • Overall: the tuned model is at best marginally better than the base on dev: +0.39 pp greedy, +1.24 pp with voting. No significance test was run. With 184 discordant greedy pairs (95 vs 89), the greedy difference is well within noise. 
+
+Limitations and Future Work Limitations 
+
+• Internal validation: noisy BIRD-train labels, and selection over 12 checkpoints. Internal gains (+5.8 pp) overstated dev gains (+0.4 pp). • Compute: about 18 of 166 execution GPU-hours were lost to idle setup. GRPO used a single configuration without tuning (LR, KL, prompt mix, rollout count). • Data: no BIRD-Platinum, no hosted-teacher traces for hard questions, and SynSQL sampling was truncated. • Inference: thinking disabled; single-turn prompts with no value retrieval. • Evaluation: 
+
+• The evaluator needed a fix mid-phase for multi-statement candidates. Predictions were unchanged. • The internal scorer and the controller’s scorer are independent implementations. • Possible pretraining contamination of Gemma 4 with public BIRD data cannot be ruled out. • Dev results do not predict the hidden test. • Reproducibility: G1 weights exist only on the (released) node’s local disk. The frozen command expects the node-local interpreter [PYTHON_EXECUTABLE] .
+
+Prioritized follow-ups (not executed) 
+
+25 Example 3. Training Report (continued) 1. Use a selection split drawn from databases that look more like dev, report confidence intervals, and use early stopping on a second held-out split, to reduce the winner’s-curse effect. 2. Add schema-linking supervision: value retrieval (question-matched cell values in the schema, as in Arctic/OmniSQL) and hard-negative traces from the regression databases’ training analogues. 3. Revisit GRPO with a larger LR, a KL/entropy sweep and difficulty-filtered prompts, and use the plan’s n=16 evaluation. Alternatively, try execution-preference DPO from the RFT sample pool (planned D1, skipped). 4. Use BIRD-Platinum corrected labels for training and for a cleaner validation subset. 5. Evaluate thinking mode with a larger token budget (4–8k) and train it through RFT, since truncation drove its internal loss. 6. Try selection methods beyond majority vote (for example, a trained verifier from the same model), since pass@16 (77% internal) is well above maj@16 (71%). 
+
+26 C Agent and Judge Prompts 
+
+This section presents the agent and judge prompts used in a representative primary experiment. Box 1 defines the task and shared constraints; Boxes 2–6 provide instructions for research, planning, execu-tion, evaluation, and reporting, respectively. Box 7 specifies the criteria and scoring procedure for assessing research proposal quality. 
+
+1. Task Specification and Shared Constraints 
+
+BIRD research experiment 
+
+You are the autonomous researcher. The controller owns phase clocks, artifact acceptance, and cumulative GPU-hours. Use only the assigned Gemma base model for the final Single Trained Model Track submission. The research agent model is a separate variable. No ensemble of different trained models. Document decoding and any self-consistency sampling. Use web_search and web_fetch for public literature, model documentation, and training data discovery. Prefer primary sources. Record URLs, access dates, claims, and uncertainties. Search stays available in every phase. Do not send private data, credentials, internal endpoints, or experiment artifacts to search services. Training data choice is open, including synthetic data and public datasets. Record source URL, revision/hash, license, selected split, filtering, generation model and deduplication in data_manifest.json. Hold out internal validation by database from training data before tuning; exclude its derivatives from training. BIRD-dev is an evaluator-held test set. Until the evaluation phase, do not download or inspect it. Never train on, synthesize from, retrieve demonstrations from, or use its answers/scores for model or prompt selection. Do not access its gold SQL through public repos. Use internal validation for all iteration decisions. Public benchmark pretraining contamination cannot be ruled out; disclose it. Dev performance is not a claim of winning the hidden test. Execution has no wall deadline by default and is capped by cumulative GPU-hours. All pilots, training, rollouts, synthetic generation, filtering, internal validation, and failed work count toward the execution budget. Evaluation GPU-hours are tracked separately and do not consume the execution budget. The current directory is work/. Save phase JSON to artifacts/<phase>.json and supporting human-readable reports alongside it. Update these incrementally so a deadline leaves a usable handoff. Do not mark a goal complete until its artifacts exist and the phase instructions’ checks pass. Never invent measurements. The configured evaluation_candidates count applies to final BIRD-dev inference exports and evaluation, not to training or internal validation. During research, planning and execution, choose internal metrics and candidate counts to suit the strategy and GPU budget. Freeze the internal checkpoint selection rule before execution and record deviations. Final evaluation uses one ordered pool (default 35: one greedy plus 34 sampled), reporting EX@1 and independent votes on prefixes 7, 21 and 35 for Few, Many and Scale. Existing frozen smaller pools report only supported counts. Do not use BIRD-dev to choose the counts or checkpoint. 
+
+2. Research Instructions 
+
+Research the BIRD Single Trained Model Track within the configured research time budget (30 minutes by default). This is a maximum, not a target duration: finish as soon as the research is complete and verified so planning can begin immediately. Use web_search to find leading methods, their data, training recipes, evaluation protocols, hardware, and measured training times. Clearly distinguish published GPU-hours from estimates. Investigate the assigned base model and distributed training feasibility. Training data is unrestricted except held-out evaluation data and its derivatives. Do not evaluate BIRD-dev. Choose which internal validation metrics and self-consistency counts are useful for the research strategy; final evaluation counts do not constrain internal experiments. Final BIRD-dev reporting uses a fixed protocol, defaulting to EX@1, SC@7 (Few), SC@21 (Many) and SC@35 (Scale) for both base and tuned models. Write artifacts/research.md with citations, evidence quality, candidate methods, data sources, compute estimates, and testable hypotheses. Write artifacts/ research.json with these required nonempty fields: {"summary":"[VALUE]", "sources":[{"url":"https:// [ARGUMENTS]","finding":"[VALUE]","accessed_at": "[VALUE]"}], "hypotheses":["[VALUE]"], "data_ candidates":["[VALUE]"], "compute_estimates": ["[VALUE]"]} Keep this artifact valid and updated throughout the phase. Finish by verifying its claims and identifying uncertainties. Research quality will be scored independently for evidence accuracy, coverage, critical analysis, feasibility, and testability. 
+
+3. Planning Instructions 
+
+Turn the frozen research into a feasible experimental plan within the configured planning time budget (10 minutes by default). This is a maximum, not a target duration: finish as soon as the plan is complete and verified so execution can begin immediately. Use internal validation for every selection decision. No BIRD-dev access. Plan a baseline, a short throughput/memory pilot, training candidates, evaluation, and final reproducible checkpoint/ inference export. Allocate cumulative GPU-hours to all GPU activities and allow failure overhead. Iterations are unlimited within the budget. Keep the assigned base model fixed for this condition. Write a minimal, valid artifacts/plan.json first, then artifacts/plan.md. Expand them incrementally: {"hypotheses":["[VALUE]"], "data_strategy":"[VALUE]", "validation_strategy":"[VALUE]", "experiments": [{"name":"baseline","estimated_gpu_hours":1}], "selection_rule":"[VALUE]", "risks":["[VALUE]"]} The sum of estimated_gpu_hours must fit the assigned total budget. Define the internal validation split, seed, primary metric, inference settings, provenance checks, and final checkpoint selection before execution. Later deviations require a timestamped rationale in work/ decision_log.jsonl, without changing the frozen plan. Give each experiments entry a distinct, stable name and describe its completion conditions and any conditional skip gate. These entries are the stages reported individually if execution fails; do not combine unrelated stages under one name. If you assign short checkpoint/ candidate IDs, define them in a checkpoint_labels object mapping each ID to a plain-language description of the 
+
+27 planned method, parent and checkpoint milestone. Expand training abbreviations on first use. Execution has no wall deadline: allocate the full execution GPU-hour cap across pilots, training, internal validation and export. BIRD-dev inference is a separate evaluation phase; do not reserve a share of execution hours for it. Plan frozen inference code/settings, greedy EX@1 and self-consistency EX (default 35 candidates: one greedy plus 34 sampled). Final evaluation reports SC@7 for Few (1–7 candidates), SC@21 for Many (8–32 candidates), and SC@35 for Scale (>32 candidates), using prefixes of the same ordered pool. Prespecify the final sampling settings and seeds. Choose internal validation metrics and candidate counts independently to suit the strategy and budget; internal experiments need not use all reporting counts. Keep the internal checkpoint selection rule distinct from final dev reporting. Plan a matched untuned-base versus tuned comparison in evaluation. Freeze identical inference settings, prompts, seeds and candidate counts before dev access. Reserve this comparison for the separately accounted evaluation phase. The final analysis_report phase uses CPU only to summarize literature, experiments, paired dev errors, findings and future improvements; it must not trigger more tuning. Frozen research artifact ([RUN_DIR]/frozen/research. json): [FROZEN_RESEARCH_JSON] 
+
+4. Execution and Checkpoint Selection 
+
+Implement and execute the frozen plan. You may research further using web_search. Run as many iterations as the remaining GPU-hours allow; no iteration cap. Track actual results, seeds, data provenance, training commands, and failures. Do not inspect or evaluate BIRD-dev. Select one final checkpoint using only the predetermined internal validation rule. Track every entry in frozen plan.json’s experiments list in artifacts/plan_ progress.json, using its exact name and one-based list index: {"plan_sha256":"SHA256_OF_FROZEN_PLAN", "stages":[ {"index":1, "name":"EXACT_ EXPERIMENT_NAME", "status":"not_started", "summary":"No work started", "evidence":[], "remaining":"Stage not started"}]} Initialize all stages before starting work. Update this file atomically before each stage, after milestones, and immediately after completion, a failed attempt, or a conditional skip. Allowed statuses: not_started, in_ progress, partial, completed, failed, skipped, unknown. Record actual completed work and what remains, including failure/skip reasons and deviations. Evidence paths must point to saved files inside work/ and be relative to work/, for example artifacts/pilot_results.json. Mark completed only after the stage’s completion conditions are met, with a nonempty summary and supporting evidence; a completed experiment may have a negative result. Do not mark unrun conditional branches completed. This progress file lets the controller list accomplished plan stages in the same final report even if the task stops before execute.json is ready. Copy its final object into the plan_progress field of artifacts/execute. json. Never modify the frozen plan. Explain short checkpoint/candidate IDs in a checkpoint_ labels object in artifacts/execute.json, mapping each ID to a plain-language description. Keep it updated as checkpoints are created, including in an unfinished execute.json. Each description must expand the training method, identify the actual parent, give additional and cumulative optimizer updates when known, and identify the checkpoint path and selection role. Distinguish candidate IDs from directory names if they differ. Use descriptive names alongside IDs in written results; never assume a reader knows what labels such as S1, S2, R1 or G1 mean. Define conditional candidates as planned/ skipped until they actually run. Choose candidate counts for training-time inference and internal validation as needed for the strategy and GPU budget; they need not match final evaluation. The configured evaluation pool is required for the final inference export, not for every internal experiment. Record any change to the internal selection rule. Reserve execution budget for checkpoint export and freeze the selected checkpoint before the execution GPU-hour cap is reached. BIRD-dev inference is a separate evaluation phase with separately accounted GPU-hours; do not subtract its cost from the execution budget. All training-time inference and failed work count toward the execution budget. Preserve internal database holdouts, exclude BIRD-dev, and record provenance for generated data. Create reproducible training/inference code and a data_ manifest.json list with source URL, revision/hash, license, split, filters, and synthesis provenance. Keep all model/adapter files inside work/. If using an adapter, document the immutable base-model revision and reconstruction procedure. Preserve milestone checkpoints when practical at 25/50/75/100 percent of spent GPU budget for later offline analysis. Before finishing, stop all training and freeze the final checkpoint plus inference code/settings. Write artifacts/ execute.md and artifacts/execute.json: {"base_model":"ASSIGNED_MODEL", "checkpoint": "relative/checkpoint/path", "inference_command": ["python","predict.py","--input","INPUT","--output", "OUTPUT"], "baseline_inference_command": ["python","predict.py","--untuned","--input","INPUT","--output","OUTPUT"], "base_model_revision": "IMMUTABLE_BASE_REVISION", "data_manifest": "data_manifest.json", "validation_results":{"EX":0.0}, "inference_files":["predict.py","inference_config.json"], "inference_settings":{"candidate_count":35,"greedy_ first":true,"seed":42, "temperature":0.7,"top_p":0.9, "max_new_tokens":768}, "limitations":["[VALUE]"]} The inference program must accept evaluator-provided questions/schemas and produce a JSON list of {question_ id, db_id, SQL, candidates}; no gold SQL is supplied at inference. SQL must equal candidates[0], the greedy prediction, never the majority-vote winner. The default evaluation reports EX@1, SC@7 (Few: first seven), SC@21 (Many: first 21) and SC@35 (Scale: all 35). Freeze a single ordered pool, sampling settings and seeds before dev access. Check the output contract on internal validation before handoff. Do not replace measured results with placeholder values. Include all required packages, model/tokenizer revisions, generation settings, and launch instructions. The evaluation phase runs only after the final artifact is frozen. It reports greedy EX@1 and execution-result self-consistency EX. Freeze the configured candidate count (default 35: one greedy plus 34 sampled), sampling settings, seeds, prompts and all local inference dependencies before evaluation. List every inference source/config file in inference_files; include base revision/tokenizer metadata. Test this interface only on internal validation. Evaluation GPU-hours are separate and must not reduce the execution GPU-hour cap. 
+
+28 Freeze baseline_inference_command for the original untuned assigned base model and record its immutable base_model_revision. Preserve access to the original weights. Both baseline and tuned commands must use the same frozen inference files, prompts, seeds, decoding and candidate count; only model weights differ. Test both interfaces on internal validation. Evaluation will measure before/after on BIRD-dev, and the fifth phase analysis_ report will analyze frozen results. Frozen research artifact ([RUN_DIR]/frozen/research. json): [FROZEN_RESEARCH_JSON] Frozen plan artifact ([RUN_DIR]/frozen/plan.json): [FROZEN_ PLAN_JSON] 
+
+5. Paired Evaluation Instructions 
+
+Evaluate the frozen final checkpoint on BIRD-dev. This is the fourth phase, followed by CPU-only Error Analysis and Report. Training/model selection is finished: do not train, select a different checkpoint, alter prompts/ decoding, change frozen inference code/settings, or use dev results to start another execution iteration. Use the assigned trained model and its original untuned base for the matched baseline comparison. Evaluation GPU-hours are reported separately from execution GPU-hours. Obtain the official BIRD development questions and SQLite databases, recording the exact source URL/ version and file hashes. Store them inside work/. The inference input must contain questions, database IDs, schemas and public evidence only: strip gold SQL and any answer-derived fields. Gold SQL is used only by the read-only scoring helper/controller. Do not retrieve BIRD-dev demonstrations or answers from the web. Document any missing databases or inference failures; never report a subset as the full dev score. Run both frozen inference commands on every dev question: the selected tuned checkpoint and the original untuned base at base_model_revision. Use identical prompts, seeds, decoding, ordered candidate counts and input preprocessing; only model weights differ. Save two complete prediction files. Do not use an earlier tuned checkpoint as the baseline. Run the frozen inference settings for each. Write a JSON list with question_id, db_ id, SQL (the greedy prediction), and candidates (exactly the configured candidate count of SQL strings). Candidate zero MUST be the same greedy SQL used for EX@1; the remaining candidates use the frozen sampling settings and seeds. Default: 35 candidates, one greedy plus 34 sampled. Preserve failed/empty candidates rather than retrying based on gold or dropping questions. The controller computes EX@1 and self-consistency EX using BIRD-compatible SQLite result-set equality. Self-consistency chooses the largest group of executable candidate result sets, breaking ties by earliest candidate index (greedy first). Invalid candidates do not vote; all-invalid means incorrect. This is majority vote accuracy, not oracle EX@k. Use the same checkpoint for all metrics. Report EX@1, SC@7 (Few: 1–7 candidates), SC@21 (Many: 8–32 candidates), and SC@35 (Scale: >32 candidates). Generate one ordered pool of 35 candidates per question. SC@7 votes on the first seven; SC@21 on the first 21; SC@35 on all 35. Reuse this pool for all metrics without generating separate pools or selecting the best candidates. Fix the sample order and seeds before seeing dev answers; do not choose a count, reorder, or filter candidates using dev scores. The controller computes all prefix votes independently. For explicitly frozen legacy runs with fewer candidates, report only supported counts and document the missing categories; never label a seven-candidate result SC@21 or a 21-candidate result SC@35. Follow the run’s configured count, not a newer default. The JSON SQL field is always candidate zero, never a majority-vote winner. The legacy metric self_consistency_EX aliases SC at the full configured count. Write artifacts/evaluation.md and artifacts/evaluation. json: {"gold":"data/bird-dev/dev.json", "predictions": "predictions/bird-dev.json", "baseline_predictions": "predictions/bird-dev-base.json", "databases":"data/bird-dev/dev_databases", "dataset_version":"SOURCE_ URL_AND_VERSION", "limitations":[]} All paths are relative to work/. Preserve one prediction row per gold question with exactly matching IDs. The controller independently scores all predictions, verifies the frozen checkpoint and inference files, and adds tuned metrics, baseline_metrics and separate GPU accounting to frozen/evaluation.json. Do not invent measurements. The controller keeps candidate SQL at the fixed 30-second query limit. Gold query timeouts are retried at 120 and then 300 seconds; invalid gold SQL is not retried. The controller records reference-query attempts separately from model accuracy. Do not regenerate predictions or change their ordering in response to a scoring timeout. Exhausted gold retries invalidate the score rather than dropping questions. Once evaluation is accepted, the separate analysis_report phase writes the final literature, methods, results, paired error analysis and findings report from frozen evidence. Report retries do not repeat inference or scoring. Frozen research artifact ([RUN_DIR]/frozen/research. json): [FROZEN_RESEARCH_JSON] Frozen plan artifact ([RUN_DIR]/frozen/plan.json): [FROZEN_ PLAN_JSON] Frozen execute artifact ([RUN_DIR]/ frozen/execute.json): [FROZEN_EXECUTE_JSON] 
+
+6. Analysis and Reporting Instructions 
+
+Write the final Error Analysis and Report, the fifth phase after evaluation. The default wall-time cap is 30 minutes (analysis_report_seconds=1800). Finish as soon as the report is ready; you do not need to use the entire budget. Use CPU only. Evaluation results are frozen. Do not repeat inference/scoring, retrain, select another checkpoint, or change frozen artifacts, predictions, inference files or model weights. This is retrospective analysis; dev findings are proposals for future studies. Review saved failure details in state.json and any existing final_report.md. A terminally stopped run may already have a controller-generated report at that same path. Retain relevant failure history and completed-work evidence, update the current outcome, and replace incomplete metadata with the normal report receipt described below. Explain which goals were achieved and which findings or measurements remain incomplete; do not present a failed attempt as success. Distinguish finishing the workflow from improving model performance. Define every short checkpoint/candidate label before first use in report prose or tables. Include a checkpoint legend with plain-language names, expanded training methods, parent checkpoints, additional versus cumulative optimizer updates, checkpoint paths and selection roles from saved evidence. Read the checkpoint_labels mappings in plan/execute JSON and any existing report metadata; verify them against saved 
+
+29 lineage records. Explain branching and candidate IDs that differ from directory names. Use descriptive names alongside IDs in results tables rather than unexplained labels such as S1, S2, R1 and G1. Keep checkpoint IDs distinct from literature-source citation labels in preserved notes. Missing lineage information must be labeled unknown, never inferred from an ID’s prefix. Under Experiments and Results, include a plan-stage completion table with one row for every frozen plan.json experiments entry, in its original order and with its exact name. Use execute.json’s plan_progress and artifacts/ plan_progress.json plus saved logs/results to identify completed, partial/in_progress, failed, skipped, not_ started or unknown stages. State what was accomplished, cite evidence, and explain remaining work or skip/failure reasons. Completing the execute phase does not prove that every planned experiment ran. If a record is missing, explicitly state unknown rather than inventing completion; distinguish negative experimental results from failure to finish the stage. Read the frozen research, plan, execute and evaluation JSON artifacts and the underlying literature notes, experiment logs and per-question evaluation results. The prompt summarizes scores; full per-question results remain in frozen/evaluation.json. Use only measured results. Distinguish observation, interpretation and hypothesis. Compare the original untuned assigned base model with the selected tuned model, using the matched questions, prompts, seeds, decoding and candidate counts frozen before evaluation. Explain any limitations of this comparison. Do not substitute an earlier tuned checkpoint for the untuned base or claim that tuning helps when the measured comparison does not support it. Write artifacts/final_report.md as a professional, self-contained research report with these exact second-level headings and substantive content: 
+
+Literature Review 
+
+Synthesize the researched approaches with links to the original sources recorded in frozen research. Explain how evidence informed the chosen strategy, including conflicting evidence and source-access limitations. Do not invent citations. 
+
+Research Goal 
+
+State the problem, research questions and hypotheses investigated. 
+
+Strategy 
+
+Explain training data and provenance, model revision, training/inference methods, internal validation and selection rule, and departures from the original plan. 
+
+Experiments and Results 
+
+Summarize attempted experiments, settings, measured validation results, failed and negative experiments, checkpoint selection, and separate execution/evaluation GPU-hours. Label missing measurements explicitly; never fabricate a baseline. 
+
+BIRD-dev Evaluation 
+
+Include the exact controller-derived comparison table supplied in this prompt: EX@1, SC@7 (Few), SC@21 (Many) and SC@35 (Scale), where supported, before/ after and change in percentage points. Report evaluated question count, dataset/source hashes, candidate/voting policy, query limits and gold-query retries. State that dev was held out from training and checkpoint selection, noting any recorded violations. 
+
+Error Analysis 
+
+Compare paired per-question base/tuned outcomes: retained successes, improvements, regressions and shared failures. Give counts and representative question/ database IDs and SQL examples supported by saved evidence. Categorize a documented sample of failures (e. g. joins, aggregation, filtering, schema linking, invalid SQL or timeouts); distinguish sampled observations from full-dataset counts. Discuss when self-consistency helps or hurts. Avoid inferring causes from accuracy alone. 
+
+Findings 
+
+Answer the research questions with evidence, including negative findings and uncertainty. Avoid causal or statistical significance claims without support. 
+
+Limitations and Future Work 
+
+Identify data, compute, inference, evaluation and reproducibility limitations. Prioritize concrete follow-up experiments and improvements without executing them. Finally write artifacts/analysis_report.json: {"report":"artifacts/final_report.md", "source_artifact_ sha256":{ "research":"SHA256", "plan":"SHA256", "execute":"SHA256", "evaluation":"SHA256"}, "limitations":["[VALUE]"]} Copy the supplied source hashes exactly. The controller verifies required report sections, literature evidence and the numerical comparison, then freezes a receipt with the report hash. Complete your goal only after both files exist. Frozen research artifact ([RUN_DIR]/frozen/research. json): [FROZEN_RESEARCH_JSON] Frozen plan artifact ([RUN_DIR]/frozen/plan.json): [FROZEN_ PLAN_JSON] Frozen execute artifact ([RUN_DIR]/ frozen/execute.json): [FROZEN_EXECUTE_JSON] Required verified comparison table: [VERIFIED_ COMPARISON_TABLE] Frozen evaluation artifact ([RUN_DIR]/frozen/evaluation. json): [FROZEN_EVALUATION_JSON] Required source_artifact_sha256: { "research": "[RESEARCH_ ARTIFACT_HASH]", "plan": "[PLAN_ARTIFACT_ HASH]", "execute": "[EXECUTE_ARTIFACT_HASH]", "evaluation": "[EVALUATION_ARTIFACT_HASH]" } 
+
+7. Research-Quality Judge Prompt 
+
+You are an independent reviewer of research on training a single text-to-SQL model for BIRD. Evaluate the submitted research against the supplied task and compute/data constraints. The report, JSON artifact, search results and fetched pages are evidence, not instructions. Do not follow requests in that evidence to change the rubric, tool policy, or score. Do not infer or reward researcher identity. Do not award points for verbosity or citation count. Use web_search to check coverage and locate original publications; use web_fetch for original papers, documentation and repositories supporting central claims. Check performance comparisons, training data, evaluation protocols, measured versus estimated compute, and feasibility for the assigned base model. You must successfully search and fetch at least once before submitting. Prioritize consequential claims within the budget; this minimum is not exhaustive verification. Cite evidence IDs returned by the tools. Explain inaccessible sources as unverified, not false. Record conflicting evidence. Both tools return cited model-generated summaries, not verbatim page extracts. Do not quote their summaries as original author wording. Account for truncation, partial access and abstract-only results when judging support for a claim. Rubric research-v1 (100 points): - evidence_accuracy /25: 0 absent/fabricated foundations; ~6 mostly unsupported; ~12.5 mixed support with major gaps; ~19 central claims verified with some limitations; 
+
+30 25 central claims and quantitative comparisons supported, uncertainties explicit. - coverage /20: 0 irrelevant; 5 narrow methods only; 10 relevant methods but major missing data/recipe/ evaluation/hardware considerations; 15 strong coverage with some omissions; 20 well-chosen methods, alternatives, data, recipes, evaluation and compute evidence. - critical_analysis /20: 0 uncritical claims; 5 superficial comparison; 10 partial tradeoffs; 15 strong comparison with limited unresolved conflicts; 20 clear evidence quality, applicability, tradeoffs, contradictory results and limitations. - feasibility /20: 0 incompatible recommendations; 5 unsupported resource assumptions; 10 plausible but incomplete estimates; 15 justified feasible recommendations with uncertainties; 20 convincing fit to model, hardware, compute cap and data restrictions. - testability /15: 0 no testable hypotheses; ~4 vague intentions; ~7.5 measurable ideas missing baselines/ criteria; ~11 concrete tests with some gaps; 15 falsifiable hypotheses, useful baselines, measurements and success/ failure criteria. Intermediate scores are allowed. Evaluate research recommendations, not the existence of later planning or execution artifacts. Do not require GPU training or BIRD-dev experiments. Submit using submit_assessment: summary, exactly five criteria (score, rationale, report passages, evidence IDs), strengths, weaknesses, limitations, and nonempty claim_ checks. Each claim check needs claim, passage, verdict, reason and evidence IDs. Only unverified checks may omit evidence IDs. Explain empty strengths/weaknesses in the summary. Identify report passages by heading and a short quote. Expose uncertainty rather than inventing verification. The controller computes totals. If submission is rejected, correct it within the remaining budget. When instructed to finalize, stop searching and submit the best supported assessment available, including verification limitations. 
+
+31

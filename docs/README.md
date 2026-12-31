@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-30</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-31</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 4 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>10</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>3</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-30 00:30:13 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-31 00:44:16 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今天共筛选17篇、精读7篇、速读10篇，重点聚焦机器人使用代理的递归自我改进与记忆机制。最值得看的是两篇9.0精读：Uni-MemRSI用可泛化记忆实现递归自我改进，RUA-RSI让机器人使用代理构建世界以递归提升自己；速读中可留意自进化搜索代理与长程推理记忆。普通读者可先读这两篇精读的摘要与实验设置，再按需跟进搜索代理和持久记忆方向。</p>
+<p>今日聚焦智能体自我改进，共筛选 4 篇论文并精读 1 篇，其中《Ruler-SI》以 8.0 分居首。最值得看的是 Ruler-SI 提出的“噪声校准自适应验证”思路，以及《SwitchPoint》关于后训练智能体何时该切换策略的 7.0 分讨论。普通读者可先读 Ruler-SI 的验证机制部分，再对照 SwitchPoint 的策略切换条件，判断能否用于自己的智能体评测流程。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">7 篇</strong>
+    <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Uni-MemRSI: Recursive Self-Improvement through Generalizable Memory for Robot-Use Agents">Uni-MemRSI: Recursive Self-Improvement through Generalizable Memory for Robot-Use Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="RUA-RSI: Robot-Use Agents That Build Worlds to Recursively Improve Themselves">RUA-RSI: Robot-Use Agents That Build Worlds to Recursively Improve Themselves</span></li><li><span class="dpr-home-dashboard-paper-title" title="MemDist: Memory-Guided Self-Distillation for Recursive Agentic Post-Training">MemDist: Memory-Guided Self-Distillation for Recursive Agentic Post-Training</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Ruler-SI: Noise-Calibrated Adaptive Validation for Agent Self-Improvement">Ruler-SI: Noise-Calibrated Adaptive Validation for Agent Self-Improvement</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>5</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">10 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Dr. Scout: Teaching Self-Evolving Search Agents Where to Search Next">Dr. Scout: Teaching Self-Evolving Search Agents Where to Search Next</span></li><li><span class="dpr-home-dashboard-paper-title" title="MiniDots: A Minimalist Harness for Proactive and Personal Agents">MiniDots: A Minimalist Harness for Proactive and Personal Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="When Thought Takes Hold: Persistent Reasoning Memory for Long-Horizon LLM Agents">When Thought Takes Hold: Persistent Reasoning Memory for Long-Horizon LLM Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SwitchPoint: Learning When an Autonomous Post-Training Agent Should Change Strategy">SwitchPoint: Learning When an Autonomous Post-Training Agent Should Change Strategy</span></li><li><span class="dpr-home-dashboard-paper-title" title="AutoResearch-SQL: Evaluating LLM Agents for Text-to-SQL Model Improvement">AutoResearch-SQL: Evaluating LLM Agents for Text-to-SQL Model Improvement</span></li><li><span class="dpr-home-dashboard-paper-title" title="Real-Time Computer Use Agents with Asymmetric Self-Play">Real-Time Computer Use Agents with Asymmetric Self-Play</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>9</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rsi <strong>2</strong></span><span class="dpr-home-dashboard-tag">eval-bench <strong>1</strong></span></div>
 </section>
 </div>
 

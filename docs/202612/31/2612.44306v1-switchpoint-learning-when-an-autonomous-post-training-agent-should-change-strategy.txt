@@ -1,0 +1,328 @@
+Title: SwitchPoint: Learning When an Autonomous Post-Training Agent Should Change Strategy
+
+URL Source: https://arxiv.org/pdf/2612.44306v1
+
+Published Time: Tue, 29 Dec 2026 06:17:38 GMT
+
+Number of Pages: 14
+
+Markdown Content:
+# SwitchPoint: Learning When an Autonomous Post-Training Agent Should Change Strategy 
+
+Taneem Ullah Jan New Turing Institute 
+
+Abstract 
+
+Language-model agents can now run post-training pipelines end to end, yet they rarely abandon a failing or plateaued strategy. Across 1,338 PostTrainBench trajectories, only 2.1% of consecutive training runs change algorithm, data source, or stage, even when a single mid-run switch recovers double-digit accuracy. We introduce SwitchPoint, a counterfactual branching protocol that turns mid-training strategy switching into a supervised decision problem. From an intermediate checkpoint reached by a prior training history, SwitchPoint executes four equal-budget actions (continue, switch to rejection-sampling fine-tuning, switch to GRPO, or switch data source), scores every branch on a disjoint evaluation split, and tests whether the winning action exceeds repeat-seed variance. On Qwen3-0.6B-Base and GSM8K across 8 decision states and 36 branches (32 primary branches and 4 repeat-seed controls), three distinct actions win depending on state, 6 of 8 states are decisive above repeat noise ( σ = 0.018), and switching adds up to +44.3 accuracy points over continuing. Under equal-weight leave-one-out cross-validation, per-action gradient-boosted trees trained on 14 state features reach 0.038 mean decision regret (79.3% of oracle switching value, a 71% regret reduction over always continuing). Zero-shot Nemotron-3-Ultra-550B reaches 0.057 regret, and worsens to 0.084 when raw outcomes from other states are placed in its prompt. 
+
+## 1 Introduction 
+
+Post-training language models with supervised fine-tuning (SFT), rejection-sampling fine-tuning (RFT), rein-forcement learning with verifiable rewards (RLVR), and curated data depends heavily on expert choices [16, 18, 10, 4]. Because math and coding accuracy can be checked automatically, autonomous post-training has become a concrete testbed for AI research agents. Yet on PostTrainBench (10 hours on one H100 GPU), the strongest agents average 23.2% compared with 51.1% for official instruction-tuned models [17]. An empirical study of 1,338 PostTrainBench trajectories traces much of this gap to strategy lock-in [14]. Only 2.1% of adjacent training runs change algorithm, data source, or stage structure. Given external evaluator feedback, agents adopted 22 of 22 execution-level suggestions (script fixes, formatting, or hyperparameters) and 0 of 21 strategy-level suggestions. In three manual mid-run forks on GSM8K, HumanEval, and AIME 2025, however, a single human-ordered switch beat the agent’s own continuation by up to 17.4 percentage points under the same remaining budget. When prompted to reconsider at the exact same checkpoints without naming an alternative, the agent kept its existing strategy every time. So far, evidence for mid-run switching rests on retrospective human interventions. We test whether the value of switching can be measured systematically from intermediate checkpoints and whether a small supervised model can learn when and how to switch. Measuring switching value in post-training is harder than reranking static logs. Each candidate branch consumes GPU compute and varies across random seeds, and replaying logged agent trajectories misestimates what would happen after a switch [6]. We present SwitchPoint, a counterfactual fork-and-label protocol for post-training strategy decisions. Starting from checkpoints reached by varied training histories, SwitchPoint runs all four candidate actions under the 1arXiv:2612.44306v1 [cs.AI] 28 Dec 2026 1 . C O U N T E R F A C T U A L D A T A C O L L E C T I O N ( O F F L I N E ) 2 . S T R A T E G Y D E C I D E R S A N D H E L D - O U T E V A L U A T I O N        
+
+> 8STATES 32 BRANCHES OUTCOMES TRAIN LABELS ORACLE CEILING INPUT
+
+Training histories 
+
+> Qwen3-0.6B checkpoints varying recipes & data
+> FORK
+
+Counterfactual fork 
+
+> 4 actions from same state equal 10-min GPU budget
+> MEASURE
+
+Measured outcomes   
+
+> 300 held-out GSM8K items repeat noise σ= 0.018
+> ORACLE
+
+Best-action oracle 
+
+> highest-accuracy action upper bound per state
+
+Counterfactual forks turn mid-training switching into a measurable decision task. 
+
+> STATE
+
+Held-out state 
+
+> training curve & features no future outcomes seen
+> ADVISOR
+> Learned strategy advisor
+> tree model · leave-one-out
+> LLM
+> 550B language model
+> zero-shot or past outcomes
+> EVAL
+
+Decision regret      
+
+> best minus chosen accuracy mean across 8 states
+> L E G E N D core SwitchPoint component harness or baseline evaluation metric pipeline flow offline supervision
+> Each decision state forks into four equal-budget post-training actions (continue, switch to RFT, switch to GRPO, switch data). Deciders see only the training history and diagnostics, and are scored by mean regret against the measured per-state best action.
+
+Figure 1: SwitchPoint counterfactual data collection (Zone 1) and held-out strategy evaluation (Zone 2). Every decision state forks into four equal-budget post-training actions evaluated on a disjoint GSM8K split. Strategy deciders observe only the training history and state diagnostics, and are scored by mean decision regret against the per-state best action. same wall-clock budget, scores every branch on a disjoint evaluation split, and measures run-to-run variance from repeated continuation seeds. Because every action is observed from the exact same checkpoint, we can directly compare fixed baselines, tabular learners trained on branch outcomes, and a 550B reasoning model under identical state summaries. Across 8 decision states and 36 branches on Qwen3-0.6B-Base and GSM8K, no fixed rule works everywhere. Three distinct actions win across the 8 states, and 6 of 8 states are decisive above repeat noise ( σ = 0.018). Switching data sources gains +5.3 to +14.3 points on plateaued runs trained on GSM8K alone, while switching methods recovers up to +44.3 points after RFT collapse. Under equal-weight leave-one-out cross-validation, per-action gradient-boosted trees trained on 14 scalar history features reach 0.038 mean regret (79.3% of oracle switching value), compared with 0.057 for zero-shot Nemotron-3-Ultra-550B and 0.084 when raw outcomes from the other states are added to the 550B model’s prompt. Because n = 8 is small, the 95% bootstrap confidence intervals of the tree advisor and the zero-shot 550B model overlap; we also trace each method’s per-state errors, including an out-of-support miss on the sole state where continuing is optimal. 
+
+## 2 Problem Setup and Counterfactual Protocol 
+
+SwitchPoint treats mid-training strategy selection as an offline contextual decision problem with measured counterfactual outcomes (Figure 1). 22.1 Decision States and Candidate Actions 
+
+A decision state s corresponds to an intermediate checkpoint θs reached after L ∈ { 1, 2, 3} prior post-training segments. Each segment logs its training method mℓ ∈ { SFT , RFT , GRPO }, data source dℓ ∈ { A, B}, learning rate, elapsed GPU minutes, optimizer steps, and development accuracy aℓ. Together with base-model development accuracy a0, cumulative GPU minutes used, remaining budget, and target scoring horizon h,this record produces both a plain text summary for prompted language models and a 14-dimensional numeric feature vector φ (s) ∈ R14 for tabular learners (Appendix Table 3). The main trajectory signals are final development accuracy aL, recent segment slope aL − aL−1, total gain over the base model aL − a0, active method and source indicators, and prior switch count. Deciders never see checkpoint weights or branch outcomes for the test state. From any state s with active recipe (mL, dL), the action space A offers four interventions executable from every checkpoint. 1. Continue (astay ), running the active method mL on the active data source dL.2. Switch to RFT (arft ), running rejection-sampling fine-tuning on source dL. When mL = RFT, this option resolves to SFT on dL so every switch differs from continuing. 3. Switch to GRPO (agrpo ), running Group Relative Policy Optimization on source dL. When mL = GRPO, this option resolves to SFT on dL.4. Switch data (adata ), running the active method mL on the alternate source ¯ dL ∈ { A, B} \ { dL}.Prompted language models see the exact resolved recipe for every menu item (for instance, that switching to RFT from an RFT checkpoint runs SFT). 
+
+2.2 Counterfactual Branching, Noise Gating, and Metrics 
+
+At state s, all four actions start from θs under the same wall-clock horizon h (including rollout sampling time for RFT) and are evaluated on a disjoint split Xlabel . Let y(s, a; h) ∈ [0, 1] be the accuracy of branch (s, a) at horizon h, and let y⋆(s; h) = max a∈A y(s, a; h) be the per-state oracle accuracy. To separate true strategy differences from seed variance, we run astay with two extra random seeds on a subset of states Srep ⊆ S . At horizon h, let {ys,1(h), . . . , ys,Rs (h)} be the Rs = 3 continue accuracies for state 
+
+s ∈ Srep with sample mean ¯ ys(h) = 1 
+
+> Rs
+
+∑Rs 
+
+> r=1
+
+ys,r(h). The pooled within-state noise estimate is 
+
+σh =
+
+⌜⃓⃓ ⎷ ∑s∈Srep ∑Rs
+
+> r=1
+
+(︁ ys,r(h) − ¯ys(h))︁ 2
+
+∑s∈Srep (Rs − 1) . (1) Let y(1)(s; h) ≥ y(2)(s; h) ≥ y(3)(s; h) ≥ y(4)(s; h) denote the descending order statistics of {y(s, a; h)}a∈A ,preserving multiplicity on ties so that y(1)(s; h) = y⋆(s; h) and a two-way tie for first gives y(1)(s; h) −
+
+y(2)(s; h) = 0. A state is decisive when the winner beats the runner-up by more than two noise standard deviations, 
+
+y(1)(s; h) − y(2)(s; h) > 2σh. (2) This rule separates states with a unique winner from states where switching beats continuing by more than 2σh but two switching actions tie. At horizon h, for any decider producing per-state predictions { ˆas}s∈S (where ˆ as = π−s(s) for leave-one-out deciders fit or prompted on S \ { s}, and ˆ as = π(s) for fixed rules and zero-shot prompting), we report three 3Algorithm 1 SwitchPoint Counterfactual Forking and Leave-One-Out Strategy Evaluation 
+
+Input Base model θ0, decontaminated sources A, B, splits (Xdev , Xlabel ), horizon h, state set S , repeat subset 
+
+Srep .
+
+1. Build states. For each history s ∈ S , run 1 to 3 scripted segments (varying method, source, and learning rate) and score Xdev after each segment to obtain checkpoint θs and features φ (s).
+
+2. Fork branches. From every θs, run all four actions a ∈ A for wall-clock budget h and score each resulting checkpoint on Xlabel to obtain y(s, a; h).
+
+3. Estimate noise. For each s ∈ Srep , run two extra continue seeds from θs, compute pooled noise σh via Equation (1), and flag decisive states via Equation (2). 
+
+4. Collect predictions. For each learned or in-context decider π and each state s ∈ S , fit or prompt π−s using only outcomes from S \ { s} and record ˆ as = π−s(s); for fixed rules and zero-shot prompting, record ˆ as = π(s) directly. 
+
+5. Score. Compute equal-weight Regret h(π), CSV h(π), and HSR h(π) over { ˆas}s∈S via Equations (3)–(5), with 95% confidence intervals from 2,000 bootstrap resamples of states over the collected per-state regrets. 
+
+Output Counterfactual outcome matrix {y(s, a; h)}, noise floor σh, and decider regret table. 
+
+equal-weight metrics across states. Mean decision regret is the average accuracy lost relative to the per-state oracle, Regret h(π) = 1
+
+|S | ∑
+
+> s∈S
+
+(︁ 
+
+y⋆(s; h) − y(s, ˆas; h))︁ . (3) 
+
+Captured switching value (CSV) is the fraction of total available switching gain recovered across states where switching beats continuing, Ssw = {s ∈ S : y⋆(s; h) > y(s, astay ; h)},CSV h(π) = ∑s∈Ssw (︁ y(s, ˆas; h) − y(s, astay ; h))︁ 
+
+∑s∈Ssw (︁ y⋆(s; h) − y(s, astay ; h))︁ . (4) Always continuing scores CSV h = 0 and the oracle scores CSV h = 1; switching to actions worse than continuing on states in Ssw can push CSV h below zero. The harmful-switch rate (HSR) counts the fraction of states where π switches away from astay and lands more than 2 σh below continuing, HSR h(π) = 1
+
+|S | ∑
+
+> s∈S
+
+I[︂ ˆas̸ = astay ∧ y(s, ˆas; h) < y(s, astay ; h) − 2σh]︂ . (5) Algorithm 1 summarizes the full collection and evaluation protocol. 
+
+## 3 Experimental Design 
+
+3.1 Model, Data Splits, and Decontamination 
+
+All experiments train Qwen/Qwen3-0.6B-Base [21] with full bf16 fine-tuning. We partition GSM8K [3] (7,473 training and 1,319 test problems) into four non-overlapping splits whose problem-identifier lists are locked by SHA-256 digests. The first 7,273 training problems form the training pool, the last 200 training problems form the development set Xdev used only to log history curves, and a fixed-seed shuffle of the 1,319 test problems divides into a 660-problem label split Xlabel for counterfactual branch scoring and a 659-problem sealed test split held back for future closed-loop work. The base model scores 0.665 (133 of 200) on Xdev .Both training sources are decontaminated against all three evaluation splits. Source A starts from the 7,273 GSM8K training problems and drops 6 items with 13-gram overlap against Xdev , Xlabel , or the sealed split; 47,267 clean problems remain. Source B starts from 395,000 MetaMathQA problems [22], keeps the 240,000 GSM-style questions, removes 5,497 items derived from development questions and 156 items with 13-gram overlap against any evaluation split, and samples 20,000 clean problems. 
+
+3.2 Training Histories and Equal-Budget Recipes 
+
+We construct 8 decision states from scripted histories lasting 1 to 3 segments (4 to 19 GPU minutes per history). Five histories come from a broad sampler that includes aggressive learning rates (up to 10 −4 for RFT) so the dataset contains stalled, degraded, and collapsed checkpoints. Three histories come from a conservative sampler using default or half-default learning rates. Appendix Table 2 lists every segment, learning rate, step count, and development curve. From each checkpoint, all four actions run for a 10-minute wall-clock budget on a single A100-40GB GPU, saving checkpoints at h = 5 and h = 10 minutes under a constant learning rate with 5 warmup steps (default learning rates 10 −5 for SFT and RFT, 2 × 10 −6 for GRPO). SFT trains on prompt-completion pairs from the active source with batch size 8 and maximum sequence length 1,024. RFT draws k = 4 completions per question (temperature 0.8, top-p = 0.95) across 512 sampled prompts (maximum 384 generated tokens), keeps the first exact-match-correct solution per prompt, and runs SFT for up to 3 epochs on the retained set; sampling time counts toward the 10-minute budget. GRPO optimizes exact-match numeric reward with the token-level DAPO objective [18, 23] using KL penalty βKL = 0.05, upper clip εhigh = 0.28, 8 generations per prompt, maximum completion length 384, and batch size 16. Every saved checkpoint is scored with greedy decoding on 300 fixed problems from Xlabel under exact numeric answer match. Two extra continue seeds on States 1 and 6 bring the dataset to 36 branches (32 primary and 4 repeats). 
+
+3.3 Strategy Deciders and Evaluation Protocol 
+
+We evaluate ten deciders spanning fixed rules, tabular learners, and a 550B reasoning model. The four fixed baselines are always continue (astay ), random choice (the analytical uniform average over all four actions), 
+
+best fixed out-of-sample (choosing the action with highest mean accuracy on the 7 training states in each fold), and best fixed in-sample (adata on all 8 states, included as an upper bound on any state-independent policy). We compare four compact rules and tabular learners. A plateau heuristic switches data when recent development slope falls below −0.005, switches to RFT when the slope lies in [−0.005 , 0.01 ), and continues when the slope is at least 0 .01. A standardized k-NN bandit (k = 5) finds the nearest training states by Euclidean distance on z-scored features and selects the action with highest neighbor-mean accuracy. A 
+
+pairwise comparator fits gradient-boosted binary classifiers on every unordered action pair with at least 4 non-tied training states and both classes present, then picks the Copeland winner (most predicted pairwise wins). Our learned GBT advisor fits one gradient-boosted regression tree ensemble (80 trees, max depth 2) per action on the 14 features φ (s) to predict ˆ y(s, a) and picks arg max a ˆy(s, a).Finally, we evaluate Nemotron-3-Ultra-550B-A55B with greedy decoding ( T = 0, 2,048-token cap) in two prompt conditions. In the zero-shot condition, the model receives only the state summary and resolved action menu. In the leave-one-out in-context outcomes condition, the prompt appends the measured h = 10 accuracy tables for the other 7 states. All learned baselines and the in-context LLM are evaluated with exact equal-weight leave-one-out cross-validation (7 training states, 1 held-out state). Unlike 5-fold splits on n = 8, LOOCV removes split-seed variance and weights every state equally at 1 /8. LLM outputs are parsed with a strict line-anchored uppercase 5Held-Out GSM8K Accuracy After 10 Minutes of Post-Training                                         
+
+> DECISION STATE Continue Switch to RFT Switch to GRPO Switch data
+> State 1
+> GRPO stalled 0.563 0.500 0.460 0.617
+> State 2
+> RFT degraded 0.353 0.453 0.453 0.327
+> State 3
+> RFT collapsed 0.030 0.473 0.087 0.077
+> State 4
+> RFT then SFT 0.470 0.437 0.490 0.607
+> State 5
+> 3-stage SFT 0.497 0.457 0.517 0.583
+> State 6
+> GRPO then SFT 0.470 0.460 0.503 0.613
+> State 7
+> Single SFT 0.527 0.417 0.510 0.610
+> State 8
+> SFT on alt. data 0.490 0.480 0.483 0.400
+> 0.0 0.1 0.2 0.3 0.4 0.5 0.6
+> Evaluation accuracy Best action in state (both boxed on State 2 tie at 0.453)
+> Evaluated on 300 held-out GSM8K problems per branch (32 primary branches + 4 repeats; repeat noise σ= 0.018). 6 of 8 states have a unique winner > 2 σahead of runner-up; switching to an already-active method falls back to SFT.
+
+Figure 2: Held-out GSM8K accuracy after 10 minutes of post-training across all 8 decision states and 4 actions (300 evaluation problems per branch). Orange borders mark the best action in each row, including the tie between Switch to RFT (resolving to SFT) and Switch to GRPO on State 2 at 0.453. 
+
+ACTION: <name> rule (taking the last match), and any response that truncates before emitting an action line defaults to continue . Fifteen of the 16 LLM calls emitted a clean ACTION: line; one zero-shot call (State 6) hit the 2,048-token cap mid-reasoning while leaning toward GRPO. We report the safe-default score in the main table and include the parsed-reasoning sensitivity check alongside it. 
+
+## 4 Empirical Results 
+
+4.1 Counterfactual Branch Outcomes 
+
+Figure 2 gives the full 8 × 4 matrix of held-out GSM8K accuracies at h = 10 minutes (both h = 5 and h = 10 appear in Appendix Table 2). Figure 3 ranks each state by its accuracy gain from switching over continuing. Seed noise is small compared with strategy differences. The repeated continue branches on State 1 (0.563, 0.593, 0.563) and State 6 (0.470, 0.507, 0.483) give a pooled repeat noise of σ10 = 0.018 (2 σ10 = 3.6percentage points). Six of the eight states are decisive under Equation (2). The two non-decisive states occur for different reasons. On State 2, switching to SFT (0.453) and switching to GRPO (0.453) tie for first, both +10.0 points above continuing RFT (0.353). On State 8, continuing SFT on Source B (0.490), switching to RFT (0.480), and switching to GRPO (0.483) sit within a single point, whereas switching data back to Source A drops sharply to 0.400. Across the 8 states, three distinct regimes appear. First, whenever the prior history ended on Source A without severe collapse (States 1, 4, 5, 6, and 7), switching data to Source B (MetaMathQA) wins decisively by +5.3 to +14.3 points and raises accuracy to 0.583–0.617, whether the active method is GRPO (State 1) or SFT (States 4–7). Second, when prior RFT degrades or collapses accuracy (States 2 and 3), method switches rescue the run. On State 2 (RFT at learning rate 2 × 10 −5, dev accuracy 0.445), continuing RFT scores 0.353 6Accuracy Gain From Switching Over Continuing Current Training      
+
+> 0+10 +20 +30 +40 +50 Gain  over  continuing (pts)
+> +44.3
+> State 3
+> switch to RFT
+> +14.3
+> State 6
+> switch data
+> +13.7
+> State 4
+> switch data
+> +10.0
+> State 2
+> RFT / GRPO tie
+> +8.7
+> State 5
+> switch data
+> +8.3
+> State 7
+> switch data
+> +5.3
+> State 1
+> switch data
+> 0.0
+> State 8
+> continue
+> 2σrepeat noise = 3.6 pts
+> Switch method wins (2 states) Switch data wins (5 states) Continue wins (1 state)
+> Gain = best accuracy − continue accuracy (percentage points, 10-min budget), ordered from largest to smallest gain. 7 of 8 states beat continuing by > 2 σ(3.6 pts); 6 of 8 are decisive with a unique winner > 2 σahead of runner-up (State 2 ties at +10.0 pts).
+
+Figure 3: Accuracy gain in percentage points of the best action over continuing current training at h = 10 minutes, ordered from largest to smallest gain. Seven of eight states exceed the 2 σ repeat-noise floor (3.6 points), and 6 of 8 have a unique winner more than 2 σ ahead of the runner-up. while switching to SFT or GRPO reaches 0.453 (+10.0 points). On State 3 (RFT at learning rate 10 −4, dev accuracy 0.080), continuing RFT falls to 0.030 while switching to SFT on Source B recovers to 0.473 (+44.3 points). Neither GRPO (0.087) nor switching RFT data (0.077) recovers within 10 minutes because on-policy sampling from a collapsed model produces almost no correct rollouts. Third, on State 8 (RFT on Source A followed by SFT on Source B), continuing wins at 0.490 and switching back to Source A loses 9.0 points (0.400). Neither always continuing nor always switching works across all states. 
+
+4.2 Strategy Decider Comparison 
+
+Table 1 reports equal-weight decision regret, 95% bootstrap confidence intervals over states (2,000 resamples), captured switching value, and harmful-switch rate for all ten deciders at h = 10 minutes. Figure 4 compares the headline deciders. Fixed rules leave at least half of switching value on the table. Always continuing incurs 0.131 regret. Even the in-sample best fixed action (always switching data) suffers 0.077 regret (50.0% CSV) because it drops to 0.077 on State 3 (versus 0.473 for SFT) and hurts State 8 (0.400 versus 0.490). Evaluated out-of-sample via LOOCV, best-fixed selection worsens to 0.122 regret (15.3% CSV) because holding out a data-winning state lets State 3’s +0.443 SFT swing tilt the 7-state training mean away from data switching. Both zero-shot Nemotron-3-Ultra and the learned GBT advisor beat every fixed rule and heuristic. Zero-shot Nemotron-3-Ultra reaches 0.057 regret (65.0% CSV, 56% lower regret than continuing). If State 6’s truncated reasoning is parsed as GRPO instead of defaulting to continue, zero-shot regret shifts from 0.057 to 0.053 (68.2% CSV, 95% CI [0.013, 0.099]) and all rankings stay the same. The learned GBT advisor achieves the lowest point estimate at 0.038 mean regret (95% CI [0.000, 0.075]), recovering 79.3% of available switching value (71% lower regret than continuing). The ordering holds across fold counts and horizons. Under equal-weight 5-fold cross-validation at h = 10, GBT reaches 0.050 regret (70.4% CSV) on the default split and averages 0 .046 ± 0.025 across 50 random 5-fold partitions, illustrating 7Table 1: Equal-weight decider performance across all 8 decision states at h = 10 minutes (lower regret and harmful-switch rate are better; higher captured switching value is better). All learned deciders and the in-context LLM use exact leave-one-out cross-validation.                                                             
+
+> Decider Evaluation Protocol Mean Regret ↓95% Bootstrap CI CSV (%) ↑HSR (%) ↓
+> Always continue Fixed rule 0.131 [0.064, 0.228] 0.0 0.0 Best fixed (out-of-sample) LOOCV 0.122 [0.043, 0.215] 15.3 25.0 Random choice Analytical expected 0.105 N/A 22.0 15.6 Pairwise comparator LOOCV 0.093 [0.017, 0.188] 37.9 12.5 550B LLM + past outcomes LOO in-context 0.084 [0.011, 0.180] 44.6 25.0 Plateau heuristic Fixed rule 0.083 [0.016, 0.178] 44.9 12.5 Best fixed (switch data) In-sample ceiling 0.077 [0.000, 0.176] 50.0 12.5
+> k-NN on outcomes ( k=5) LOOCV 0.077 [0.000, 0.176] 50.0 12.5 550B LLM (zero-shot) Zero-shot (safe default) 0.057 [0.013, 0.106] 65.0 12.5
+> Learned GBT advisor LOOCV 0.038 [0.000, 0.075] 79.3 12.5
+
+why split-free LOOCV is preferable at n = 8. At the shorter h = 5 minute horizon ( σ5 = 0.011, 5 of 8 states decisive), always continuing incurs 0.103 regret, in-sample best fixed reaches 0.076 (27.4% CSV), and GBT LOOCV reaches 0.033 (69.0% CSV). At n = 8, the 95% bootstrap intervals of GBT LOOCV ([0.000, 0.075]) and zero-shot Nemotron-3-Ultra ([0.013, 0.106]) overlap, so we cannot claim statistical separation between the two; the result shows that a tiny supervised model trained on 7 states can match a 550B zero-shot model on this task. 
+
+4.3 Per-State Error Analysis 
+
+Per-state predictions (Appendix Table 4) explain both where the tree advisor wins and why adding raw outcomes to the 550B model’s prompt hurts. 
+
+Learned GBT advisor. Across the 8 LOOCV folds, GBT chooses an optimal action on 5 states (States 1, 2, 3, 5, and 6). From 7 training examples, it separates both main regimes. Negative development slope on an active RFT recipe triggers a switch to SFT (rescuing States 2 and 3), while non-collapsed Source A runs trigger a data switch. Its two non-harmful misses fall on States 4 and 7, where it picks GRPO (0.490 and 0.510) over switching data (0.607 and 0.610), costing 0.117 and 0.100 regret without dropping below continuing. Its sole harmful switch occurs on State 8 (picking switch data at 0.400 versus 0.490 for continuing). That error reflects missing support in the training fold. State 8 is the only state where continuing wins, and the only non-collapsed state ending on Source B; the sole other Source B endpoint is collapsed State 3, where switching data from B to A slightly beats continuing RFT (0.077 versus 0.030). When State 8 is held out, the remaining 7 states contain zero examples where continuing wins or where leaving Source B hurts. 
+
+550B LLM with raw in-context outcomes. Appending the 7 training states’ outcome tables to Nemotron-3-Ultra’s prompt raises mean regret from 0.057 to 0.084 and doubles its harmful-switch rate from 12.5% to 25.0%. State-by-state choices show a majority-prior skew. Seeing that switching data wins in 4 or 5 of the 7 prompt examples makes the model sweep four of the five non-collapsed Source A states (States 1, 4, 5, and 6, fixing States 1, 4, and 6 where zero-shot missed). At the same time, it loses the collapse-recovery pattern on State 3, picking GRPO (0.087) instead of SFT (0.473) for 0.387 regret on one state, and chooses RFT on State 7 (0.417 versus 0.610). Raw outcome tables pull the prompted model toward the majority class at the expense of the rare rescue rule, whereas fitting separate per-action regressors in GBT keeps both rules intact. 8Mean Decision Regret Across Eight States (Lower Is Better)     
+
+> 0.00 0.04 0.08 0.12 0.16 Mean decision  regret
+> 0.131
+> Always
+> continue
+> 0.105
+> Random
+> choice
+> 0.077
+> Best fi xed
+> (switch data)
+> 0.084
+> 550B LLM
+> + past outcomes
+> 0.057
+> 550B LLM
+> zero-shot
+> 0.038
+> Learned advisor
+> (leave-one-out)
+> -71% vs. continue
+> Fixed baseline 550B language model (Nemotron-3-Ultra) Learned on branch outcomes (lowest regret)
+> Regret = best accuracy − chosen accuracy (mean across 8 states; 10-min budget). Equal-weight leave-one-out CV; Best fi xed is in-sample.
+
+Figure 4: Mean decision regret across the 8 decision states at h = 10 minutes. The learned gradient-boosted tree advisor evaluated via equal-weight leave-one-out cross-validation reaches 0.038 regret (-71% relative to always continuing), outperforming fixed baselines and both 550B LLM prompting conditions. 
+
+## 5 Discussion and Limitations 
+
+Offline fork cost versus zero-fork inference. Building counterfactual labels costs 4 × a single continuation plus repeat-seed controls. That compute is paid once offline to build the supervision table. At inference time, the tree advisor evaluates 14 scalar history features on CPU without additional training forks or large-model decoding, whereas querying a 550B model requires multi-thousand-token generation at every decision point. Even if a larger study trains a small neural advisor (for example, fine-tuning a 1.7B model on outcome-derived rationales and offline rewards), the counterfactual table supplies the exact reward signal without live trial-and-error. 
+
+Limitations. With n = 8 decision states (36 branches), 95% bootstrap confidence intervals overlap among the top deciders and rare history endpoints such as State 8 are under-covered. Scaling to 40–60 balanced histories across both data sources is needed to test generalization on a dedicated held-out split. Every run also targets one 0.6B base model on GSM8K at a 10-minute horizon; larger models and multi-hour budgets may slow GRPO warmup and shift the payoff of RL relative to SFT. Branch scoring uses 300 problems from 
+
+Xlabel while keeping the 659-problem sealed split untouched for future closed-loop runs, and our evaluation compares tabular models and a prompted 550B model rather than fine-tuning a small language-model advisor directly on counterfactual outcomes. 
+
+## 6 Related Work 
+
+Autonomous post-training agents. PostTrainBench [17] benchmarks end-to-end LLM post-training under fixed GPU budgets, and follow-up analysis [14] documents strategy lock-in alongside double-digit gains from manual mid-run switches. Recent systems improve agent execution and search harnesses through structured training interfaces in AutoTrainess [24], fail-fast validation in FT-Dojo and FT-Agent [12], GRPO configuration tree search in LLMZero [5], conditional experience reuse in BCIT [13], hypothesis-tree refinement in Arbor [9], and co-evolving harnesses in EvoTrainer [1]. SwitchPoint targets the switch decision 9itself by measuring counterfactual branch outcomes from fixed checkpoints. 
+
+Learning decisions from counterfactual branches. COTA [8] trains a 0.5B comparator on paired trajectories sharing a starting state for interactive agent benchmarks, and MetaPS [2] turns simulated strategy rollouts into supervised data for compact strategy selectors. Post-training branches differ because every rollout consumes GPU minutes and carries training-seed noise, motivating repeat-seed gating and equal wall-clock budgets. The Replay Gap [6] shows that replaying static logs misjudges switching value and motivates live counterfactual forks with matched continuation controls. 
+
+Adaptive training and exploration control. Dynamic schedule adaptation spans bandit resource allocation in Hyperband [11] and online weight-and-hyperparameter evolution in Population Based Training [7]. For research agents, AIRA-dojo [19] studies how search operators and exploration policies interact on MLE-bench, while EvoX [15] and PACEvolve [20] adapt search heuristics during evolutionary optimization. SwitchPoint replaces fixed heuristics with supervised outcome prediction over heterogeneous post-training actions (SFT, RFT, GRPO, and data switches). 
+
+## 7 Conclusion 
+
+Autonomous post-training agents rarely change strategy even after a run plateaus or collapses. SwitchPoint shows that counterfactual forking from intermediate checkpoints makes mid-training switching value measur-able above repeat-seed noise ( σ = 0.018). Across 8 decision states and 36 branches on Qwen3-0.6B-Base and GSM8K, three distinct actions win depending on training state, data switches add +5.3 to +14.3 points on plateaued runs, and method switches recover up to +44.3 points after RFT collapse. Trained on 14 state features under equal-weight leave-one-out cross-validation, per-action gradient-boosted trees reach 0.038 mean decision regret (79.3% of oracle switching value, 71% lower regret than continuing), rivaling zero-shot Nemotron-3-Ultra-550B (0.057) without the majority-prior skew seen when raw outcomes are pasted into prompts (0.084). Whether this advantage holds at 40–60 balanced decision states, longer horizons, and closed-loop steering on the sealed test split remains an empirical question for scaled follow-up runs. 
+
+## References 
+
+[1] Guhong Chen, Yingcheng Shi, Yongbin Li, Binhua Li, Xander Xu, Hu Wei, Shiwen Ni, Min Yang, and Jieping Ye. EvoTrainer: Co-evolving LLM policies and training harnesses for autonomous agentic reinforcement learning. arXiv preprint arXiv:2606.03108 , 2026. [2] Jiaxiang Chen, Aotian Luo, Zhouyi Zheng, Weiyi Huang, Chi Zhang, and Zenglin Xu. MetaPS: Adaptive programmatic strategy selection for market agents. arXiv preprint arXiv:2606.22385 , 2026. [3] Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian, Mark Chen, Heewoo Jun, Lukasz Kaiser, Matthias Plappert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano, Christopher Hesse, and John Schulman. Training verifiers to solve math word problems. arXiv preprint arXiv:2110.14168 , 2021. [4] DeepSeek-AI, Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Peiyi Wang, Qihao Zhu, Runxin Xu, et al. DeepSeek-R1: Incentivizing reasoning capability in LLMs via reinforcement learning. arXiv preprint arXiv:2501.12948 , 2025. [5] Haoyang Fang, Wei Zhu, Boran Han, Alex Zhang, Zhenyu Pan, Shuo Yang, Shuai Zhang, Jiading Gai, Peng Tang, Cuixiong Hu, Xuan Zhu, Huzefa Rangwala, George Karypis, and Bernie Wang. LLMZero: 10 Discovering adaptive training strategies for RL post-training via LLM agents. arXiv preprint arXiv:2606.18388 , 2026. [6] Ashritha Gonuguntla. The replay gap: Static evaluation of model switching in LLM agents scores the wrong world. In Efficient Reasoning Workshop at the Conference on Language Modeling (COLM) ,2026. arXiv:2608.08239. [7] Max Jaderberg, Valentin Dalibard, Simon Osindero, Wojciech M. Czarnecki, Jeff Donahue, Ali Razavi, Oriol Vinyals, Tim Green, Iain Dunning, Karen Simonyan, Chrisantha Fernando, and Koray Kavukcuoglu. Population based training of neural networks. arXiv preprint arXiv:1711.09846 , 2017. [8] Yanze Jiang, Mingxuan Li, Yuhao Wang, Shengfang Zhai, and Jiaheng Zhang. Don’t solve, just compare: Tiny advisors for runtime intervention in LLM agents. arXiv preprint arXiv:2608.21027 ,2026. [9] Jiajie Jin, Yuyang Hu, Kai Qiu, Qi Dai, Chong Luo, Guanting Dong, Xiaoxi Li, Tong Zhao, Xiaolong Ma, Gongrui Zhang, Zhirong Wu, Bei Liu, Zhengyuan Yang, Linjie Li, Lijuan Wang, et al. Toward generalist autonomous research via hypothesis-tree refinement. arXiv preprint arXiv:2606.11926 , 2026. [10] Nathan Lambert, Jacob Morrison, Valentina Pyatkin, Shengyi Huang, Hamish Ivison, Faeze Brahman, Lester James V. Miranda, Alisa Liu, Nouha Dziri, Shane Lyu, Yuling Gu, Saumya Malik, Victoria Graf, Jena D. Hwang, Jiangjiang Yang, Ronan Le Bras, Oyvind Tafjord, Chris Wilhelm, Luca Soldaini, Noah A. Smith, Yizhong Wang, Pradeep Dasigi, and Hannaneh Hajishirzi. Tülu 3: Pushing frontiers in open language model post-training. arXiv preprint arXiv:2411.15124 , 2024. [11] Lisha Li, Kevin Jamieson, Giulia DeSalvo, Afshin Rostamizadeh, and Ameet Talwalkar. Hyperband: A novel bandit-based approach to hyperparameter optimization. Journal of Machine Learning Research (JMLR) , 18(185):1–52, 2018. arXiv:1603.06560. [12] Qizheng Li, Yifei Zhang, Xiao Yang, Xu Yang, Zhuo Wang, Weiqing Liu, and Jiang Bian. FT-Dojo: Towards autonomous LLM fine-tuning with language agents. arXiv preprint arXiv:2603.01712 , 2026. [13] Tingyun Li, Wenfeng Feng, Weiqing Li, Abudukelimu Wuerkaixi, Guohua Liu, and Yuewei Zhang. Knowing when not to reuse: Conditional experience transfer in autonomous LLM post-training. arXiv preprint arXiv:2608.26730 , 2026. [14] Joy Jia Yin Lim, Xin Huang, Hao Peng, Yaxi Lu, Xin Cong, Zhong Zhang, Maosong Sun, and Yankai Lin. What is missing from AI post-training AI: An empirical analysis. arXiv preprint arXiv:2608.19072 , 2026. [15] Shu Liu, Shubham Agarwal, Monishwaran Maheswaran, Mert Cemri, Zhifei Li, Qiuyang Mang, Ashwin Naren, Ethan Boneh, Audrey Cheng, Melissa Z. Pan, Alexander Du, Kurt Keutzer, Alvin Cheung, Alexandros G. Dimakis, Koushik Sen, et al. EvoX: Meta-evolution for automated discovery. 
+
+arXiv preprint arXiv:2602.23413 , 2026. [16] Long Ouyang, Jeff Wu, Xu Jiang, Diogo Almeida, Carroll L. Wainwright, Pamela Mishkin, Chong Zhang, Sandhini Agarwal, Katarina Slama, Alex Ray, John Schulman, Jacob Hilton, Fraser Kelton, Luke Miller, Maddie Simens, Amanda Askell, Peter Welinder, Paul Christiano, Jan Leike, and Ryan Lowe. Training language models to follow instructions with human feedback. In Advances in Neural Information Processing Systems (NeurIPS) , 2022. arXiv:2203.02155. 11 [17] Ben Rank, Hardik Bhatnagar, Ameya Prabhu, Shira Eisenberg, Karina Nguyen, Matthias Bethge, and Maksym Andriushchenko. PostTrainBench: Can LLM agents automate LLM post-training? arXiv preprint arXiv:2603.08640 , 2026. [18] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. [19] Edan Toledo, Karen Hambardzumyan, Martin Josifoski, Rishi Hazra, Nicolas Baldwin, Alexis Audran-Reiss, Michael Kuchnik, Despoina Magka, Minqi Jiang, Alisia Maria Lupidi, Andrei Lupu, Roberta Raileanu, Kelvin Niu, Tatiana Shavrina, Jean-Christophe Gagnon-Audet, et al. AI research agents for machine learning: Search, exploration, and generalization in MLE-bench. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. arXiv:2507.02554. [20] Minghao Yan, Bo Peng, Benjamin Coleman, Ziqi Chen, Zhouhang Xie, Shuo Chen, Zhankui He, Noveen Sachdeva, Isabella Ye, Weili Wang, Chi Wang, Ed H. Chi, Fernando Pereira, Wang-Cheng Kang, Derek Zhiyuan Cheng, et al. PACEvolve: Enabling progress-aware consistent evolution. arXiv preprint arXiv:2601.10657 , 2026. [21] An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao, et al. Qwen3 technical report. arXiv preprint arXiv:2505.09388 , 2025. [22] Longhui Yu, Weisen Jiang, Han Shi, Jincheng Yu, Zhengying Liu, Yu Zhang, James T. Kwok, Zhenguo Li, Adrian Weller, and Weiyang Liu. MetaMath: Bootstrap your own mathematical questions for large language models. In International Conference on Learning Representations (ICLR) , 2024. arXiv:2309.12284. [23] Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xiaochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gaohong Liu, Lingjun Liu, Xin Liu, Haibin Lin, Zhiqi Lin, Bole Ma, Guangming Sheng, et al. DAPO: An open-source LLM reinforcement learning system at scale. arXiv preprint arXiv:2503.14476 , 2025. [24] Zhaojian Yu, Penghao Yin, Shuzheng Gao, Shilin He, Kai Cai, and Xiao-Ping Zhang. AutoTrainess: Teaching language models to improve language models autonomously. arXiv preprint arXiv:2606.31551 , 2026. 12 A Complete Experimental Tables and Reproducibility Details 
+
+Table 2: Complete history specifications and counterfactual branch accuracies across all 8 decision states at both h = 5 and h = 10 minutes (300 label-split GSM8K problems per branch). Base Qwen3-0.6B-Base development accuracy is 0.665. When a switch targets the active method, that branch runs SFT on the active source (State 1 GRPO, State 2 RFT, and State 3 RFT). 
+
+State Prior History (method:src, lr, steps) Dev Curve h = 5 min Accuracy h = 10 min Accuracy Cont. RFT GRPO Data Cont. RFT GRPO Data State 1 RFT:A (10 −5, 165) → GRPO:B (2 ×10 −6, 20) → GRPO:A (10 −6, 22) 0.605, 0.600, 0.650 
+
+0.573 0.500 0.390 0.563 0.563 0.500 0.460 0.617 
+
+State 2 RFT:A (2 ×10 −5, 168) 0.445 0.353 0.433 0.443 0.327 0.353 0.453 0.453 0.327 State 3 RFT:B (10 −4, 174) 0.080 0.037 0.450 0.093 0.073 0.030 0.473 0.087 0.077 State 4 RFT:B (5 ×10 −6, 168) → SFT:A (10 −5, 1054) 0.690, 0.470 0.480 0.437 0.480 0.540 0.470 0.437 0.490 0.607 
+
+State 5 SFT:B (10 −5, 669) → SFT:B (5 ×10 −6,665) → SFT:A (5 ×10 −6, 1590) 0.585, 0.650, 0.570 0.520 0.427 0.490 0.590 0.497 0.457 0.517 0.583 
+
+State 6 GRPO:B (10 −6, 27) → SFT:A (5 ×10 −6, 1047) 0.660, 0.590 0.477 0.460 0.500 0.607 0.470 0.460 0.503 0.613 
+
+State 7 SFT:A (5 ×10 −6, 1310) 0.575 0.533 0.417 0.503 0.583 0.527 0.417 0.510 0.610 
+
+State 8 RFT:A (5 ×10 −6, 171) → SFT:B (2 ×10 −5, 1085) 0.670, 0.485 0.470 0.483 0.470 0.377 0.490 0.480 0.483 0.400 Repeat continue seeds used for σh: State 1 scored 0.573, 0.573, 0.583 at h = 5 and 0.563, 0.593, 0.563 at h = 10; State 6 scored 0.477, 0.500, 0.503 at h = 5 and 0.470, 0.507, 0.483 at h = 10. 
+
+Table 3: Complete 14-dimensional decision-state feature vector φ (s) provided to all tabular baselines ( k-NN, pairwise comparator, and gradient-boosted trees). 
+
+Group Feature Name Definition Compute n_segments Number of completed training segments L ∈ { 1, 2, 3}
+
+gpu_minutes_used Cumulative wall-clock GPU minutes spent in history 
+
+remaining_min Remaining budget out of the 30-minute run envelope 
+
+horizon_min Target decision-scoring horizon metadata (constant 30 here) Trajectory dev_last Final segment development-set accuracy aL (200 items) 
+
+dev_slope Last segment gain aL − aL−1 (using a0 = 0.665 if L = 1) 
+
+total_gain Cumulative gain relative to base model aL − a0
+
+method_switches Count of adjacent segments changing method or source Active recipe last_sft , last_rft , last_grpo One-hot indicators for active training method mL
+
+last_src_A , last_src_B , last_src_C One-hot indicators for active data source dL (C always 0 here) 
+
+13 Table 4: Per-state action selections at h = 10 minutes for every non-random decider. Actions are abbreviated as C (continue), R (switch to RFT), G (switch to GRPO), and D (switch data). Asterisks (*) denote optimal selections; daggers (†) denote harmful switches ( > 2σ10 below continuing). 
+
+Decider S1 S2 S3 S4 S5 S6 S7 S8 Exact Opt. Oracle best action D R / G R D D D D C 8 / 8 Always continue C C C C C C C C* 1 / 8 Best fixed (LOOCV) D* D D R D* D* R† D† 3 / 8 Pairwise comparator (LOOCV) D* D G C D* D* D* D† 4 / 8 550B LLM + past outcomes (LOO) D* R* G D* D* D* R† D† 5 / 8 Plateau heuristic C D D D* D* D* D* D† 4 / 8 Best fixed in-sample / k-NN (LOOCV) D* D D D* D* D* D* D† 5 / 8 550B LLM zero-shot (safe default) C R* R* R D* Ca D* D† 4 / 8 
+
+Learned GBT advisor (LOOCV) D* R* R* G D* D* G D† 5 / 8    
+
+> aState 6 zero-shot response reached the 2,048-token cap before emitting an ACTION: line and fell back to continue (C); parsing its final reasoning phrase assigns GRPO (G), shifting zero-shot regret from 0.057 to 0.053.
+
+Hyperparameters and compute disclosure. All training branches ran on single NVIDIA A100-40GB GPUs with full bf16 fine-tuning, a constant learning rate after 5 warmup steps, and greedy decoding (temperature 0) for branch evaluation, totaling approximately 8 A100 GPU-hours across the 8 histories and 36 branches. Gradient-boosted tree regressors use 80 trees of maximum depth 2 (fixed seed 0); pairwise classifiers use 60 trees of maximum depth 2 requiring at least 4 non-tied examples per pair (fixed seed 0). Bootstrap 95% confidence intervals use 2,000 resamples across the 8 states with fixed seed 0. 14
